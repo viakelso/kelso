@@ -257,7 +257,7 @@ export class World {
   groups: S["BrokerGroup"][] = [];
   // The workspace's connection settings (chat actors, person_token_shared).
   sharedPersonAccounts = false;
-  draftsTried = false; // kelso goes on trying to delete what a removal leaves (/__mock/connection)
+  draftsTried = ""; // kelso goes on trying to delete what a removal leaves (/__mock/connection)
   /** The workspace's limit settings it has set (absent: the default), and each limit's use. */
   limits: Partial<Record<S["WorkspaceLimit"]["setting"], number>> = {};
   limitUsed: Partial<Record<S["WorkspaceLimit"]["setting"], number>> = {};
@@ -1755,7 +1755,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker" | "connector" | "credentials" | "app_client_id">> & { access?: S["Ceiling"]["access"]; opened?: boolean; owner?: string; drafts_tried?: boolean };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker" | "connector" | "credentials" | "app_client_id">> & { access?: S["Ceiling"]["access"]; opened?: boolean; owner?: string; drafts_tried?: string };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1779,7 +1779,7 @@ export function handlers(w: World) {
       if (b.owner) x.owner = b.owner === "me" ? w.user : b.owner;
       if (b.owner_name) x.owner_name = b.owner_name;
       if (b.drafts) x.drafts = b.drafts;
-      if (b.drafts_tried) w.draftsTried = true;
+      if (b.drafts_tried) w.draftsTried = b.drafts_tried;
       // Deleted on the broker's host: the gateway names no command for it.
       if (b.deleted_at_broker) {
         x.deleted_at_broker = true;

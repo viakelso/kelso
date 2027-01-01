@@ -66,8 +66,11 @@ func (w *endWorld) restart(t *testing.T) {
 	var err error
 	w.k, err = keeper.New(keeper.Config{Items: w.s, Renewer: w.r, Lineage: lineage{}, Notifier: w.n, Clock: w.clk,
 		InUse: func(context.Context, core.WorkspaceID) (core.Begun, bool, error) { return w.now, w.may, nil }, MayKeep: core.AlwaysUsable,
-		MayEnd: func(context.Context, core.WorkspaceID) (core.Begun, bool, error) {
-			return w.now, w.may || w.deleting, nil
+		MayEnd: func(context.Context, core.WorkspaceID) (core.Begun, *kelso.Error, error) {
+			if w.may || w.deleting {
+				return w.now, nil, nil
+			}
+			return w.now, kelso.New(problem.WorkspaceDeleting, ""), nil
 		},
 		Reachable: func(context.Context, core.WorkspaceID, core.ConnectionID) keeper.Reach {
 			switch {
@@ -647,8 +650,8 @@ func TestEndOfASuspendedWorkspace(t *testing.T) {
 func TestEndOfADeletedWorkspace(t *testing.T) {
 	w := newEndWorld(t, "Q1", "QSTUCK")
 	w.may, w.fail["QSTUCK"] = false, kelso.New(problem.SourceForbidden, "")
-	if res := w.end(t, limits); len(w.r.ended) != 0 || len(res.Left) != 2 {
-		t.Fatalf("suspended: asked for %v, left %s", w.r.ended, left(res))
+	if res := w.end(t, limits); len(w.r.ended) != 0 || left(res) != "Q1 workspace_deleting+, QSTUCK workspace_deleting+" {
+		t.Fatalf("resting: asked for %v, left %s", w.r.ended, left(res))
 	}
 	w.deleting = true
 	w.clk.Advance(time.Minute)

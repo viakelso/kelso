@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/sdk/go/api"
@@ -136,7 +137,14 @@ func (inv *invocation) noteDrafts(d *api.ConnectionDrafts) {
 				at = "at " + l.PostsAt.UTC().Format(time.RFC3339)
 			}
 			if l.Retrying {
-				then = "kelso goes on trying to delete it"
+				switch problem.Code(l.Code) {
+				case problem.WorkspaceDeleting:
+					then = "kelso deletes it once the workspace's deletion is final, or after a restore"
+				case problem.WorkspaceSuspended, problem.AppStopped:
+					then = "kelso deletes it once the workspace may be used again"
+				default:
+					then = "kelso goes on trying to delete it"
+				}
 			}
 			inv.note("  draft %s posts %s (%s): %s", id, at, l.Code, then)
 		}

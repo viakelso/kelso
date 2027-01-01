@@ -8,9 +8,11 @@
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
 > it can list and retire its keys, and create, read, list, suspend, delete and restore its workspaces and set their policy.
-> A workspace stays `creating`, because nothing gives it a broker yet, and a deletion doesn't get past its grace period,
-> because nothing confirms yet that brokers have nothing left of the workspace. Of the hourly limits only the one for
-> destructions is in use, for deleting a workspace. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> A workspace stays `creating`, because nothing gives it a broker yet, and a deletion doesn't get past its grace period:
+> the gateway [holds it there](11-data-model-and-keys.md#deletion-and-crypto-shredding) until every part of it is built.
+> The workspace stays `deleting`, and no connection is stopped, no draft ended and no credential destroyed. While the grace
+> period runs, the deletion can be taken back as described. Afterwards it can't, although nothing has gone yet, and with
+> `grace=none` it can't at all. Of the hourly limits only the one for destructions is in use, for deleting a workspace. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -1052,6 +1054,8 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
   long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
   or aren't known to be: none is yet, as the next point says. Connections that were removed in kelso before count too.
+  `credentials_destroyed_at` is given only when every credential of the workspace is gone by a pool's word. A store that the operator
+  settled without its pool, one whose pool was revoked, or a broker that people run themselves leaves it absent for good.
 - **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
   built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
   `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed

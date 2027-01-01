@@ -65,8 +65,8 @@ func (s *Store) ReopenWorkspace(ctx context.Context, wsp ids.WorkspaceID, gen in
 	return err
 }
 
-// OutsideRemoved records that nothing of the workspace is left at brokers and browser hosts: by is "confirmed", or who went
-// on without knowing it. The workspace can't be restored after it.
+// OutsideRemoved records that the deletion waits for no broker and no browser host any more, and by whose word. The workspace can't
+// be restored after it. What became of its credentials is in the record on the identity side (Identity.NoteOutside).
 func (s *Store) OutsideRemoved(ctx context.Context, wsp ids.WorkspaceID, gen int64, by string) error {
 	_, err := s.removal(ctx, wsp, `SELECT kelso_outside_done($1, $2, $3)`, gen, by)
 	return err
@@ -152,15 +152,14 @@ const (
 	stepOperators RemovalStep = "operators" // the operator ordered it too, after the app
 )
 
-// The steps, in their order. The database refuses one whose predecessor isn't recorded; only StepCredentials may be missing.
+// The steps, in their order. The database refuses one whose predecessor isn't recorded.
 const (
-	StepCredentials RemovalStep = "credentials_destroyed" // every broker confirmed it
-	StepFinal       RemovalStep = "final"                 // it can't be taken back any more
-	StepOutside     RemovalStep = "outside"
-	StepLogKept     RemovalStep = "log_kept" // the record has what the audit log is verified with
-	StepKeys        RemovalStep = "keys_destroyed"
-	StepRows        RemovalStep = "rows_removed"
-	StepLog         RemovalStep = "log_removed"
+	StepFinal   RemovalStep = "final" // it can't be taken back any more
+	stepOutside RemovalStep = "outside"
+	StepLogKept RemovalStep = "log_kept" // the record has what the audit log is verified with
+	StepKeys    RemovalStep = "keys_destroyed"
+	StepRows    RemovalStep = "rows_removed"
+	StepLog     RemovalStep = "log_removed"
 )
 
 // RemovalNote is a step that is done, with what the record keeps of it.
@@ -378,14 +377,43 @@ func (i *Identity) Removing(ctx context.Context, wsp ids.WorkspaceID) (r Removal
 	return r, err
 }
 
-// HadPoolStore reports whether a broker pool was ever asked for a store of the workspace. The answer stays when the store is gone.
-func (i *Identity) HadPoolStore(ctx context.Context, wsp ids.WorkspaceID) (had bool, err error) {
+// HasPoolStore reports whether a broker pool was asked for a store of the workspace that the gateway may have removed: that of an
+// ordinary workspace is its host's to remove. The answer stays when the store is gone.
+func (i *Identity) HasPoolStore(ctx context.Context, wsp ids.WorkspaceID) (has bool, err error) {
 	err = i.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		rows, err := q.PoolStoreGet(ctx, string(wsp))
-		had = len(rows) > 0
+		has = len(rows) > 0 && rows[0].AppID != ""
 		return err
 	})
-	return had, err
+	return has, err
+}
+
+// NoteOutside records, once, that nothing of the workspace is left outside the database that the deletion waits for. The database
+// refuses it while the workspace's store in a broker pool hasn't ended, and finds out what that says of its credentials:
+// "destroyed", "not_confirmed" or "none" (0074). unconfirmed: somebody else had some too. entry is written with it.
+func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, entry func(credentials string) (HomeEntry, error)) error {
+	detail, err := json.Marshal(map[string]bool{"unconfirmed": unconfirmed})
+	if err != nil {
+		return err
+	}
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		var first bool
+		if err := tx.QueryRow(ctx, `SELECT kelso_removal_note($1, $2, $3, $4)`, string(wsp), gen, string(stepOutside), detail).Scan(&first); err != nil || !first {
+			return err
+		}
+		is, err := identitydb.New(tx).GetWorkspaceRemoval(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		if is.Credentials == nil {
+			return errors.New("the record doesn't say what became of the credentials")
+		}
+		e, err := entry(*is.Credentials)
+		if err != nil {
+			return err
+		}
+		return e.write(ctx, tx)
+	})
 }
 
 // StepRemoval records, once, that one of the steps that NoteRemoval doesn't know is done, and writes the entries with it.

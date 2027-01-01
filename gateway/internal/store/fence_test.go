@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"viakelso.com/kelso/conformance/testkit"
+	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 )
@@ -382,7 +383,7 @@ func TestLateWritesAreRefused(t *testing.T) {
 	must(t, asWorkspace(ctx, db.App, wsp, strings.ReplaceAll(user, "late", "early")))
 	must(t, idn.BeginRemoval(ctx, wsp, 3, 0, 0, "test", nil, store.HomeEntry{}))
 	must(t, idn.NoteRemoval(ctx, wsp, 3, store.RemovalNote{Step: store.StepFinal}))
-	must(t, idn.NoteRemoval(ctx, wsp, 3, store.RemovalNote{Step: store.StepOutside}))
+	must(t, idn.NoteOutside(ctx, wsp, 3, true, noEntry))
 	must(t, idn.SealRemoval(ctx, wsp, 3))
 	sealed(t, s, wsp, 3)
 
@@ -543,7 +544,7 @@ func TestOneStatementOneWorkspace(t *testing.T) {
 	}
 	must(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test", nil, store.HomeEntry{}))
 	must(t, idn.NoteRemoval(ctx, b, 1, store.RemovalNote{Step: store.StepFinal}))
-	must(t, idn.NoteRemoval(ctx, b, 1, store.RemovalNote{Step: store.StepOutside}))
+	must(t, idn.NoteOutside(ctx, b, 1, true, noEntry))
 	must(t, idn.SealRemoval(ctx, b, 1))
 	if _, err := idPool.Exec(ctx, insert+locator(a, "two")+`, `+locator(b, "three")); !store.IsDeleting(err) {
 		t.Errorf("an insert for an open and a sealed workspace: %v", err)
@@ -711,17 +712,17 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 		"isn't sealed")
 
 	// The identity side.
-	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepCredentials}), "no deletion at this generation")
+	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}), "no deletion at this generation")
 	must(t, idn.BeginRemoval(ctx, a, 1, time.Hour, 0, "test", nil, store.HomeEntry{}))
-	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepOutside}), "isn't there yet")
+	refusedWith(t, idn.NoteOutside(ctx, a, 1, true, noEntry), "isn't there yet")
 	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}), "isn't there yet")
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "can still be restored")
 	must(t, idn.BeginRemoval(ctx, a, 1, 0, 0, "test", nil, store.HomeEntry{}))
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "haven't confirmed")
-	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepOutside}), "isn't there yet")
+	refusedWith(t, idn.NoteOutside(ctx, a, 1, true, noEntry), "isn't there yet")
 	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}))
 	refusedWith(t, idn.UndoRemoval(ctx, a, 2, nil, store.HomeEntry{}), "can't be restored")
-	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepOutside}))
+	must(t, idn.NoteOutside(ctx, a, 1, true, noEntry))
 	refusedWith(t, idn.UndoRemoval(ctx, a, 2, nil, store.HomeEntry{}), "can't be restored")
 	outbox := pgx.Identifier{db.IdentitySchema, "audit_outbox"}.Sanitize()
 	exec(t, db.Admin, `INSERT INTO `+outbox+` (workspace_id, entry) VALUES ($1, '{}')`, string(a))
@@ -745,6 +746,8 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 	refusedWith(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test", nil, store.HomeEntry{}), "the install's own")
 	refusedWith(t, s.CloseWorkspace(ctx, b, 2, 0, 0), "workspace of the install")
 }
+
+func noEntry(string) (store.HomeEntry, error) { return store.HomeEntry{}, nil }
 
 // A restore that meets the step after which there is none waits for it and then loses. Were it to win as well, a workspace would
 // be back whose things at brokers and browser hosts are being removed.
@@ -777,6 +780,79 @@ func TestRestoreAgainstTheFinalStep(t *testing.T) {
 	must(t, db.Admin.QueryRow(ctx, `SELECT state FROM `+in+`.workspace_removals WHERE workspace_id = $1`, string(wsp)).Scan(&state))
 	if state != "closed" {
 		t.Errorf("the deletion is %s after its final step", state)
+	}
+}
+
+// A pool's word that a store is gone counts for its present connection alone. So while the step that relies on it is being recorded, the
+// pool doesn't connect again, perhaps from a backup, and the store doesn't come back. If that came first, the step isn't recorded
+// before the pool has said it anew.
+func TestOutsideStepAgainstAPoolThatComesBack(t *testing.T) {
+	ctx := context.Background()
+	db, s, idn := openBoth(t)
+	wsp, home, pools := bootstrap(t, s, "a"), bootstrap(t, s, "b"), brokerpools.New(idn)
+	in := pgx.Identifier{db.IdentitySchema}.Sanitize()
+	exec(t, db.Admin, `INSERT INTO `+in+`.broker_pools (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status, id, identity_pub,
+		sealing_pub, sas, epoch, created_at) VALUES ('join_a', $1, '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', 1, now())`, string(home))
+	exec(t, db.Admin, `INSERT INTO `+in+`.pool_stores (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, gone_epoch, gone_at,
+		created_at, changed_at) VALUES ($1, 'brk_pool', 'app_one', 'removed', 'enr_a', 'brk_a', '\x00', 1, now(), now(), now())`, string(wsp))
+	must(t, idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}))
+	must(t, idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}))
+	gone := func(epoch int64) {
+		t.Helper()
+		_, err := pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true })
+		must(t, err)
+	}
+	// waits returns once a statement like query waits for a lock. It fails when done has something before that.
+	waits := func(query string, done <-chan error) {
+		t.Helper()
+		for n := 0; n == 0; time.Sleep(5 * time.Millisecond) {
+			select {
+			case err := <-done:
+				t.Errorf("%s didn't wait: %v", query, err)
+				return
+			default:
+			}
+			must(t, db.Admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+				AND query LIKE '%' || $1 || '%'`, query).Scan(&n))
+		}
+	}
+
+	for _, first := range []struct {
+		name, sql string
+		epoch     int64 // the pool's afterwards
+	}{
+		{"the store comes back", `UPDATE ` + in + `.pool_stores SET state = 'removing', gone_epoch = NULL, gone_at = NULL`, 1},
+		{"the pool connects", `UPDATE ` + in + `.broker_pools SET epoch = epoch + 1`, 2},
+	} {
+		tx, err := db.Admin.Begin(ctx)
+		must(t, err)
+		_, err = tx.Exec(ctx, first.sql)
+		must(t, err)
+		noted := make(chan error, 1)
+		go func() { noted <- idn.NoteOutside(ctx, wsp, 1, false, noEntry) }()
+		waits("kelso_removal_note", noted)
+		must(t, tx.Commit(ctx))
+		if t.Failed() {
+			t.Fatalf("recorded while %s", first.name)
+		}
+		refusedWith(t, <-noted, "hasn't ended")
+		gone(first.epoch)
+	}
+
+	connected := make(chan error, 1)
+	must(t, idn.NoteOutside(ctx, wsp, 1, false, func(credentials string) (store.HomeEntry, error) {
+		if credentials != "destroyed" {
+			t.Errorf("the record says %s", credentials)
+		}
+		go func() {
+			_, err := pools.Connected(ctx, "brk_pool", "run", "1.0.0", time.Now())
+			connected <- err
+		}()
+		waits("UPDATE broker_pools", connected)
+		return store.HomeEntry{}, nil
+	}))
+	if !t.Failed() {
+		must(t, <-connected)
 	}
 }
 
