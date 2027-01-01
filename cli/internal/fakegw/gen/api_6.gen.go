@@ -1233,6 +1233,19 @@ type EnrolOptionsJSONBody struct {
 	Handle      *string `json:"handle,omitempty"`
 }
 
+// ReleaseBrowserProfileJSONBody defines body for ReleaseBrowserProfile for application/json ContentType.
+type ReleaseBrowserProfileJSONBody struct {
+	// AcceptRisk The old browser may still run; two browsers may overwrite or mix profile state.
+	AcceptRisk ReleaseBrowserProfileJSONBodyAcceptRisk `json:"accept_risk"`
+	Run        string                                  `json:"run"`
+}
+
+// ReleaseBrowserProfileParams defines parameters for ReleaseBrowserProfile.
+type ReleaseBrowserProfileParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // FollowWorkspacePolicyParams defines parameters for FollowWorkspacePolicy.
 type FollowWorkspacePolicyParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -2907,6 +2920,20 @@ type StepUpOptionsdefaultApplicationProblemPlusJSONResponse struct {
 
 type CompleteStepUpHandOffResponseObject interface {
 	VisitCompleteStepUpHandOffResponse(w http.ResponseWriter) error
+}
+
+type ListBrowserProfilesResponseObject interface {
+	VisitListBrowserProfilesResponse(w http.ResponseWriter) error
+}
+
+type UpdateBrowserProfileRequestObject struct {
+	Profile string `json:"profile"`
+	Params  UpdateBrowserProfileParams
+	Body    *UpdateBrowserProfileJSONRequestBody
+}
+
+type GetBrowserProfileUncertainRequestObject struct {
+	Profile string `json:"profile"`
 }
 
 type OpenBrowserSessionResponseObject interface {

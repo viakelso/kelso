@@ -139,6 +139,9 @@ func (s *Service) push(ctx context.Context, host, con string) {
 		if err != nil || len(rows) != 1 {
 			return errors.Join(err, fmt.Errorf("%d profiles", len(rows)))
 		}
+		if rows[0].DeletionRequestedAt != nil {
+			want.State = &v1.Want_Deleted{Deleted: &v1.Deleted{}}
+		}
 		want.Number = uint64(rows[0].Number) //nolint:gosec // never negative: a CHECK
 		run, err := runningOf(rows[0])
 		if run != nil {

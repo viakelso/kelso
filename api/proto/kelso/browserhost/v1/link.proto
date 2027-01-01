@@ -97,11 +97,15 @@ message Want {
   oneof state {
     Stopped stopped = 3;
     Running running = 4;
+    Deleted deleted = 5;
   }
 }
 
 // Stopped: no browser runs for the profile.
 message Stopped {}
+
+// Deleted: end the browser and delete this profile's data. Keep the numbered tombstone and journal.
+message Deleted {}
 
 // Running: a browser runs for this session and no other. The host stops the browser of another session first. It
 // starts one only once for a session, ever: it keeps the id of every session it has started a browser for on disk, not
@@ -136,6 +140,8 @@ message Reached {
   uint64 number = 2;
   // Unspecified: reached.
   Failure failure = 3;
+  // True only after Deleted has removed the profile data, without starting a browser.
+  bool data_deleted = 4;
 }
 
 enum Failure {
@@ -146,6 +152,7 @@ enum Failure {
   FAILURE_START = 4; // the browser doesn't start
   FAILURE_NUMBER = 5; // not the number the host has reached
   FAILURE_UNKNOWN = 6; // no such viewer or profile, or it has ended
+  FAILURE_DELETE = 7; // the browser is gone, but its profile data could not be deleted
 }
 
 // ---------------------------------------------------------------------------------------------------------------

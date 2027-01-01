@@ -657,6 +657,11 @@ const (
 	CreateAgentLoginJSONBodyResourcesMcp CreateAgentLoginJSONBodyResources = "mcp"
 )
 
+// Defines values for ReleaseBrowserProfileJSONBodyAcceptRisk.
+const (
+	True ReleaseBrowserProfileJSONBodyAcceptRisk = true
+)
+
 // Valid indicates whether the value is a known member of the DeleteManagedWorkspaceParamsGrace enum.
 func (e DeleteManagedWorkspaceParamsGrace) Valid() bool {
 	switch e {
@@ -850,6 +855,16 @@ type BrowserHostToken struct {
 
 	// TrustBundleHash SHA-256, base64url without padding (43 characters).
 	TrustBundleHash Hash `json:"trust_bundle_hash"`
+}
+
+// BrowserProfileWorker defines model for BrowserProfileWorker.
+type BrowserProfileWorker struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+
+	// Operator The other person who approved a shared worker, when known; not an attestation of its physical operator.
+	Operator *string `json:"operator,omitempty"`
+	Scope    string  `json:"scope"`
 }
 
 // CeilingRaw defines model for Ceiling.Raw.
@@ -1551,6 +1566,15 @@ type SignOutJSONBody struct {
 	Everywhere *bool `json:"everywhere,omitempty"`
 }
 
+// CreateBrowserProfileParams defines parameters for CreateBrowserProfile.
+type CreateBrowserProfileParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ReleaseBrowserProfileJSONBodyAcceptRisk defines model for ReleaseBrowserProfileJSONBody.AcceptRisk.
+type ReleaseBrowserProfileJSONBodyAcceptRisk bool
+
 // PutPersonalPolicyParams defines parameters for PutPersonalPolicy.
 type PutPersonalPolicyParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -1673,6 +1697,9 @@ type CompleteConnectionConfirmationJSONRequestBody = ConfirmationHandOffAssertio
 
 // EnrolOptionsJSONRequestBody defines body for EnrolOptions for application/json ContentType.
 type EnrolOptionsJSONRequestBody EnrolOptionsJSONBody
+
+// ReleaseBrowserProfileJSONRequestBody defines body for ReleaseBrowserProfile for application/json ContentType.
+type ReleaseBrowserProfileJSONRequestBody ReleaseBrowserProfileJSONBody
 
 // CreateManagedWorkspaceJSONRequestBody defines body for CreateManagedWorkspace for application/json ContentType.
 type CreateManagedWorkspaceJSONRequestBody = ManagedWorkspaceCreate
@@ -4078,6 +4105,58 @@ func (response BeginUpstream200JSONResponse) VisitBeginUpstreamResponse(w http.R
 	return err
 }
 
+type ListBrowserProfilesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type CreateBrowserProfileRequestObject struct {
+	Params CreateBrowserProfileParams
+	Body   *CreateBrowserProfileJSONRequestBody
+}
+
+func (response CreateBrowserProfiledefaultApplicationProblemPlusJSONResponse) VisitCreateBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBrowserProfileResponseObject interface {
+	VisitGetBrowserProfileResponse(w http.ResponseWriter) error
+}
+
+func (response GetBrowserProfile200JSONResponse) VisitGetBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseBrowserProfile200JSONResponse BrowserProfileReleaseReview
+
+func (response ReleaseBrowserProfile200JSONResponse) VisitReleaseBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
@@ -5260,6 +5339,27 @@ type StrictServerInterface interface {
 	// BeginUpstream Start a sign-in at the workspace's upstream OpenID provider (sign-in, linking or a confirmation).
 	// (POST /v1/auth/upstream/begin)
 	BeginUpstream(ctx context.Context, request BeginUpstreamRequestObject) (BeginUpstreamResponseObject, error)
+	// ListBrowserProfiles List a person's browser profiles and the workers available for a new one. Asks nobody for approval.
+	// (GET /v1/browser-profiles)
+	ListBrowserProfiles(ctx context.Context, request ListBrowserProfilesRequestObject) (ListBrowserProfilesResponseObject, error)
+	// CreateBrowserProfile Make a browser profile (person, ordinary connection-management scope and step-up).
+	// (POST /v1/browser-profiles)
+	CreateBrowserProfile(ctx context.Context, request CreateBrowserProfileRequestObject) (CreateBrowserProfileResponseObject, error)
+	// DeleteBrowserProfile Remove access and request deletion of the worker's profile data (person and step-up).
+	// (DELETE /v1/browser-profiles/{profile})
+	DeleteBrowserProfile(ctx context.Context, request DeleteBrowserProfileRequestObject) (DeleteBrowserProfileResponseObject, error)
+	// GetBrowserProfile A person's browser profile, including uncertain or unconfirmed deletion state.
+	// (GET /v1/browser-profiles/{profile})
+	GetBrowserProfile(ctx context.Context, request GetBrowserProfileRequestObject) (GetBrowserProfileResponseObject, error)
+	// ReleaseBrowserProfile Release an uncertain provider profile after acknowledging the risk (person and step-up).
+	// (POST /v1/browser-profiles/{profile}/release)
+	ReleaseBrowserProfile(ctx context.Context, request ReleaseBrowserProfileRequestObject) (ReleaseBrowserProfileResponseObject, error)
+	// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
+	// (POST /v1/browser-profiles/{profile}/settings)
+	UpdateBrowserProfile(ctx context.Context, request UpdateBrowserProfileRequestObject) (UpdateBrowserProfileResponseObject, error)
+	// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
+	// (GET /v1/browser-profiles/{profile}/uncertain)
+	GetBrowserProfileUncertain(ctx context.Context, request GetBrowserProfileUncertainRequestObject) (GetBrowserProfileUncertainResponseObject, error)
 	// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
 	// (POST /v1/browser-sessions)
 	OpenBrowserSession(ctx context.Context, request OpenBrowserSessionRequestObject) (OpenBrowserSessionResponseObject, error)

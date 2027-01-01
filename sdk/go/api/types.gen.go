@@ -4862,6 +4862,21 @@ func (e DecideAuthorizationJSONBodyVerdict) Valid() bool {
 	}
 }
 
+// Defines values for ReleaseBrowserProfileJSONBodyAcceptRisk.
+const (
+	True ReleaseBrowserProfileJSONBodyAcceptRisk = true
+)
+
+// Valid indicates whether the value is a known member of the ReleaseBrowserProfileJSONBodyAcceptRisk enum.
+func (e ReleaseBrowserProfileJSONBodyAcceptRisk) Valid() bool {
+	switch e {
+	case True:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecideDeviceAuthorizationJSONBodyVerdict.
 const (
 	DecideDeviceAuthorizationJSONBodyVerdictApprove DecideDeviceAuthorizationJSONBodyVerdict = "approve"
@@ -6062,6 +6077,73 @@ type BrowserHostTokenRequest struct {
 
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
+
+// BrowserProfile defines model for BrowserProfile.
+type BrowserProfile struct {
+	CanManage           bool     `json:"can_manage"`
+	CanRelease          bool     `json:"can_release"`
+	DeletedAt           *Time    `json:"deleted_at,omitempty"`
+	DeletionFailed      bool     `json:"deletion_failed"`
+	DeletionRequestedAt *Time    `json:"deletion_requested_at,omitempty"`
+	DismissedAt         *Time    `json:"dismissed_at,omitempty"`
+	Hosts               []string `json:"hosts"`
+	Id                  string   `json:"id"`
+	Label               string   `json:"label"`
+
+	// Operator The other person who approved a shared worker, when known.
+	Operator   *string                   `json:"operator,omitempty"`
+	Owner      *string                   `json:"owner,omitempty"`
+	Scope      string                    `json:"scope"`
+	Status     string                    `json:"status"`
+	Uncertain  []BrowserProfileUncertain `json:"uncertain"`
+	Worker     string                    `json:"worker"`
+	WorkerName string                    `json:"worker_name"`
+}
+
+// BrowserProfileCreate defines model for BrowserProfileCreate.
+type BrowserProfileCreate struct {
+	// Hosts Default ["*"]: all public sites on ports 80 and 443. Explicit hosts choose named sites; reaching private addresses also requires the worker operator to allow them.
+	Hosts *[]string `json:"hosts,omitempty"`
+	Label string    `json:"label"`
+
+	// Shared An owner or admin may make a shared profile.
+	Shared *bool `json:"shared,omitempty"`
+
+	// Worker An active worker id or name. Chosen automatically when only one is available.
+	Worker *string `json:"worker,omitempty"`
+}
+
+// BrowserProfilePage defines model for BrowserProfilePage.
+type BrowserProfilePage struct {
+	Items   []BrowserProfile       `json:"items"`
+	Workers []BrowserProfileWorker `json:"workers"`
+}
+
+// BrowserProfileReleaseReview defines model for BrowserProfileReleaseReview.
+type BrowserProfileReleaseReview struct {
+	Uncertain []BrowserProfileUncertain `json:"uncertain"`
+}
+
+// BrowserProfileUncertain defines model for BrowserProfileUncertain.
+type BrowserProfileUncertain struct {
+	Reason     string  `json:"reason"`
+	ReleasedBy *string `json:"released_by,omitempty"`
+
+	// Run Empty for an own-worker profile: it waits for that worker and cannot be released to another.
+	Run   string `json:"run"`
+	Since Time   `json:"since"`
+	Until *Time  `json:"until,omitempty"`
+}
+
+// BrowserProfileWorker defines model for BrowserProfileWorker.
+type BrowserProfileWorker struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+
+	// Operator The other person who approved a shared worker, when known; not an attestation of its physical operator.
+	Operator *string `json:"operator,omitempty"`
+	Scope    string  `json:"scope"`
+}
 
 // BrowserSession defines model for BrowserSession.
 type BrowserSession struct {
@@ -11992,6 +12074,49 @@ type StepUpOptionsParams struct {
 	Locale *LocaleQuery `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
+// CreateBrowserProfileParams defines parameters for CreateBrowserProfile.
+type CreateBrowserProfileParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// DeleteBrowserProfileParams defines parameters for DeleteBrowserProfile.
+type DeleteBrowserProfileParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ReleaseBrowserProfileJSONBody defines body for ReleaseBrowserProfile for application/json ContentType.
+type ReleaseBrowserProfileJSONBody struct {
+	// AcceptRisk The old browser may still run; two browsers may overwrite or mix profile state.
+	AcceptRisk ReleaseBrowserProfileJSONBodyAcceptRisk `json:"accept_risk"`
+	Run        string                                  `json:"run"`
+}
+
+// ReleaseBrowserProfileParams defines parameters for ReleaseBrowserProfile.
+type ReleaseBrowserProfileParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ReleaseBrowserProfileJSONBodyAcceptRisk defines model for ReleaseBrowserProfileJSONBody.AcceptRisk.
+type ReleaseBrowserProfileJSONBodyAcceptRisk bool
+
+// UpdateBrowserProfileJSONBody defines body for UpdateBrowserProfile for application/json ContentType.
+type UpdateBrowserProfileJSONBody struct {
+	// Dismiss True puts an already removed profile away from the list without confirming data deletion. Cannot be combined with other settings.
+	Dismiss *bool     `json:"dismiss,omitempty"`
+	Hosts   *[]string `json:"hosts,omitempty"`
+	Label   *string   `json:"label,omitempty"`
+	Paused  *bool     `json:"paused,omitempty"`
+}
+
+// UpdateBrowserProfileParams defines parameters for UpdateBrowserProfile.
+type UpdateBrowserProfileParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // OpenBrowserSessionJSONBody defines body for OpenBrowserSession for application/json ContentType.
 type OpenBrowserSessionJSONBody struct {
 	// Length How long the agent may use it: a Go duration in whole seconds, from 1m to 4h.
@@ -12560,6 +12685,15 @@ type CompleteStepUpHandOffJSONRequestBody = StepUpAssertion
 
 // BeginUpstreamJSONRequestBody defines body for BeginUpstream for application/json ContentType.
 type BeginUpstreamJSONRequestBody = UpstreamBeginRequest
+
+// CreateBrowserProfileJSONRequestBody defines body for CreateBrowserProfile for application/json ContentType.
+type CreateBrowserProfileJSONRequestBody = BrowserProfileCreate
+
+// ReleaseBrowserProfileJSONRequestBody defines body for ReleaseBrowserProfile for application/json ContentType.
+type ReleaseBrowserProfileJSONRequestBody ReleaseBrowserProfileJSONBody
+
+// UpdateBrowserProfileJSONRequestBody defines body for UpdateBrowserProfile for application/json ContentType.
+type UpdateBrowserProfileJSONRequestBody UpdateBrowserProfileJSONBody
 
 // OpenBrowserSessionJSONRequestBody defines body for OpenBrowserSession for application/json ContentType.
 type OpenBrowserSessionJSONRequestBody OpenBrowserSessionJSONBody

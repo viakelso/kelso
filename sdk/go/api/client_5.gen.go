@@ -589,6 +589,40 @@ func (c *Client) BeginUpstreamWithBody(ctx context.Context, contentType string, 
 	return c.Client.Do(req)
 }
 
+// ReleaseBrowserProfileWithBody Release an uncertain provider profile after acknowledging the risk (person and step-up).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/release (the `ReleaseBrowserProfile` operationId).
+func (c *Client) ReleaseBrowserProfileWithBody(ctx context.Context, profile string, params *ReleaseBrowserProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseBrowserProfileRequestWithBody(c.Server, profile, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
+func (c *Client) UpdateBrowserProfile(ctx context.Context, profile string, params *UpdateBrowserProfileParams, body UpdateBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateBrowserProfileRequest(c.Server, profile, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
 //
 // The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
@@ -2089,6 +2123,17 @@ func NewBeginUpstreamRequestWithBody(server string, contentType string, body io.
 	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
+}
+
+// NewReleaseBrowserProfileRequest calls the generic ReleaseBrowserProfile builder with application/json body
+func NewReleaseBrowserProfileRequest(server string, profile string, params *ReleaseBrowserProfileParams, body ReleaseBrowserProfileJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReleaseBrowserProfileRequestWithBody(server, profile, params, "application/json", bodyReader)
 }
 
 // NewGetBrowserSessionRequest constructs an http.Request for the GetBrowserSession method
@@ -3636,6 +3681,64 @@ func (r BeginUpstreamResponse) Status() string {
 		return r.HTTPResponse.Status
 	}
 	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListBrowserProfilesResponse) GetJSON200() *BrowserProfilePage {
+	return r.JSON200
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateBrowserProfileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateBrowserProfileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteBrowserProfileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type ReleaseBrowserProfileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserProfileReleaseReview
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpdateBrowserProfileResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateBrowserProfileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetBrowserProfileUncertainResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBrowserProfileUncertainResponse) GetBody() []byte {
+	return r.Body
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response

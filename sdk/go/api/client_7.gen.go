@@ -1852,6 +1852,33 @@ func NewCompleteStepUpHandOffRequestWithBody(server string, challengeId string, 
 	return req, nil
 }
 
+// NewListBrowserProfilesRequest constructs an http.Request for the ListBrowserProfiles method
+func NewListBrowserProfilesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-profiles"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewOpenBrowserSessionRequest calls the generic OpenBrowserSession builder with application/json body
 func NewOpenBrowserSessionRequest(server string, body OpenBrowserSessionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -3361,6 +3388,54 @@ func (r BeginUpstreamResponse) GetJSON200() *UpstreamBeginResponse {
 	return r.JSON200
 }
 
+type ListBrowserProfilesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserProfilePage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteBrowserProfileResponse) GetJSON200() *BrowserProfile {
+	return r.JSON200
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBrowserProfileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ReleaseBrowserProfileResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReleaseBrowserProfileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateBrowserProfileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBrowserProfileUncertainResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 type OpenBrowserSessionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4332,6 +4407,19 @@ func (c *ClientWithResponses) DenyStepUpHandOffWithResponse(ctx context.Context,
 	return ParseDenyStepUpHandOffResponse(rsp)
 }
 
+// CreateBrowserProfileWithBodyWithResponse Make a browser profile (person, ordinary connection-management scope and step-up).
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles (the `CreateBrowserProfile` operationId).
+func (c *ClientWithResponses) CreateBrowserProfileWithBodyWithResponse(ctx context.Context, params *CreateBrowserProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBrowserProfileResponse, error) {
+	rsp, err := c.CreateBrowserProfileWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBrowserProfileResponse(rsp)
+}
+
 // CreateConfirmationWithBodyWithResponse Create a confirmation challenge, by the workspace's method (passkey or upstream).
 //
 // One shape for both methods (ADR-0027). Returns challenge_id, method, and either WebAuthn options whose
@@ -4939,6 +5027,72 @@ func ParseGetConnectionConfirmationResponse(rsp *http.Response) (*GetConnectionC
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ConfirmationHandOff
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateBrowserProfileResponse parses an HTTP response from a CreateBrowserProfileWithResponse call
+func ParseCreateBrowserProfileResponse(rsp *http.Response) (*CreateBrowserProfileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateBrowserProfileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest BrowserProfile
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBrowserProfileResponse parses an HTTP response from a GetBrowserProfileWithResponse call
+func ParseGetBrowserProfileResponse(rsp *http.Response) (*GetBrowserProfileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBrowserProfileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserProfile
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
