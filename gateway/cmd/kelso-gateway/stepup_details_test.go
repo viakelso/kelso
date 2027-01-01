@@ -223,3 +223,26 @@ func TestPolicyStepUpDetailsAgentLogin(t *testing.T) {
 		t.Errorf("for other limits without the state they are made from: %q", lines)
 	}
 }
+
+type pairingLogins struct {
+	agentLoginsFunc
+	got  *core.DeviceDecision
+	code *string
+}
+
+func (f pairingLogins) AgentPairingStepUpDetails(_ context.Context, _ core.Principal, code string, d core.DeviceDecision) ([]string, error) {
+	*f.got = d
+	*f.code = code
+	return []string{"the pending machine and key"}, nil
+}
+
+// The device decision's dynamic review must receive the exact pairing choice, including an explicit false lifetime.
+func TestPolicyStepUpDetailsAgentPairing(t *testing.T) {
+	var got core.DeviceDecision
+	var code string
+	details := policyStepUpDetails(nil, nil, nil, pairingLogins{got: &got, code: &code}, func() *admin.Admin { return nil })
+	lines, err := details(context.Background(), core.Principal{Workspace: "wsp_test", ID: "usr_test"}, core.StepUpRequest{Method: "POST", Route: "/v1/device-authorizations/{user_code}/decision", Params: map[string]string{"user_code": "PAIR-CODE"}, Body: []byte(`{"verdict":"approve","scopes":["ops:read"],"pairing":{"reach":"personal","until_ended":false}}`)})
+	if err != nil || !slices.Equal(lines, []string{"the pending machine and key"}) || code != "PAIR-CODE" || got.Pairing == nil || got.Pairing.Reach != "personal" || got.Pairing.UntilEnded == nil || *got.Pairing.UntilEnded || !slices.Equal(got.Scopes, []string{"ops:read"}) {
+		t.Fatalf("pairing review lost the decision: %v", err)
+	}
+}

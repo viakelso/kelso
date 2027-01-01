@@ -1,7 +1,9 @@
 package tokens
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -231,4 +233,93 @@ func FuzzParseConstraintRequest(f *testing.F) {
 			t.Fatalf("a set doesn't cover itself: %v", err)
 		}
 	})
+}
+
+// A helper's fixed list or another intersection must never discard the personal-account boundary it inherited.
+func TestPersonalReachSurvivesIntersectionAndNarrowing(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		personal := rapid.Bool().Draw(t, "personal")
+		fixed := rapid.Bool().Draw(t, "fixed")
+		left := constraintSet{Personal: personal}
+		right := constraintSet{Personal: !personal}
+		if fixed {
+			right.Connections = []string{"con_one"}
+		}
+		got := intersect(left, right)
+		if !got.Personal {
+			t.Fatal("intersection removed the personal boundary")
+		}
+		child, err := narrow(got, ConstraintRequest{Connections: []string{"con_one"}})
+		if err != nil || !child.Personal {
+			t.Fatal("delegation removed the personal boundary")
+		}
+	})
+}
+
+// Moving from all personal accounts to a named account must keep its action caps visible in the signed review.
+func TestPersonalReachReviewNamesActionLimits(t *testing.T) {
+	lines := yourReach.changed(constraintSet{Personal: true}, constraintSet{Connections: []string{"con_one"}, May: map[string][]string{"con_one": {"read"}}}, false, false, map[string]string{"con_one": `"work" (con_one)`})
+	if len(lines) != 2 || !strings.Contains(lines[0], "own accounts") || !strings.Contains(lines[1], `"work" (con_one)`) || !strings.Contains(lines[1], "read") {
+		t.Fatalf("review lost an account or its action limit: %q", lines)
+	}
+}
+
+// Selecting every own account removes named-account caps; the gateway must explicitly show that loss of protection.
+func TestPersonalReachReviewShowsRemovedCaps(t *testing.T) {
+	lines := yourReach.changed(constraintSet{Connections: []string{"con_one"}, May: map[string][]string{"con_one": {"read"}}}, constraintSet{Personal: true}, false, false, nil)
+	if !slices.Contains(lines, "Limits on single connections end") {
+		t.Fatal("the review omitted removal of action caps")
+	}
+}
+
+// The signature covers the JSON the browser sent: false and absent must stay distinct, as must all reach choices.
+func TestAgentPairingDecisionHashPreservesExplicitLifetime(t *testing.T) {
+	seen := map[[32]byte]bool{}
+	for _, tc := range []struct {
+		value *bool
+		body  string
+	}{{nil, `{"verdict":"approve","pairing":{"reach":"personal"}}`}, {new(false), `{"verdict":"approve","pairing":{"reach":"personal","until_ended":false}}`}, {new(true), `{"verdict":"approve","pairing":{"reach":"personal","until_ended":true}}`}} {
+		got, err := deviceDecisionHash("wsp_test", "PAIR-CODE", core.DeviceDecision{Verdict: "approve", Pairing: &core.AgentPairingChoice{Reach: "personal", UntilEnded: tc.value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := StepUpHash("wsp_test", "POST", DeviceDecisionRoute, map[string]string{"user_code": "PAIR-CODE"}, []byte(tc.body), nil)
+		if err != nil || got != want || seen[got] {
+			t.Fatal("pairing decision changed or collapsed the signed lifetime")
+		}
+		seen[got] = true
+	}
+}
+
+// A root agent's built-in CLI binding identifies pairing for its one-way MCP exchange; another client cannot claim it.
+func TestAgentPairingRequiresTheBuiltInCLI(t *testing.T) {
+	jkt := strings.Repeat("A", 43)
+	_, err := startPairing(core.DeviceAuthorizationRequest{Pairing: &core.AgentPairingRequest{Name: "worker", Machine: "local"}}, Client{ID: "another-cli", DeviceBound: true}, &jkt)
+	if err == nil {
+		t.Fatal("another key-bound client started a built-in CLI pairing")
+	}
+}
+
+// Handover replaces a person's dynamic account selector without dropping the login's other limits.
+func TestHandoverReplacesPersonalReach(t *testing.T) {
+	for _, every := range []bool{false, true} {
+		t.Run(fmt.Sprint(every), func(t *testing.T) {
+			raw, err := json.Marshal(constraintSet{Personal: true, Ops: []string{"github.issue.*"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := handoverLimits(raw, every, map[string][]string{"con_aaaaaaaaaaaaaaaaaaaaaaaaaa": {"read"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reach := "fixed"
+			if every {
+				reach = "all"
+			}
+			got, err := reached(out, reach, nil)
+			if err != nil || got.Personal || !slices.Equal(got.Ops, []string{"github.issue.*"}) {
+				t.Fatalf("handover kept personal reach or changed other limits: %v", err)
+			}
+		})
+	}
 }

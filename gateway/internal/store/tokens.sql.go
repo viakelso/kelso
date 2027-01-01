@@ -125,7 +125,7 @@ func (q *Queries) CloseWorkSessionsOfFamilies(ctx context.Context, closedAt *tim
 const consumeDeviceAuthorization = `-- name: ConsumeDeviceAuthorization :one
 UPDATE device_authorizations SET status = 'consumed', family_id = $1, device_id = $2
 WHERE workspace_id = $3 AND id = $4 AND status = 'approved' AND expires_at > $5
-RETURNING workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address
+RETURNING workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address, agent_pairing
 `
 
 type ConsumeDeviceAuthorizationParams struct {
@@ -164,6 +164,7 @@ func (q *Queries) ConsumeDeviceAuthorization(ctx context.Context, arg ConsumeDev
 		&i.DeviceName,
 		&i.FamilyID,
 		&i.ClientAddress,
+		&i.AgentPairing,
 	)
 	return i, err
 }
@@ -242,7 +243,7 @@ UPDATE device_authorizations
 SET status = $1, user_id = $2, device_name = $3,
     scopes = coalesce($4::text[], scopes)
 WHERE workspace_id = $5 AND user_code = $6 AND status = 'pending' AND expires_at > $7
-RETURNING workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address
+RETURNING workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address, agent_pairing
 `
 
 type DecideDeviceAuthorizationParams struct {
@@ -286,6 +287,7 @@ func (q *Queries) DecideDeviceAuthorization(ctx context.Context, arg DecideDevic
 		&i.DeviceName,
 		&i.FamilyID,
 		&i.ClientAddress,
+		&i.AgentPairing,
 	)
 	return i, err
 }
@@ -440,7 +442,7 @@ func (q *Queries) GetDevice(ctx context.Context, workspaceID string, iD string) 
 }
 
 const getDeviceAuthorizationByCode = `-- name: GetDeviceAuthorizationByCode :one
-SELECT workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address FROM device_authorizations WHERE workspace_id = $1 AND device_code_hash = $2
+SELECT workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address, agent_pairing FROM device_authorizations WHERE workspace_id = $1 AND device_code_hash = $2
 `
 
 func (q *Queries) GetDeviceAuthorizationByCode(ctx context.Context, workspaceID string, deviceCodeHash []byte) (DeviceAuthorization, error) {
@@ -464,12 +466,13 @@ func (q *Queries) GetDeviceAuthorizationByCode(ctx context.Context, workspaceID 
 		&i.DeviceName,
 		&i.FamilyID,
 		&i.ClientAddress,
+		&i.AgentPairing,
 	)
 	return i, err
 }
 
 const getDeviceAuthorizationByDevice = `-- name: GetDeviceAuthorizationByDevice :one
-SELECT workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address FROM device_authorizations WHERE workspace_id = $1 AND device_id = $2 LIMIT 1
+SELECT workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address, agent_pairing FROM device_authorizations WHERE workspace_id = $1 AND device_id = $2 LIMIT 1
 `
 
 // The device authorization a device signed in with (its client and the address it asked from).
@@ -494,12 +497,13 @@ func (q *Queries) GetDeviceAuthorizationByDevice(ctx context.Context, workspaceI
 		&i.DeviceName,
 		&i.FamilyID,
 		&i.ClientAddress,
+		&i.AgentPairing,
 	)
 	return i, err
 }
 
 const getDeviceAuthorizationByUserCode = `-- name: GetDeviceAuthorizationByUserCode :one
-SELECT workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address FROM device_authorizations WHERE workspace_id = $1 AND user_code = $2
+SELECT workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address, agent_pairing FROM device_authorizations WHERE workspace_id = $1 AND user_code = $2
 `
 
 func (q *Queries) GetDeviceAuthorizationByUserCode(ctx context.Context, workspaceID string, userCode string) (DeviceAuthorization, error) {
@@ -523,6 +527,7 @@ func (q *Queries) GetDeviceAuthorizationByUserCode(ctx context.Context, workspac
 		&i.DeviceName,
 		&i.FamilyID,
 		&i.ClientAddress,
+		&i.AgentPairing,
 	)
 	return i, err
 }
@@ -1120,11 +1125,11 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (Dev
 const insertDeviceAuthorization = `-- name: InsertDeviceAuthorization :one
 INSERT INTO device_authorizations (
   workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, poll_interval, expires_at, created_at,
-  client_address)
+  client_address, agent_pairing)
 VALUES (
   $1, $2, $3, $4, $5, $6, $7, $8,
-  $9, $10, $11)
-RETURNING workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address
+  $9, $10, $11, $12)
+RETURNING workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, status, user_id, device_id, poll_interval, last_polled_at, expires_at, created_at, device_name, family_id, client_address, agent_pairing
 `
 
 type InsertDeviceAuthorizationParams struct {
@@ -1139,6 +1144,7 @@ type InsertDeviceAuthorizationParams struct {
 	ExpiresAt      time.Time
 	CreatedAt      time.Time
 	ClientAddress  string
+	AgentPairing   json.RawMessage
 }
 
 func (q *Queries) InsertDeviceAuthorization(ctx context.Context, arg InsertDeviceAuthorizationParams) (DeviceAuthorization, error) {
@@ -1154,6 +1160,7 @@ func (q *Queries) InsertDeviceAuthorization(ctx context.Context, arg InsertDevic
 		arg.ExpiresAt,
 		arg.CreatedAt,
 		arg.ClientAddress,
+		arg.AgentPairing,
 	)
 	var i DeviceAuthorization
 	err := row.Scan(
@@ -1174,6 +1181,7 @@ func (q *Queries) InsertDeviceAuthorization(ctx context.Context, arg InsertDevic
 		&i.DeviceName,
 		&i.FamilyID,
 		&i.ClientAddress,
+		&i.AgentPairing,
 	)
 	return i, err
 }
@@ -1227,7 +1235,7 @@ VALUES (
   $1, $2, $3, $4, $5, $6, $7, $8,
   $9, $10, $11, $12, $13, $14,
   $15, $16, $17, $18,
-  CASE WHEN $19::boolean THEN 'bundles' WHEN jsonb_typeof($8::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END)
+  CASE WHEN $19::boolean THEN 'bundles' WHEN jsonb_typeof($8::jsonb->'connections') = 'array' THEN 'fixed' WHEN $8::jsonb->>'personal_only' = 'true' THEN 'personal' ELSE 'all' END)
 RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families,
   (SELECT w FROM workspaces w WHERE w.workspace_id = $1), true), 'infinity')), 0)::bigint AS access_end,
           clock_timestamp()::timestamptz AS now
@@ -2589,6 +2597,32 @@ func (q *Queries) NarrowTokenFamily(ctx context.Context, constraints json.RawMes
 	return result.RowsAffected(), nil
 }
 
+const personalConnectionIDs = `-- name: PersonalConnectionIDs :many
+SELECT id FROM connections
+WHERE workspace_id = $1 AND scope = 'personal' AND owner_user_id = $2::text
+ORDER BY id
+`
+
+func (q *Queries) PersonalConnectionIDs(ctx context.Context, workspaceID string, ownerUserID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, personalConnectionIDs, workspaceID, ownerUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pollDeviceAuthorization = `-- name: PollDeviceAuthorization :exec
 UPDATE device_authorizations SET last_polled_at = $1, poll_interval = $2
 WHERE workspace_id = $3 AND id = $4
@@ -2922,6 +2956,20 @@ func (q *Queries) SetAgentKey(ctx context.Context, jkt string, workspaceID strin
 	return err
 }
 
+const setAgentPairingChoice = `-- name: SetAgentPairingChoice :execrows
+UPDATE device_authorizations SET agent_pairing = $1
+WHERE workspace_id = $2 AND id = $3 AND status = 'approved'
+`
+
+// The choice is stored only with the decision that this transaction approved.
+func (q *Queries) SetAgentPairingChoice(ctx context.Context, agentPairing json.RawMessage, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, setAgentPairingChoice, agentPairing, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setDeviceWithoutAgent = `-- name: SetDeviceWithoutAgent :execrows
 UPDATE devices SET without_agent_at = CASE WHEN $1::boolean THEN coalesce(without_agent_at, clock_timestamp()) END
 WHERE workspace_id = $2 AND id = $3 AND user_id = $4 AND status = 'active'
@@ -2944,7 +2992,7 @@ func (q *Queries) SetDeviceWithoutAgent(ctx context.Context, stated bool, worksp
 const setFamilyLimits = `-- name: SetFamilyLimits :execrows
 UPDATE token_families
 SET constraints = $1, scopes = $2, constraints_version = constraints_version + 1,
-    reach = CASE WHEN $3::boolean THEN reach WHEN jsonb_typeof($1::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END
+    reach = CASE WHEN $3::boolean THEN reach WHEN jsonb_typeof($1::jsonb->'connections') = 'array' THEN 'fixed' WHEN $1::jsonb->>'personal_only' = 'true' THEN 'personal' ELSE 'all' END
 WHERE workspace_id = $4 AND id = $5 AND revoked_at IS NULL
 `
 

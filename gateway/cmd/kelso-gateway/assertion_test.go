@@ -397,3 +397,44 @@ func TestAssertionRefusalsCannotPassUnchanged(t *testing.T) {
 		t.Fatal("malformed assertion needs explicit can_pass:false")
 	}
 }
+
+// Changing the live setting governs both previously issued tokens and new assertions, without updating the client mirror.
+func TestAssertionAutomationChangesApplyToExistingTokens(t *testing.T) {
+	for _, from := range []core.AppAutomation{core.AutomationInteractive, core.AutomationAutomated} {
+		t.Run(string(from), func(t *testing.T) {
+			p, wsp, _ := assertingProduct(t)
+			if _, err := p.reg.SetCeiling(t.Context(), p.app.ID, func(c *managed.Ceiling) { c.Automation = from }); err != nil {
+				t.Fatal(err)
+			}
+			old := p.asserted(wsp, "u1")
+			before := p.assertedPrincipal(wsp, old)
+			if before.ManagedAutomation != from {
+				t.Fatalf("initial setting: %s", before.ManagedAutomation)
+			}
+			to := core.AutomationInteractive
+			if to == from {
+				to = core.AutomationAutomated
+			}
+			if _, err := p.reg.SetCeiling(t.Context(), p.app.ID, func(c *managed.Ceiling) { c.Automation = to }); err != nil {
+				t.Fatal(err)
+			}
+			fresh := p.asserted(wsp, "u1")
+			for _, token := range []assertedToken{old, fresh} {
+				got := p.assertedPrincipal(wsp, token)
+				if got.ManagedAutomation != to {
+					t.Errorf("live setting: %s, want %s", got.ManagedAutomation, to)
+				}
+				if core.InteractiveApp(t.Context(), got, nil) != (to == core.AutomationInteractive) {
+					t.Errorf("session selection did not follow live setting %s", to)
+				}
+			}
+			refreshed, err := p.tokens.Current(t.Context(), before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if refreshed.ManagedAutomation != to {
+				t.Errorf("open reader setting: %s, want %s", refreshed.ManagedAutomation, to)
+			}
+		})
+	}
+}

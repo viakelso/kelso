@@ -732,6 +732,9 @@ type AgentLimitsView struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
+	PersonalOnly *bool `json:"personal_only,omitempty"`
+
 	// ReadOnly The agent may change nothing, on any connection.
 	ReadOnly bool `json:"read_only"`
 }
@@ -752,7 +755,7 @@ type AgentLogin struct {
 	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
@@ -1023,6 +1026,8 @@ type DeadLetter struct {
 
 // DeviceAuthorizationResponse defines model for DeviceAuthorizationResponse.
 type DeviceAuthorizationResponse struct {
+	// AgentPairing True only when this request will create an agent login, never a personal device login.
+	AgentPairing            *bool   `json:"agent_pairing,omitempty"`
 	DeviceCode              string  `json:"device_code"`
 	ExpiresIn               int     `json:"expires_in"`
 	Interval                *int    `json:"interval,omitempty"`

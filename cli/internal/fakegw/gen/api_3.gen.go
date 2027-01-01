@@ -702,6 +702,9 @@ type AgentLimits struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
+	PersonalOnly *bool `json:"personal_only,omitempty"`
+
 	// ReadOnly The agent may change nothing, on any connection.
 	ReadOnly bool `json:"read_only"`
 }
@@ -713,6 +716,24 @@ type AgentOfferAnswer struct {
 
 	// Offer The id of the offer that was read. One that took its place isn't answered.
 	Offer string `json:"offer"`
+}
+
+// AgentPairing defines model for AgentPairing.
+type AgentPairing struct {
+	// Connection Optional account offered for a login limited to that account.
+	Connection *string `json:"connection,omitempty"`
+
+	// Id The agent id reserved by the gateway; no agent login exists until collection.
+	Id string `json:"id"`
+
+	// Jkt The thumbprint of the key that proved the pairing request; compare it with the terminal.
+	Jkt string `json:"jkt"`
+
+	// Machine Requester-chosen machine label, display-escaped; compare it with the terminal.
+	Machine string `json:"machine"`
+
+	// Name Requester-chosen agent name, display-escaped.
+	Name string `json:"name"`
 }
 
 // AppGrant A grant an app may use. The device_code grant is refused for apps for now: the device flow doesn't yet go through the app's ceiling, the consent and its revocation.
@@ -990,8 +1011,16 @@ type DecidedBy struct {
 
 // DeviceAuthorizationForm defines model for DeviceAuthorizationForm.
 type DeviceAuthorizationForm struct {
-	ClientId string  `json:"client_id"`
-	Scope    *string `json:"scope,omitempty"`
+	// AgentConnection Agent pairing only: an optional connection id offered beside all of the approving person's own accounts.
+	AgentConnection *string `json:"agent_connection,omitempty"`
+
+	// AgentMachine Agent pairing only: a machine label chosen by the requester, not a verified identity.
+	AgentMachine *string `json:"agent_machine,omitempty"`
+
+	// AgentName Agent pairing only: the agent whose local key proves this request. Requires agent_machine and the key-bound kelso CLI client.
+	AgentName *string `json:"agent_name,omitempty"`
+	ClientId  string  `json:"client_id"`
+	Scope     *string `json:"scope,omitempty"`
 }
 
 // FileContentFallback Why an inline request was answered with a handle instead.

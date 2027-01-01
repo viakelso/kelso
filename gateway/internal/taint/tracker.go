@@ -239,25 +239,11 @@ func (t *Tracker) showSession(ctx context.Context, q *store.Queries, wsp core.Wo
 	return nil
 }
 
-// interactiveApp reports whether p is an app's own token (not an agent the app minted) and the app is registered
-// as interactive. An app whose registration can't be read counts as automated: its reads taint the session it writes
-// under.
-func (t *Tracker) interactiveApp(ctx context.Context, p core.Principal) bool {
-	if p.App == "" || p.Kind == ids.KindAgent || t.cfg.Apps == nil || p.ClientID == "" {
-		return false
-	}
-	c, err := t.cfg.Apps.Client(ctx, p.Workspace, p.ClientID)
-	if err != nil || string(c.App) != p.App {
-		return false
-	}
-	return c.Automation == core.AutomationInteractive
-}
-
 // readTarget is the session that a read of p under session raises. An interactive app's own reads raise its family's
 // reader session. Without a family there is no reader session to raise, so the read taints the session it ran under
 // (fail closed).
 func (t *Tracker) readTarget(ctx context.Context, p core.Principal, session core.SessionID) (core.SessionID, error) {
-	if p.Family == "" || !t.interactiveApp(ctx, p) {
+	if p.Family == "" || !core.InteractiveApp(ctx, p, t.cfg.Apps) {
 		return session, nil
 	}
 	return t.ReaderSession(ctx, p.Workspace, p.Family)

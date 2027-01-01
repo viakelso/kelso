@@ -308,6 +308,14 @@ of the design.
 
 ### An app that runs managed workspaces
 
+Watches of the managing app in its own workspace rely on the live managed authority rather than ordinary-app
+consent rows. Users and derived helpers keep their narrower rights. The gateway checks source proposals and
+renewals and each batch and delivery; a disconnected broker may continue service reads until its standing lease
+ends (at most 24 hours), but that work is not handed out under ended authority. Source removal and stop epochs
+prevent an app restart from silently reviving an ended watch ([23](23-events-and-watches.md#source-records)).
+Event delivery and ordinary reads choose the same taint session: agents raise their writing session, and a
+managing app's own tokens use its live automation setting, including tokens issued before it changed.
+
 Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
 workspaces for customers who have no kelso account. Management, the user assertion grant and client-signed approvals
 work; connecting accounts is not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
@@ -806,6 +814,16 @@ no test message is sent. Provider defaults/help are shipped public data, matched
 address to a lookup service; they authorize no destination. Refused-password hints do not assert which account
 settings a person has. The normal gateway handler still receives ciphertext only, with the served-page limitation
 above unchanged.
+
+### Agent pairing codes
+
+A pairing code does not establish who ran the command. The person must compare requester-chosen name and machine,
+the reserved agent id and the key fingerprint with their own terminal before confirming. The page labels names as
+somebody else's text and offers denial without a passkey. Its default reaches only that person's own accounts;
+shared or other people's accounts require a separate choice. One confirmation binds the exact choice and gateway
+review. The code is short-lived, collected once and bound to the initiating key. Pairing never creates a personal
+CLI login or transfers a person's key to the agent. Other processes under the same OS user can read the agent's
+login directory: use another OS user or a sandbox when that separation is required.
 
 ### Shared app limits in a broker pool
 

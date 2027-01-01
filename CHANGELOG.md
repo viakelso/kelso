@@ -20,6 +20,12 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   confirmation lifetimes and choice coverage. Upgrading requires stopping every gateway sharing the database before
   migrations, then starting only the new version.
 
+- Watches of a managing app in its own managed workspace use its live authority instead of requiring an ordinary-app
+  consent entry. Ordinary apps retain their existing consent checks.
+  Event reads by agents of interactive apps raise the session they write under, so later writes may need approval.
+  Managing apps use their current interactive or automated setting for event and operation reads, including tokens
+  issued before the setting changed.
+
 - A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
 
 - Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
@@ -580,6 +586,11 @@ This will be the first public release. **There is no upgrade path from an instal
   `authorization_expired`, and the token endpoint names them beside `invalid_grant`: only signing in or connecting again
   helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
   nothing ends for lack of use.
+- An agent can pair from its own machine with `kelso agent pair`, without a personal CLI sign-in. Its default follows
+  all of its person's own accounts, including later ones; workspace and other people's accounts need an explicit
+  choice. The browser confirms its name, machine, key and reach with a passkey, and the CLI offers the shown setup
+  commands for installed Claude Code and codex clients. Existing login directories are never silently replaced.
+
 - An agent with a login from the web admin no longer loses it when the answer to a renewal is lost and it asks again within
   30 seconds.
 - Time in which kelso itself was off for more than a day doesn't count as time without use. An end that was chosen isn't moved.

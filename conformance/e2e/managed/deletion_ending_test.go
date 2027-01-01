@@ -1,4 +1,4 @@
-package e2e
+package managed_test
 
 import (
 	"bytes"
@@ -31,7 +31,7 @@ func TestWorkspaceDeletionEndsItsIndependentGitHubToken(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(dir) })
-		s, err := stack.Start(t.Context(), stack.Config{Root: repoRoot, Dir: filepath.Join(dir, "s"), DatabaseURL: os.Getenv("KELSO_TEST_PG"), Bins: stack.Bins{Gateway: bins.gateway, Broker: bins.broker}, Connectors: []string{"github"}, Log: &log})
+		s, err := stack.Start(t.Context(), stack.Config{Root: repoRoot, Dir: filepath.Join(dir, "s"), DatabaseURL: os.Getenv("KELSO_TEST_PG"), Bins: stack.Bins{Gateway: bins.Gateway, Broker: bins.Broker}, Connectors: []string{"github"}, Log: &log})
 		if err != nil {
 			t.Fatal(err)
 		}

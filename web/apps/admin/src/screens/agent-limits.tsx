@@ -66,7 +66,7 @@ export function ConnectionLimit({ label, choice, onChange }: { label: string; ch
   );
 }
 
-type Draft = { all: boolean; picked: readonly string[]; choices: Readonly<Record<string, Choice | undefined>>; readOnly: boolean };
+type Draft = { personal: boolean; all: boolean; picked: readonly string[]; choices: Readonly<Record<string, Choice | undefined>>; readOnly: boolean };
 
 /** AgentLimits changes what an agent may do, from what the gateway says it may do now. Whether the change is more, and needs the
  * passkey, is the gateway's to say: the page sends it without one first. */
@@ -80,6 +80,7 @@ export function AgentLimits({ agent, name, onDone, onCancel }: { agent: string; 
   const [draft, setDraft] = useState<Draft | undefined>(); // only once the person touched something
   const now = loaded.data?.now;
   const was: Draft = {
+    personal: now?.personal_only ?? false,
     all: !now?.connections,
     picked: now?.connections ?? [],
     choices: Object.fromEntries(Object.entries(now?.may ?? {}).map(([id, limit]) => [id, choiceOf(limit)])),
@@ -97,7 +98,7 @@ export function AgentLimits({ agent, name, onDone, onCancel }: { agent: string; 
     // A limit that names every kind is one all the same: only "everything" takes it off.
     const limit = (id: string) => limitOf(x.choices[id]) ?? (x.choices[id] && now?.may?.[id]?.length === categories.length ? now.may[id] : undefined);
     const may = Object.fromEntries(x.picked.flatMap((id) => (limit(id) ? [[id, limit(id)!]] : [])));
-    return { read_only: x.readOnly, ...(x.all ? {} : { connections: [...x.picked], ...(Object.keys(may).length ? { may } : {}) }) };
+    return { read_only: x.readOnly, ...(x.all ? (x.personal ? { personal_only: true } : {}) : { connections: [...x.picked], ...(Object.keys(may).length ? { may } : {}) }) };
   };
   const next = sent(d);
   const nothing = next.read_only ? Object.entries(next.may ?? {}).filter(([, x]) => x.length && !x.includes("read")) : [];
@@ -163,7 +164,7 @@ export function AgentLimits({ agent, name, onDone, onCancel }: { agent: string; 
           <legend className="mb-1 font-medium">Connections it may use</legend>
           {fixed ? null : (
             <label className="flex items-center gap-2">
-              <input type="radio" name={`${group}-conns`} checked={!d.all} onChange={() => setDraft({ ...d, all: false })} /> Only these
+              <input type="radio" name={`${group}-conns`} checked={!d.all} onChange={() => setDraft({ ...d, all: false, personal: false })} /> Only these
             </label>
           )}
           {!d.all ? (
@@ -182,7 +183,12 @@ export function AgentLimits({ agent, name, onDone, onCancel }: { agent: string; 
           ) : null}
           {fixed ? null : (
             <label className="flex items-center gap-2">
-              <input type="radio" name={`${group}-conns`} checked={d.all} onChange={() => setDraft({ ...d, all: true })} /> All connections you can use, now and later
+              <input type="radio" name={`${group}-conns`} checked={d.all && d.personal} onChange={() => setDraft({ ...d, all: true, personal: true })} /> All of my own accounts, later ones too
+            </label>
+          )}
+          {fixed ? null : (
+            <label className="flex items-center gap-2">
+              <input type="radio" name={`${group}-conns`} checked={d.all && !d.personal} onChange={() => setDraft({ ...d, all: true, personal: false })} /> All connections you can use, now and later
             </label>
           )}
           {d.all && !d.readOnly && d.picked.some((id) => limitOf(d.choices[id])) ? (

@@ -16,6 +16,13 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AgentPairingChoiceReach.
+const (
+	PairingAll        AgentPairingChoiceReach = "all"
+	PairingConnection AgentPairingChoiceReach = "connection"
+	PairingPersonal   AgentPairingChoiceReach = "personal"
+)
+
 // Defines values for AppPatchStatus.
 const (
 	AppPatchStatusActive   AppPatchStatus = "active"
@@ -818,6 +825,9 @@ type AgentOfferCreate struct {
 	Name *string `json:"name,omitempty"`
 }
 
+// AgentPairingChoiceReach personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+type AgentPairingChoiceReach string
+
 // App defines model for App.
 type App struct {
 	// ApprovalMaxAge The approval_max_age in force
@@ -1102,6 +1112,7 @@ type DeviceAuthorization struct {
 	// CreatedAt When the device asked; the confirm page shows it ("was this you, just now?").
 	CreatedAt      *Time                     `json:"created_at,omitempty"`
 	ExpiresAt      Time                      `json:"expires_at"`
+	Pairing        *AgentPairing             `json:"pairing,omitempty"`
 	RequestedLevel *Level                    `json:"requested_level,omitempty"`
 	Scopes         []string                  `json:"scopes"`
 	Status         DeviceAuthorizationStatus `json:"status"`

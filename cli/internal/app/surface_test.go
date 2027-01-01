@@ -20,6 +20,7 @@ var cliOnly = map[string]bool{
 	"mcp pin":         true, // the tool list, then the permission settings (preview, step-up, save)
 	"continue":        true, // the next pages of an op's read
 	"init":            true, // config.toml from the connections and catalog of each profile (34 kelso init)
+	"agent pair":      true, // a device login that the agent's own config directory gets, over the login's endpoints
 	"browser remove":  true, // the worker's containers and volumes on this machine's Docker
 }
 

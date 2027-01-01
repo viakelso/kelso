@@ -26,12 +26,20 @@ func StepUpHash(workspace, method, route string, params map[string]string, body 
 // path} and body {"verdict": verdict, "device_name": name} (device_name left out when empty), without If-Match, in the
 // deciding user's workspace.
 func DeviceDecisionHash(workspace, userCode, verdict, deviceName string, scopes ...string) ([32]byte, error) {
+	return deviceDecisionHash(workspace, userCode, core.DeviceDecision{Verdict: verdict, DeviceName: deviceName, Scopes: scopes})
+}
+
+func deviceDecisionHash(workspace, userCode string, d core.DeviceDecision) ([32]byte, error) {
+	verdict, deviceName, scopes := d.Verdict, d.DeviceName, d.Scopes
 	body := map[string]any{"verdict": verdict}
 	if deviceName != "" {
 		body["device_name"] = deviceName
 	}
 	if scopes != nil {
 		body["scopes"] = scopes
+	}
+	if d.Pairing != nil {
+		body["pairing"] = d.Pairing
 	}
 	b, err := json.Marshal(body)
 	if err != nil {

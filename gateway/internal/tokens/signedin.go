@@ -271,7 +271,7 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 		}
 		view := familyView(f, row.EndsAt, bundles[f.ID])
 		if !refused[f.ID] {
-			if f.Reach == core.ReachAll || f.Reach == core.ReachBundles && v.Reach == core.ReachFixed { // the widest of them
+			if f.Reach == core.ReachAll || f.Reach == core.ReachPersonal && v.Reach != core.ReachAll || f.Reach == core.ReachBundles && v.Reach == core.ReachFixed { // the widest of them
 				v.Reach = f.Reach
 			}
 			for _, b := range view.Follows {
@@ -291,7 +291,7 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 			v.LimitsUnreadable = true
 			cs = core.Constraints{Connections: []string{emptyMark}}
 		}
-		if len(cs.Connections) == 0 {
+		if len(cs.Connections) == 0 && f.Reach != core.ReachPersonal {
 			unrestricted = true
 		}
 		for _, c := range cs.Connections {
@@ -318,6 +318,9 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 		if len(may) > 0 {
 			v.May = may
 		}
+	}
+	if v.Reach == core.ReachPersonal && len(v.Connections) == 0 {
+		v.Connections = nil
 	}
 	v.Families = len(fams)
 	if end, ok := ends[string(v.ID)]; ok {

@@ -31,20 +31,20 @@ type Bins struct {
 
 // BuildOptions say how to build.
 type BuildOptions struct {
-	Root     string // the repository root
-	Dir      string // where the binaries go
-	Race     bool   // build with -race (the default builds never are: they are the release builds)
-	Version  string // the release the gateway and the broker say they are, as a release build does (main.version); empty: none
-	Defaults bool   // also build the gateway and the broker without the e2e hooks
-	Log      io.Writer
+	Root         string // the repository root
+	Dir          string // where the binaries go
+	Race         bool   // build with -race (the default builds never are: they are the release builds)
+	Version      string // the release the gateway and the broker say they are, as a release build does (main.version); empty: none
+	Defaults     bool   // also build the gateway and the broker without the e2e hooks
+	ServicesOnly bool   // build only the gateway and broker; omit the CLI and verifier
+	Log          io.Writer
 }
 
 // Build builds the binaries with the go command first on PATH (`make` puts the selected toolchain there), all at
 // once: each is a link of its own (the compiled packages come from the build cache), and a stack waits for all of
 // them. Each build's output goes to Log in the order of Bins, not interleaved.
 func Build(ctx context.Context, o BuildOptions) (Bins, error) {
-	b := Bins{Gateway: filepath.Join(o.Dir, "kelso-gateway-e2e"), Broker: filepath.Join(o.Dir, "kelso-broker-e2e"),
-		CLI: filepath.Join(o.Dir, "kelso"), Verifier: filepath.Join(o.Dir, "kelso-verify")}
+	b := Bins{Gateway: filepath.Join(o.Dir, "kelso-gateway-e2e"), Broker: filepath.Join(o.Dir, "kelso-broker-e2e")}
 	type build struct {
 		out, module, pkg, tags string
 		race                   bool
@@ -54,8 +54,10 @@ func Build(ctx context.Context, o BuildOptions) (Bins, error) {
 	builds := []*build{
 		{out: b.Gateway, module: "gateway", pkg: "./cmd/kelso-gateway", tags: "kelso_e2e", race: o.Race},
 		{out: b.Broker, module: "broker", pkg: "./cmd/kelso-broker", tags: "kelso_e2e", race: o.Race},
-		{out: b.CLI, module: "cli", pkg: "./cmd/kelso", race: o.Race},
-		{out: b.Verifier, module: "cli", pkg: "./cmd/kelso-verify"},
+	}
+	if !o.ServicesOnly {
+		b.CLI, b.Verifier = filepath.Join(o.Dir, "kelso"), filepath.Join(o.Dir, "kelso-verify")
+		builds = append(builds, &build{out: b.CLI, module: "cli", pkg: "./cmd/kelso", race: o.Race}, &build{out: b.Verifier, module: "cli", pkg: "./cmd/kelso-verify"})
 	}
 	if o.Defaults {
 		b.GatewayDefault, b.BrokerDefault = filepath.Join(o.Dir, "kelso-gateway"), filepath.Join(o.Dir, "kelso-broker")

@@ -1297,12 +1297,12 @@ type deviceAS struct {
 func (a deviceAS) DeviceAuthorization(_ context.Context, _ core.WorkspaceID, req core.DeviceAuthorizationRequest) (core.DeviceAuthorizationGrant, error) {
 	*a.got = req
 	return core.DeviceAuthorizationGrant{DeviceCode: "dc", UserCode: "WDJB-MJHT", VerificationURI: "https://gw.test/device",
-		ExpiresIn: 600}, nil
+		ExpiresIn: 600, AgentPairing: req.Pairing != nil}, nil
 }
 
 func (deviceAS) GetDeviceAuthorization(context.Context, core.Principal, string) (core.DeviceAuthorization, error) {
 	return core.DeviceAuthorization{UserCode: "WDJB-MJHT", ClientID: "kelso-cli", ClientName: "kelso\u202ecli",
-		ClientAddress: "192.0.2.10", Scopes: []string{core.ScopeOpsRead}, Status: "pending"}, nil
+		ClientAddress: "192.0.2.10", Scopes: []string{core.ScopeOpsRead}, Status: "pending", Pairing: &core.AgentPairing{AgentPairingRequest: core.AgentPairingRequest{Name: "worker\u202e", Machine: "laptop\u0007"}, ID: "agt_pair", JKT: "local-key"}}, nil
 }
 
 func TestDeviceAuthorizationRecordsTheAddressAndTheViewIsEscaped(t *testing.T) {
@@ -1318,6 +1318,9 @@ func TestDeviceAuthorizationRecordsTheAddressAndTheViewIsEscaped(t *testing.T) {
 	r.json(&d)
 	if d.ClientName == nil || *d.ClientName != `kelso\u{202E}cli` || d.ClientAddress == nil || *d.ClientAddress != "192.0.2.10" {
 		t.Fatalf("%d %s", r.code, r.body)
+	}
+	if d.Pairing == nil || d.Pairing.Name != `worker\u{202E}` || d.Pairing.Machine != `laptop\u{0007}` || d.Pairing.Id != "agt_pair" || d.Pairing.Jkt != "local-key" {
+		t.Fatal("requester text was not escaped, or the real id or key was changed")
 	}
 }
 
@@ -1619,5 +1622,17 @@ func TestLongBodiesGetTheNonceChallenge(t *testing.T) {
 		"Cookie", core.WebSessionCookie+"=x", client, "web")
 	if r.code != http.StatusUnauthorized || !strings.Contains(r.h.Get("WWW-Authenticate"), "use_dpop_nonce") || r.h.Get("DPoP-Nonce") == "" {
 		t.Fatalf("%d %v %s", r.code, r.h, r.body)
+	}
+}
+
+// Pairing uses form metadata and advertises its purpose, so a client cannot mistake a personal-device grant for an agent login.
+func TestDeviceAuthorizationCarriesAgentPairingPurpose(t *testing.T) {
+	var got core.DeviceAuthorizationRequest
+	w := newWorld(t, func(cfg *httpapi.Config) { cfg.AS = deviceAS{AuthorizationServer: cfg.AS, got: &got} })
+	r := w.do(http.MethodPost, "/oauth2/device_authorization", "client_id=kelso-cli&agent_name=triage&agent_machine=laptop&agent_connection=con_example", "Content-Type", "application/x-www-form-urlencoded", client, "cli")
+	var body map[string]any
+	r.json(&body)
+	if r.code != http.StatusOK || body["agent_pairing"] != true || got.Pairing == nil || got.Pairing.Name != "triage" || got.Pairing.Machine != "laptop" || got.Pairing.Connection != "con_example" {
+		t.Fatal("pairing purpose or metadata was lost")
 	}
 }
