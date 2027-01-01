@@ -177,6 +177,14 @@ const (
 	ConnectSessionStateStarted            ConnectSessionState = "started"
 )
 
+// Defines values for ConnectionAbilityApp.
+const (
+	ConnectionAbilityAppOther   ConnectionAbilityApp = "other"
+	ConnectionAbilityAppOwn     ConnectionAbilityApp = "own"
+	ConnectionAbilityAppProduct ConnectionAbilityApp = "product"
+	ConnectionAbilityAppShared  ConnectionAbilityApp = "shared"
+)
+
 // Defines values for ConnectionHealthFixAction.
 const (
 	ConnectionHealthFixActionAddCredential    ConnectionHealthFixAction = "add_credential"
@@ -1010,6 +1018,9 @@ type ConnectSessionNewState string
 // awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
 // are final and never change. x-kelso-transitions lists the states that may follow each.
 type ConnectSessionState string
+
+// ConnectionAbilityApp Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+type ConnectionAbilityApp string
 
 // ConnectionHealthFixAction reauth (sign in to the service again), repaste (seal a new token), add_credential (the slot is empty), policy_rule (a rule must allow the op: see the policy), broker_online (start or reconnect the broker), adopt, enable and widen_ceiling (on the broker host), wait (a rate limit; retry after its time), check_now (probe the credential), loosen_watches (accept a looser latency on some watches, or remove some, on any of the connections sharing the poll budget), workspace_setting (connect the account as the person's own connection, or allow shared person accounts in the workspace settings), none (nothing the owner can change).
 type ConnectionHealthFixAction string

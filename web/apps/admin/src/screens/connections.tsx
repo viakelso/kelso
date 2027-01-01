@@ -14,7 +14,7 @@ import { type ConfigField, configBody, fenceFields, fillFence, needed, valueVali
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
 import { confirmed, describeOutcome, flowOutcome, isMessage, newChannel, type OAuthOutcome, openSignIn, outcomeOf, type Pending, pendingFor, savePending, clearPending } from "../lib/oauth";
-import { type Access, accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
+import { type Access, accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, showsHistory, sortConnections, stateTone } from "../lib/connstate";
 import { connPageText, type ConnPageText } from "../lib/connections-i18n";
 import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } from "../lib/policy";
 import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome, type Tier, workspaceOutcomes } from "../lib/presets";
@@ -613,6 +613,14 @@ export function ConnectionDetail({ id }: { id: string }) {
             <dd>
               <HealthLine c={c} onChecked={conn.reload} />
             </dd>
+            {showsHistory(c) ? (
+              <>
+                <dt className="text-muted-foreground">{d.history}</dt>
+                <dd data-testid="connection-history">
+                  {c.abilities?.history?.permitted ? d.historyOpen : <PlainText text={c.abilities?.history?.detail ?? ""} max={400} />}
+                </dd>
+              </>
+            ) : null}
             <dt className="text-muted-foreground">{d.id}</dt>
             <dd>
               <Code>{c.id}</Code>

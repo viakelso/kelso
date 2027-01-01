@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // The gateway goes by what a broker said last of its own connections. A report that comes late, one of another broker and what
@@ -117,6 +118,43 @@ func TestAWithdrawalOutlivesItsConnection(t *testing.T) {
 			if err := kept(); consents.Withheld(err) == nil {
 				t.Errorf("what was withheld is handed out: %v", err)
 			}
+		})
+	}
+}
+
+// The reported app and operator permission decide the same history at the gateway after each updated report.
+func TestAHistoryUsesTheReportedAppPermission(t *testing.T) {
+	w := newWorld(t)
+	brk, con := w.broker(), ids.New(ids.PrefixConnection)
+	st := routing.NewState(w.st.WithWorkspace, nil)
+	if _, err := sendReport(st, w.ctx, w.wsp, brk, 1, &brokerv1.StateReport{Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: record(t, con), Label: "work"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		app    string
+		opened bool
+		want   appuse.Reason
+	}{
+		{"own", false, appuse.OwnAppNotEnabled},
+		{"own", true, appuse.Permitted},
+		{"future", true, appuse.AppNotVerified},
+	} {
+		r := holds(con, record(t, con))
+		r.Consents = &brokerv1.ConsentReport{Number: uint64(i + 1), Slots: []*brokerv1.SlotConsents{{ConnectionId: con, Slot: "default", Occupied: true, Caller: string(appuse.CallerNamed), App: c.app, OwnHistories: c.opened, Consents: []*brokerv1.SlotConsent{{Workspace: true}}}}}
+		if _, err := sendReport(st, w.ctx, w.wsp, brk, 1, r); err != nil {
+			t.Fatal(err)
+		}
+		w.q(func(q *store.Queries) error {
+			known, err := consents.Load(w.ctx, q, w.wsp, core.ConnectionID(con))
+			if err != nil {
+				return err
+			}
+			_, err = known.ToCome(core.SlotUse{Connection: core.ConnectionID(con), Consumer: grant.ConsumerPrograms, History: manifest.OwnAppFree})
+			why := consents.Withheld(err)
+			if c.want == appuse.Permitted && err != nil || c.want != appuse.Permitted && (why == nil || why.Reason != string(c.want)) {
+				t.Errorf("%s, opened %v: %v", c.app, c.opened, err)
+			}
+			return nil
 		})
 	}
 }

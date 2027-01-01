@@ -58,7 +58,7 @@ func consents(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 // slotOf reads a slot of the report. What this gateway doesn't know of it counts as the stricter.
 func slotOf(r *brokerv1.SlotConsents) appuse.Slot {
 	out := appuse.Slot{Mode: appuse.Hosted, Occupied: r.GetOccupied(), Pasted: r.GetPasted(), Caller: appuse.Caller(r.GetCaller()),
-		Scopes: brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())}
+		Scopes: brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes()), App: appuse.Whose(r.GetApp()), OwnHistories: r.GetOwnHistories()}
 	if r.GetStandalone() {
 		out.Mode = appuse.Standalone
 	}

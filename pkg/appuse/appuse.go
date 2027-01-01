@@ -35,6 +35,10 @@ const (
 	AppNotVerified          Reason = "app_not_verified"   // nobody knows the app, and no owner stated that it is their own
 	OwnAppNotStated         Reason = "own_app_not_stated" // a history needs the owner's statement (39)
 	AppNotAuthorized        Reason = "app_not_authorized" // the host hasn't turned histories on for the app (39)
+	// OwnAppNotEnabled: on a hosted install the host hasn't opened this use to the organisations' own apps at the service.
+	OwnAppNotEnabled Reason = "own_app_not_enabled"
+	// OwnAppOutsideProduct: on a hosted install an outside product asks through an app that isn't its own. Nothing permits it yet.
+	OwnAppOutsideProduct Reason = "own_app_outside_product"
 )
 
 // Kinds of a Consumer.
@@ -104,6 +108,7 @@ type Credential struct {
 type Use struct {
 	Free    bool // the service doesn't tie it to the app: it isn't bound
 	History bool // a long read
+	OwnFree bool // no owner's statement is needed for an organisation's own use through its own app
 	Sending bool // the route can only send mail
 	// Made says that it was made already, while it was permitted, and what it brought is to be handed out. Then only whose
 	// consent there is counts: what is refused now for another reason was nobody's withdrawal.
@@ -111,6 +116,15 @@ type Use struct {
 	Cleared bool // it is certain that the service permits it to a person's own programs through a shared app
 	// Scopes are the operation's alternatives (manifest.Op.Scopes). None are known of a raw request or an MCP tool.
 	Scopes []string
+}
+
+// UseFor is the use of an operation with these scopes. history is what manifest.TiedHistory says of it: every other use isn't
+// bound to its app yet (40 Turning a service on).
+func UseFor(history string, scopes []string) Use {
+	if history == "" {
+		return Use{Free: true, Scopes: scopes}
+	}
+	return Use{History: true, OwnFree: history == manifest.OwnAppFree, Scopes: scopes}
 }
 
 // HostApp is an app of the host's list.
@@ -134,6 +148,8 @@ type Host struct {
 	Permissions  []Permission
 	SendingFree  bool // sending alone isn't bound
 	NoStatements bool // an owner can't state that an unknown app is their own
+	// OwnHistories are the services at which the host opened histories to the organisations' own apps. Only a hosted install asks.
+	OwnHistories []string
 }
 
 // Decide says whether who may use c for use. The workspace's policy is another question, and is asked first.
@@ -186,15 +202,14 @@ func (c Credential) appPermits(who Consumer, use Use, host Host, mode Mode) Reas
 	switch {
 	case !host.Read:
 		return AppNotVerified
+	case whose != listed && use.History:
+		return c.ownHistory(who, use, host, mode, whose)
 	case whose == unknown:
 		if !c.Stated || host.NoStatements {
 			return AppNotVerified
 		}
 		return Permitted
 	case whose == own:
-		if use.History && !c.Stated {
-			return OwnAppNotStated
-		}
 		return Permitted
 	case app.Product == "":
 		open := who.Kind == Kelso || who.Kind == Programs && use.Cleared
@@ -209,6 +224,23 @@ func (c Credential) appPermits(who Consumer, use Use, host Host, mode Mode) Reas
 	}
 	if use.History && !permitted(true, false) {
 		return AppNotAuthorized
+	}
+	return Permitted
+}
+
+// ownHistory is appPermits for a history through an app that isn't in the host's list. What only the host can change comes first,
+// so that nobody signs in or states something for nothing.
+func (c Credential) ownHistory(who Consumer, use Use, host Host, mode Mode, whose ownership) Reason {
+	stated := c.Stated && !host.NoStatements
+	switch {
+	case mode != Standalone && who.Kind == Product:
+		return OwnAppOutsideProduct
+	case mode != Standalone && !slices.Contains(host.OwnHistories, c.App.Service):
+		return OwnAppNotEnabled
+	case whose == unknown && !stated && (mode != Standalone || !use.OwnFree):
+		return AppNotVerified
+	case whose == own && !stated && !use.OwnFree:
+		return OwnAppNotStated
 	}
 	return Permitted
 }

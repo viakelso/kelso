@@ -8948,6 +8948,7 @@ components:
             doesn't allow shared person accounts (WorkspaceSettings.shared_person_accounts): its calls and watch
             deliveries are refused with person_token_shared until it is made the person's own connection, its token is
             replaced by a bot's, or the setting allows it. Absent otherwise.
+        abilities: { $ref: "#/components/schemas/ConnectionAbilities" }
         no_access:
           type: boolean
           description: >-
@@ -9016,6 +9017,34 @@ components:
             The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso
             keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent
             when there are none.
+    ConnectionAbilities:
+      type: object
+      description: >-
+        On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that
+        isn't active or that the caller can't use.
+      properties:
+        history: { $ref: "#/components/schemas/ConnectionAbility" }
+    ConnectionAbility:
+      type: object
+      description: "history: reading everything from a date on in one go. Ordinary reads don't depend on it."
+      required: [possible, permitted]
+      properties:
+        possible: { type: boolean, description: The connector can do it with this account and sign-in. }
+        permitted: { type: boolean, description: It may be done for whoever asks. An operation that isn't possible and permitted isn't listed. }
+        reason:
+          type: string
+          description: >-
+            Why not, when one of both is false. not_supported, the connector can't or not with this kind of account.
+            missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is
+            the reason of use_not_permitted, with which a call would be refused. Others may be added.
+        detail: { type: string, description: The same as a sentence that says who can change it. }
+        needed: { type: array, items: { type: string }, description: The scopes of which the sign-in needs one. }
+        app:
+          type: string
+          enum: [own, shared, product, other]
+          description: >-
+            Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between
+            workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
     ConnectionDrafts:
       type: object
       description: >-

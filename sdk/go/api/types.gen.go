@@ -1643,6 +1643,30 @@ func (e ConnectionScope) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionAbilityApp.
+const (
+	ConnectionAbilityAppOther   ConnectionAbilityApp = "other"
+	ConnectionAbilityAppOwn     ConnectionAbilityApp = "own"
+	ConnectionAbilityAppProduct ConnectionAbilityApp = "product"
+	ConnectionAbilityAppShared  ConnectionAbilityApp = "shared"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionAbilityApp enum.
+func (e ConnectionAbilityApp) Valid() bool {
+	switch e {
+	case ConnectionAbilityAppOther:
+		return true
+	case ConnectionAbilityAppOwn:
+		return true
+	case ConnectionAbilityAppProduct:
+		return true
+	case ConnectionAbilityAppShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectionAdoptScope.
 const (
 	ConnectionAdoptScopePersonal ConnectionAdoptScope = "personal"
@@ -3151,16 +3175,16 @@ func (e ManagedConnectorNotOffered) Valid() bool {
 
 // Defines values for ManagedConnectorOauthApp.
 const (
-	Host ManagedConnectorOauthApp = "host"
-	Own  ManagedConnectorOauthApp = "own"
+	ManagedConnectorOauthAppHost ManagedConnectorOauthApp = "host"
+	ManagedConnectorOauthAppOwn  ManagedConnectorOauthApp = "own"
 )
 
 // Valid indicates whether the value is a known member of the ManagedConnectorOauthApp enum.
 func (e ManagedConnectorOauthApp) Valid() bool {
 	switch e {
-	case Host:
+	case ManagedConnectorOauthAppHost:
 		return true
-	case Own:
+	case ManagedConnectorOauthAppOwn:
 		return true
 	default:
 		return false
@@ -6793,6 +6817,9 @@ type ConnectedAppPage struct {
 
 // Connection defines model for Connection.
 type Connection struct {
+	// Abilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+	Abilities *ConnectionAbilities `json:"abilities,omitempty"`
+
 	// AccountAdmin Chat actors: the identity probe found the account to be the service's administrator (a Mattermost system admin), whose token reads and can change everything on the server. A warning only: nothing is refused.
 	AccountAdmin *bool `json:"account_admin,omitempty"`
 
@@ -6920,6 +6947,36 @@ type ConnectionOrigin string
 
 // ConnectionScope defines model for Connection.Scope.
 type ConnectionScope string
+
+// ConnectionAbilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+type ConnectionAbilities struct {
+	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
+	History *ConnectionAbility `json:"history,omitempty"`
+}
+
+// ConnectionAbility history: reading everything from a date on in one go. Ordinary reads don't depend on it.
+type ConnectionAbility struct {
+	// App Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+	App *ConnectionAbilityApp `json:"app,omitempty"`
+
+	// Detail The same as a sentence that says who can change it.
+	Detail *string `json:"detail,omitempty"`
+
+	// Needed The scopes of which the sign-in needs one.
+	Needed *[]string `json:"needed,omitempty"`
+
+	// Permitted It may be done for whoever asks. An operation that isn't possible and permitted isn't listed.
+	Permitted bool `json:"permitted"`
+
+	// Possible The connector can do it with this account and sign-in.
+	Possible bool `json:"possible"`
+
+	// Reason Why not, when one of both is false. not_supported, the connector can't or not with this kind of account. missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is the reason of use_not_permitted, with which a call would be refused. Others may be added.
+	Reason *string `json:"reason,omitempty"`
+}
+
+// ConnectionAbilityApp Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+type ConnectionAbilityApp string
 
 // ConnectionAdopt defines model for ConnectionAdopt.
 type ConnectionAdopt struct {

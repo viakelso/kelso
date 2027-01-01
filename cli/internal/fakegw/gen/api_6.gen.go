@@ -665,6 +665,27 @@ type ConfirmSetting string
 // ConnectSessionExpiredState defines model for ConnectSessionExpired.State.
 type ConnectSessionExpiredState string
 
+// ConnectionAbility history: reading everything from a date on in one go. Ordinary reads don't depend on it.
+type ConnectionAbility struct {
+	// App Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+	App *ConnectionAbilityApp `json:"app,omitempty"`
+
+	// Detail The same as a sentence that says who can change it.
+	Detail *string `json:"detail,omitempty"`
+
+	// Needed The scopes of which the sign-in needs one.
+	Needed *[]string `json:"needed,omitempty"`
+
+	// Permitted It may be done for whoever asks. An operation that isn't possible and permitted isn't listed.
+	Permitted bool `json:"permitted"`
+
+	// Possible The connector can do it with this account and sign-in.
+	Possible bool `json:"possible"`
+
+	// Reason Why not, when one of both is false. not_supported, the connector can't or not with this kind of account. missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is the reason of use_not_permitted, with which a call would be refused. Others may be added.
+	Reason *string `json:"reason,omitempty"`
+}
+
 // ConnectionAdopt defines model for ConnectionAdopt.
 type ConnectionAdopt struct {
 	Label string  `json:"label"`

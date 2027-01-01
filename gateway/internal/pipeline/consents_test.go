@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/reach"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Nobody is asked to approve a call that the broker would refuse anyway, and its caller learns at once who can change that. One
@@ -86,6 +87,30 @@ func TestAWorkspaceAgentsCallNeedsTheWorkspacesConsent(t *testing.T) {
 		es := w.audit.Entries()
 		if got := es[len(es)-1].Fields["consumer"]; got != grant.ConsumerPrograms {
 			t.Errorf("%s: the log has it for %v", c.name, got)
+		}
+	}
+}
+
+// A long read that the service ties to the app is refused like that too where the host hasn't opened it, and runs where somebody
+// uses their own app on their own installation: no approval and no request is spent on it.
+func TestATiedHistoryIsntHeldWhereItIsClosed(t *testing.T) {
+	for mode, want := range map[appuse.Mode]appuse.Reason{appuse.Hosted: appuse.OwnAppNotEnabled, appuse.Standalone: appuse.Permitted} {
+		w := newWorldWith(t, nil, func(m *manifest.Manifest) {
+			m.TiedUses = []manifest.TiedUse{{Use: manifest.UseHistory, OwnApp: manifest.OwnAppFree, ProductApp: manifest.AppPermission}}
+		})
+		w.consents = consents.Known{w.conn.Ref.ID: {"default": {Mode: mode, Occupied: true, Caller: appuse.CallerNamed, App: appuse.OwnApp,
+			Entries: []appuse.SlotEntry{{Workspace: true}}}}}
+		w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+			return core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"ask"}}
+		}
+		_, err := w.call("github.repo.activity.list", map[string]any{"owner": "acme", "name": "api", "since": "2026-01-01T00:00:00Z"})
+		got := consents.Withheld(err)
+		if want == appuse.Permitted && got != nil || want != appuse.Permitted && (got == nil || got.Reason != string(want) || len(w.router.Requests) != 0) {
+			t.Errorf("%s: %v after %d requests, want %q", mode, err, len(w.router.Requests), want)
+		}
+		held, _, err := w.approvals.List(t.Context(), w.principal(), core.ApprovalFilter{})
+		if err != nil || (len(held) == 1) != (want == appuse.Permitted) {
+			t.Errorf("%s: held %d, %v", mode, len(held), err)
 		}
 	}
 }

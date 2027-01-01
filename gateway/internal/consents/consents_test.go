@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 const con, app = core.ConnectionID("con_a"), "app_planner"
@@ -132,5 +133,29 @@ func TestAFailureIsNoWithdrawal(t *testing.T) {
 	}
 	if w := consents.Withheld(consents.Refusal("a reason from later")); w == nil || w.Reason != "" || w.Detail == "" {
 		t.Errorf("a reason that isn't known: %+v", w)
+	}
+}
+
+// An absent broker report is no permission for a use tied to the app, even though untied uses remain available.
+func TestATiedHistoryNeedsABrokerReport(t *testing.T) {
+	for _, slots := range [][]string{nil, {"mcp", "default"}} {
+		_, err := (consents.Known{}).ToCome(core.SlotUse{Connection: con, Consumer: grant.ConsumerPrograms, Slots: slots, History: manifest.OwnAppFree})
+		if consents.Withheld(err) == nil {
+			t.Fatalf("unreported history: %v", err)
+		}
+	}
+}
+
+// A future app classification remains unknown in the public ability rather than escaping the API's enum.
+func TestAnUnknownAppClassificationIsNotShown(t *testing.T) {
+	for _, whose := range []appuse.Whose{"", "future", appuse.OwnApp, appuse.SharedApp, appuse.SoleApp, appuse.OtherApp} {
+		k := consents.Known{con: {"default": {App: whose, Occupied: true}}}
+		want := whose
+		if whose == "future" {
+			want = ""
+		}
+		if got := k.App(core.SlotUse{Connection: con}); got != want {
+			t.Errorf("%q: shown as %q", whose, got)
+		}
 	}
 }

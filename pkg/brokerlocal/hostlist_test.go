@@ -28,3 +28,27 @@ func TestValidateHostList(t *testing.T) {
 		}
 	}
 }
+
+// Opening a use at a service says what it goes by, and a name that no connector has can't look like one that was opened.
+func TestOpenedOwnApps(t *testing.T) {
+	good := OwnAppUse{Service: "slack", Use: UseHistory, RestsOn: "their answer of 2027-01-04"}
+	for name, tc := range map[string]struct {
+		opened []OwnAppUse
+		ok     bool
+	}{
+		"one":              {[]OwnAppUse{good}, true},
+		"twice":            {[]OwnAppUse{good, good}, false},
+		"another use":      {[]OwnAppUse{{Service: "slack", Use: "search", RestsOn: "x"}}, false},
+		"no reason":        {[]OwnAppUse{{Service: "slack", Use: UseHistory, RestsOn: " "}}, false},
+		"a reason in two":  {[]OwnAppUse{{Service: "slack", Use: UseHistory, RestsOn: "a\nb"}}, false},
+		"the name as read": {[]OwnAppUse{{Service: "Slack", Use: UseHistory, RestsOn: "x"}}, false},
+	} {
+		if err := ValidateHostList(HostList{V: Version, OwnApps: tc.opened}); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	l := HostList{V: Version, OwnApps: []OwnAppUse{good}}
+	if !l.OpensOwnApps("slack", UseHistory) || l.OpensOwnApps("github", UseHistory) {
+		t.Error("it opens the wrong service")
+	}
+}

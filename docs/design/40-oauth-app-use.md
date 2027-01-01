@@ -238,8 +238,14 @@ A small list on the broker host. No API route, owner, managing app or agent can 
 whether the broker is [hosted](#standalone-or-hosted). An app stands in it once.
 
 ```json
-{"hosted": true, "products": [{"id": "planner", "name": "Planner", "managing_app": "app_…", "apps": ["app_…"]}]}
+{"hosted": true, "products": [{"id": "planner", "name": "Planner", "managing_app": "app_…", "apps": ["app_…"]}],
+ "own_apps": [{"service": "slack", "use": "history", "rests_on": "…"}]}
 ```
+
+**`own_apps` opens a use to the organisations' own apps** at one service, for their own people and agents, on a hosted
+install. Without an entry it is off there, if the service [ties it to the app](#permitted-use). `rests_on` says in a line
+what whoever runs kelso goes by, and stands in the change log with the list. `history` is the only use so far. An
+installation that somebody runs for themself needs no entry. A broker from before this refuses a list with the field.
 
 **A product's id stays for good; its name may change.** Consents name the id: under another one the product is another
 consumer, and its own people can't sign in again on their connections. `host-list apply` warns of that, and says how
@@ -278,7 +284,7 @@ are **hosted**. The difference matters for a credential whose app is unknown.
 
 - The host sets the mode **on the broker only**, with `"hosted": true` in its [list](#the-hosts-list). The broker tells
   the gateway in each state report, so that a change counts at once. The gateway has no setting of its own that could
-  differ. *Built;* nothing depends on it yet.
+  differ. *Built.*
 - Each broker of a hosted install is set to hosted. So it refuses also when the gateway doesn't check. A store of a
   broker pool is always hosted.
 - **What isn't known counts as hosted:** a list that can't be read, a broker that hasn't reported yet, a value the
@@ -317,7 +323,8 @@ This is the rule on a hosted install. The order matters:
 | Shared | a product | not available; the host permits it per app and product | off; permitted separately |
 | Product app | the same product | yes | off; the host permits it per app |
 | Product app | anybody else, kelso itself included | not available; the host permits it per consumer, if the product asks for it | not available |
-| Own, verified or [stated](#an-app-that-isnt-known) | whoever the workspace allows | as today | after the owner's statement ([39](39-long-reads.md#possible-and-permitted)) |
+| Own, verified or [stated](#an-app-that-isnt-known) | the organisation itself: its people, their agents, kelso | as today | off until the host [opens it](#the-hosts-list) for the service ([39](39-long-reads.md#possible-and-permitted)) |
+| Own, verified or stated | a product | as today | off; nothing turns it on yet |
 | Unknown | anybody | refused until an owner [states](#an-app-that-isnt-known) that it is the workspace's own app | the same |
 
 **Which uses are bound** stands in the manifest:
@@ -330,6 +337,29 @@ This is the rule on a hosted install. The order matters:
   outside products too; then it counts like Calendar, for everybody, and a
   credential for one product only stays that product's there too.
 - **Others:** none so far.
+
+*Built* for a history, where the manifest says it:
+
+```yaml
+tied_uses: [{ use: history, own_app: free, product_app: permission }]
+```
+
+`own_app` says whether the organisation's own work through its own app needs an owner's statement: `free` needs none,
+`stated` needs the [statement](39-long-reads.md#the-owners-statement). Hosted own use is a separate decision of the
+operator's list, closed until that service and use is opened. Slack starts closed there; its own app needs no statement
+on either kind of installation.
+
+`product_app: permission` applies to an outside product through either its own app or a customer's. That permission is
+separate from the organisation's own use; this version offers no way to enable it through a customer's app. Another
+use is added to the list in the same way. Lint (`tied_use`) refuses a use or a value that it doesn't know, and a use that stands there twice.
+
+**What Slack says** (read on 2027-01-01):
+
+| Source | What it says |
+|---|---|
+| [conversations.history](https://docs.slack.dev/reference/methods/conversations.history), [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies) and the [change of 2025-05-29](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps/) | new apps and new installs after 2025-05-29 outside their own organisation, without Marketplace approval, get one request a minute and at most 15 messages per call. Older installs, apps in their own organisation and Marketplace-approved apps keep Tier 3; the history maximum is 999, replies 1,000 |
+| [Distribution](https://docs.slack.dev/app-management/distribution/) | internal apps are installed in the workspace or Enterprise organisation where they were created |
+| [API terms](https://slack.com/terms-of-service/api), "Commercial Distribution", in effect since 2025-10-10 | distributing an app commercially needs a separate agreement, also where customers get a custom app or a template for one that connects to a product. That doesn't apply if the app and what is connected to it were created for use only by a single third party |
 
 ### A person's own agent and a shared app
 
@@ -451,6 +481,8 @@ sent and before anybody is asked. New reasons:
 | `scopes_not_agreed` | the service [gave the credential more](#scopes-that-the-service-adds) than was agreed to for this consumer, and the use needs that or doesn't say what it needs | nobody by signing in again; another app of its own does |
 | `shared_app_outside_product` | the host hasn't permitted this use of the shared app | whoever runs kelso |
 | `app_of_another_product` | the app belongs to another product | whoever runs kelso, if that product asks for it; otherwise use another app |
+| `own_app_not_enabled` | a history through an own app isn't [open](#the-hosts-list) at this service on this hosted install | whoever runs kelso; on an installation of one's own it works already |
+| `own_app_outside_product` | on a hosted install, a product asks for a history through an app that isn't its own | nobody yet |
 | `app_not_verified` | the app that made the credential isn't known | an owner, by the statement; or whoever may reconnect, by signing in |
 
 **If the host's list can't be read** and the use would be refused, the answer is `store_unavailable`, not a reason: only
@@ -754,8 +786,8 @@ For the first version:
    (*built*).
 3. The check at the broker. *Built:* the consents of a credential, the workspace's for a pasted token, who may sign in
    on one without any, the check at every way out with its refusal, and the operator's commands to list and withdraw
-   entries, in a pool for each store. It treats no service's uses as bound to an app yet. That isn't turned on for any
-   service before a withdrawal is remembered outside the broker's store (step 5): otherwise a restore would permit
+   entries, in a pool for each store. The check knows histories that a manifest ties to the app (step 4); Slack has no such operation yet. Other uses
+   aren't bound before a withdrawal is remembered outside the broker's store (step 5): otherwise a restore would permit
    again what was withdrawn. A [sealed entry](06-broker-protocol-and-grants.md#a-sealed-entry-is-for-one-change)
    carries a number of the broker (*built*), so one the gateway held back is no consent after a withdrawal. Kept items
    from before the consumer was recorded name nobody and are not carried over: an unknown consumer may be refused, and
@@ -763,7 +795,7 @@ For the first version:
    must not count as the workspace's consent, which today only its record leaves out and not the decision. Before
    products get MCP connections: on a hosted install an admin's page asks as kelso itself, so it can't list the tools
    of a connection that a product signed in to.
-4. The check before content is handed out (*built*), `abilities` and the reasons. The owner's statement.
+4. The check before content is handed out (*built*), `abilities` and the reasons (*built* for a history). The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.
 

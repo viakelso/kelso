@@ -43,6 +43,7 @@ import (
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/mailwire"
@@ -373,7 +374,7 @@ func tlsError(err error) error {
 }
 
 // Permit decides whether a credential may be used by any of whom, for an operation with these scopes (state.State.Permit).
-type Permit func(c store.Credential, whom, scopes []string) error
+type Permit func(c store.Credential, whom []string, use appuse.Use) error
 
 // SetPermit installs who decides about the use of credentials: the state is built after the transport, which it probes with.
 // Without one every verb is refused; a probe needs none.
@@ -403,7 +404,7 @@ func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec br
 	}
 	err = errors.New("mail: nobody decides about the use of credentials")
 	if p := t.permits.Load(); p != nil {
-		err = (*p)(cred, whom, nil)
+		err = (*p)(cred, whom, appuse.UseFor("", nil))
 	}
 	if err != nil {
 		cred.Secret.Clear()

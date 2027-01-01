@@ -469,16 +469,16 @@ func (e ManagedConnectionProviderRevocation) Valid() bool {
 
 // Defines values for ManagedConnectorOauthApp.
 const (
-	Host ManagedConnectorOauthApp = "host"
-	Own  ManagedConnectorOauthApp = "own"
+	ManagedConnectorOauthAppHost ManagedConnectorOauthApp = "host"
+	ManagedConnectorOauthAppOwn  ManagedConnectorOauthApp = "own"
 )
 
 // Valid indicates whether the value is a known member of the ManagedConnectorOauthApp enum.
 func (e ManagedConnectorOauthApp) Valid() bool {
 	switch e {
-	case Host:
+	case ManagedConnectorOauthAppHost:
 		return true
-	case Own:
+	case ManagedConnectorOauthAppOwn:
 		return true
 	default:
 		return false

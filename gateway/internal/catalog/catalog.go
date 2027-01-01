@@ -26,6 +26,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/tokens"
@@ -103,11 +104,12 @@ type OpSupport interface {
 
 // Catalog implements core.Catalog.
 type Catalog struct {
-	reg     *Registry
-	conns   Connections
-	support OpSupport
-	members core.Membership // optional (UseMembership)
-	rawOff  []string        // connectors without raw requests (UseRawOff)
+	reg      *Registry
+	conns    Connections
+	support  OpSupport
+	members  core.Membership // optional (UseMembership)
+	rawOff   []string        // connectors without raw requests (UseRawOff)
+	consents consents.Loader // optional (UseConsents)
 }
 
 var _ core.Catalog = (*Catalog)(nil)
@@ -305,9 +307,13 @@ func (e *regEntry) mayDo(c core.Constraints, con core.ConnectionID, op *regOp) b
 
 // Ops implements core.Catalog: every op the principal can call on at least one visible active connection, sorted
 // by op id and connection label. An op the connection's brokers can't run yet is left out, and so is one that does more
-// than the principal may do there.
+// than the principal may do there, or that the service ties to the app behind the connection and isn't permitted through it.
 func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, error) {
 	all, err := c.conns.List(ctx, p.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	known, err := c.tied(ctx, p.Workspace, all)
 	if err != nil {
 		return nil, err
 	}
@@ -334,6 +340,11 @@ func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, erro
 			}
 			if c.support != nil && !c.support.Supports(ctx, p.Workspace, conn, op.mop) {
 				continue
+			}
+			if op.def.TiedHistory != "" {
+				if _, err := known.ToCome(entry.slotUse(op, conn, p.Consumer())); err != nil {
+					continue
+				}
 			}
 			def := op.def
 			def.Connection = c.refOf(conn)

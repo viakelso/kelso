@@ -26,6 +26,7 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.36.0 tied_uses: whole histories are tied to the app behind the connection (40 Permitted use). No op reads one yet.
 #   1.35.0 slack.draft.discard looks for the draft itself instead of through slack.draft.list; the broker answers with that draft
 #          alone, without its text (find).
 #   1.34.1 A raw GET of auth.test counts as slack.auth.get alone again, not as slack.link.resolve too.
@@ -82,7 +83,7 @@
 #   1.1.0  Item identities, users, common writes and the stream, as above.
 #   1.0.0  Conversations and messages: list, read, post.
 id: slack
-version: 1.35.0
+version: 1.36.0
 contract: 1
 title: "Slack"
 auth:
@@ -235,6 +236,9 @@ streams:
 # bot token of one app) share it, so their watched channels together must stay within 10. Calls of
 # conversations.history and conversations.replies draw from the same groups (rate_group on the op or the route), so
 # polls and calls of these methods share one budget; Slack's other tiers aren't modelled and their calls draw from none.
+# https://docs.slack.dev/reference/methods/conversations.history, read on 2027-01-01: Slack limits these reads for an app that is
+# installed outside the organisation that made it, and not for an organisation's own.
+tied_uses: [{ use: history, own_app: free, product_app: permission }]
 rate_share: { by: app, within: /team_id }
 rate_groups:
   history:
