@@ -28,7 +28,7 @@ const (
 
 // workspaceAgentRoutes records what an operation is to an agent of the workspace. An explicit scoped row also guards its scope refusal.
 var workspaceAgentRoutes = rowsOf(map[forWorkspaceAgent]string{
-	scoped: `listAgentOffers acceptAgentOffer declineAgentOffer setWorkspaceAgentResponsible`,
+	scoped: `listAgentOffers acceptAgentOffer declineAgentOffer setWorkspaceAgentResponsible buildClientApprovalStatement decideApprovalByClient`,
 	works: `getMe listTokenFamilies revokeTokenFamily listAgents createAgent deleteAgent createSession getSession closeSession getCatalog
 		listConnectors listConnections getConnection callOp callHTTP callGraphQL listMCPTools callMCPTool callOpAny getIdempotencyKey
 		requestContentRelease listApprovals getApproval waitApproval cancelApproval getSetupMode explainPolicy fetchFile createStage

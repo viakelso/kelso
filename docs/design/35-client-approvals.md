@@ -443,7 +443,7 @@ person's decision `via` the app ([Audit](#audit)).
 
 | | With a kelso account | Without one |
 |---|---|---|
-| State | built | the decision is built; the way to a token is planned ([37](37-managed-workspaces.md#acting-for-a-user)) |
+| State | built | built, with the assertion grant of [37](37-managed-workspaces.md#acting-for-a-user) |
 | Turned on by | an owner or admin of the workspace, on the app's registration, with a step-up | the gateway's operator, for the managing app |
 | Allowed by | the person, on the consent page | the product, which answers for the person's agreement |
 | Ended by | the person (revokes the app), an admin (setting, scope or app) | the product, or the operator (scopes or stop) |
@@ -484,17 +484,30 @@ This changes a rule that is built: today such a decision still counts after the 
 
 ## In a managed workspace
 
-Planned ([37](37-managed-workspaces.md#approvals-in-the-product)). The person has no kelso account, and the app gets its
-token with an assertion instead of a consent. Every rule above stays the same, and:
+Built ([37](37-managed-workspaces.md#approvals-in-the-product)). The person has no kelso account, and the app gets its
+token with an assertion instead of a consent. Every rule above stays the same, with the replay exception below, and:
 
-- creating the workspace creates the app's record there. The operator, not an admin of the workspace, decides whether
-  `signed_approval_decisions` is on and which approval scopes the app has;
+- the first assertion creates the app's local record. The operator, not an admin of the workspace, allows signed
+  decisions by including `approvals:decide` in the managing app's ceiling; the ordinary client's separate setting is
+  not read. The default decision freshness is five minutes. `approvals:read_all` is not offered to managing apps;
 - the operator's ceiling and stop are checked at the decision and again before the approved call is sent, so stopping
   the app also stops calls it already approved;
 - there is no owner, no second person and no kelso page to fall back on. A policy whose approvals nobody could decide
   is refused when it is set;
 - the app's decision keys belong to its **act** key set, and a used `jti` is remembered across all of the app's
   workspaces.
+
+**Replay exception for managing apps.** Their keys and app-wide replay records belong to the identity side, which a
+workspace transaction cannot access. After signature and eligibility checks kelso durably spends the decision's `jti`
+on the identity side first. Then the workspace transaction keeps its own replay check and atomically consumes the
+statement, records the decision and appends the audit entry. The transactions never nest and no new database-role
+access joins them. If the last step fails, nothing is approved, and the global signature stays spent.
+
+When the answer is lost or the last step fails, the product reads the approval. If it is still pending, it signs a new
+decision with a fresh `jti` over a statement that is still valid, or obtains a new statement. Repeating the spent signed
+decision gets `client_decision_invalid` with `detail: replayed`, never another decision. A statement is consumed only
+by the workspace transaction that records the decision. Public act keys are logged as `app.keys_seen` in that
+workspace before a decision using them is accepted, so offline verification uses the ordinary evidence format.
 
 ## Fixed bounds
 
