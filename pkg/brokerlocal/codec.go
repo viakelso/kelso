@@ -52,8 +52,12 @@ func Marshal(v any) ([]byte, error) {
 // input, unknown or duplicate keys, indefinite lengths, tags, invalid UTF-8, trailing bytes, non-minimal integers,
 // unsorted maps, and missing required fields (which re-encode differently).
 func decodeStrict(b []byte, v any) error {
-	if len(b) > MaxObjectBytes {
-		return invalid("object", "larger than %d bytes", MaxObjectBytes)
+	return decodeStrictLimit(b, v, MaxObjectBytes)
+}
+
+func decodeStrictLimit(b []byte, v any, limit int) error {
+	if len(b) > limit {
+		return invalid("object", "larger than %d bytes", limit)
 	}
 	c, err := codecs()
 	if err != nil {

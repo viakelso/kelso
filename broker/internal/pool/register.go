@@ -278,7 +278,7 @@ func (r *Register) SetHostList(l brokerlocal.HostList, at uint64) (changed bool,
 		}
 		m := tx.Bucket(bucketMeta)
 		old := m.Get(keyHostList)
-		if bytes.Equal(old, next) || old == nil && len(l.Products) == 0 {
+		if bytes.Equal(old, next) || old == nil && len(l.Products) == 0 && len(l.OwnApps) == 0 && len(l.SignInServers) == 0 {
 			return nil
 		}
 		changed = true

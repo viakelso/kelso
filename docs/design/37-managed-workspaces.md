@@ -1368,6 +1368,38 @@ the command that repairs it. That is an order of its own, because it can lose so
 
 If only the key backend is away, there is nothing to repair.
 
+### Admission of servers for typed sign-in
+
+Before a customer enters a secret for mail, Mattermost or self-run GitLab, a pool's host admits the servers.
+The local-only `kelso-broker pool sign-in-servers apply [--file FILE]` sets `sign_in_servers` in the existing
+host list; all its managed products go by it. It changes only admission, with the register's numbered
+compare-and-swap, preserving concurrent product and app changes. `pool host-list show/apply` includes it too.
+A separate broker takes no such setting; its ordinary sign-ins and credentials are unchanged.
+
+Each service has one rule: `public` permits manifest-valid public servers without individual approval, plus
+any exact trusted origins in `servers`; `list` permits only its nonempty `servers`. An absent rule closes the
+service. An origin is `protocol://host:port` with an explicit port, a canonical lower-case hostname or IP,
+and no path, userinfo, wildcard or query. Mail uses `imap` and `submission`; Mattermost and GitLab use `https`.
+The listed origins may resolve to private addresses, including loopback under the existing network guard.
+That exception belongs to the exact protocol, host and port, not to another service or port on that host.
+Always-forbidden and host-added forbidden ranges remain forbidden, even for listed origins.
+Public admission never inherits a private exception from another connection's dialer.
+
+The settings parser bounds a rule at 1,000 origins and the encoded host list at 1 MiB, and names an exceeded
+bound. Other broker-local objects keep their existing size bound. The existing settings change log and store
+notifications cover admission; there is no second settings store or new tunnel message. `show` and `apply`
+say which services admit any public address, which trusted origins are added or are the only ones, and which
+are closed. `show --json` produces apply-shaped JSON; an empty array closes all three.
+
+The per-server dialer reads present policy before preparation and every new connection, checks every DNS
+answer, and resolves and checks again on dialing. After lookup and after connecting, it re-reads admission and
+private-address permission: a changed decision refuses the result, closing an opened connection before any byte
+is sent. No host-list lock is held across these waits. The staged service must also recheck before activation and
+use, including a reused network connection. Admission cannot widen a manifest's fence or weaken TLS.
+This part supplies the setting and guarded dialer only: no additional typed sign-in method is advertised until
+its candidate configuration, probe and live-use checks are implemented. The next part adds mail, one password
+for IMAP and optional SMTP; reading alone remains possible and no test message is sent.
+
 ## Broker pool
 
 - The operator pairs the pool with the gateway once. For each managing app the pool host holds the creation cap and the

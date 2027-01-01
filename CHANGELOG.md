@@ -67,6 +67,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
 
+- Pool operators can set server admission once per service with `kelso-broker pool sign-in-servers`: public
+  servers plus any listed trusted private origins, or only a list. The command explains what is open and what is
+  closed. This prepares staged mail, Mattermost and self-run GitLab; it does not enable those sign-in methods yet.
+
 ### Services
 
 - Slack message and DM lists can read from the beginning with a zero start, without sending a timestamp Slack rejects.

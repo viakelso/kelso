@@ -45,6 +45,17 @@ func TestHostListIsLogged(t *testing.T) {
 	}
 }
 
+func TestOrdinaryBrokerDoesNotTakePoolServerAdmission(t *testing.T) {
+	e := newEnv(t)
+	if changed, err := e.st.SetHostList(brokerlocal.HostList{SignInServers: []brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInPublic}}}); err == nil || changed {
+		t.Fatalf("ordinary broker took a pool-only setting: %v, %v", changed, err)
+	}
+	l, err := e.st.HostList()
+	if err != nil || len(l.SignInServers) != 0 {
+		t.Fatalf("refusal changed the list: %+v, %v", l, err)
+	}
+}
+
 // Nobody who sets nothing is hosted, and the gateway learns it when the operator changes it. A list that can't be read counts as
 // hosted: the broker may have been.
 func TestInstallMode(t *testing.T) {

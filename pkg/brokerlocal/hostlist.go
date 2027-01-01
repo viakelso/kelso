@@ -22,7 +22,8 @@ type HostList struct {
 	Products []Product `cbor:"products"`
 	// OwnApps opens uses that a service ties to the app to the organisations' own work through their own apps. Without an entry
 	// they are closed on a hosted install; where somebody runs kelso for themself nothing asks for one.
-	OwnApps []OwnAppUse `cbor:"own_apps,omitempty"`
+	OwnApps       []OwnAppUse     `cbor:"own_apps,omitempty"`
+	SignInServers []SignInServers `cbor:"sign_in_servers,omitempty"`
 }
 
 // UseHistory is the use that a manifest can tie to an app and that OwnApps can open: a long read.
@@ -95,7 +96,10 @@ func ValidateHostList(l HostList) error {
 			apps[a] = true
 		}
 	}
-	return validateOwnApps(l.OwnApps)
+	if err := validateOwnApps(l.OwnApps); err != nil {
+		return err
+	}
+	return validateSignInServers(l.SignInServers)
 }
 
 func validateOwnApps(opened []OwnAppUse) error {
@@ -146,7 +150,16 @@ func MarshalHostList(l HostList) ([]byte, error) {
 	out.OwnApps = slices.SortedFunc(slices.Values(l.OwnApps), func(a, b OwnAppUse) int {
 		return cmp.Or(strings.Compare(a.Service, b.Service), strings.Compare(a.Use, b.Use))
 	})
-	return Marshal(out)
+	out.SignInServers = slices.Clone(l.SignInServers)
+	for i := range out.SignInServers {
+		out.SignInServers[i].Servers = slices.Sorted(slices.Values(out.SignInServers[i].Servers))
+	}
+	slices.SortFunc(out.SignInServers, func(a, b SignInServers) int { return strings.Compare(a.Service, b.Service) })
+	b, err := Marshal(out)
+	if len(b) > MaxHostListBytes {
+		return nil, invalid("host-list", "larger than %d bytes", MaxHostListBytes)
+	}
+	return b, err
 }
 
 // HostListDigest is the SHA-256 of the encoded list, as the change log names it.
@@ -163,7 +176,7 @@ func HostListDigest(l HostList) ([]byte, error) {
 // DecodeHostList decodes a list strictly and validates it.
 func DecodeHostList(b []byte) (HostList, error) {
 	var l HostList
-	if err := decodeStrict(b, &l); err != nil {
+	if err := decodeStrictLimit(b, &l, MaxHostListBytes); err != nil {
 		return HostList{}, err
 	}
 	return l, ValidateHostList(l)
