@@ -11086,6 +11086,13 @@ type UpdateManagedWorkspaceJSONBody struct {
 	Policy ManagedPolicy `json:"policy"`
 }
 
+// GetManagedOutcomeParams defines parameters for GetManagedOutcome.
+type GetManagedOutcomeParams struct {
+	// User The user's kelso id.
+	User           string `form:"user" json:"user"`
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // CreateAccessBundleParams defines parameters for CreateAccessBundle.
 type CreateAccessBundleParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
@@ -12645,6 +12652,9 @@ type ServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
+	// (GET /v1/managed-workspaces/{ws}/outcome)
+	GetManagedOutcome(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params GetManagedOutcomeParams)
 	// RestoreManagedWorkspace Take back the app's own deletion within its grace period.
 	// (POST /v1/managed-workspaces/{ws}/restore)
 	RestoreManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
@@ -12654,6 +12664,15 @@ type ServerInterface interface {
 	// SuspendManagedWorkspace Suspend an active workspace; its credentials stay.
 	// (POST /v1/managed-workspaces/{ws}/suspend)
 	SuspendManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// DeleteManagedUser Remove a user and destroy the credentials of their connections.
+	// (DELETE /v1/managed-workspaces/{ws}/users/{external_id})
+	DeleteManagedUser(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, externalId ManagedUserPath)
+	// GetManagedUser A user of the workspace, a disabled one too; user_unknown when there is none under this id.
+	// (GET /v1/managed-workspaces/{ws}/users/{external_id})
+	GetManagedUser(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, externalId ManagedUserPath)
+	// PutManagedUser Add a user, or read the one with this id. No body.
+	// (PUT /v1/managed-workspaces/{ws}/users/{external_id})
+	PutManagedUser(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, externalId ManagedUserPath)
 	// ListManagingAppKeys The app's own keys, both sets.
 	// (GET /v1/managing-app/keys)
 	ListManagingAppKeys(w http.ResponseWriter, r *http.Request)
@@ -19269,6 +19288,73 @@ func (siw *ServerInterfaceWrapper) UpdateManagedWorkspace(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// GetManagedOutcome operation middleware
+func (siw *ServerInterfaceWrapper) GetManagedOutcome(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetManagedOutcomeParams
+
+	// ------------- Required query parameter "user" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "user", r.URL.Query(), &params.User, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetManagedOutcome(w, r, ws, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RestoreManagedWorkspace operation middleware
 func (siw *ServerInterfaceWrapper) RestoreManagedWorkspace(w http.ResponseWriter, r *http.Request) {
 
@@ -19338,6 +19424,111 @@ func (siw *ServerInterfaceWrapper) SuspendManagedWorkspace(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SuspendManagedWorkspace(w, r, ws)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteManagedUser operation middleware
+func (siw *ServerInterfaceWrapper) DeleteManagedUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "external_id" -------------
+	var externalId ManagedUserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "external_id", r.PathValue("external_id"), &externalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "external_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteManagedUser(w, r, ws, externalId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetManagedUser operation middleware
+func (siw *ServerInterfaceWrapper) GetManagedUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "external_id" -------------
+	var externalId ManagedUserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "external_id", r.PathValue("external_id"), &externalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "external_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetManagedUser(w, r, ws, externalId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutManagedUser operation middleware
+func (siw *ServerInterfaceWrapper) PutManagedUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "external_id" -------------
+	var externalId ManagedUserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "external_id", r.PathValue("external_id"), &externalId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "external_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutManagedUser(w, r, ws, externalId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -21695,6 +21886,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/suspend", wrapper.SuspendManagedWorkspace)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/resume", wrapper.ResumeManagedWorkspace)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/restore", wrapper.RestoreManagedWorkspace)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/users/{external_id}", wrapper.DeleteManagedUser)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/users/{external_id}", wrapper.GetManagedUser)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/users/{external_id}", wrapper.PutManagedUser)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}/outcome", wrapper.GetManagedOutcome)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managing-app/keys", wrapper.ListManagingAppKeys)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managing-app/keys/{kid}", wrapper.RetireManagingAppKey)
 
@@ -29051,6 +29246,46 @@ func (response UpdateManagedWorkspacedefaultApplicationProblemPlusJSONResponse) 
 	return err
 }
 
+type GetManagedOutcomeRequestObject struct {
+	Ws     ManagedWorkspacePath `json:"ws"`
+	Params GetManagedOutcomeParams
+}
+
+type GetManagedOutcomeResponseObject interface {
+	VisitGetManagedOutcomeResponse(w http.ResponseWriter) error
+}
+
+type GetManagedOutcome200JSONResponse ManagedOutcome
+
+func (response GetManagedOutcome200JSONResponse) VisitGetManagedOutcomeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManagedOutcomedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetManagedOutcomedefaultApplicationProblemPlusJSONResponse) VisitGetManagedOutcomeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RestoreManagedWorkspaceRequestObject struct {
 	Ws ManagedWorkspacePath `json:"ws"`
 }
@@ -29157,6 +29392,140 @@ type SuspendManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response SuspendManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitSuspendManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteManagedUserRequestObject struct {
+	Ws         ManagedWorkspacePath `json:"ws"`
+	ExternalId ManagedUserPath      `json:"external_id"`
+}
+
+type DeleteManagedUserResponseObject interface {
+	VisitDeleteManagedUserResponse(w http.ResponseWriter) error
+}
+
+type DeleteManagedUser200JSONResponse ManagedUser
+
+func (response DeleteManagedUser200JSONResponse) VisitDeleteManagedUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteManagedUserdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteManagedUserdefaultApplicationProblemPlusJSONResponse) VisitDeleteManagedUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManagedUserRequestObject struct {
+	Ws         ManagedWorkspacePath `json:"ws"`
+	ExternalId ManagedUserPath      `json:"external_id"`
+}
+
+type GetManagedUserResponseObject interface {
+	VisitGetManagedUserResponse(w http.ResponseWriter) error
+}
+
+type GetManagedUser200JSONResponse ManagedUser
+
+func (response GetManagedUser200JSONResponse) VisitGetManagedUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManagedUserdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetManagedUserdefaultApplicationProblemPlusJSONResponse) VisitGetManagedUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutManagedUserRequestObject struct {
+	Ws         ManagedWorkspacePath `json:"ws"`
+	ExternalId ManagedUserPath      `json:"external_id"`
+}
+
+type PutManagedUserResponseObject interface {
+	VisitPutManagedUserResponse(w http.ResponseWriter) error
+}
+
+type PutManagedUser200JSONResponse ManagedUser
+
+func (response PutManagedUser200JSONResponse) VisitPutManagedUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutManagedUser201JSONResponse ManagedUser
+
+func (response PutManagedUser201JSONResponse) VisitPutManagedUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutManagedUserdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PutManagedUserdefaultApplicationProblemPlusJSONResponse) VisitPutManagedUserResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -32049,6 +32418,9 @@ type StrictServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(ctx context.Context, request UpdateManagedWorkspaceRequestObject) (UpdateManagedWorkspaceResponseObject, error)
+	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
+	// (GET /v1/managed-workspaces/{ws}/outcome)
+	GetManagedOutcome(ctx context.Context, request GetManagedOutcomeRequestObject) (GetManagedOutcomeResponseObject, error)
 	// RestoreManagedWorkspace Take back the app's own deletion within its grace period.
 	// (POST /v1/managed-workspaces/{ws}/restore)
 	RestoreManagedWorkspace(ctx context.Context, request RestoreManagedWorkspaceRequestObject) (RestoreManagedWorkspaceResponseObject, error)
@@ -32058,6 +32430,15 @@ type StrictServerInterface interface {
 	// SuspendManagedWorkspace Suspend an active workspace; its credentials stay.
 	// (POST /v1/managed-workspaces/{ws}/suspend)
 	SuspendManagedWorkspace(ctx context.Context, request SuspendManagedWorkspaceRequestObject) (SuspendManagedWorkspaceResponseObject, error)
+	// DeleteManagedUser Remove a user and destroy the credentials of their connections.
+	// (DELETE /v1/managed-workspaces/{ws}/users/{external_id})
+	DeleteManagedUser(ctx context.Context, request DeleteManagedUserRequestObject) (DeleteManagedUserResponseObject, error)
+	// GetManagedUser A user of the workspace, a disabled one too; user_unknown when there is none under this id.
+	// (GET /v1/managed-workspaces/{ws}/users/{external_id})
+	GetManagedUser(ctx context.Context, request GetManagedUserRequestObject) (GetManagedUserResponseObject, error)
+	// PutManagedUser Add a user, or read the one with this id. No body.
+	// (PUT /v1/managed-workspaces/{ws}/users/{external_id})
+	PutManagedUser(ctx context.Context, request PutManagedUserRequestObject) (PutManagedUserResponseObject, error)
 	// ListManagingAppKeys The app's own keys, both sets.
 	// (GET /v1/managing-app/keys)
 	ListManagingAppKeys(ctx context.Context, request ListManagingAppKeysRequestObject) (ListManagingAppKeysResponseObject, error)
@@ -37312,6 +37693,33 @@ func (sh *strictHandler) UpdateManagedWorkspace(w http.ResponseWriter, r *http.R
 	}
 }
 
+// GetManagedOutcome operation middleware
+func (sh *strictHandler) GetManagedOutcome(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params GetManagedOutcomeParams) {
+	var request GetManagedOutcomeRequestObject
+
+	request.Ws = ws
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetManagedOutcome(ctx, request.(GetManagedOutcomeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetManagedOutcome")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetManagedOutcomeResponseObject); ok {
+		if err := validResponse.VisitGetManagedOutcomeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RestoreManagedWorkspace operation middleware
 func (sh *strictHandler) RestoreManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath) {
 	var request RestoreManagedWorkspaceRequestObject
@@ -37383,6 +37791,87 @@ func (sh *strictHandler) SuspendManagedWorkspace(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SuspendManagedWorkspaceResponseObject); ok {
 		if err := validResponse.VisitSuspendManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteManagedUser operation middleware
+func (sh *strictHandler) DeleteManagedUser(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, externalId ManagedUserPath) {
+	var request DeleteManagedUserRequestObject
+
+	request.Ws = ws
+	request.ExternalId = externalId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteManagedUser(ctx, request.(DeleteManagedUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteManagedUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteManagedUserResponseObject); ok {
+		if err := validResponse.VisitDeleteManagedUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetManagedUser operation middleware
+func (sh *strictHandler) GetManagedUser(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, externalId ManagedUserPath) {
+	var request GetManagedUserRequestObject
+
+	request.Ws = ws
+	request.ExternalId = externalId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetManagedUser(ctx, request.(GetManagedUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetManagedUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetManagedUserResponseObject); ok {
+		if err := validResponse.VisitGetManagedUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutManagedUser operation middleware
+func (sh *strictHandler) PutManagedUser(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, externalId ManagedUserPath) {
+	var request PutManagedUserRequestObject
+
+	request.Ws = ws
+	request.ExternalId = externalId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PutManagedUser(ctx, request.(PutManagedUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutManagedUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutManagedUserResponseObject); ok {
+		if err := validResponse.VisitPutManagedUserResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

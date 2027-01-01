@@ -96,7 +96,7 @@ func (q *Queries) CreateRoleBinding(ctx context.Context, arg CreateRoleBindingPa
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (workspace_id, id, handle, display_name, email)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id
+RETURNING workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id
 `
 
 type CreateUserParams struct {
@@ -127,6 +127,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.UpdatedAt,
 		&i.LeftAt,
 		&i.AccountID,
+		&i.ExternalID,
 	)
 	return i, err
 }
@@ -238,7 +239,7 @@ func (q *Queries) GetRoleByName(ctx context.Context, workspaceID string, name st
 }
 
 const getUser = `-- name: GetUser :one
-SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id FROM users WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id FROM users WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) GetUser(ctx context.Context, workspaceID string, iD string) (User, error) {
@@ -255,12 +256,13 @@ func (q *Queries) GetUser(ctx context.Context, workspaceID string, iD string) (U
 		&i.UpdatedAt,
 		&i.LeftAt,
 		&i.AccountID,
+		&i.ExternalID,
 	)
 	return i, err
 }
 
 const getUserByHandle = `-- name: GetUserByHandle :one
-SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id FROM users WHERE workspace_id = $1 AND handle = $2
+SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id FROM users WHERE workspace_id = $1 AND handle = $2
 `
 
 func (q *Queries) GetUserByHandle(ctx context.Context, workspaceID string, handle string) (User, error) {
@@ -277,6 +279,7 @@ func (q *Queries) GetUserByHandle(ctx context.Context, workspaceID string, handl
 		&i.UpdatedAt,
 		&i.LeftAt,
 		&i.AccountID,
+		&i.ExternalID,
 	)
 	return i, err
 }
@@ -428,7 +431,7 @@ func (q *Queries) ListUserRoles(ctx context.Context, workspaceID string, userID 
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id FROM users WHERE workspace_id = $1 ORDER BY handle
+SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id FROM users WHERE workspace_id = $1 ORDER BY handle
 `
 
 func (q *Queries) ListUsers(ctx context.Context, workspaceID string) ([]User, error) {
@@ -451,6 +454,7 @@ func (q *Queries) ListUsers(ctx context.Context, workspaceID string) ([]User, er
 			&i.UpdatedAt,
 			&i.LeftAt,
 			&i.AccountID,
+			&i.ExternalID,
 		); err != nil {
 			return nil, err
 		}

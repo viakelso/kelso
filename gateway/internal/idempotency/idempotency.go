@@ -49,6 +49,13 @@ func Scope(p core.Principal) string {
 	return string(p.Root()) + "|" + p.App + "|" + p.ClientID + "|" + string(p.ID)
 }
 
+// AppScope is Scope of a managed workspace's user who calls with the token that their app holds for them: no agent's, and no
+// other app's.
+func AppScope(user core.UserID, app core.AppID) string {
+	return Scope(core.Principal{ID: core.PrincipalID(user), App: string(app), ClientID: string(app),
+		Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(user)}}})
+}
+
 // Outcome is what a retry gets back: the HTTP status of the first response (202: held, final only once the approval
 // Ref ended), the call, approval, watch or subscription id it named, and its metadata (the decision, or the
 // problem's code, rule and refusal).

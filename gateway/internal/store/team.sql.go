@@ -122,6 +122,31 @@ func (q *Queries) TeamDropOwnerOfferTo(ctx context.Context, workspaceID string, 
 	return result.RowsAffected(), nil
 }
 
+const teamExternalUser = `-- name: TeamExternalUser :one
+SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id FROM users WHERE workspace_id = $1 AND external_id = $2::text AND status IN ('active', 'disabled', 'left')
+ORDER BY status = 'left', left_at DESC LIMIT 1
+`
+
+// A managing app's user: the one who is there, else the one removed last.
+func (q *Queries) TeamExternalUser(ctx context.Context, workspaceID string, externalID string) (User, error) {
+	row := q.db.QueryRow(ctx, teamExternalUser, workspaceID, externalID)
+	var i User
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.ID,
+		&i.Handle,
+		&i.DisplayName,
+		&i.Email,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.LeftAt,
+		&i.AccountID,
+		&i.ExternalID,
+	)
+	return i, err
+}
+
 const teamGetInvite = `-- name: TeamGetInvite :many
 SELECT i.id, i.secret_hash, i.role_id, i.created_by, i.expires_at, i.accepted_at, i.accepted_by, i.revoked_at,
        i.created_at, r.name AS role
@@ -299,9 +324,9 @@ func (q *Queries) TeamInsertInvite(ctx context.Context, arg TeamInsertInvitePara
 }
 
 const teamInsertUser = `-- name: TeamInsertUser :one
-INSERT INTO users (workspace_id, id, handle, display_name, account_id)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id
+INSERT INTO users (workspace_id, id, handle, display_name, account_id, external_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id
 `
 
 type TeamInsertUserParams struct {
@@ -310,9 +335,11 @@ type TeamInsertUserParams struct {
 	Handle      string
 	DisplayName string
 	AccountID   *string
+	ExternalID  *string
 }
 
-// A membership's workspace side (29 Membership): account_id is NULL for a managed user (27).
+// A membership's workspace side (29 Membership): account_id is NULL for a managed user (27), and external_id for everybody
+// but a managing app's users (37).
 func (q *Queries) TeamInsertUser(ctx context.Context, arg TeamInsertUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, teamInsertUser,
 		arg.WorkspaceID,
@@ -320,6 +347,7 @@ func (q *Queries) TeamInsertUser(ctx context.Context, arg TeamInsertUserParams) 
 		arg.Handle,
 		arg.DisplayName,
 		arg.AccountID,
+		arg.ExternalID,
 	)
 	var i User
 	err := row.Scan(
@@ -333,6 +361,7 @@ func (q *Queries) TeamInsertUser(ctx context.Context, arg TeamInsertUserParams) 
 		&i.UpdatedAt,
 		&i.LeftAt,
 		&i.AccountID,
+		&i.ExternalID,
 	)
 	return i, err
 }
@@ -472,7 +501,7 @@ func (q *Queries) TeamLockOwnerBindings(ctx context.Context, workspaceID string)
 }
 
 const teamLockUser = `-- name: TeamLockUser :many
-SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id FROM users WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id FROM users WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 // A user row, locked until the transaction ends: two changes of one user (a role and a removal) serialise. FOR UPDATE, not
@@ -498,6 +527,7 @@ func (q *Queries) TeamLockUser(ctx context.Context, workspaceID string, iD strin
 			&i.UpdatedAt,
 			&i.LeftAt,
 			&i.AccountID,
+			&i.ExternalID,
 		); err != nil {
 			return nil, err
 		}

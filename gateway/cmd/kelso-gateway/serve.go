@@ -909,6 +909,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.team = teams
+	g.managed.UsePeople(teams)
 	tp.UseTeam(teams)    // approved member changes
 	an.UseInvites(teams) // joining by invite
 	disc, err := system.NewDiscovery(system.DiscoveryConfig{Identity: g.identity, Log: alog, Tx: st.WithWorkspace,

@@ -2644,6 +2644,18 @@ type ClientInterface interface {
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
+	//
+	// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
+	// the manage key. It works in active, suspended and deleting, until the rows are removed, and for a user removed
+	// since. Never content.
+	//
+	// not_found: never used, freed because nothing was sent, or past the retention; also for a `user` the workspace never
+	// had. It carries `history` too. It is no proof that nothing was sent when a stop or a restore lies between.
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/outcome (the `GetManagedOutcome` operationId).
+	GetManagedOutcome(ctx context.Context, ws ManagedWorkspacePath, params *GetManagedOutcomeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RestoreManagedWorkspace Take back the app's own deletion within its grace period.
 	//
 	// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
@@ -2670,6 +2682,27 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
 	SuspendManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteManagedUser Remove a user and destroy the credentials of their connections.
+	//
+	// Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
+	// under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
+	// user_unknown when there never was one. Removing somebody counts for the hourly limit of destructions, a repeat doesn't.
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws}/users/{external_id} (the `DeleteManagedUser` operationId).
+	DeleteManagedUser(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetManagedUser A user of the workspace, a disabled one too; user_unknown when there is none under this id.
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/users/{external_id} (the `GetManagedUser` operationId).
+	GetManagedUser(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutManagedUser Add a user, or read the one with this id. No body.
+	//
+	// In creating, active and suspended. An id that belonged to a removed user makes a new one with a new kelso id.
+	//
+	// Corresponds with PUT /v1/managed-workspaces/{ws}/users/{external_id} (the `PutManagedUser` operationId).
+	PutManagedUser(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListManagingAppKeys The app's own keys, both sets.
 	//
@@ -8407,6 +8440,28 @@ func (c *Client) UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspace
 	return c.Client.Do(req)
 }
 
+// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
+//
+// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
+// the manage key. It works in active, suspended and deleting, until the rows are removed, and for a user removed
+// since. Never content.
+//
+// not_found: never used, freed because nothing was sent, or past the retention; also for a `user` the workspace never
+// had. It carries `history` too. It is no proof that nothing was sent when a stop or a restore lies between.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/outcome (the `GetManagedOutcome` operationId).
+func (c *Client) GetManagedOutcome(ctx context.Context, ws ManagedWorkspacePath, params *GetManagedOutcomeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetManagedOutcomeRequest(c.Server, ws, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // RestoreManagedWorkspace Take back the app's own deletion within its grace period.
 //
 // The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
@@ -8454,6 +8509,57 @@ func (c *Client) ResumeManagedWorkspace(ctx context.Context, ws ManagedWorkspace
 // Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
 func (c *Client) SuspendManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSuspendManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteManagedUser Remove a user and destroy the credentials of their connections.
+//
+// Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
+// under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
+// user_unknown when there never was one. Removing somebody counts for the hourly limit of destructions, a repeat doesn't.
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws}/users/{external_id} (the `DeleteManagedUser` operationId).
+func (c *Client) DeleteManagedUser(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteManagedUserRequest(c.Server, ws, externalId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetManagedUser A user of the workspace, a disabled one too; user_unknown when there is none under this id.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/users/{external_id} (the `GetManagedUser` operationId).
+func (c *Client) GetManagedUser(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetManagedUserRequest(c.Server, ws, externalId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutManagedUser Add a user, or read the one with this id. No body.
+//
+// In creating, active and suspended. An id that belonged to a removed user makes a new one with a new kelso id.
+//
+// Corresponds with PUT /v1/managed-workspaces/{ws}/users/{external_id} (the `PutManagedUser` operationId).
+func (c *Client) PutManagedUser(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutManagedUserRequest(c.Server, ws, externalId)
 	if err != nil {
 		return nil, err
 	}
@@ -18528,6 +18634,76 @@ func NewUpdateManagedWorkspaceRequestWithBody(server string, ws ManagedWorkspace
 	return req, nil
 }
 
+// NewGetManagedOutcomeRequest constructs an http.Request for the GetManagedOutcome method
+func NewGetManagedOutcomeRequest(server string, ws ManagedWorkspacePath, params *GetManagedOutcomeParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/outcome"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "user", params.User, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewRestoreManagedWorkspaceRequest constructs an http.Request for the RestoreManagedWorkspace method
 func NewRestoreManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
 	var err error
@@ -18623,6 +18799,129 @@ func NewSuspendManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteManagedUserRequest constructs an http.Request for the DeleteManagedUser method
+func NewDeleteManagedUserRequest(server string, ws ManagedWorkspacePath, externalId ManagedUserPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "external_id", externalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/users/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetManagedUserRequest constructs an http.Request for the GetManagedUser method
+func NewGetManagedUserRequest(server string, ws ManagedWorkspacePath, externalId ManagedUserPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "external_id", externalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/users/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutManagedUserRequest constructs an http.Request for the PutManagedUser method
+func NewPutManagedUserRequest(server string, ws ManagedWorkspacePath, externalId ManagedUserPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "external_id", externalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/users/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -24052,6 +24351,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
 
+	// GetManagedOutcomeWithResponse What became of a request the app sent for a user, by its Idempotency-Key.
+	//
+	// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
+	// the manage key. It works in active, suspended and deleting, until the rows are removed, and for a user removed
+	// since. Never content.
+	//
+	// not_found: never used, freed because nothing was sent, or past the retention; also for a `user` the workspace never
+	// had. It carries `history` too. It is no proof that nothing was sent when a stop or a restore lies between.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/outcome (the `GetManagedOutcome` operationId).
+	GetManagedOutcomeWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *GetManagedOutcomeParams, reqEditors ...RequestEditorFn) (*GetManagedOutcomeResponse, error)
+
 	// RestoreManagedWorkspaceWithResponse Take back the app's own deletion within its grace period.
 	//
 	// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
@@ -24084,6 +24397,33 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
 	SuspendManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*SuspendManagedWorkspaceResponse, error)
+
+	// DeleteManagedUserWithResponse Remove a user and destroy the credentials of their connections.
+	//
+	// Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
+	// under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
+	// user_unknown when there never was one. Removing somebody counts for the hourly limit of destructions, a repeat doesn't.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws}/users/{external_id} (the `DeleteManagedUser` operationId).
+	DeleteManagedUserWithResponse(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*DeleteManagedUserResponse, error)
+
+	// GetManagedUserWithResponse A user of the workspace, a disabled one too; user_unknown when there is none under this id.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/users/{external_id} (the `GetManagedUser` operationId).
+	GetManagedUserWithResponse(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*GetManagedUserResponse, error)
+
+	// PutManagedUserWithResponse Add a user, or read the one with this id. No body.
+	//
+	// In creating, active and suspended. An id that belonged to a removed user makes a new one with a new kelso id.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/managed-workspaces/{ws}/users/{external_id} (the `PutManagedUser` operationId).
+	PutManagedUserWithResponse(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*PutManagedUserResponse, error)
 
 	// ListManagingAppKeysWithResponse The app's own keys, both sets.
 	//
@@ -33235,6 +33575,54 @@ func (r UpdateManagedWorkspaceResponse) ContentType() string {
 	return ""
 }
 
+type GetManagedOutcomeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedOutcome
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetManagedOutcomeResponse) GetJSON200() *ManagedOutcome {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetManagedOutcomeResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetManagedOutcomeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetManagedOutcomeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetManagedOutcomeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetManagedOutcomeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type RestoreManagedWorkspaceResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -33373,6 +33761,157 @@ func (r SuspendManagedWorkspaceResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SuspendManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteManagedUserResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedUser
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteManagedUserResponse) GetJSON200() *ManagedUser {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteManagedUserResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteManagedUserResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteManagedUserResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteManagedUserResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteManagedUserResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetManagedUserResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedUser
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetManagedUserResponse) GetJSON200() *ManagedUser {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetManagedUserResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetManagedUserResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetManagedUserResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetManagedUserResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetManagedUserResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutManagedUserResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedUser
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ManagedUser
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutManagedUserResponse) GetJSON200() *ManagedUser {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r PutManagedUserResponse) GetJSON201() *ManagedUser {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PutManagedUserResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutManagedUserResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutManagedUserResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutManagedUserResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutManagedUserResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -40470,6 +41009,26 @@ func (c *ClientWithResponses) UpdateManagedWorkspaceWithResponse(ctx context.Con
 	return ParseUpdateManagedWorkspaceResponse(rsp)
 }
 
+// GetManagedOutcomeWithResponse What became of a request the app sent for a user, by its Idempotency-Key.
+//
+// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
+// the manage key. It works in active, suspended and deleting, until the rows are removed, and for a user removed
+// since. Never content.
+//
+// not_found: never used, freed because nothing was sent, or past the retention; also for a `user` the workspace never
+// had. It carries `history` too. It is no proof that nothing was sent when a stop or a restore lies between.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/outcome (the `GetManagedOutcome` operationId).
+func (c *ClientWithResponses) GetManagedOutcomeWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *GetManagedOutcomeParams, reqEditors ...RequestEditorFn) (*GetManagedOutcomeResponse, error) {
+	rsp, err := c.GetManagedOutcome(ctx, ws, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetManagedOutcomeResponse(rsp)
+}
+
 // RestoreManagedWorkspaceWithResponse Take back the app's own deletion within its grace period.
 //
 // The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
@@ -40519,6 +41078,51 @@ func (c *ClientWithResponses) SuspendManagedWorkspaceWithResponse(ctx context.Co
 		return nil, err
 	}
 	return ParseSuspendManagedWorkspaceResponse(rsp)
+}
+
+// DeleteManagedUserWithResponse Remove a user and destroy the credentials of their connections.
+//
+// Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
+// under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
+// user_unknown when there never was one. Removing somebody counts for the hourly limit of destructions, a repeat doesn't.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws}/users/{external_id} (the `DeleteManagedUser` operationId).
+func (c *ClientWithResponses) DeleteManagedUserWithResponse(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*DeleteManagedUserResponse, error) {
+	rsp, err := c.DeleteManagedUser(ctx, ws, externalId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteManagedUserResponse(rsp)
+}
+
+// GetManagedUserWithResponse A user of the workspace, a disabled one too; user_unknown when there is none under this id.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/users/{external_id} (the `GetManagedUser` operationId).
+func (c *ClientWithResponses) GetManagedUserWithResponse(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*GetManagedUserResponse, error) {
+	rsp, err := c.GetManagedUser(ctx, ws, externalId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetManagedUserResponse(rsp)
+}
+
+// PutManagedUserWithResponse Add a user, or read the one with this id. No body.
+//
+// In creating, active and suspended. An id that belonged to a removed user makes a new one with a new kelso id.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/managed-workspaces/{ws}/users/{external_id} (the `PutManagedUser` operationId).
+func (c *ClientWithResponses) PutManagedUserWithResponse(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*PutManagedUserResponse, error) {
+	rsp, err := c.PutManagedUser(ctx, ws, externalId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutManagedUserResponse(rsp)
 }
 
 // ListManagingAppKeysWithResponse The app's own keys, both sets.
@@ -47737,6 +48341,39 @@ func ParseUpdateManagedWorkspaceResponse(rsp *http.Response) (*UpdateManagedWork
 	return response, nil
 }
 
+// ParseGetManagedOutcomeResponse parses an HTTP response from a GetManagedOutcomeWithResponse call
+func ParseGetManagedOutcomeResponse(rsp *http.Response) (*GetManagedOutcomeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetManagedOutcomeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedOutcome
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseRestoreManagedWorkspaceResponse parses an HTTP response from a RestoreManagedWorkspaceWithResponse call
 func ParseRestoreManagedWorkspaceResponse(rsp *http.Response) (*RestoreManagedWorkspaceResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -47823,6 +48460,112 @@ func ParseSuspendManagedWorkspaceResponse(rsp *http.Response) (*SuspendManagedWo
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteManagedUserResponse parses an HTTP response from a DeleteManagedUserWithResponse call
+func ParseDeleteManagedUserResponse(rsp *http.Response) (*DeleteManagedUserResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteManagedUserResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedUser
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetManagedUserResponse parses an HTTP response from a GetManagedUserWithResponse call
+func ParseGetManagedUserResponse(rsp *http.Response) (*GetManagedUserResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetManagedUserResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedUser
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutManagedUserResponse parses an HTTP response from a PutManagedUserWithResponse call
+func ParsePutManagedUserResponse(rsp *http.Response) (*PutManagedUserResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutManagedUserResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedUser
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ManagedUser
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

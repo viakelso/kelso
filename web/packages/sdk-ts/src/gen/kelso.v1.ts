@@ -4151,7 +4151,7 @@ export interface paths {
          * Remove a user and destroy the credentials of their connections.
          * @description Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
          *     under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
-         *     user_unknown when there never was one. Counts for the hourly limit of destructions.
+         *     user_unknown when there never was one. Removing somebody counts for the hourly limit of destructions, a repeat doesn't.
          */
         delete: operations["deleteManagedUser"];
         options?: never;

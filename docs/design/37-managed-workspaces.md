@@ -7,10 +7,11 @@
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
-> it can list and retire its keys, and create, read, list, suspend, delete and restore its workspaces and set their policy.
+> it can list and retire its keys, create, read, list, suspend, delete and restore its workspaces and set their policy, add and
+> remove their users, and ask what became of a request.
 > A workspace stays `creating`, because nothing gives it a broker yet, and a deletion doesn't get past its grace period,
 > because nothing confirms yet that brokers have nothing left of the workspace. Of the hourly limits only the one for
-> destructions is in use, for deleting a workspace. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> destructions is in use, for deleting a workspace and removing a user. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -1659,6 +1660,8 @@ allow is refused with that state's code:
   its key could then remove the traces.
 - **What the operator suspended or deleted, only the operator brings back.** The app resumes and restores only what it
   suspended or deleted itself, and can't end the grace period of a deletion that the operator ordered too.
+- **Adding a user** makes a member without an account and with the role `member`. Who added or removed them, the app and its
+  key, is in the workspace's log. An app can add users while the workspace is being created.
 - **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving) and destroys the credentials of
   their personal connections. Removing them again repeats the destruction. The same `external_id` later makes a new
   user, with a new `usr_…` id and without the old one's connections, approvals or tokens.

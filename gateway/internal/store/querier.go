@@ -1598,6 +1598,8 @@ type Querier interface {
 	TeamCountUsers(ctx context.Context, workspaceID string) (int64, error)
 	// The offer to a user who is no admin any more.
 	TeamDropOwnerOfferTo(ctx context.Context, workspaceID string, userID string) (int64, error)
+	// A managing app's user: the one who is there, else the one removed last.
+	TeamExternalUser(ctx context.Context, workspaceID string, externalID string) (User, error)
 	// An invite by id with the role's name, locked until the transaction ends: two accepts of one invite serialise, and
 	// the second sees the first's accepted_at.
 	TeamGetInvite(ctx context.Context, workspaceID string, iD string) ([]TeamGetInviteRow, error)
@@ -1605,7 +1607,8 @@ type Querier interface {
 	TeamGrantRole(ctx context.Context, workspaceID string, iD string, userID string, roleID string) (int64, error)
 	TeamHandleTaken(ctx context.Context, workspaceID string, handle string) (bool, error)
 	TeamInsertInvite(ctx context.Context, arg TeamInsertInviteParams) (Invite, error)
-	// A membership's workspace side (29 Membership): account_id is NULL for a managed user (27).
+	// A membership's workspace side (29 Membership): account_id is NULL for a managed user (27), and external_id for everybody
+	// but a managing app's users (37).
 	TeamInsertUser(ctx context.Context, arg TeamInsertUserParams) (User, error)
 	TeamInviteTTLSet(ctx context.Context, inviteTtlS int32, workspaceID string) (int64, error)
 	// Invites, newest first, with the role's name: open ones and those that ended after @since.

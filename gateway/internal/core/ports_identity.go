@@ -266,6 +266,15 @@ type TeamUser struct {
 	LeftAt      *time.Time `json:"left_at,omitempty"`
 }
 
+// ExternalUser is a user of a managed workspace as its managing app sees them (37 API).
+type ExternalUser struct {
+	ID         UserID
+	ExternalID string // the app's own name for them
+	Created    time.Time
+	Disabled   bool
+	Removed    *time.Time
+}
+
 // Invite is an invitation as the admin API shows it; the token is shown once, at creation.
 type Invite struct {
 	ID         InviteID   `json:"id"`

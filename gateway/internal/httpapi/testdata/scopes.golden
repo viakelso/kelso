@@ -50,6 +50,7 @@ DecideDeviceAuthorization -
 DeleteAccessBundle -
 DeleteAgent -
 DeleteIdentityProvider admin:users
+DeleteManagedUser workspaces:manage
 DeleteManagedWorkspace workspaces:manage
 DeleteNotificationSettings -
 DeleteSubscription events:read admin:connections
@@ -91,6 +92,8 @@ GetIdempotencyKey ops:read ops:write events:watch events:read
 GetIdentityProvider admin:users
 GetInclusionProof audit:read
 GetLatestCheckpoint audit:read
+GetManagedOutcome workspaces:manage
+GetManagedUser workspaces:manage
 GetManagedWorkspace workspaces:manage
 GetMe -
 GetNotificationSettings -
@@ -160,6 +163,7 @@ PutAccessLimits admin:policy
 PutConfirmationSettings admin:users
 PutConnectionCredential admin:connections admin:personal_connections
 PutConnectionMembers admin:connections admin:personal_connections
+PutManagedUser workspaces:manage
 PutNotificationSettings -
 PutPermissions admin:policy
 PutPersonalPolicy admin:connections admin:personal_connections

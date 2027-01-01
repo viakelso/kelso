@@ -35,7 +35,7 @@ type Error struct {
 	Approval   string        // approval id, when one exists
 	Sent       bool          // a request may have reached the broker (the call failed during or after execution)
 	Reached    Reached       // whether a request of the call may have reached the service; read it with ReachedService
-	History    string        // workspace_deleted, workspace_unknown, user_unknown: the database's history they were read from (37)
+	History    string        // workspace_deleted, workspace_unknown, user_unknown, an outcome that is not_found: the database's history they were read from (37)
 	Final      bool          // workspace_deleting: it can't be restored any more
 	Choices    []Choice      // account_ambiguous, account_unknown, outside_focus: accounts the caller can see that could run the op
 	Err        error         // internal cause; logged, never sent

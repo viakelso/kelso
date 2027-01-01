@@ -30,6 +30,11 @@ import (
 
 func (p *product) send(token, method, path, body string) answer {
 	p.t.Helper()
+	return p.serve(p.signed(token, method, path, body))
+}
+
+func (p *product) signed(token, method, path, body string) *http.Request {
+	p.t.Helper()
 	nonce, err := p.tokens.DPoPNonce(p.t.Context(), p.cfg.Workspace)
 	if err != nil {
 		p.t.Fatal(err)
@@ -40,7 +45,7 @@ func (p *product) send(token, method, path, body string) answer {
 	}
 	r.Header.Set("Authorization", "DPoP "+token)
 	r.Header.Set("DPoP", p.dpop.proof(p.t, method, gwOrigin+r.URL.EscapedPath(), nonce, token))
-	return p.serve(r)
+	return r
 }
 
 // An app makes a workspace through the API. It has its own keys, policy and app from the first moment, nobody owns it, and
@@ -421,6 +426,99 @@ func TestManagedWorkspaceCommands(t *testing.T) {
 	for event, want := range map[string]int{managed.EventSuspended: 1, managed.EventResumed: 1, removal.EventBegun: 2, removal.EventRestored: 1} {
 		if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2`, home, event); n != want {
 			t.Errorf("%s: %d entries in the home workspace's log, want %d", event, n, want)
+		}
+	}
+}
+
+// An app adds and removes a user through the API. Removing ends every access of theirs, and the app still learns what became of
+// what it sent for them, but nothing of what an agent or another app sent.
+func TestManagedWorkspaceUsers(t *testing.T) {
+	home, other, _ := newSides(t)
+	p, fix := newProduct(t, home), team.New(t, home.db)
+	doc, err := contract.LoadContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsp, app, tok := string(other.cfg.Workspace), string(p.app.ID), p.token("m1")
+	storetest.Manage(t, home.db, wsp, app)
+	path := "/v1/managed-workspaces/" + wsp
+	type user struct {
+		ID       string    `json:"id"`
+		External string    `json:"external_id"`
+		Disabled bool      `json:"disabled"`
+		Removed  time.Time `json:"removed_at"`
+	}
+	do := func(method string, code int) (u user) {
+		t.Helper()
+		a := p.send(tok, method, path+"/users/u:1", "")
+		if err := json.Unmarshal(a.body, &u); err != nil || a.code != code || u.External != "u:1" {
+			t.Fatalf("%s: %d %s", method, a.code, a.body)
+		}
+		return u
+	}
+	refused := func(a answer, code int, problem string) {
+		t.Helper()
+		a.is(t, problem, code, problem)
+		if err := doc.Managed("refusal", a.body); err != nil {
+			t.Errorf("%s: %v: %s", problem, err, a.body)
+		}
+	}
+	u := do(http.MethodPut, http.StatusCreated)
+	if again := do(http.MethodPut, http.StatusOK); again.ID != u.ID {
+		t.Errorf("a repeat: %+v", again)
+	}
+	fix.Exec(`UPDATE users SET status = 'disabled' WHERE workspace_id = $1 AND id = $2`, wsp, u.ID)
+	if got := do(http.MethodGet, http.StatusOK); !got.Disabled || got.ID != u.ID {
+		t.Errorf("a disabled one: %+v", got)
+	}
+	fix.Exec(`UPDATE users SET status = 'active' WHERE workspace_id = $1 AND id = $2`, wsp, u.ID)
+
+	for key, scope := range map[string]string{
+		"own":     u.ID + "|" + app + "|" + app + "|" + u.ID,
+		"agent":   u.ID + "|" + app + "|" + app + "|" + team.NewID("agt_"),
+		"foreign": u.ID + "|" + team.NewID("app_") + "|" + app + "|" + u.ID,
+	} {
+		fix.Exec(`INSERT INTO idempotency_keys (workspace_id, principal_id, key, request_hash, created_at, response_status, response_ref, response, expires_at)
+			VALUES ($1, $2, $3, '\x01', now(), 200, 'call_1', '{"call":"call_1","status":"ok"}', now() + interval '1 hour')`, wsp, scope, key)
+	}
+	outcome := func(user, key string) answer {
+		t.Helper()
+		r := p.signed(tok, http.MethodGet, path+"/outcome?user="+user, "")
+		r.Header.Set("Idempotency-Key", key)
+		return p.serve(r)
+	}
+	known := func() {
+		t.Helper()
+		var o struct{ State, Status, Call, History string }
+		if a := outcome(u.ID, "own"); json.Unmarshal(a.body, &o) != nil || a.code != http.StatusOK || o.State != "done" || o.Status != "ok" || o.Call != "call_1" || o.History == "" {
+			t.Errorf("the outcome: %d %s", a.code, a.body)
+		}
+	}
+	known()
+	for _, key := range []string{"agent", "foreign", "never"} {
+		a := outcome(u.ID, key)
+		a.is(t, key, http.StatusNotFound, "not_found")
+		if !strings.Contains(string(a.body), `"history"`) {
+			t.Errorf("%s: no history in %s", key, a.body)
+		}
+	}
+	outcome(team.NewID("usr_"), "own").is(t, "somebody the workspace never had", http.StatusNotFound, "not_found")
+	outcome("u:1", "own").is(t, "the app's own name", http.StatusBadRequest, "invalid_input")
+
+	if gone := do(http.MethodDelete, http.StatusOK); gone.ID != u.ID || gone.Removed.IsZero() {
+		t.Errorf("removed: %+v", gone)
+	}
+	refused(p.send(tok, http.MethodGet, path+"/users/u:1", ""), http.StatusForbidden, "user_unknown")
+	known()
+	storetest.SetManaged(t, home.db, wsp, "suspended_by_operator = true")
+	known()
+	if next := do(http.MethodPut, http.StatusCreated); next.ID == u.ID {
+		t.Error("a removed user came back")
+	}
+	for _, event := range []string{"user.joined", "user.left"} {
+		if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2
+			AND entry || convert_from(content, 'UTF8')::jsonb @> jsonb_build_object('user', $3::text, 'app', $4::text, 'with_kid', 'm1')`, wsp, event, u.ID, app); n != 1 {
+			t.Errorf("%s: %d entries of the app's key in the workspace's log", event, n)
 		}
 	}
 }

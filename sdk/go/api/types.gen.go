@@ -11079,6 +11079,13 @@ type UpdateManagedWorkspaceJSONBody struct {
 	Policy ManagedPolicy `json:"policy"`
 }
 
+// GetManagedOutcomeParams defines parameters for GetManagedOutcome.
+type GetManagedOutcomeParams struct {
+	// User The user's kelso id.
+	User           string `form:"user" json:"user"`
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // CreateAccessBundleParams defines parameters for CreateAccessBundle.
 type CreateAccessBundleParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`

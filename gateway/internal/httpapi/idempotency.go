@@ -197,18 +197,11 @@ func (s *Server) GetIdempotencyKey(ctx context.Context, req gen.GetIdempotencyKe
 	if err != nil {
 		return nil, err
 	}
-	var out gen.IdempotencyOutcome
-	switch e.State {
-	case idempotency.InFlight:
-		out.State = gen.IdempotencyOutcomeStateInProgress
-	case idempotency.Lost:
-		out.State = gen.IdempotencyOutcomeStateUnknownOutcome
-		unknown := gen.IdempotencyOutcomeReachedServiceUnknown
-		out.ReachedService = &unknown
-	case idempotency.Finished:
-		if out, err = s.lookupOutcome(ctx, p, e.Outcome); err != nil {
-			return nil, err
-		}
+	out, err := s.outcomeNow(ctx, p, e)
+	if err != nil {
+		return nil, err
+	}
+	if e.State == idempotency.Finished {
 		accessuse.Count(ctx)
 	}
 	// What the request was takes the scopes of its own route; before it finished only its state is told.
@@ -226,6 +219,21 @@ func (s *Server) GetIdempotencyKey(ctx context.Context, req gen.GetIdempotencyKe
 	}
 	info(ctx).header.Set("Cache-Control", "no-store")
 	return gen.GetIdempotencyKey200JSONResponse(out), nil
+}
+
+// outcomeNow renders what became of p's request so far.
+func (s *Server) outcomeNow(ctx context.Context, p core.Principal, e idempotency.Entry) (out gen.IdempotencyOutcome, err error) {
+	switch e.State {
+	case idempotency.InFlight:
+		out.State = gen.IdempotencyOutcomeStateInProgress
+	case idempotency.Lost:
+		out.State = gen.IdempotencyOutcomeStateUnknownOutcome
+		unknown := gen.IdempotencyOutcomeReachedServiceUnknown
+		out.ReachedService = &unknown
+	case idempotency.Finished:
+		return s.lookupOutcome(ctx, p, e.Outcome)
+	}
+	return out, nil
 }
 
 // lookupOutcome renders a finished request's outcome for a lookup.
