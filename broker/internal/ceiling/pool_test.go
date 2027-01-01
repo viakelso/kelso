@@ -299,3 +299,111 @@ func TestPoolSmallBurstLeavesWaitingCall(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPoolOverduePollsCannotStarveCalls(t *testing.T) {
+	root := ceiling.NewPoolGroups()
+	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: .83, Burst: 50}}}
+	bind := func(id string) *ceiling.Groups {
+		g := root.ForStore(id)
+		g.SharedApp("con", true)
+		g.Share("con", "service\x00app\x00team")
+		return g
+	}
+	caller := bind("caller")
+	polls := make([]*ceiling.Groups, 20)
+	pending := make([]bool, 20)
+	for i := range polls {
+		polls[i] = bind(fmt.Sprint(i))
+	}
+	for range 50 {
+		_ = caller.Call("con", m, "core", t0)
+	}
+	calls := 0
+	last := t0
+	for tick := 0; tick < 12000; tick++ {
+		now := t0.Add(time.Duration(tick) * 100 * time.Millisecond)
+		for i, g := range polls {
+			if tick%200 == i*10 {
+				pending[i] = true
+			}
+			if pending[i] {
+				ok, _ := g.Poll("con", m, "core", 1, true, now)
+				if ok {
+					pending[i] = false
+				}
+			}
+		}
+		if caller.Call("con", m, "core", now) == nil {
+			calls++
+			last = now
+		}
+		if now.Sub(last) > 5*time.Second {
+			t.Fatalf("call starved for %v after %d calls", now.Sub(last), calls)
+		}
+	}
+	if calls == 0 {
+		t.Fatal("no calls admitted")
+	}
+}
+
+func BenchmarkPoolStoreClosure(b *testing.B) {
+	for b.Loop() {
+		b.StopTimer()
+		root := ceiling.NewPoolGroups()
+		stores := make([]*ceiling.Groups, 1000)
+		m := groupManifest()
+		for i := range stores {
+			stores[i] = root.ForStore(fmt.Sprint(i))
+			for j := range 10 {
+				con := fmt.Sprint(j)
+				stores[i].SharedApp(con, true)
+				stores[i].Share(con, fmt.Sprint("app", i))
+				_ = stores[i].Call(con, m, "core", t0)
+			}
+		}
+		b.StartTimer()
+		stores[500].ForgetStore()
+	}
+}
+
+func TestPoolBackgroundCanWaitBehindSustainedCalls(t *testing.T) {
+	root := ceiling.NewPoolGroups()
+	a, b := root.ForStore("caller"), root.ForStore("background")
+	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: .83, Burst: 50}}}
+	for _, g := range []*ceiling.Groups{a, b} {
+		g.SharedApp("con", true)
+		g.Share("con", "app/team")
+	}
+	for range 50 {
+		_ = a.Call("con", m, "core", t0)
+	}
+	for tick := range 24000 {
+		now := t0.Add(time.Duration(tick) * 100 * time.Millisecond)
+		_ = a.Call("con", m, "core", now)
+		if b.Background("con", m, "core", 1, now) == nil {
+			t.Fatal("background spent the waiting call's refill")
+		}
+	}
+}
+
+func TestPoolUrgentPollPrecedesOrdinaryPoll(t *testing.T) {
+	root := ceiling.NewPoolGroups()
+	a, b, c := root.ForStore("drain"), root.ForStore("ordinary"), root.ForStore("urgent")
+	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 2}}}
+	for _, g := range []*ceiling.Groups{a, b, c} {
+		g.SharedApp("con", true)
+		g.Share("con", "app/team")
+	}
+	for range 2 {
+		_ = a.Call("con", m, "core", t0)
+	}
+	_, _ = b.Poll("con", m, "core", 1, false, t0)
+	_, _ = c.Poll("con", m, "core", 1, true, t0)
+	now := t0.Add(2 * time.Second)
+	if ok, _ := b.Poll("con", m, "core", 1, false, now); ok {
+		t.Fatal("ordinary poll passed waiting urgent poll")
+	}
+	if ok, _ := c.Poll("con", m, "core", 1, true, now); !ok {
+		t.Fatal("urgent poll did not run")
+	}
+}

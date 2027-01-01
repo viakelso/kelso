@@ -42,7 +42,8 @@ import (
 // Connections whose service counts one limit for them (Share) have a second bucket together. Calls, polls and background
 // calls of them all count in it, but only polls and background calls have to find room there too, so those give way to
 // everybody's calls. A standalone broker refuses calls by their own connection's bucket alone. A pool also enforces the
-// provider's shared app bucket, with a turn per waiting store within each class (pool.go).
+// provider's shared app bucket, with a turn per waiting store within each class (pool.go). Waiting pool calls
+// precede urgent polls across stores; the standalone urgent-poll bound above does not apply to a pool.
 
 // maxGroupKeys triggers eviction; the fullest buckets go first (a full bucket holds no state worth keeping).
 // Pool provider buckets with spent allowance or a cooldown stay until full, as do held calls in debt.
@@ -380,7 +381,7 @@ func (g *Groups) evict(now time.Time) {
 		delete(g.buckets, x.k)
 		if g.pool {
 			delete(g.cooldown, x.k)
-			for _, class := range []string{"call", "poll", "background"} {
+			for _, class := range []string{"call", "urgent", "poll", "background"} {
 				delete(g.turns, poolTurnKey{x.k, class})
 			}
 		}
@@ -526,7 +527,11 @@ func (g *Groups) Poll(con string, m *manifest.Manifest, group string, n float64,
 	b, shared := g.bucketsOf(con, group, rg, now)
 	n = math.Min(math.Max(n, 0), b.share*b.burst)
 	ok, wait := b.fits(n, urgent, now)
-	if pause := g.poolWait(con, group, "poll", shared, n, now, ok); pause > 0 {
+	class := "poll"
+	if urgent {
+		class = "urgent"
+	}
+	if pause := g.poolWait(con, group, class, shared, n, now, ok); pause > 0 {
 		return false, pause
 	}
 	if g.pool && g.appCon[con] && !ok {
@@ -546,7 +551,7 @@ func (g *Groups) Poll(con string, m *manifest.Manifest, group string, n float64,
 	if shared != nil {
 		shared.poll(n, urgent)
 	}
-	g.poolServed(con, group, "poll")
+	g.poolServed(con, group, class)
 	return true, 0
 }
 

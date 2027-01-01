@@ -562,7 +562,7 @@ This section is about services with bound uses, and about others as far as someb
 ### The steps
 
 **Current pool support:** OAuth apps can be offered from a pool. Calls, polls and background reads share the
-app's rate by service workspace and method group ([37](37-managed-workspaces.md#oauth-apps)). Socket Mode content is unavailable in a pool. Signed lifecycle
+app's rate by service workspace and method group when the app is known; connections whose app cannot be learned take no part in that shared count ([37](37-managed-workspaces.md#oauth-apps)). Socket Mode content is unavailable in a pool. Signed lifecycle
 events, an index of installations across stores and durable uninstall fences are later work, as are the steps
 below. Slack itself refuses old tokens after an uninstall. On each store's next call `token_revoked`,
 `account_inactive` and `app_uninstalled` are credential failures and its connection is shown as having no access,

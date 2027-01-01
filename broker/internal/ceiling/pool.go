@@ -74,8 +74,20 @@ func (g *Groups) poolWait(con, group, class string, b *groupBucket, cost float64
 	if next[0].store != store {
 		return max(b.waitFor(cost), time.Duration(math.Ceil(cost/b.rate*1e3))*time.Millisecond)
 	}
+	// Pool-wide call priority prevents separately admitted overdue watches from renewing a claim forever.
 	if class == "call" {
-		return b.waitFor(b.floor(now) + cost)
+		b.claim, b.want = 0, 0
+		return b.waitFor(cost)
+	}
+	for _, priority := range []string{"call", "urgent"} {
+		if priority == "urgent" && class != "poll" {
+			continue
+		}
+		for _, turn := range g.turns[poolTurnKey{key, priority}] {
+			if turn.until.After(now) {
+				return max(b.waitFor(cost), time.Duration(math.Ceil(cost/b.rate*1e3))*time.Millisecond)
+			}
+		}
 	}
 	return 0
 }

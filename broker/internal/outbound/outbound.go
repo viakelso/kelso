@@ -655,11 +655,18 @@ func (o *Outbound) providerWait(c verify.Call, resp *http.Response) {
 		return
 	}
 	now := o.c.Now()
-	until := now.Add(time.Second) // a 429 without a usable Retry-After still calls for backoff
-	if seconds, err := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 32); err == nil {
-		until = now.Add(time.Duration(max(seconds, 1)) * time.Second)
-	} else if date, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil && date.After(now) {
-		until = date
+	o.c.Groups.Cooldown(c.Record.ID, c.RateGroup, now.Add(providerRetryAfter(resp.Header.Get("Retry-After"), now)))
+}
+
+const maxProviderWait = 10 * time.Minute
+
+// A bad provider header must recover without restarting every store sharing the budget.
+func providerRetryAfter(value string, now time.Time) time.Duration {
+	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil {
+		return time.Duration(min(max(seconds, 1), uint64(maxProviderWait/time.Second))) * time.Second
 	}
-	o.c.Groups.Cooldown(c.Record.ID, c.RateGroup, until)
+	if date, err := http.ParseTime(value); err == nil && date.After(now) {
+		return min(date.Sub(now), maxProviderWait)
+	}
+	return time.Second
 }

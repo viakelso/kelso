@@ -1626,16 +1626,21 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
   kept back, as with the connection's own.
 - A connector whose MCP servers want an app of their own (slot `mcp_app`) has no sign-in for them in a managed workspace yet.
 - The provider's own page shows the name of the OAuth app. Only the product's own app makes that page show the product.
-- **Limits a service sets per app** (`rate_share.by=app`) hold for all stores that use the same OAuth app in the same
-  service workspace, separately for each method group. One coordinator in the pool process counts ordinary calls,
-  polls and background reads against that published budget, as well as each connection's own ceiling. A narrower
-  connection ceiling never narrows the provider's bucket for other stores. Waiting stores take turns within each
-  class: one pending turn per store, method group and class, with no request or content queued. An abandoned turn
-  expires; closing a store removes its turns, but keeps shared bucket state. Poll reserves and the background half
-  still hold ([39](39-long-reads.md)). A service's `429` pauses all stores on that budget for its `Retry-After`.
-  Without a usable `Retry-After`, kelso backs off for one second. A spent provider bucket stays through cache
-  eviction and store reopening, so those don't restart its allowance. The counts are in memory, as on a standalone
-  broker: a process restart starts them afresh. **Two pool processes
+- **Limits a service sets per app** (`rate_share.by=app`) hold for all stores that use the same OAuth app in
+  the same service workspace, separately for each method group. A connection whose app kelso cannot learn
+  takes no part in this shared count. One coordinator in the pool process counts ordinary calls, polls and
+  background reads against that published budget, as well as each connection's own ceiling. A narrower
+  connection ceiling never narrows the provider's bucket for other stores. Waiting stores take turns within
+  each class: one pending turn per store, method group and class, with no request or content queued. An
+  abandoned turn expires; closing a store removes its turns, but keeps shared bucket state. Poll reserves and
+  the background half still hold ([39](39-long-reads.md)). In pools a waiting call takes priority over polls,
+  including urgent ones; urgent polls take priority within the poll class. Watches that miss their caps report
+  the existing late/gap state. Background reads can starve under sustained calls or polls. Ordinary brokers
+  keep their existing urgent-poll behaviour. A service's `429` pauses all stores on that budget for its
+  `Retry-After`, capped at ten minutes for seconds and dates alike. After the cap a request may try again;
+  another refusal starts another wait. Without a usable `Retry-After`, kelso backs off for one second. A spent
+  provider bucket stays through cache eviction and store reopening, so those don't restart its allowance. The
+  counts are in memory, as on a standalone broker: a process restart starts them afresh. **Two pool processes
   using the same app count independently**; the operator must divide the service's allowance between them.
 - **Socket Mode content events aren't available in a pool yet.** Calls and polling watches work; polling retains
   the missing edits, deletions, reactions and old-thread replies named in the watch's coverage. Stream-only watches
