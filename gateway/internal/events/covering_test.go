@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 // covers is since when a watch covers, as its owner sees it.
@@ -210,27 +212,32 @@ func newUnanswered(t *testing.T) fed {
 // returns the report's error. meanwhile runs when the report waits for the row.
 func (f fed) reportDuring(change func(q *store.Queries) error, meanwhile func()) error {
 	f.t.Helper()
-	tx, err := f.db.Admin.Begin(f.ctx)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := change(store.New(tx)); err != nil {
+	changed, commit, committed := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	release := sync.OnceFunc(func() { close(commit) })
+	defer release()
+	go func() {
+		committed <- f.st.WithWorkspace(f.ctx, f.wsp, func(q *store.Queries) error {
+			if err := change(q); err != nil {
+				return err
+			}
+			close(changed)
+			<-commit
+			return nil
+		})
+	}()
+	select {
+	case <-changed:
+	case err := <-committed:
 		f.t.Fatal(err)
 	}
 	reported := make(chan error, 1)
 	go func() { reported <- f.reportsAs("brk_test", new(true)) }()
-	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
-		if len(reported) > 0 {
-			f.t.Fatalf("the report didn't wait for the source: %v", <-reported)
-		}
-		if err := f.db.Admin.QueryRow(f.ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE $1::int = ANY (pg_blocking_pids(pid)))`, int32(tx.Conn().PgConn().PID())).Scan(&waiting); err != nil {
-			f.t.Fatal(err)
-		}
+	if !storetest.Open(f.t, f.db.AppDSN).WaitBlocked(f.ctx) {
+		f.t.Fatal("the report didn't wait for the source")
 	}
 	meanwhile()
-	if err := tx.Commit(f.ctx); err != nil {
+	release()
+	if err := <-committed; err != nil {
 		f.t.Fatal(err)
 	}
 	return <-reported
