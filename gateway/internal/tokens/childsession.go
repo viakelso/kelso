@@ -132,7 +132,7 @@ func (c *ChildSessions) Mint(ctx context.Context, q *store.Queries, wsp core.Wor
 		}
 		from = maxTaint(from, cur)
 	}
-	taint := from
+	taint := maxTaint(from, r.Floor)
 	if r.App != "" {
 		f, err := q.AppFloor(ctx, string(wsp), string(r.App))
 		if store.IsNotFound(err) {
@@ -165,12 +165,25 @@ func (c *ChildSessions) Mint(ctx context.Context, q *store.Queries, wsp core.Wor
 		exp = parent.ExpiresAt
 	}
 	// The child is created by whoever created its parent: it is in the same lineage (05 Work sessions), so the
-	// minted agent, a descendant of that family, can join it later and its revocation closes it.
-	ws, err := q.InsertWorkSession(ctx, store.InsertWorkSessionParams{
-		WorkspaceID: string(wsp), ID: ids.New(ids.PrefixSession), RootPrincipalID: parent.RootPrincipalID,
-		CreatorFamilyID: parent.CreatorFamilyID, CreatorPrincipalID: parent.CreatorPrincipalID,
-		ParentSessionID: &parent.ID, Taint: string(taint), ConfMax: parent.ConfMax, CreatedAt: now, ExpiresAt: exp,
-	})
+	// minted agent, a descendant of that family, can join it later and its revocation closes it. Managed work instead
+	// selects the shared session: ending one token never forgets what the user's other agents read.
+	var ws store.WorkSession
+	if r.Existing != "" {
+		ws, err = q.LockWorkSession(ctx, string(wsp), string(r.Existing))
+		if err != nil {
+			return core.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
+		}
+		if ws.RootPrincipalID != string(root) || ws.ClosedAt != nil || ws.ContinuedBy != nil || !now.Before(ws.ExpiresAt) {
+			return core.WorkSession{}, kelso.New(problem.SessionEnded, "")
+		}
+		ws, err = q.MergeManagedSessionState(ctx, string(taint), parent.ConfMax, string(wsp), ws.ID)
+	} else {
+		ws, err = q.InsertWorkSession(ctx, store.InsertWorkSessionParams{
+			WorkspaceID: string(wsp), ID: ids.New(ids.PrefixSession), RootPrincipalID: parent.RootPrincipalID,
+			CreatorFamilyID: parent.CreatorFamilyID, CreatorPrincipalID: parent.CreatorPrincipalID,
+			ParentSessionID: &parent.ID, Taint: string(taint), ConfMax: parent.ConfMax, CreatedAt: now, ExpiresAt: exp,
+		})
+	}
 	if err != nil {
 		return core.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
 	}
@@ -189,6 +202,6 @@ func (c *ChildSessions) Mint(ctx context.Context, q *store.Queries, wsp core.Wor
 			return core.WorkSession{}, kelso.Wrap(problem.Internal, err, "")
 		}
 	}
-	return core.WorkSession{ID: core.SessionID(ws.ID), Taint: taint, ConfMax: ws.ConfMax, CreatedAt: ws.CreatedAt,
+	return core.WorkSession{ID: core.SessionID(ws.ID), Taint: core.Taint(ws.Taint), ConfMax: ws.ConfMax, CreatedAt: ws.CreatedAt,
 		ExpiresAt: ws.ExpiresAt}, nil
 }

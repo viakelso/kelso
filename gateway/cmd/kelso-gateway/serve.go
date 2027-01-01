@@ -566,7 +566,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.accounts, err = accounts.New(accounts.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Log: log}); err != nil {
 		return err
 	}
-	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
+	if g.jobs, err = jobs.New(g.backgroundConfig(),
 		g.backgroundJobs(alog)...); err != nil {
 		return err
 	}
@@ -619,7 +619,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pstore.UseCovers(covers)
 	pstore.UseConnectorLocks(contentcfg.Locks(reg))
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
-	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: brokerpools.New(g.idn), Data: km, Grant: km,
+	pools := brokerpools.New(g.idn)
+	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: pools, StoreEnrolled: g.storeEnrolled, Data: km, Grant: km,
 		ServiceQuestions: mcpwire.Protocol, ServiceQuestionRetention: f.serviceQuestionRetention,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
@@ -736,6 +737,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	previews := &laterPreviews{} // the content release renders its previews; set below
 	g.lease = g.idn.NewLease()
 	results := pipeline.NewResults(clock, resultsTTL, 10000)
+	decisionClients, err := managed.NewDecisionClients(managed.DecisionConfig{Registry: managing, Store: st, Live: g.live, Ordinary: appReg, Issuer: cfg.Origin, KeysSeen: appReg.RecordManagedDecisionKeys})
+	if err != nil {
+		return err
+	}
 	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
 		ServiceRetention: f.serviceQuestionRetention,
 		MayChangeConnection: func(ctx context.Context, p core.Principal, con core.ConnectionID) error {
@@ -752,7 +757,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Confirmer: conf, Verifier: conf,
 		Access:    g.events,
 		Recording: results.Recording, Connection: cat.Connection,
-		Clients: appReg}) // 35 Client approvals
+		Clients: decisionClients}) // 35 Client approvals
 	if err != nil {
 		return err
 	}
@@ -2172,4 +2177,21 @@ func mergeOps(sets ...core.InternalOps) core.InternalOps {
 		maps.Copy(out, ops)
 	}
 	return out
+}
+
+func (g *gateway) storeEnrolled(ctx context.Context, wsp core.WorkspaceID) error {
+	due, err := g.managed.StoreEnrolled(ctx, wsp)
+	if err == nil && due {
+		g.jobs.Wake(managedJob, g.cfg.Workspace)
+	}
+	return err
+}
+
+func (g *gateway) backgroundConfig() jobs.Config {
+	return jobs.Config{Home: g.cfg.Workspace, Directory: g.idn, Exists: g.st.WorkspaceExists, Log: g.log,
+		Readied: func(wsp core.WorkspaceID) {
+			if wsp != g.cfg.Workspace {
+				g.jobs.Wake(managedJob, g.cfg.Workspace)
+			}
+		}}
 }

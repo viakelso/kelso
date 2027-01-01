@@ -109,6 +109,8 @@ type Config struct {
 	Grant                    GrantKeys // the grant keys the keyset publishes
 	// Pools are the broker pools and whose stores they hold. nil: this gateway takes no pool.
 	Pools *brokerpools.Records
+	// StoreEnrolled runs after both sides of a pool store's enrolment have committed.
+	StoreEnrolled func(context.Context, core.WorkspaceID) error
 	// GID is the gateway identity hash (ADR-0025) the trust bundle carries.
 	GID []byte
 	// State receives StateReports; optional.

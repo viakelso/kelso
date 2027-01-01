@@ -202,8 +202,8 @@ const maxTime = 253402300799
 
 var (
 	effects     = []Effect{EffectOutward, EffectMoney, EffectCost, EffectDestructive, EffectSecurity, EffectIrreversible}
-	credOps     = []string{"put", "rotate", "delete", "disable", "check", "oauth.begin", "oauth.complete", "destroy"}
-	slotCredOps = []string{"put", "rotate", "oauth.begin", "oauth.complete", "destroy"}
+	credOps     = []string{"put", "rotate", "delete", "disable", "check", "oauth.begin", "oauth.complete", "destroy", OpStagingBegin, OpStagingStage, OpStagingActivate, OpStagingDrop}
+	slotCredOps = []string{"put", "rotate", "oauth.begin", "oauth.complete", "destroy", OpStagingBegin, OpStagingStage, OpStagingActivate, OpStagingDrop}
 )
 
 func invalid(reason string) error { return refuse(RefusalGrantInvalid, reason, nil) }
@@ -274,7 +274,7 @@ func validateAction(a Action) error {
 		return invalid("bad MCP reply hash")
 	}
 	// Order: Op, Slot, RH, DH, Srv, Tool, TDH, AH, Egress, Change, SH, Kind, Verb, Gen.
-	has := present(a.Op, a.Slot, a.RH, a.DH, a.Srv, a.Tool, a.TDH, a.AH, a.Egress, a.Change, a.SH, a.Kind, a.Verb, a.Gen)
+	has := present(a.Op, a.Slot, a.RH, a.DH, a.Srv, a.Tool, a.TDH, a.AH, a.Egress, a.Change, a.SH, a.Kind, a.Verb, a.Gen, a.StagingHash)
 	allowed := func(idx ...int) bool {
 		for i, h := range has {
 			if h && !slices.Contains(idx, i) {
@@ -298,6 +298,7 @@ func validateAction(a Action) error {
 		iKind
 		iVerb
 		iGen
+		iStagingHash
 	)
 	switch a.K {
 	case ActionHTTP:
@@ -314,13 +315,17 @@ func validateAction(a Action) error {
 			return invalid("bad mcp action")
 		}
 	case ActionCredential:
-		if !allowed(iOp, iSlot, iChange, iSH, iGen) || !slices.Contains(credOps, a.Op) ||
+		if !allowed(iOp, iSlot, iChange, iSH, iGen, iStagingHash) || !slices.Contains(credOps, a.Op) ||
 			(slices.Contains(slotCredOps, a.Op) && a.Slot == "") ||
 			((a.Op == "put" || a.Op == "rotate") != (a.Change != "")) ||
-			((a.Op == "destroy") != (a.Gen != 0)) ||
-			((a.Op == "oauth.complete") != (a.SH != nil)) || (a.SH != nil && len(a.SH) != 32) {
+			((a.Op == "destroy" || IsStaging(a.Op) && a.Op != OpStagingBegin) != (a.Gen != 0)) ||
+			((a.Op == "oauth.complete" || a.Op == OpStagingStage) != (a.SH != nil)) || (a.SH != nil && len(a.SH) != 32) {
 			return invalid("bad credential action")
 		}
+		if IsStaging(a.Op) != (a.StagingHash != nil) || a.StagingHash != nil && len(a.StagingHash) != 32 {
+			return invalid("bad staging action")
+		}
+
 	case ActionStream:
 		if !allowed(iOp, iKind) || (a.Op != "start" && a.Op != "stop") || a.Kind == "" {
 			return invalid("bad stream action")

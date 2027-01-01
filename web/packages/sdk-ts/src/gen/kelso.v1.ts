@@ -5192,7 +5192,7 @@ export interface components {
             scope?: string;
             client_assertion?: string;
             client_assertion_type?: string;
-            /** @description The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet. */
+            /** @description The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). */
             assertion?: string;
             /** @description JSON constraints (connections, may, ops, ttl, ip_allow). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused. may says what may be done on some of these connections, as ConnectionRights; it can only take away from what the caller may do. */
             kelso_constraints?: string;
@@ -9128,7 +9128,7 @@ export interface components {
         ManagedExternalId: string;
         /** @description The database's past this answer was read from. It changes when a backup is restored; two of them can only be equal or different. It decides whether a refusal may end an access (37 When the history changes). */
         HistoryId: string;
-        /** @description The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet. */
+        /** @description The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. */
         ActingUser: {
             /** @description The user's kelso id (usr_…). */
             id: string;

@@ -81,6 +81,11 @@ func (s *Service) clientGrantIn(ctx context.Context, q *store.Queries, p core.Pr
 	if _, err := ResolveClientDecider(p); err != nil || s.cfg.Clients == nil {
 		return clientGrant{}, nil
 	}
+	// Delivery already verified this asserted principal against the live ceiling. Reading it avoids an identity
+	// transaction inside the delivery's workspace transaction.
+	if q != nil && p.ActingUser != nil && p.Ceiling != nil {
+		return grantOf(p, core.AppClient{Scopes: p.Ceiling.Scopes}), nil
+	}
 	a, err := s.cfg.Clients.DecisionClient(ctx, q, p.Workspace, core.AppID(p.App))
 	switch {
 	case err == nil:
@@ -389,6 +394,11 @@ func (s *Service) clientDecide(ctx context.Context, p core.Principal, id core.Ap
 	if approve {
 		verdict = VerdictApprove
 	}
+	if cd.Spend != nil {
+		if err := cd.Spend(ctx); err != nil {
+			return core.Approval{}, err
+		}
+	}
 	err = s.tx(ctx, p.Workspace, func(q *store.Queries) error {
 		return s.clientDecideTx(ctx, q, dec, id, cd, verdict)
 	})
@@ -555,14 +565,14 @@ func clientDecidedEntry(rec record, user core.UserID, verdict string, st []byte,
 // clientDecisionCounts reports whether a recorded decision counts under spec at execution (08 rule 3: the policy now):
 // a decision on kelso's page always; one a client app made only while the app may still decide
 // (signed_approval_decisions on, approvals:decide in its scopes, the app active) and the spec accepts it (kelso_page_only, client_step_up).
-func (s *Service) clientDecisionCounts(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, d store.ApprovalDecision, spec core.ApproverSpec, floor bool) (bool, error) {
+func (s *Service) clientDecisionCounts(ctx context.Context, clients core.ClientDecisions, q *store.Queries, wsp core.WorkspaceID, d store.ApprovalDecision, spec core.ApproverSpec, floor bool) (bool, error) {
 	if d.ViaApp == nil {
 		return true, nil
 	}
-	if clientPolicy(spec, floor, d.StepUp) != nil || s.cfg.Clients == nil {
+	if clientPolicy(spec, floor, d.StepUp) != nil || clients == nil {
 		return false, nil
 	}
-	a, err := s.cfg.Clients.DecisionClient(ctx, q, wsp, core.AppID(*d.ViaApp))
+	a, err := clients.DecisionClient(ctx, q, wsp, core.AppID(*d.ViaApp))
 	switch {
 	case err == nil:
 		return slices.Contains(a.Scopes, core.ScopeApprovalsDecide), nil

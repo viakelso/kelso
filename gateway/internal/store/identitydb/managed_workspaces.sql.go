@@ -144,6 +144,8 @@ SELECT kelso_history()::text AS history,
        coalesce(d.state <> 'open', false)::boolean AS removing,
        (d.final_at IS NOT NULL)::boolean AS final,
        coalesce(a.steering, 'ask')::text AS steering,
+       coalesce(a.automation, 'automated')::text AS automation,
+       coalesce(a.mint_taint_floor, 'high')::text AS mint_taint_floor,
        coalesce(a.scopes, '{}')::text[] AS scopes,
        coalesce(a.connectors, '{}')::text[] AS connectors,
        coalesce(a.operations, '{}')::text[] AS operations,
@@ -176,6 +178,8 @@ type GetManagedStandingRow struct {
 	Removing            bool
 	Final               bool
 	Steering            string
+	Automation          string
+	MintTaintFloor      string
 	Scopes              []string
 	Connectors          []string
 	Operations          []string
@@ -210,6 +214,8 @@ func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (G
 		&i.Removing,
 		&i.Final,
 		&i.Steering,
+		&i.Automation,
+		&i.MintTaintFloor,
 		&i.Scopes,
 		&i.Connectors,
 		&i.Operations,

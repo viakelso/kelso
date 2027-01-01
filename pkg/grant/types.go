@@ -110,9 +110,10 @@ type Action struct {
 	Reply []byte `cbor:"reply,omitempty"`
 
 	// credential.
-	Change string `cbor:"change,omitempty"`
-	Gen    uint64 `cbor:"gen,omitempty"` // destroy: every sign-in up to this number
-	SH     []byte `cbor:"sh,omitempty"`  // SHA-256 of the OAuth state (oauth.complete)
+	Change      string `cbor:"change,omitempty"`
+	Gen         uint64 `cbor:"gen,omitempty"`          // destroy: every sign-in up to this number; staging: the exact generation
+	StagingHash []byte `cbor:"staging_hash,omitempty"` // staging_v1: complete request binding
+	SH          []byte `cbor:"sh,omitempty"`           // SHA-256 of the OAuth state (oauth.complete, staging.stage)
 
 	// stream.
 	Kind string `cbor:"kind,omitempty"`
@@ -280,6 +281,8 @@ const (
 	RefusalServiceQuestionResultUnavailable  = "service_question_result_unavailable"
 	RefusalServiceQuestionContainsCredential = "service_question_contains_credential"
 	RefusalAccountMismatch                   = "account_mismatch"
+	RefusalBindingMismatch                   = "binding_mismatch"
+	RefusalStagingUnsupported                = "staging_unsupported"
 	// RefusalAccountRenamed: the credential is the pinned account's, but the id the service's answers use for it, which
 	// rules may name (Google's address), is another one now. A new sign-in takes it.
 	RefusalAccountRenamed = "account_renamed"

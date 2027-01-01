@@ -901,3 +901,92 @@ func TestRestoredDropKeepsItsBindingDigest(t *testing.T) {
 		t.Fatalf("restored begin changed its binding: %v", err)
 	}
 }
+
+// The one-use exchange boundary is durable: a crash never sends a code twice or claims it was staged.
+func TestStagingExchangeClaimSurvivesRestart(t *testing.T) {
+	w := stagingWorld(t)
+	binding := store.StageBinding{Session: "cse_exchange", Connection: con1, Slot: "default", Owner: "usr_a", Scopes: []string{"repo"}}
+	var out store.StageOutcome
+	err := w.s.Update(func(tx *store.Tx) error {
+		var err error
+		out, err = tx.BeginStage(binding, testkit.Epoch.Add(time.Minute).UnixMilli())
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := out.Generation
+	if err := w.s.Update(func(tx *store.Tx) error {
+		var claimed bool
+		var err error
+		out, claimed, err = tx.ClaimStageExchange(binding, gen)
+		if err == nil && !claimed {
+			t.Fatal("first exchange wasn't claimed")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var reopenErr error
+	w.s, reopenErr = store.Open(context.Background(), store.Options{Path: filepath.Join(w.dir, "state.db"), KeyWrapper: w.keys, Workspace: workspace, BrokerGroup: group, Managed: true, Now: w.clock.Now})
+	if reopenErr != nil {
+		t.Fatal(reopenErr)
+	}
+	t.Cleanup(func() { _ = w.s.Close() })
+	if err := w.s.Update(func(tx *store.Tx) error {
+		var claimed bool
+		var err error
+		out, claimed, err = tx.ClaimStageExchange(binding, gen)
+		if claimed {
+			t.Fatal("uncertain code was claimed again")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != "dropped" || out.Code != "exchange_lost" {
+		t.Fatalf("uncertain exchange: %+v", out)
+	}
+	changed := binding
+	changed.Scopes = []string{"other"}
+	if err := w.s.View(func(tx *store.Tx) error { _, err := tx.StagingDetails(changed, gen); return err }); !errors.Is(err, store.ErrStageBindingMismatch) {
+		t.Fatalf("changed scope: %v", err)
+	}
+}
+
+func TestRepeatedBeginDoesNotRenewItsDeadline(t *testing.T) {
+	w := stagingWorld(t)
+	binding := store.StageBinding{Session: "cse_fixed_deadline", Connection: con1, Slot: "default", Owner: "usr_a"}
+	firstDeadline := w.clock.Now().Add(10 * time.Minute).UnixMilli()
+	var first, again store.StageOutcome
+	if err := w.s.Update(func(tx *store.Tx) error {
+		var err error
+		first, err = tx.BeginStage(binding, firstDeadline)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.Advance(time.Minute)
+	if err := w.s.Update(func(tx *store.Tx) error {
+		var err error
+		again, err = tx.BeginStage(binding, w.clock.Now().Add(10*time.Minute).UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if again.Generation != first.Generation {
+		t.Fatal("begin retry allocated another generation")
+	}
+	if err := w.s.View(func(tx *store.Tx) error {
+		details, err := tx.StagingDetails(binding, first.Generation)
+		if err == nil && details.Deadline != firstDeadline {
+			t.Fatal("retry renewed the original deadline")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

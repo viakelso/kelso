@@ -377,7 +377,7 @@ func (s *Server) replay(ctx context.Context, p core.Principal, o idempotency.Out
 			return nil, kelso.New(problem.Internal, "")
 		}
 		accessuse.Count(ctx)
-		return gen.CallOp200JSONResponse(gen.CallResult{Call: m.Call, Status: gen.CallResultStatus(m.Status),
+		return gen.CallOp200JSONResponse(gen.CallResult{ActingUser: actingUser(p.ActingUser), Call: m.Call, Status: gen.CallResultStatus(m.Status),
 			Decision: *m.Decision}), nil
 	}
 	code := problem.Code(m.Code)
@@ -436,7 +436,7 @@ func (s *Server) replayHeld(ctx context.Context, p core.Principal, a core.Approv
 			return nil, err
 		}
 		accessuse.Count(ctx)
-		return gen.CallOp200JSONResponse(gen.CallResult{Call: string(a.Call), Status: gen.CallResultStatusOk, Decision: dec}), nil
+		return gen.CallOp200JSONResponse(gen.CallResult{ActingUser: actingUser(a.ActingUser), Call: string(a.Call), Status: gen.CallResultStatusOk, Decision: dec}), nil
 	case core.ApprovalFailed:
 		code := problem.Internal
 		if a.Result != nil && a.Result.Code != "" {

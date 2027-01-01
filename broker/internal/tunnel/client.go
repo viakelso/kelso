@@ -648,6 +648,9 @@ func (s *session) hello(permit []byte) error {
 	h.FileProtocol = verify.FileProtocol() // streamed file steps (stream.go)
 	if c.State.Store().TakesOrders() {
 		h.DestroyProtocol = 1
+		if executor, ok := c.Exec.(interface{ StagingProtocol() uint32 }); ok {
+			h.StagingProtocol = executor.StagingProtocol()
+		}
 	}
 	if !s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Hello{Hello: h}}) {
 		return errSessionEnded
@@ -772,7 +775,7 @@ func credentialsDigest(cs []*brokerv1.CredentialSlotState, consents *brokerv1.Co
 		add(c)
 	}
 	if consents != nil {
-		add(&brokerv1.ConsentReport{Slots: consents.GetSlots()})
+		add(&brokerv1.ConsentReport{Slots: consents.GetSlots(), SignIns: consents.GetSignIns()})
 	}
 	var out [32]byte
 	h.Sum(out[:0])

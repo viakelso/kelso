@@ -3,6 +3,9 @@ package tunnelhub
 import (
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 )
 
 func TestServiceQuestionsAreOffUntilTheCompleteHumanPathAndBrokerAgree(t *testing.T) {
@@ -25,5 +28,28 @@ func TestServiceQuestionsAreOffUntilTheCompleteHumanPathAndBrokerAgree(t *testin
 				t.Fatal("wrong negotiated question capability or retention", version, seconds)
 			}
 		})
+	}
+}
+
+func TestAStagingHelloDoesNotAdvertiseServiceQuestions(t *testing.T) {
+	// Field 17 belongs to staging in the deployed protocol. A staging-only broker has no person-answer capability.
+	var hello brokerv1.Hello
+	if err := proto.Unmarshal([]byte{0x88, 0x01, 0x01}, &hello); err != nil {
+		t.Fatal(err)
+	}
+	if hello.GetStagingProtocol() != 1 || hello.GetServiceQuestions() != 0 {
+		t.Fatal("staging changed the service-question capability")
+	}
+	hello.ServiceQuestions = 1
+	wire, err := proto.Marshal(&hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got brokerv1.Hello
+	if err := proto.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.GetStagingProtocol() != 1 || got.GetServiceQuestions() != 1 {
+		t.Fatal("one capability replaced the other")
 	}
 }

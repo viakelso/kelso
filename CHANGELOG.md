@@ -13,7 +13,14 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   Live-session questions and data-entry or URL forms remain unsupported. Google manifest 1.27.0 declares its documented
   confirmation lifetimes and choice coverage.
 
-- Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection and user assertions remain unavailable on a real gateway.
+- A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
+
+- Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
+
+- Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
+
+- A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
+  wake the gateway that handled them; periodic discovery still recovers work after an interruption.
 
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy

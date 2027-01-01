@@ -577,6 +577,9 @@ func (s *Service) resolveSession(ctx context.Context, q *store.Queries, r sessio
 		minter = r.subject.leafKind()
 		inherited = deref(r.subject.leaf().Wsid)
 	}
+	if r.subject != nil && r.subject.asserted() && r.session != "" && r.session != "child" {
+		return "", refusedOAuth("invalid_scope", "The app cannot choose a work session.", 400, kelso.New(problem.InsufficientScope, "kelso_session"))
+	}
 	agentMinter := minter != ids.KindUser && minter != ids.KindDevice
 	// An app acts as its user, but starts no session: that needs a policy rule (sessions:create, 05 Work sessions), and
 	// there is none yet. Its own token stays in its own session, whose taint it would leave behind in another one. The
@@ -667,7 +670,7 @@ func (s *Service) childSession(ctx context.Context, q *store.Queries, r sessionR
 	if parent == "" {
 		return "", kelso.New(problem.InvalidInput, "kelso_session=child needs a session to inherit")
 	}
-	if taint != "" {
+	if taint != "" && !r.subject.asserted() {
 		return "", kelso.New(problem.InvalidInput, "kelso_session_taint with kelso_session=child")
 	}
 	refs := strings.Fields(r.taintFrom)
@@ -685,8 +688,15 @@ func (s *Service) childSession(ctx context.Context, q *store.Queries, r sessionR
 	subject := core.Chain{IDs: slices.Clone(r.subject.chain)}
 	owner := core.OwnerOf(core.Principal{ID: core.PrincipalID(leaf.PrincipalID), Kind: r.subject.leafKind(), Chain: subject,
 		App: string(r.subject.app()), ClientID: deref(leaf.ClientID)})
-	ws, err := s.children.Mint(ctx, q, r.wsp, core.ChildRequest{Parent: core.SessionID(parent), Owner: owner,
-		Subject: subject, App: r.subject.app(), TaintFrom: from})
+	request := core.ChildRequest{Parent: core.SessionID(parent), Owner: owner, Subject: subject, App: r.subject.app(), TaintFrom: from}
+	if r.subject.asserted() {
+		work, err := s.managedSession(ctx, q, r.wsp, r.root, r.subject.app(), "agents", parent)
+		if err != nil {
+			return "", err
+		}
+		request.Existing, request.Floor, request.App = core.SessionID(work.ID), maxTaint(r.subject.floor, taint), ""
+	}
+	ws, err := s.children.Mint(ctx, q, r.wsp, request)
 	if err != nil {
 		return "", err
 	}

@@ -690,3 +690,55 @@ func BenchmarkWake(b *testing.B) {
 		}
 	})
 }
+
+// Readiness wakes activation only after every first round succeeds, and again after a failed job recovers.
+func TestReadinessReportsFirstRoundsAndRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &directory{}
+		var ready atomic.Int32
+		var fail atomic.Bool
+		fail.Store(true)
+		r, err := jobs.New(jobs.Config{Home: home, Directory: d, Exists: d.exists, Readied: func(ids.WorkspaceID) { ready.Add(1) }},
+			jobs.Job{Name: "one", Run: func(context.Context, ids.WorkspaceID) (time.Duration, error) { return 0, nil }},
+			jobs.Job{Name: "two", Delay: time.Second, Run: func(context.Context, ids.WorkspaceID) (time.Duration, error) {
+				if fail.Load() {
+					return 0, errors.New("not ready")
+				}
+				return 0, nil
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); r.Run(ctx) }()
+		defer func() { stop(); <-done }()
+		synctest.Wait()
+		if ready.Load() != 0 {
+			t.Fatal("reported ready with a failed job")
+		}
+		fail.Store(false)
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if ready.Load() != 1 {
+			t.Fatalf("readiness callbacks: %d", ready.Load())
+		}
+		r.Wake("two", home)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if ready.Load() != 1 {
+			t.Fatal("healthy recurring round repeated readiness")
+		}
+		fail.Store(true)
+		r.Wake("two", home)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		fail.Store(false)
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		if ready.Load() != 2 {
+			t.Fatalf("recovery callbacks: %d", ready.Load())
+		}
+
+	})
+}

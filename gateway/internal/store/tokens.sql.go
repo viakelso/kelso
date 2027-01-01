@@ -734,6 +734,7 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
        coalesce(ru.status, CASE ra.status WHEN 'active' THEN 'active' END, '')::text AS root_status,
+       coalesce(ru.external_id, '')::text AS root_external_id,
        (a.id IS NULL OR a.owner_user_id IS NOT DISTINCT FROM ru.id)::boolean AS agent_of_root,
        (CASE WHEN f.app_id IS NULL THEN d.without_agent_at IS NOT NULL
              ELSE oc.without_agent_at IS NOT NULL AND coalesce(oc.automation = 'interactive', false) END)::boolean AS without_agent
@@ -790,6 +791,7 @@ type GetTokenFamilyChainRow struct {
 	Manager            string
 	PrincipalStatus    string
 	RootStatus         string
+	RootExternalID     string
 	AgentOfRoot        bool
 	WithoutAgent       bool
 }
@@ -846,6 +848,7 @@ func (q *Queries) GetTokenFamilyChain(ctx context.Context, workspaceID string, i
 			&i.Manager,
 			&i.PrincipalStatus,
 			&i.RootStatus,
+			&i.RootExternalID,
 			&i.AgentOfRoot,
 			&i.WithoutAgent,
 		); err != nil {

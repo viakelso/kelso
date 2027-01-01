@@ -280,13 +280,14 @@ const (
 
 // CallResponse is the outcome of a call that was not refused.
 type CallResponse struct {
-	Call      core.CallID
-	Status    string // StatusOK, StatusToolError, StatusDryRun or StatusApprovalRequired
-	Output    json.RawMessage
-	Screening *screen.Screening
-	Decision  core.Decision
-	DH        [32]byte
-	Approval  *core.Approval // StatusApprovalRequired
+	ActingUser *core.ActingUser
+	Call       core.CallID
+	Status     string // StatusOK, StatusToolError, StatusDryRun or StatusApprovalRequired
+	Output     json.RawMessage
+	Screening  *screen.Screening
+	Decision   core.Decision
+	DH         [32]byte
+	Approval   *core.Approval // StatusApprovalRequired
 	// Internal is the result of an approved internal op (kelso.*@N), for the requester's wait; Output and Screening are
 	// then empty.
 	Internal *InternalResult
@@ -446,6 +447,7 @@ func (p *Pipeline) Call(ctx context.Context, req CallRequest) (CallResponse, err
 		return CallResponse{}, r.refuse(ctx, err)
 	}
 	if resp != nil {
+		resp.ActingUser = r.pr.ActingUser
 		return *resp, nil
 	}
 	for _, st := range r.stages {
@@ -460,6 +462,7 @@ func (p *Pipeline) Call(ctx context.Context, req CallRequest) (CallResponse, err
 	} else {
 		r.dropStage(ctx, core.StageExecuted)
 	}
+	out.ActingUser = r.pr.ActingUser
 	return out, err
 }
 
@@ -1187,7 +1190,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		}
 		return p.cfg.Audit.Append(ctx, q, entry)
 	}
-	resp := CallResponse{Call: r.call, Status: status, Output: scr.Output, Screening: &sc, Decision: r.decision, DH: r.dh}
+	resp := CallResponse{ActingUser: r.pr.ActingUser, Call: r.call, Status: status, Output: scr.Output, Screening: &sc, Decision: r.decision, DH: r.dh}
 	err = audit.Ran(r.kept(ctx), r.pr.Workspace, entry.Kind, func(ctx context.Context) error {
 		return r.end(ctx, resp, nil, func(q *store.Queries) error { return record(ctx, q) })
 	})
@@ -1246,6 +1249,9 @@ func (r *run) opTier() (op, tier string) {
 // entry builds the common part of an audit entry for this call (12 Entry shape).
 func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	f := map[string]any{"call": string(r.call), "chain": audit.ChainField(r.pr.Chain)}
+	if r.pr.ActingUser != nil {
+		f["acting_user"] = r.pr.ActingUser
+	}
 	audit.AddAccess(f, r.pr.Access)
 	if r.pr.Session != "" {
 		f["session"] = string(r.pr.Session)

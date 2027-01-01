@@ -171,6 +171,13 @@ type Credentials interface {
 	ExecCredential(ctx context.Context, g grant.Grant, a *brokerv1.CredentialAction) (*brokerv1.CredentialResult, error)
 }
 
+// StagingCredentials is separate from ordinary OAuth: only managed pool stores implement staging_v1.
+type StagingCredentials interface {
+	StagingSupported() bool
+	StagingTerminal(grant.Grant, *brokerv1.CredentialAction) bool
+	ExecStaging(context.Context, grant.Grant, *brokerv1.CredentialAction) (*brokerv1.StagingResult, error)
+}
+
 // LocalFlows is implemented by Credentials that run OAuth flows: LocalFlow reports whether st is a pending,
 // unexpired authorization for con and slot that the broker's local operator began. Only such a flow's
 // oauth.complete may run on a personal connection under a chain not rooted at its owner (ceiling.Check).

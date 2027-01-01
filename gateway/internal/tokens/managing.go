@@ -152,3 +152,17 @@ func (s *Service) VerifyManaging(ctx context.Context, home core.WorkspaceID, req
 	by := core.ManagingCaller{App: core.AppID(c.Sub), Kid: c.Kid}
 	return by, s.managing.MayManage(ctx, by.App, by.Kid)
 }
+
+// ActingClient authenticated with an act key. Its closures keep app-wide replay and limits on the identity side.
+type ActingClient struct {
+	App       core.AppID
+	Kid       string
+	Spend     func(context.Context) error
+	Assertion func(context.Context, string) (*UserAssertion, func(context.Context) error, error)
+	CountUser func(context.Context, core.WorkspaceID, core.PrincipalID) error
+}
+
+// AssertingApps authenticates the act set without admitting manage keys or spending a mismatched pair of signatures.
+type AssertingApps interface {
+	VerifyActing(context.Context, string, string, string) (ActingClient, error)
+}

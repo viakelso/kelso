@@ -110,6 +110,7 @@ func genApproval(a core.Approval, canDecide *bool) gen.Approval {
 	}
 	out.Requester.Root, out.Requester.Leaf = string(a.Requester.Root()), string(a.Requester.Leaf())
 	out.Requester.App = nonEmpty(string(a.App))
+	out.Requester.ActingUser = actingUser(a.ActingUser)
 	if len(a.Bind) > 0 {
 		b := a.Bind
 		out.Bind = &b

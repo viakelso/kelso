@@ -212,8 +212,10 @@ message Hello {
   uint32 consumer_protocol = 15;
   // The newest receipt version the broker can write (12 The receipt). 0: a broker before this field, which writes 2 and 3.
   uint32 receipt_version = 16;
+  // 1 = staging_v1, only for a managed pool store with the staged OAuth handler.
+  uint32 staging_protocol = 17;
   // 1: stateless finite service questions, sealed continuations and result retrieval (pkg/mcpwire).
-  uint32 service_questions = 17;
+  uint32 service_questions = 18;
 }
 
 message ManifestRef {
@@ -434,7 +436,8 @@ message StreamControl {
 // CredentialAction is the action of a credential grant (grant.cddl credential-action). For put and rotate the
 // sealed secret travels in the ChangeProposal named by change_id, never here. The connection is the grant's con.
 message CredentialAction {
-  // "put" | "rotate" | "delete" | "disable" | "check" | "oauth.begin" | "oauth.complete" | "destroy".
+  // "put" | "rotate" | "delete" | "disable" | "check" | "oauth.begin" | "oauth.complete" | "destroy",
+  // or staging.begin/stage/activate/drop when Hello.staging_protocol is 1.
   // delete is refused over the tunnel (local operator only); put/rotate into slot "app" is refused
   // (app_secret_local_only). The gateway disables a connection with a NARROW ChangeProposal setting
   // status "disabled" (recorded in the change log); a broker treats op "disable" the same way, but the gateway
@@ -444,7 +447,7 @@ message CredentialAction {
   string change_id = 3; // put/rotate: the ChangeProposal carrying the sealed blob
   string oauth_state = 4; // oauth.complete: "<brk>.<con>.<random>"; SHA-256 of it equals the grant's sh
   string oauth_code = 5; // oauth.complete: the authorization code from the gateway callback
-  repeated string scopes = 6; // oauth.begin: requested scopes, within the manifest's list
+  repeated string scopes = 6; // oauth.begin, or the unchanged requested scopes on every staging action
   // oauth.begin: the manifest's oauth2 auth variant to run (its id, e.g. "oauth_user_read"). Empty: the
   // kind of the sign-in the slot holds, and request_mismatch when that isn't known; in a slot without a sign-in the first
   // oauth2 variant whose scopes hold every requested scope, or the first one.
@@ -458,6 +461,44 @@ message CredentialAction {
   // about a call that already runs, memory, old blocks and snapshots of the disk, or copies of keys (37). Any failure
   // leaves it retired: order again, with a new grant. Refused local_only unless Hello.destroy_protocol is 1.
   uint64 generation = 9;
+  StagingReference staging = 10;
+  // The original begin fields accompany every staging action unchanged.
+  StagingBegin staging_begin = 11;
+}
+
+// StagingReference and StagingBegin are jointly bound by the grant's staging_hash.
+message StagingReference {
+  string session = 1;
+  uint64 generation = 2; // zero on begin, the assigned number on every later order
+  string connection = 3; // proposed connection, unchanged after canonical selection
+  string slot = 4;
+}
+message StagingBegin {
+  string owner = 1; // personal user, equal to the grant's root
+  string reconnect = 2; // explicit target, or empty for a new connection
+  string authorization = 3; // original manifest variant selector, empty for its default
+}
+message StagingAccount {
+  string id = 1;
+  string host = 2;
+  optional bool steady = 3;
+  string label = 4; // bounded plain text; the gateway escapes it at display
+  repeated string scopes = 5;
+  bool no_scopes = 6;
+}
+message StagingResult {
+  string session = 1;
+  uint64 generation = 2;
+  string status = 3;
+  string code = 4;
+  int64 deadline_ms = 5;
+  string connection = 6;
+  bool reconnected = 7;
+  bool limited = 8;
+  StagingAccount account = 9; // private gateway metadata, never a public sign-in response
+  bool access_ended = 10; // no account accompanies a receipt whose access ended
+  string failure_class = 11; // configuration, unavailable, rejected; never provider text
+  CredentialResult oauth = 12; // begin only: authorize URL/state, chosen variant and client metadata
 }
 
 // CredentialResult carries metadata only. It deliberately has no field that could hold a secret: no token, no
@@ -546,6 +587,7 @@ message ExecResult {
   // Of an MCP action: the slot of the connection whose credential the session used. Empty when the broker doesn't say, or when
   // no request went out. The gateway keeps the answer by it (docs/design/40 Where it is decided).
   string credential_slot = 14;
+  StagingResult staging = 15;
 }
 
 // ReceiptOpening is what the commitment of a receipt v4 stands for (api/cddl/receipt.cddl, receipt-content). The broker
@@ -729,6 +771,20 @@ message ConsentReport {
   uint64 number = 1;
   // The slots with a credential, and those in which somebody withdrew. In every other one nobody is refused.
   repeated SlotConsents slots = 2;
+  // Pool-store sign-in availability from the host, also before the store has credentials. Absent: unknown/older broker.
+  SignInOffers sign_ins = 3;
+}
+
+message SignInOffers {
+  repeated SignInOffer offers = 1; // a complete snapshot, ordered by ConsentReport.number and Hello.run
+}
+
+message SignInOffer {
+  string connector = 1;
+  uint32 major = 2;
+  string authorization = 3; // manifest OAuth authorization variant id
+  string app = 4; // "product" or "shared" when offered; no client id or product name
+  string reason = 5; // empty when offered, otherwise "no_oauth_app" or "app_needs_servers"
 }
 
 message SlotConsents {

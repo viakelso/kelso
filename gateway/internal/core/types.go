@@ -167,8 +167,16 @@ func LimitCategories(d *Descriptor, cats []string) []string {
 // may: an empty list means all. No connection has it as its id.
 const NoConnection = "!none"
 
+// ActingUser is an identity stated by a managing app, not checked by a kelso sign-in.
+type ActingUser struct {
+	ID         UserID `json:"id"`
+	ExternalID string `json:"external_id"`
+	StatedBy   AppID  `json:"stated_by"`
+}
+
 // Principal is an authenticated caller after step 1 of the pipeline.
 type Principal struct {
+	ActingUser  *ActingUser   `json:"acting_user,omitempty"`
 	Workspace   WorkspaceID   `json:"workspace"`
 	ID          PrincipalID   `json:"id"` // the leaf
 	Kind        PrincipalKind `json:"kind"`

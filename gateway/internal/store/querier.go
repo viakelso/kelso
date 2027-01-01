@@ -713,6 +713,8 @@ type Querier interface {
 	// The value an approval releases and the connection's screening configuration, for the approver's preview: read
 	// without locks (a view never waits for an execution).
 	ContentReleasePreview(ctx context.Context, workspaceID string, approvalID string) ([]ContentReleasePreviewRow, error)
+	// A new assertion is the product's order, even after a close. Old tokens stay dead; late reads still taint the new work.
+	ContinueManagedWorkSession(ctx context.Context, next string, workspaceID string, iD string) (int64, error)
 	// Records that a session goes on in another one, once, and never for a closed session.
 	ContinueWorkSession(ctx context.Context, continuedBy string, workspaceID string, iD string) (int64, error)
 	// Active users holding a role workspace-wide (14 Roles: there is at least one owner).
@@ -797,6 +799,11 @@ type Querier interface {
 	// workspace isn't sealed.
 	EndWorkspaceKeys(ctx context.Context, destroy bool, workspaceID string) (int64, error)
 	EnsureAuditHead(ctx context.Context, workspaceID string, genesis []byte) error
+	// Managed assertion grants (37 Acting for a user). The identity side remains authoritative for keys and the ceiling.
+	EnsureManagedApp(ctx context.Context, workspaceID string, appID string) error
+	// Empty inline keys cannot authenticate: managing apps always use the identity side's act set.
+	EnsureManagedClient(ctx context.Context, arg EnsureManagedClientParams) error
+	EnsureManagedWork(ctx context.Context, workspaceID string, userID string, appID string, kind string) error
 	// Drops the body and salt of one sequenced entry, and with them its content (the trigger audit_entries_guard); the commitment, leaf and chain stay (12 Erasure).
 	EraseAuditEntry(ctx context.Context, arg EraseAuditEntryParams) (int64, error)
 	// Cumulative ack: every event up to @pos goes, except those scoped to a scope the acking reader lacks (@scopes):
@@ -1241,6 +1248,7 @@ type Querier interface {
 	LockKeyMaterial(ctx context.Context, workspaceID string) error
 	// The living accesses that a user gave to a holder: a device, an agent or an app.
 	LockLivingAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error)
+	LockManagedWork(ctx context.Context, workspaceID string, userID string, appID string, kind string) (ManagedWork, error)
 	// The staged key, locked until the end of the transaction.
 	LockNextWorkspaceKey(ctx context.Context, workspaceID string, purpose string) (WorkspaceKey, error)
 	// A principal's unrevoked families, locked, as committed: a refresh in flight is waited for and its renewal read.
@@ -1334,6 +1342,7 @@ type Querier interface {
 	MemberVisibility(ctx context.Context, root string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error)
 	// The requests of the user, their agents and their apps that wait for a decision.
 	MemberWaitingRequests(ctx context.Context, workspaceID string, userID string, now time.Time) ([]string, error)
+	MergeManagedSessionState(ctx context.Context, taint string, confMax string, workspaceID string, iD string) (WorkSession, error)
 	MissAgentKeyCode(ctx context.Context, workspaceID string, agentID string) error
 	// A family waiting for its key owns the offer's choice, with its former action, op and address limits still applied.
 	MoveFamilyRoot(ctx context.Context, arg MoveFamilyRootParams) error
@@ -1655,6 +1664,8 @@ type Querier interface {
 	// that the person may give that, and a family without a list reaches later connections again. follows: it goes on following its
 	// bundles, and the constraints have its own list and what was taken from it.
 	SetFamilyLimits(ctx context.Context, arg SetFamilyLimitsParams) (int64, error)
+	SetManagedFamilyKey(ctx context.Context, kid string, workspaceID string, iD string) (int64, error)
+	SetManagedWorkSession(ctx context.Context, arg SetManagedWorkSessionParams) error
 	SetOwnAccessLimits(ctx context.Context, idleMaxS *int32, ageMaxS *int32, workspaceID string) error
 	// Attaches the account a membership belongs to (29 Membership): the workspace side of a membership, written before
 	// the identity side's index row. Only a users row with no account yet.

@@ -230,7 +230,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		Run: func(ctx context.Context, _ core.WorkspaceID) (time.Duration, error) { return g.removal.Round(ctx) },
 	}, jobs.Job{Name: accountsJob, Home: true, Delay: sweep, Limit: 1, Timeout: slow,
 		Run: func(ctx context.Context, _ core.WorkspaceID) (time.Duration, error) { return g.accounts.Round(ctx) }, // an account is of no workspace
-	}, jobs.Job{Name: managedJob, Home: true, Delay: sweep, Limit: 1, Timeout: slow, FindEvery: searchEvery,
+	}, jobs.Job{Name: managedJob, Home: true, Delay: time.Second, Limit: 1, Timeout: slow, FindEvery: searchEvery,
 		Find: func(ctx context.Context, _ []core.WorkspaceID) ([]core.WorkspaceID, error) {
 			if waiting, err := g.managed.Waiting(ctx); err != nil || !waiting {
 				return nil, err

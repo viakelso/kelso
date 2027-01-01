@@ -29,6 +29,7 @@ const MaxSecretBytes = 64 << 10
 // Credential is one credential version in plaintext. Only the broker process holds these values; they are never
 // logged, serialised to the gateway or kept beyond the call that needs them.
 type Credential struct {
+	Identity   *CredentialIdentity // staged sign-in metadata, encrypted with this credential only
 	Connection string
 	Slot       string
 	Kind       string
@@ -125,14 +126,15 @@ func (r credRow) meta() CredentialMeta {
 // sealedPayload is what is encrypted: the secret together with the metadata the broker acts on, so that expiry, scopes, the
 // client id and the servers are authenticated too. The row keeps plain copies only for listing without decrypting.
 type sealedPayload struct {
-	Secret   []byte   `cbor:"secret"`
-	Exp      int64    `cbor:"exp"`
-	Scopes   []string `cbor:"scopes"`
-	NoScopes bool     `cbor:"no_scopes,omitempty"`
-	ClientID string   `cbor:"client_id"`
-	Servers  []string `cbor:"servers,omitempty"`
-	Gen      uint64   `cbor:"gen,omitempty"`
-	Variant  string   `cbor:"variant,omitempty"`
+	Identity *CredentialIdentity `cbor:"identity,omitempty"`
+	Secret   []byte              `cbor:"secret"`
+	Exp      int64               `cbor:"exp"`
+	Scopes   []string            `cbor:"scopes"`
+	NoScopes bool                `cbor:"no_scopes,omitempty"`
+	ClientID string              `cbor:"client_id"`
+	Servers  []string            `cbor:"servers,omitempty"`
+	Gen      uint64              `cbor:"gen,omitempty"`
+	Variant  string              `cbor:"variant,omitempty"`
 	// App and Consents have no copy in the row, so a broker that doesn't know them still lists the credential and can
 	// replace or delete it. It can't open it: the decoder refuses unknown fields. They are left out when there is nothing to
 	// say, so that it opens every other credential.
@@ -190,7 +192,7 @@ func (s *Store) Seal(ctx context.Context, c Credential, version uint32) (*Sealed
 	if !c.ExpiresAt.IsZero() {
 		exp = c.ExpiresAt.Unix()
 	}
-	pt, err := dcbor.Marshal(sealedPayload{Secret: c.SecretUnsent(), Exp: exp, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
+	pt, err := dcbor.Marshal(sealedPayload{Identity: c.Identity, Secret: c.SecretUnsent(), Exp: exp, Scopes: c.Scopes, NoScopes: brokerlocal.NoScopes(c.Scopes),
 		ClientID: c.ClientID, Servers: c.Servers, Gen: c.Generation, App: c.App, Consents: c.Consents, Variant: c.Variant})
 	if err != nil {
 		return nil, err
@@ -411,7 +413,7 @@ func (s *Store) open(ctx context.Context, r credRow) (Credential, error) {
 	if err != nil || len(p.Secret) == 0 || p.Gen != r.Gen {
 		return Credential{}, fmt.Errorf("%w: credential payload", ErrCorrupt)
 	}
-	c := Credential{Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version, Secret: NewSecret(p.Secret),
+	c := Credential{Identity: p.Identity, Connection: r.Con, Slot: r.Slot, Kind: r.Kind, Version: r.Version, Secret: NewSecret(p.Secret),
 		Scopes: brokerlocal.ScopesOf(p.Scopes, p.NoScopes), ClientID: p.ClientID, Variant: p.Variant, Local: r.Local, Servers: p.Servers, Generation: p.Gen,
 		App: p.App, Consents: p.Consents, Fingerprint: sha256.Sum256(r.CT), Revision: r.Rev}
 	if len(p.Servers) == 0 {

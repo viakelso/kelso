@@ -806,6 +806,7 @@ func (a Approval) Target() string { return ApprovalTarget(a.Workspace, a.Connect
 
 // Approval is the API view of an approval record.
 type Approval struct {
+	ActingUser      *ActingUser          `json:"acting_user,omitempty"`
 	ServiceStatus   string               `json:"service_status,omitempty"`
 	ServiceCode     string               `json:"service_code,omitempty"`
 	ServiceDetail   string               `json:"service_detail,omitempty"`
