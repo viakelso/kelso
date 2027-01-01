@@ -92,7 +92,7 @@ func TestConnectUnsentProposalIsAbandonedImmediately(t *testing.T) {
 			}
 			switch ending {
 			case "restore":
-				if _, err = managed.EndConnectSessionsForRestore(t.Context(), w.st, w.idn); err == nil {
+				if _, err = managed.EndConnectSessionsForRestore(t.Context(), w.st, []core.WorkspaceID{w.workspace.ID}); err == nil {
 					err = w.engine.Round(t.Context(), w.workspace.ID)
 				}
 			case "expiry":
