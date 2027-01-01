@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/url"
@@ -83,7 +84,7 @@ func (p *product) assertedPrincipal(wsp string, token assertedToken) core.Princi
 		p.t.Fatal(err)
 	}
 	path := gwOrigin + "/v1/me"
-	pr, err := p.tokens.VerifyAccess(p.t.Context(), core.AccessRequest{Token: token.Access, Scheme: "DPoP", DPoP: p.dpop.proof(p.t, http.MethodGet, path, nonce, token.Access), Method: http.MethodGet, URL: path})
+	pr, err := p.tokens.VerifyAccess(p.t.Context(), core.AccessRequest{Resource: "/v1", Token: token.Access, Scheme: "DPoP", DPoP: p.dpop.proof(p.t, http.MethodGet, path, nonce, token.Access), Method: http.MethodGet, URL: path})
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -126,9 +127,10 @@ func TestAssertionKeepsUnkeyedWorkAndNamesItsUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = p.tokens.VerifyAccess(t.Context(), core.AccessRequest{Token: first.Access, Scheme: "DPoP", DPoP: p.dpop.proof(t, http.MethodGet, gwOrigin+"/v1/me", nonce, first.Access), Method: http.MethodGet, URL: gwOrigin + "/v1/me"})
-	if err == nil {
-		t.Fatal("an old token followed the new assertion into an open session")
+	_, err = p.tokens.VerifyAccess(t.Context(), core.AccessRequest{Resource: "/v1", Token: first.Access, Scheme: "DPoP", DPoP: p.dpop.proof(t, http.MethodGet, gwOrigin+"/v1/me", nonce, first.Access), Method: http.MethodGet, URL: gwOrigin + "/v1/me"})
+	var refusal *kelso.Error
+	if !errors.As(err, &refusal) || refusal.Code != problem.Unauthenticated || refusal.Detail != "session ended" {
+		t.Fatalf("closed session: %v", err)
 	}
 }
 
@@ -184,6 +186,7 @@ func TestAssertionCountsUsersBeforeIssuing(t *testing.T) {
 	p.asserted(wsp, "u1")
 	p.form(p.dpop, "/oauth2/token", p.assertionForm(p.auth("a1", nil), p.assertion(wsp, "u2", "a1", nil))).is(t, "second user", http.StatusTooManyRequests, "app_limit_reached")
 	token := p.asserted(wsp, "u1")
+	p.assertedPrincipal(wsp, token)
 	if _, err := p.reg.RetireKey(t.Context(), p.app.ID, "a1"); err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +194,9 @@ func TestAssertionCountsUsersBeforeIssuing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = p.tokens.VerifyAccess(t.Context(), core.AccessRequest{Token: token.Access, Scheme: "DPoP", DPoP: p.dpop.proof(t, http.MethodGet, gwOrigin+"/v1/me", nonce, token.Access), Method: http.MethodGet, URL: gwOrigin + "/v1/me"})
-	if kelso.CodeOf(err) != problem.Unauthenticated {
+	_, err = p.tokens.VerifyAccess(t.Context(), core.AccessRequest{Resource: "/v1", Token: token.Access, Scheme: "DPoP", DPoP: p.dpop.proof(t, http.MethodGet, gwOrigin+"/v1/me", nonce, token.Access), Method: http.MethodGet, URL: gwOrigin + "/v1/me"})
+	var refusal *kelso.Error
+	if !errors.As(err, &refusal) || refusal.Code != problem.Unauthenticated || refusal.Detail != "revoked" {
 		t.Fatalf("retired key: %v", err)
 	}
 }
