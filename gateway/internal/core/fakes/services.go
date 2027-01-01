@@ -233,7 +233,10 @@ type ApprovalService struct {
 	Clock core.Clock
 	// CountGrants lets an approval sign only as many grants as its hold asked for, as the gateway does.
 	CountGrants bool
-	approvals   map[core.ApprovalID]*fakeApproval
+	// Recording, when set, reports that the result of an ended approval isn't stored yet: until then a wait reads it as
+	// executing, as the gateway does (approvals.Config.Recording).
+	Recording func(core.WorkspaceID, core.ApprovalID) bool
+	approvals map[core.ApprovalID]*fakeApproval
 }
 
 type fakeApproval struct {
@@ -505,6 +508,9 @@ func (s *ApprovalService) Wait(ctx context.Context, p core.Principal, id core.Ap
 	deadline := time.Now().Add(timeout)
 	for {
 		a, err := s.Get(ctx, p.Workspace, id)
+		if err == nil && s.Recording != nil && s.Recording(p.Workspace, id) {
+			a.Status, a.Result = core.ApprovalExecuting, nil
+		}
 		if err != nil || (a.Status != core.ApprovalPending && a.Status != core.ApprovalApproved && a.Status != core.ApprovalExecuting) || time.Now().After(deadline) {
 			decides, _ := s.MayDecide(ctx, p, id)
 			return a, core.ApprovalAccess{Principal: p, Decides: decides, Connection: true}, err
