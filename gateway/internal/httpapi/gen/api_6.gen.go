@@ -1158,6 +1158,14 @@ type UpdateUserParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// PutAgentLimitsParams defines parameters for PutAgentLimits.
+type PutAgentLimitsParams struct {
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // DecideApprovalBatchJSONBodyVerdict defines model for DecideApprovalBatchJSONBody.Verdict.
 type DecideApprovalBatchJSONBodyVerdict string
 
@@ -1178,6 +1186,19 @@ type EnrolOptionsJSONBody struct {
 type FollowWorkspacePolicyParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ListManagedConnectionsParams defines parameters for ListManagedConnections.
+type ListManagedConnectionsParams struct {
+	User   *ManagedExternalId `form:"user,omitempty" json:"user,omitempty"`
+	Limit  *Limit             `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor            `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DeleteManagedConnectionParams defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParams struct {
+	// Wait none: destroy the credential now. Drafts that are left post by themselves (scheduled_left).
+	Wait *DeleteManagedConnectionParamsWait `form:"wait,omitempty" json:"wait,omitempty"`
 }
 
 // RemovePasskeyParams defines parameters for RemovePasskey.
@@ -2599,6 +2620,11 @@ type UpdateWorkspaceSettingsdefaultApplicationProblemPlusJSONResponse struct {
 
 type BindAgentKey200JSONResponse struct {
 	Logins []AgentLogin `json:"logins"`
+}
+
+type GetAgentLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
 }
 
 type CreateAgentLogin201JSONResponse AgentLogin

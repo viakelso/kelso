@@ -698,16 +698,19 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 		return nil, kelso.New(problem.NotFound, "connection")
 	}
 	c := rows[0]
+	managed := a.managed(ctx, string(a.cfg.Workspace))
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, &c)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, &c)
 		return err
 	}); err != nil {
 		return nil, err
 	}
 	view := a.connectionView(c)
-	st := connectionState(c, report(hs.input(a, c, a.now())))
+	in := hs.input(a, c, a.now())
+	st := connectionState(c, report(in))
 	view.State = &st
+	in.tellHost(&view)
 	v.mark(&view)
 	views := []gen.Connection{view}
 	if err := a.withPersonShared(ctx, rows, views); err != nil {
@@ -1649,21 +1652,7 @@ func (a *Admin) RemoveConnection(ctx context.Context, req gen.RemoveConnectionRe
 	}
 	done, ok := keeper.FollowUp(ctx, keeper.FollowUpTime, a.cfg.Log, func(ctx context.Context) removed {
 		out := removed{row: c}
-		tell := func() {
-			ctx, cancel := context.WithTimeout(ctx, keeper.TellTime)
-			defer cancel()
-			a.TellBroker(ctx, a.cfg.Workspace, core.ConnectionID(c.ID))
-		}
-		a.changed(ctx, connStates(c.ID))
-		// An earlier stop the broker hasn't confirmed waits for nothing: whoever disabled the connection wanted that at once.
-		earlier := c.StopsConfirmed < c.Stops-1
-		if earlier {
-			tell()
-		}
-		var retrying bool
-		if out.drafts, retrying = a.endDrafts(ctx, c.ID); !earlier && !retrying {
-			tell()
-		}
+		out.drafts, _ = a.finishEnding(ctx, a.cfg.Workspace, c, keeper.RequestLimits)
 		if err := a.tx(ctx, func(q *store.Queries) error {
 			row, err := a.connectionByID(ctx, q, c.ID)
 			if err == nil {
@@ -1684,14 +1673,35 @@ func (a *Admin) RemoveConnection(ctx context.Context, req gen.RemoveConnectionRe
 	return gen.RemoveConnection200JSONResponse(v), nil
 }
 
+// finishEnding does what follows the end of a connection: its drafts go, and then its broker is told. It reports whether the
+// drafts go on in the background: the broker then keeps the connection until the keeper is through.
+func (a *Admin) finishEnding(ctx context.Context, wsp core.WorkspaceID, c store.Connection, lim keeper.Limits) (drafts core.KeptEnded, retrying bool) {
+	tell := func() {
+		ctx, cancel := context.WithTimeout(ctx, keeper.TellTime)
+		defer cancel()
+		a.TellBroker(ctx, wsp, core.ConnectionID(c.ID))
+	}
+	a.cfg.CatalogChanged()
+	a.refreshStates(ctx, wsp, connStates(c.ID))
+	// An earlier stop the broker hasn't confirmed waits for nothing: whoever disabled the connection wanted that at once.
+	earlier := c.StopsConfirmed < c.Stops-1
+	if earlier {
+		tell()
+	}
+	if drafts, retrying = a.endDrafts(ctx, wsp, c.ID, lim); !earlier && !retrying {
+		tell()
+	}
+	return drafts, retrying
+}
+
 // endDrafts deletes the drafts of a connection the gateway has stopped and reports whether that goes on in the background: its
 // broker must then keep the connection.
-func (a *Admin) endDrafts(ctx context.Context, con string) (core.KeptEnded, bool) {
+func (a *Admin) endDrafts(ctx context.Context, wsp core.WorkspaceID, con string, lim keeper.Limits) (core.KeptEnded, bool) {
 	if a.cfg.Drafts == nil {
 		return core.KeptEnded{}, false
 	}
 	id := core.ConnectionID(con)
-	res, err := a.cfg.Drafts.End(ctx, a.cfg.Workspace, []core.ConnectionID{id}, keeper.RequestLimits)
+	res, err := a.cfg.Drafts.End(ctx, wsp, []core.ConnectionID{id}, lim)
 	if err != nil {
 		// The connection is marked (keeper.MarkEnding), so the keeper's next pass takes its drafts.
 		a.cfg.Log.Error("delete the drafts of a removed connection", "connection", con, "err", err.Error())

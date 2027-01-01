@@ -3107,6 +3107,24 @@ func (r DeleteAgentResponse) ContentType() string {
 	return ""
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAgentLimitsResponse) GetJSON200() *AgentLimitsView {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetAgentLimitsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutAgentLimitsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ResetAgentKeyResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -3524,6 +3542,22 @@ func (r UpdateManagedWorkspaceResponse) Status() string {
 		return r.HTTPResponse.Status
 	}
 	return http.StatusText(0)
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListManagedConnectionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteManagedConnectionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type GetManagedOutcomeResponse struct {
@@ -4139,6 +4173,7 @@ func (c *ClientWithResponses) CreateConnectionWithResponse(ctx context.Context, 
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+// If the connection or its credential changes while it is checked, the answer is conflict and the health stays as it was.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
 // (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a

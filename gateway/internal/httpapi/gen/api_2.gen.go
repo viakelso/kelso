@@ -672,7 +672,7 @@ type Connection struct {
 	Health          ConnectionHealth `json:"health"`
 	HealthCheckedAt *Time            `json:"health_checked_at,omitempty"`
 
-	// HealthCode The refusal or problem code of the last check when it failed; absent when health is ok or unknown.
+	// HealthCode The refusal or problem code of the last check when it failed; absent when health is ok or unknown. host_oauth_app stands for a refusal of the OAuth app in a workspace that an app manages.
 	HealthCode *string `json:"health_code,omitempty"`
 	Id         string  `json:"id"`
 
@@ -885,7 +885,7 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
-// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.
@@ -1227,6 +1227,14 @@ type RemoteSignInTicket struct {
 	Check     string    `json:"check"`
 	ExpiresAt time.Time `json:"expires_at"`
 	Ticket    string    `json:"ticket"`
+}
+
+// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+type ScheduledLeft struct {
+	Count int `json:"count"`
+
+	// Items The first 100, the one that goes out soonest first and those without a time last.
+	Items []ScheduledLeftItem `json:"items"`
 }
 
 // ScreeningField defines model for ScreeningField.
@@ -1920,6 +1928,12 @@ type ServerInterface interface {
 	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
 	// (POST /v1/agents/{agent}/key)
 	BindAgentKey(w http.ResponseWriter, r *http.Request, agent string, params BindAgentKeyParams)
+	// GetAgentLimits What one of the user's agents may do with its own login.
+	// (GET /v1/agents/{agent}/limits)
+	GetAgentLimits(w http.ResponseWriter, r *http.Request, agent string)
+	// PutAgentLimits Replace what one of the user's agents may do; anything more than now needs step-up.
+	// (PUT /v1/agents/{agent}/limits)
+	PutAgentLimits(w http.ResponseWriter, r *http.Request, agent string, params PutAgentLimitsParams)
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams)
@@ -2115,6 +2129,12 @@ type ServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+	// (GET /v1/managed-workspaces/{ws}/connections)
+	ListManagedConnections(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params ListManagedConnectionsParams)
+	// DeleteManagedConnection Disconnect an account and destroy its credential.
+	// (DELETE /v1/managed-workspaces/{ws}/connections/{connection})
+	DeleteManagedConnection(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, connection string, params DeleteManagedConnectionParams)
 	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
 	// (GET /v1/managed-workspaces/{ws}/outcome)
 	GetManagedOutcome(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params GetManagedOutcomeParams)
@@ -4195,6 +4215,10 @@ type GetWorkspaceSettingsResponseObject interface {
 }
 
 type UpdateWorkspaceSettings202JSONResponse Approval
+
+type GetAgentLimits200ResponseHeaders struct {
+	ETag *string
+}
 
 type ResetAgentKeydefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem

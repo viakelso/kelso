@@ -38,6 +38,8 @@ const (
 	KeptUnsure = "unsure"
 	// KeptActed: its time came before it could be ended, so the service has acted.
 	KeptActed = "acted"
+	// KeptDisconnected: whoever disconnected the account didn't wait for it to be deleted.
+	KeptDisconnected = "disconnected"
 )
 
 // KeptEnded is what ending the kept items of connections did (keeper.Keeper.End).

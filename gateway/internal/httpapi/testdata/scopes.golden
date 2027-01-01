@@ -52,6 +52,7 @@ DecideDeviceAuthorization -
 DeleteAccessBundle -
 DeleteAgent -
 DeleteIdentityProvider admin:users
+DeleteManagedConnection workspaces:manage
 DeleteManagedUser workspaces:manage
 DeleteManagedWorkspace workspaces:manage
 DeleteNotificationSettings -
@@ -73,6 +74,7 @@ FollowWorkspacePolicy admin:connections admin:personal_connections
 GetAccessBundle -
 GetAccessLimits admin:policy
 GetActivePolicy admin:policy
+GetAgentLimits -
 GetApp admin:apps
 GetApproval -
 GetApprovalEvidence audit:read
@@ -139,6 +141,7 @@ ListIdentities -
 ListIdentityProviders admin:users
 ListInvites admin:users
 ListMCPTools -
+ListManagedConnections workspaces:manage
 ListManagedWorkspaces workspaces:manage
 ListManagingAppKeys workspaces:manage
 ListMyApps -
@@ -167,6 +170,7 @@ PreviewAccessLimits admin:policy
 PreviewPermissions admin:policy
 ProposeChangeSet admin:propose
 PutAccessLimits admin:policy
+PutAgentLimits -
 PutConfirmationSettings admin:users
 PutConnectionCredential admin:connections admin:personal_connections
 PutConnectionMembers admin:connections admin:personal_connections

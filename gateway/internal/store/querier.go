@@ -532,6 +532,8 @@ type Querier interface {
 	// label for good: policy entries name connections by label, so a new connection under the same
 	// label would inherit them.
 	ConnectionEnd(ctx context.Context, now time.Time, workspaceID string, iD string) ([]Connection, error)
+	// Nothing holds the end of a connection back any more: who ended it doesn't wait for what is kept with it.
+	ConnectionEndsAtOnce(ctx context.Context, workspaceID string, iD string) error
 	// A connection by id or label.
 	ConnectionGet(ctx context.Context, workspaceID string, ref string) ([]Connection, error)
 	ConnectionGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Connection, error)
@@ -606,7 +608,8 @@ type Querier interface {
 	// A refresh (admin.RefreshConnection) moved the connection to its connector's current version's fence and slots.
 	ConnectionSetConnectorVersion(ctx context.Context, connectorVersion string, now time.Time, workspaceID string, iD string) error
 	// The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
-	// broker could not be reached).
+	// broker could not be reached). seen is health_checked_at from before the probe: an outcome that was stored since is of a newer
+	// credential or probe, and stays.
 	ConnectionSetHealth(ctx context.Context, arg ConnectionSetHealthParams) error
 	// The scopes of the default slot's credential, as the broker returned them: NULL when they aren't known (a pasted
 	// token), empty when the service granted none. An answer can be stored after the report of a newer credential: only
@@ -634,6 +637,9 @@ type Querier interface {
 	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error)
 	// Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
 	ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error)
+	// Notes of the ended connections, or the one that is named, that the store has now confirmed everything that is ordered: the first
+	// time stays.
+	ConnectionsDestroyed(ctx context.Context, now time.Time, workspaceID string, connectionID string, epoch int64) error
 	// What kelso keeps with these connections is to be ended, also what is recorded later: they have been stopped for good. 0:
 	// by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
 	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error
@@ -643,6 +649,8 @@ type Querier interface {
 	// (KeptHoldsStop). In pages by id
 	// (@after), and only of @brokers, those that can be told: however many wait for another broker, they hide none of these.
 	ConnectionsOwed(ctx context.Context, arg ConnectionsOwedParams) ([]ConnectionsOwedRow, error)
+	// A user's personal connections, removed ones included.
+	ConnectionsOwnedBy(ctx context.Context, workspaceID string, userID string) ([]Connection, error)
 	// Stops those of ConnectionsStopLost again, which the caller has locked. By a new number: a late confirmation of the old
 	// stop doesn't count, and nothing kept holds it back (KeptHoldsStop), since that was ended before the old one was confirmed.
 	ConnectionsStopAgain(ctx context.Context, arg ConnectionsStopAgainParams) (int64, error)
@@ -683,10 +691,12 @@ type Querier interface {
 	// The store carried out one order that was sent to it. No row when a higher one came meanwhile.
 	CredentialOrderConfirm(ctx context.Context, arg CredentialOrderConfirmParams) (int64, error)
 	CredentialOrderGet(ctx context.Context, workspaceID string, connectionID string, slot string) ([]CredentialOrderGetRow, error)
+	// stands: somebody ordered this, and the gateway numbered no newer sign-in in the slot since. The others are what a store reported.
 	CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error)
-	// The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
-	// (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
-	CredentialOrdersConfirm(ctx context.Context, epoch int64, now time.Time, workspaceID string, openSince time.Time) error
+	// The store carried out every order of the workspace, except what it wasn't told of: the connections in waiting, NULL for none.
+	// The first confirmation of an epoch stays. Where a sign-in is under way (CredentialOrdersRaise), the order stays open: it is sent
+	// again until it is known whether what the slot holds is that sign-in's.
+	CredentialOrdersConfirm(ctx context.Context, arg CredentialOrdersConfirmParams) error
 	// With the store that they were for: the next one has none of its credentials.
 	CredentialOrdersForget(ctx context.Context, workspaceID string) error
 	// An order never gets lower, and a higher one isn't confirmed. times is 1 when somebody ordered this, else 0.
@@ -714,6 +724,7 @@ type Querier interface {
 	DeleteUserRoleBindings(ctx context.Context, workspaceID string, userID string) (int64, error)
 	// Crypto-shredding: the wrapped secrets go, for good.
 	DestroyKeyMaterial(ctx context.Context, workspaceID string) (int64, error)
+	DestroyedConnections(ctx context.Context, workspaceID string) ([]DestroyedConnectionsRow, error)
 	// Crypto-shredding (11 Deletion): every key of the workspace becomes unusable at once.
 	DisableAllWorkspaceKeys(ctx context.Context, workspaceID string) (int64, error)
 	// Retiring keys whose overlap has ended become disabled.
@@ -826,6 +837,8 @@ type Querier interface {
 	FollowManagedPolicy(ctx context.Context, policySeq int64, workspaceID string) (int64, error)
 	// A reset is no use of the access: its last one stays what it was (a new family counts as used when it is made).
 	FollowUse(ctx context.Context, workspaceID string, iD string, was string) error
+	// For an agent whose connections were chosen anew: they are no longer those of the bundles.
+	ForgetAgentBundles(ctx context.Context, workspaceID string, agentID string) error
 	// The lowest file protocol among the instances seen since @since, how many there are, and whether @instance is one.
 	GatewayInstanceFileProtocol(ctx context.Context, instance string, workspaceID string, since time.Time) (GatewayInstanceFileProtocolRow, error)
 	// Forgets instances not seen since @before (a stopped instance stops counting once its row is gone or stale).
@@ -993,11 +1006,14 @@ type Querier interface {
 	KeptFailed(ctx context.Context, arg KeptFailedParams) error
 	// What a service acts on by itself, because nobody could end it, the first to act first.
 	KeptGivenUp(ctx context.Context, workspaceID string) ([]KeptItem, error)
+	// The workspace's connections for which KeptHoldsStop says so.
+	KeptHolding(ctx context.Context, workspaceID string) ([]string, error)
 	// Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
 	// its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 	KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	// Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
-	// moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.
+	// moved it since it was read (as KeptClaim), so one of several gateways records it: then it returns 1, else 0. acts_at: NULL
+	// when it isn't known. In a managed workspace it is recorded for the app too, which asks later than people are told.
 	KeptLeave(ctx context.Context, arg KeptLeaveParams) (int64, error)
 	// Every item of these connections, the first to act by itself first.
 	KeptOf(ctx context.Context, workspaceID string, connectionIds []string) ([]KeptItem, error)
@@ -1181,6 +1197,8 @@ type Querier interface {
 	MCPUsagePrune(ctx context.Context, workspaceID string, keepFrom string) error
 	// Every connection's counts from the day @since on, with the connector: a limit may be one for several connections.
 	MCPUsageSince(ctx context.Context, workspaceID string, since string) ([]MCPUsageSinceRow, error)
+	// The connections of a managed workspace's users as its app sees them, removed ones included: never one without an account.
+	ManagedConnections(ctx context.Context, arg ManagedConnectionsParams) ([]ManagedConnectionsRow, error)
 	// Claims the delivery of an identity-side audit outbox entry to this workspace's log, in the transaction that appends
 	// it: 0 rows when it was delivered before, so it isn't appended twice.
 	MarkAuditOutboxDelivered(ctx context.Context, workspaceID string, outboxID int64, now time.Time) (int64, error)
@@ -1478,6 +1496,8 @@ type Querier interface {
 	RewrapWithheldValueSwap(ctx context.Context, arg RewrapWithheldValueSwapParams) (int64, error)
 	RewrapWithheldValues(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]WithheldItem, error)
 	RewrapWithheldValuesLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	// What these connections left at their services: for each the first @most, the first to act first, and how many there are.
+	ScheduledLeft(ctx context.Context, workspaceID string, connectionIds []string, most int64) ([]ScheduledLeftRow, error)
 	// The user has seen that the accesses of this holder ended.
 	SeeEndedAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) error
 	SequenceAuditEntries(ctx context.Context, arg SequenceAuditEntriesParams) (int64, error)
@@ -1493,6 +1513,10 @@ type Querier interface {
 	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
 	SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error)
+	// Replaces a living family's own constraints and scopes. Unlike NarrowTokenFamily it may also widen them, so the caller has checked
+	// that the person may give that, and a family without a list reaches later connections again. follows: it goes on following its
+	// bundles, and the constraints have its own list and what was taken from it.
+	SetFamilyLimits(ctx context.Context, arg SetFamilyLimitsParams) (int64, error)
 	SetOwnAccessLimits(ctx context.Context, idleMaxS *int32, ageMaxS *int32, workspaceID string) error
 	// Attaches the account a membership belongs to (29 Membership): the workspace side of a membership, written before
 	// the identity side's index row. Only a users row with no account yet.

@@ -526,10 +526,16 @@ moved on.
 before each `Connect`, so a machine that slept renews at once. It checks a renewed certificate against the workspace's CA
 and that it ends later, writes it before using it, and sends the next request over a new connection: the gateway reads
 the certificate of the connection on every `Connect` and `Carry` and takes only one in date, and a connection shows the one
-of its handshake. The old connection stays for the streams on it and closes after the last. A renewed certificate that is
-due again at once means that the machine's clock is hours off; the worker says so once and asks again only after an hour.
+of its handshake. The old connection stays for the streams on it and closes after the last. **A limit:** the gateway
+attaches a `Carry` to its `Connect` by the link's id, and only within its own process. With several gateway processes behind
+one address, a renewal can put the `Connect` and its later streams on connections to different processes, and those
+streams are refused until the `Connect` begins anew. Beginning the `Connect` anew on the new connection once no stream is
+open would cure it; it isn't built yet. A renewed certificate that is
+due again at once means that the machine's clock is off, fast by hours or slow by more than the 5 minutes that the gateway
+dates a certificate back; the worker says so once and asks again only after an hour.
 What only a person can undo it says once, with what to do: that it was withdrawn (taking it back isn't built yet), that it
-is gone for good, or that the gateway refuses its certificate, as after the workspace's CA was replaced (enrol again).
+is gone for good, or that the gateway has refused its certificate for 5 minutes, as after the workspace's CA was replaced
+(enrol again); a gateway whose database is away refuses in the same way for a while, and a `Connect` let in forgets it.
 
 There are two ways in, and each protects somebody else:
 

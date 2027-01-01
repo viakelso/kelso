@@ -673,6 +673,23 @@ func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterO
 	return c.Client.Do(req)
 }
 
+// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+//
+// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+func (c *Client) ListManagedConnections(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagedConnectionsRequest(c.Server, ws, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetManagedUser A user of the workspace, a disabled one too; user_unknown when there is none under this id.
 //
 // Corresponds with GET /v1/managed-workspaces/{ws}/users/{external_id} (the `GetManagedUser` operationId).
@@ -3602,6 +3619,11 @@ func (r BindAgentKeyResponse) StatusCode() int {
 	return 0
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutAgentLimitsResponse) GetJSON200() *AgentLimitsView {
+	return r.JSON200
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r CreateAgentLoginResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
@@ -3981,6 +4003,22 @@ func (r UpdateManagedWorkspaceResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagedConnectionsResponse) GetJSON200() *struct {
+	Complete bool                `json:"complete"`
+	Items    []ManagedConnection `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+} {
+	return r.JSON200
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteManagedConnectionResponse) GetJSON200() *ManagedConnection {
+	return r.JSON200
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -5387,6 +5425,52 @@ func ParseCreateAgentResponse(rsp *http.Response) (*CreateAgentResponse, error) 
 		}
 		response.ApplicationproblemJSONDefault = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseGetAgentLimitsResponse parses an HTTP response from a GetAgentLimitsWithResponse call
+func ParseGetAgentLimitsResponse(rsp *http.Response) (*GetAgentLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentLimitsView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetAgentLimitsResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

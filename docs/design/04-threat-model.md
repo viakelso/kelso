@@ -324,10 +324,13 @@ and no command opens a pool's store yet.
 Built so far of the app's own access: a token for the management routes, of a type that no other route takes. A stolen one
 is of no use without the key of its DPoP proofs, ends after 5 minutes, and ends at once when the app is stopped or the
 **manage** key it came from is retired. All it opens yet is the list of the app's keys and retiring them, and making the
-app's workspaces, reading them, setting their policy, never looser than the ceiling, and suspending, deleting and restoring
-them. A thief of the key can therefore loosen a workspace as far as the ceiling allows, make workspaces without a limit, and
+app's workspaces, reading them, setting their policy, never looser than the ceiling, suspending, deleting and restoring
+them, adding and removing their users, and listing and disconnecting those users' accounts. A thief of the key can therefore
+loosen a workspace as far as the ceiling allows, make workspaces without a limit, and
 stop the product's customers from working. Deletions are limited by the hour and can be taken back for 7 days, unless the
-operator lets the app skip that time. All of it is in the operator's log, with the app and the key.
+operator lets the app skip that time. Removing a user or disconnecting an account destroys credentials and can't be taken
+back: the people have to sign in again. The same hourly limit holds for it, but it counts workspaces, not accounts. All of it is logged with the app and
+the key: what concerns a workspace as a whole in the operator's log, users and accounts in the workspace's own.
 
 ### Compromised broker
 
@@ -335,7 +338,7 @@ operator lets the app skip that time. All of it is in the operator's log, with t
 
 - **Can:** read every credential of that broker group and use it directly at the services, outside kelso.
 - **Cannot:** affect other groups or workspaces; mint kelso tokens; approve requests; alter the gateway's audit log.
-- **A broker pool** ([37](37-managed-workspaces.md#broker-pool); no gateway puts a store into one yet) serves many workspaces from one process.
+- **A broker pool** ([37](37-managed-workspaces.md#broker-pool)) serves many workspaces from one process.
   Whoever controls it reads the credentials of all of them, whatever their separate stores and keys. Revoking it ends the pool
   and its stores' tunnels, but not an ordinary broker that was paired in another workspace with the same key: that one is
   revoked there. A copy of the pool's folder is as good as the pool, as a broker's is: its expired certificate still renews itself.
@@ -516,6 +519,7 @@ Watches make the broker poll on standing authority, and events carry service con
 | an admin's session that was taken over lifts the workspace's limits on accesses, or shortens them to stop everybody's agents | a longer time, or none, takes the admin's passkey, waits for a second person where the two-person rule is on, and brings nothing back that has ended; a shorter one ends no access sooner than in 7 days, unless it had less left, and each person is told; both are in the audit log with who did it | a shorter time takes no passkey, so agents can be stopped after a week if nobody looks; without the two-person rule the admin's passkey alone lifts a limit |
 | a program or an agent on the person's machine runs `kelso agent token` and hopes that they confirm a login of its own without reading | the request is made with the person's sign-in, but nothing is given before their confirmation; that names the agent, the machine whose sign-in asks, what it may do, each connection and the end, also where the request leaves them out, and holds for this one request; a denial or no answer leaves nothing | who confirms without reading gives the access; it is on the Devices page and in the audit log, and can be ended there |
 | a person was removed at the sign-in provider, and their agents and apps work on (proposed, [ADR-0066](../adr/0066-every-access-has-a-life-of-its-own.md)) | what the provider says stops them all: a refused token, asked for at most once an hour, or a deprovisioning event; so does disabling or removing the person in kelso; whoever runs kelso can demand a fresh sign-in every 7 days for agents and apps too | where kelso has no refresh token from the provider (`--offline-access` is off by default) and gets no events, it hears nothing: by default the agents and apps go on until the person is disabled in kelso as well |
+| an agent, or a stolen sign-in, gives an agent that works already more than its person chose | only the person changes it, on the web or after `kelso login --admin`, never the agent; the gateway compares before and after, and anything more needs a confirmation that shows both and holds for that state alone; it can't be more than the person's own login has, and what the agent lent to others gets back no more than it was lent ([05](05-identity-and-tokens.md#limits-on-one-connection)) |
 | whoever has an agent's key goes on after a reset | every token family of the agent is cut off at the confirmation, before the new key exists; helpers, waiting approvals, held calls and file links end, and watches and deliveries are paused; what began under the old key belongs to a revoked access and is refused, also once the new key is bound; only the person can reset, with a code for one use in 10 minutes | orders already signed start for up to 90 seconds more; what was read before stays read; a person talked into giving away the code gives away the agent |
 | an operation of many requests goes on after its access was taken away (today; the check before each signed order is proposed) | rights are read when a request comes in; grants live 60 seconds | until it is built, the call's further requests are signed from the first decision |
 | a stream delivers content nobody watched | the broker filters stream messages by the watched targets and the ceiling before batching | — |

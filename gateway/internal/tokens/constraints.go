@@ -105,6 +105,18 @@ func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, 
 		}
 		return nil, nil, nil
 	}
+	out, idOf, err := connectionsNamed(ctx, q, wsp, root, parent, nil, in)
+	if err != nil {
+		return nil, nil, err
+	}
+	limits, err := mayByID(may, idOf)
+	return out, limits, err
+}
+
+// connectionsNamed is connectionIDs without the limits: the ids of in, sorted and once each, and the id of each name. An id in kept
+// stands as it is, also if root can't use that connection at the moment.
+func connectionsNamed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, root core.PrincipalID, parent, kept, in []string) ([]string,
+	map[string]string, error) {
 	if err := checkConnections(in); err != nil {
 		return nil, nil, err
 	}
@@ -114,6 +126,10 @@ func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, 
 	}
 	out, idOf := make([]string, 0, len(in)), map[string]string{}
 	for i, ref := range in {
+		if slices.Contains(kept, ref) {
+			out, idOf[ref] = append(out, ref), ref
+			continue
+		}
 		var found []string
 		for _, r := range rows {
 			if (r.ID == ref || r.Label == ref) && (parent == nil || slices.Contains(parent, r.ID)) {
@@ -127,8 +143,7 @@ func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, 
 		idOf[ref], idOf[found[0]] = found[0], found[0]
 	}
 	slices.Sort(out)
-	limits, err := mayByID(may, idOf)
-	return slices.Compact(out), limits, err
+	return slices.Compact(out), idOf, nil
 }
 
 // mayByID is may with each connection by its id (idOf, of the connections in the list) and its categories checked. An

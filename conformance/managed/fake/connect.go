@@ -33,8 +33,9 @@ type connection struct {
 	ID, UserID, User, Connector string
 	State                       string // as ManagedConnection.state
 	Account, Label              string
-	Generation, Newest          int // of the sign-in in use, and the newest ever staged for it
-	Created, Destroyed          time.Time
+	Generation, Newest          int       // of the sign-in in use, and the newest ever staged for it
+	Created, Destroyed          time.Time // Destroyed: the first confirmation
+	Repeated                    bool      // ordered destroyed again since, and not confirmed yet
 }
 
 func (s *session) final() bool {
@@ -204,16 +205,21 @@ func (g *Gateway) tickDestruction(w *workspace, now time.Time) {
 		if c.State == "destruction_pending" && !g.offline {
 			c.State, c.Destroyed = "destroyed", now
 		}
-		open = open || c.State != "destroyed"
+		c.Repeated = c.Repeated && g.offline
+		open = open || c.State != "destroyed" || c.Repeated
 	}
 	if w.State == "deleting" && !open && w.CredentialsGone.IsZero() {
 		w.CredentialsGone = now
 	}
 }
 
-// destroy orders the destruction, again when it was confirmed before.
+// destroy orders the destruction, again when it was confirmed before: then the app goes on reading the first confirmation.
 func (g *Gateway) destroy(c *connection) {
-	if g.has("destroy order") {
+	switch {
+	case !g.has("destroy order"):
+	case c.State == "destroyed":
+		c.Repeated = true
+	default:
 		c.State = "destruction_pending"
 	}
 }

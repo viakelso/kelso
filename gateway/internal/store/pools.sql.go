@@ -10,6 +10,28 @@ import (
 	"time"
 )
 
+const connectionsDestroyed = `-- name: ConnectionsDestroyed :exec
+INSERT INTO destroyed_connections (workspace_id, connection_id, destroyed_at)
+SELECT o.workspace_id, o.connection_id, $1::timestamptz FROM credential_orders o
+JOIN connections c ON c.workspace_id = o.workspace_id AND c.id = o.connection_id AND (c.end_stop IS NOT NULL OR c.status = 'removed')
+LEFT JOIN sign_in_places p ON p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id AND p.slot = o.slot
+WHERE o.workspace_id = $2 AND ($3::text = '' OR o.connection_id = $3) AND o.ordered > coalesce(p.after, 0)
+GROUP BY o.workspace_id, o.connection_id HAVING bool_and(o.confirmed_epoch IS NOT DISTINCT FROM $4::bigint)
+ON CONFLICT (workspace_id, connection_id) DO NOTHING
+`
+
+// Notes of the ended connections, or the one that is named, that the store has now confirmed everything that is ordered: the first
+// time stays.
+func (q *Queries) ConnectionsDestroyed(ctx context.Context, now time.Time, workspaceID string, connectionID string, epoch int64) error {
+	_, err := q.db.Exec(ctx, connectionsDestroyed,
+		now,
+		workspaceID,
+		connectionID,
+		epoch,
+	)
+	return err
+}
+
 const credentialOrderConfirm = `-- name: CredentialOrderConfirm :execrows
 UPDATE credential_orders SET confirmed_epoch = $1::bigint, confirmed_at = $2::timestamptz
 WHERE workspace_id = $3 AND connection_id = $4 AND slot = $5 AND up_to = $6
@@ -70,7 +92,9 @@ func (q *Queries) CredentialOrderGet(ctx context.Context, workspaceID string, co
 }
 
 const credentialOrders = `-- name: CredentialOrders :many
-SELECT connection_id, slot, up_to, changed_at, confirmed_epoch, confirmed_at FROM credential_orders WHERE workspace_id = $1 ORDER BY connection_id, slot
+SELECT o.connection_id, o.slot, o.up_to, o.changed_at, o.confirmed_epoch, o.confirmed_at, (o.ordered > coalesce(p.after, 0))::boolean AS stands
+FROM credential_orders o LEFT JOIN sign_in_places p USING (workspace_id, connection_id, slot)
+WHERE o.workspace_id = $1 ORDER BY o.connection_id, o.slot
 `
 
 type CredentialOrdersRow struct {
@@ -80,8 +104,10 @@ type CredentialOrdersRow struct {
 	ChangedAt      time.Time
 	ConfirmedEpoch *int64
 	ConfirmedAt    *time.Time
+	Stands         bool
 }
 
+// stands: somebody ordered this, and the gateway numbered no newer sign-in in the slot since. The others are what a store reported.
 func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error) {
 	rows, err := q.db.Query(ctx, credentialOrders, workspaceID)
 	if err != nil {
@@ -98,6 +124,7 @@ func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]C
 			&i.ChangedAt,
 			&i.ConfirmedEpoch,
 			&i.ConfirmedAt,
+			&i.Stands,
 		); err != nil {
 			return nil, err
 		}
@@ -112,19 +139,30 @@ func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]C
 const credentialOrdersConfirm = `-- name: CredentialOrdersConfirm :exec
 UPDATE credential_orders o SET confirmed_epoch = $1::bigint, confirmed_at = $2::timestamptz
 WHERE o.workspace_id = $3 AND o.confirmed_epoch IS DISTINCT FROM $1::bigint
+  AND NOT (o.confirmed_at IS NULL AND o.connection_id = ANY(coalesce($4::text[], '{}')))
   AND NOT EXISTS (SELECT 1 FROM sign_in_places p JOIN sign_ins_under_way u USING (workspace_id, connection_id, slot)
     WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id AND p.slot = o.slot AND p.after < o.ordered
-      AND u.ordered = o.ordered AND u.begun_at > $4::timestamptz)
+      AND u.ordered = o.ordered AND u.begun_at > $5::timestamptz)
 `
 
-// The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
-// (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
-func (q *Queries) CredentialOrdersConfirm(ctx context.Context, epoch int64, now time.Time, workspaceID string, openSince time.Time) error {
+type CredentialOrdersConfirmParams struct {
+	Epoch       int64
+	Now         time.Time
+	WorkspaceID string
+	Waiting     []string
+	OpenSince   time.Time
+}
+
+// The store carried out every order of the workspace, except what it wasn't told of: the connections in waiting, NULL for none.
+// The first confirmation of an epoch stays. Where a sign-in is under way (CredentialOrdersRaise), the order stays open: it is sent
+// again until it is known whether what the slot holds is that sign-in's.
+func (q *Queries) CredentialOrdersConfirm(ctx context.Context, arg CredentialOrdersConfirmParams) error {
 	_, err := q.db.Exec(ctx, credentialOrdersConfirm,
-		epoch,
-		now,
-		workspaceID,
-		openSince,
+		arg.Epoch,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.Waiting,
+		arg.OpenSince,
 	)
 	return err
 }
@@ -206,6 +244,35 @@ func (q *Queries) CredentialOrdersRaise(ctx context.Context, arg CredentialOrder
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const destroyedConnections = `-- name: DestroyedConnections :many
+SELECT connection_id, destroyed_at FROM destroyed_connections WHERE workspace_id = $1
+`
+
+type DestroyedConnectionsRow struct {
+	ConnectionID string
+	DestroyedAt  time.Time
+}
+
+func (q *Queries) DestroyedConnections(ctx context.Context, workspaceID string) ([]DestroyedConnectionsRow, error) {
+	rows, err := q.db.Query(ctx, destroyedConnections, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DestroyedConnectionsRow{}
+	for rows.Next() {
+		var i DestroyedConnectionsRow
+		if err := rows.Scan(&i.ConnectionID, &i.DestroyedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const signInPlaceAdd = `-- name: SignInPlaceAdd :exec

@@ -27,6 +27,16 @@ func SetLastUse(t testing.TB, db *testkit.DB, access string, ago time.Duration, 
 		access, ago.Seconds(), lag)
 }
 
+// StoredReach is what is stored of what an access reaches: its word, and its own list without what its bundles hold.
+func StoredReach(t testing.TB, db *testkit.DB, access string) (reach, connections string) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT reach, coalesce(constraints->>'connections', 'none') FROM token_families WHERE id = $1`, access).
+		Scan(&reach, &connections); err != nil {
+		t.Fatal(err)
+	}
+	return reach, connections
+}
+
 // PassTime makes every token family as if d had gone by since its making, last use and renewal, for the database's clock, its
 // chosen end included, and since the code for an agent's new key.
 func PassTime(t testing.TB, db *testkit.DB, d time.Duration) {

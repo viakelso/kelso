@@ -151,6 +151,7 @@ func TestBodyFieldsThatNameAConnectionOrAGroup(t *testing.T) {
 		"POST /v1/ops/{op} connection",                                 // a call
 		"POST /v1/policy/explain connection",                           // a read
 		"POST /v1/watches connection",                                  // id only in a change set
+		"PUT /v1/agents/{agent}/limits connections",                    // id only, by its own check
 		"PUT /v1/me/access-bundles/{bundle} entries.connection",        // looked up once; the bundle keeps ids
 	}
 	var spec struct {

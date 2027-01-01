@@ -177,6 +177,9 @@ This will be the first public release. **There is no upgrade path from an instal
   until there is some. Such a rule also refuses a new watch of an agent, and says whose
   rule it is and what you can do. Without such a rule, which no connector has yet, nothing changes for the sources. A broker
   that has stored a source without an agent doesn't start any more with an older release.
+- A service's rule about AI agents also covers what kelso keeps for a while: events that wait in a queue, the answer of an approved
+  call, and withheld values. An agent doesn't get what came by the service's API once the rule holds, and hears whose rule it is and what
+  you can do. Events stay queued, and a page of events says so in `held_back`. Content from before the update counts as the API's.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those
@@ -435,6 +438,11 @@ This will be the first public release. **There is no upgrade path from an instal
   without `may` works as before.
 - **An agent that may only read, on every connection:** "only read" on "Connect a CLI or agent", and `--read-only` at
   `kelso agent token`. It takes the right `ops:write` away, so it also holds on connections you add later.
+- **What an agent may do can be changed while it works:** "Change" beside its connections on Devices, `kelso agent limits`, and
+  `GET` and `PUT /v1/agents/{agent}/limits`. It keeps its key and login. Taking something away holds at once; anything more takes
+  your passkey and can take up to 10 minutes. What the agent lent to others loses with it, and gets back no more than it was lent.
+  From a login that follows access bundles you can take connections this way, for good, and it goes on following; more comes from
+  the bundle or a new login.
 - A login whose stored limits a gateway can't read, for example after going back to an older version, is refused. The Devices page,
   `kelso devices list` and the API (`limits_unreadable`) say so, and don't show it as a login without a limit.
 - The CLI and the Go SDK keep an agent's login for `/mcp` when the gateway refuses it for a while, for example while it is
@@ -537,9 +545,12 @@ This will be the first public release. **There is no upgrade path from an instal
   stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
   suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). Each gets its store
   from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
-  connected there.
+  connected there. An app can already list and disconnect its users' accounts: the pool then destroys the credential, after the
+  scheduled drafts that need it. What can't be deleted there stays named. `kelso-gateway serve --backup-days` tells apps how long your backups may still hold one.
 - The host of a broker pool enters OAuth apps with `kelso-broker pool oauth-app`: its own, for the managing apps that it allows, or one
-  that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool.
+  that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool. When such a sign-in
+  fails because of the app, people are told that it is for the host (`host_oauth_app`), not to enter one:
+  after the sign-in, on the connection's page, in the health report and by a refused call. The host's log says what is wrong with which app.
 
 ### Operating it
 

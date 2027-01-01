@@ -21,6 +21,9 @@ type HostApps interface {
 	Use(ctx context.Context, connector, client string) ([]store.Credential, error)
 	// Secrets opens them only to look for them in a service's answer, whether the workspace may use the app or not.
 	Secrets(ctx context.Context, connector, client string) ([]store.Credential, error)
+	// NoUse tells the host that an app is there and of no use: the service refused it (grant.RefusalOAuthClientRejected), or its
+	// secret wasn't entered for the server it would go to (grant.RefusalCredentialMoved).
+	NoUse(connector, client, refusal string)
 }
 
 // noApp refuses a sign-in or a renewal for which there is no app.
@@ -50,6 +53,7 @@ func (m *Manager) hostApps(ctx context.Context, rec brokerlocal.ConnectionRecord
 		if moved := appServers(rec, c.Meta()); moved != nil {
 			c.Secret.Clear()
 			if i == 0 {
+				m.c.Apps.NoUse(rec.Connector, client, grant.RefusalCredentialMoved)
 				err = moved
 			}
 			continue
@@ -91,6 +95,9 @@ func (m *Manager) withApp(ctx context.Context, rec brokerlocal.ConnectionRecord,
 			break
 		}
 		sent = append(sent, string(a.cred.SecretUnsent()))
+	}
+	if m.c.Apps != nil && len(sent) == len(apps) { // the service took none
+		m.c.Apps.NoUse(rec.Connector, client, grant.RefusalOAuthClientRejected)
 	}
 	is.secrets = append(is.secrets, sent...) // the service got these too
 	return is, err

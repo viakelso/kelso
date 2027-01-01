@@ -359,6 +359,7 @@ func (r *Records) Store(ctx context.Context, wsp core.WorkspaceID) (*Store, erro
 type Link struct {
 	Epoch int64
 	Run   string // the process of the pool that made it
+	Since time.Time
 }
 
 // Holds returns the newest connection of the active pool that holds this store of the workspace, nil if none does.
@@ -369,7 +370,11 @@ func (r *Records) Holds(ctx context.Context, wsp core.WorkspaceID, broker core.B
 	if err != nil || a == nil || a.State != StoreActive || a.PoolStatus != Active || a.BrokerID == nil || *a.BrokerID != string(broker) {
 		return nil, err
 	}
-	return &Link{Epoch: a.Epoch, Run: a.Run}, nil
+	l := &Link{Epoch: a.Epoch, Run: a.Run}
+	if a.ConnectedAt != nil {
+		l.Since = *a.ConnectedAt
+	}
+	return l, nil
 }
 
 // Want asks a pool for the workspace's store, and returns what there is of it then. app is what the workspace's own side names as

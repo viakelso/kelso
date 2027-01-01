@@ -111,13 +111,18 @@ func working(t *testing.T, set ...func(*Service)) (r *remote, p core.Principal, 
 	return r, p, session, agent, host
 }
 
+// small lowers the largest message of an agent: tests send one on either side of it. The WebSocket library masks every byte in
+// plain Go, which the race detector makes slow.
+func small(s *Service) { s.largest = 4 * piece }
+
 // message is the next one that the host gets, put together from its pieces.
 func message(t *testing.T, c *carried) (msg []byte, pieces int) {
 	t.Helper()
+	begun := time.Now()
 	for {
 		f, err := c.Receive()
 		if err != nil || f.GetCdp() == nil {
-			t.Fatalf("%v, %v", f, err)
+			t.Fatalf("after %d bytes in %d pieces, %v: %v, %v", len(msg), pieces, time.Since(begun).Round(time.Millisecond), f, err)
 		}
 		msg = append(msg, f.GetCdp().GetData()...)
 		if pieces++; !f.GetCdp().GetMore() {
@@ -129,12 +134,16 @@ func message(t *testing.T, c *carried) (msg []byte, pieces int) {
 // An agent's tool and its browser talk through the gateway for as long as they like, in messages of any size that is allowed. The
 // session is in use from then on, or it would end as one that nobody used.
 func TestAgentDrivesItsBrowser(t *testing.T) {
-	r, _, session, agent, host := working(t)
+	r, _, session, agent, host := working(t, func(s *Service) {
+		if s.largest != maxCommand {
+			t.Errorf("messages of up to %d bytes are allowed, want %d", s.largest, maxCommand)
+		}
+	}, small)
 	if b := r.row(session); b.State != stateActive || b.ActiveAt == nil {
 		t.Errorf("the session is %s", b.State)
 	}
 	time.Sleep(3 * serverLimit) // the server's limits are for requests, not for this
-	for _, size := range []int{0, 10, piece, 3*piece + 1, maxCommand} {
+	for _, size := range []int{0, 10, piece, 3*piece + 1, 4 * piece} {
 		want := bytes.Repeat([]byte("a"), size)
 		go func() { _ = agent.Write(r.ctx, websocket.MessageText, want) }()
 		if got, pieces := message(t, host); !bytes.Equal(got, want) || pieces != max(1, (size+piece-1)/piece) {
@@ -338,10 +347,10 @@ func TestMessagesThatAreNoCDP(t *testing.T) {
 		want websocket.StatusCode
 	}{
 		"binary":    {websocket.MessageBinary, 1, websocket.StatusInternalError},
-		"too large": {websocket.MessageText, maxCommand + piece, websocket.StatusMessageTooBig},
+		"too large": {websocket.MessageText, 5 * piece, websocket.StatusMessageTooBig},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, _, _, agent, host := working(t)
+			r, _, _, agent, host := working(t, small)
 			go func() { _ = agent.Write(r.ctx, c.typ, make([]byte, c.size)) }()
 			ended := make(chan error, 1)
 			go func() { _, _, err := agent.Read(r.ctx); ended <- err }()

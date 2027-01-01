@@ -422,6 +422,9 @@ const (
 	// ReasonScopesMissing goes with OAuthConnected: the broker stored the credential, but the service granted
 	// fewer scopes than the sign-in asked for (a consent screen that lets the person untick some).
 	ReasonScopesMissing = "scopes_missing"
+	// ReasonHostApp goes with OAuthRefused in a workspace that an app manages: the host of its broker pool has no OAuth app for
+	// it, or none that the service accepts. Nobody in the workspace can change that.
+	ReasonHostApp = "host_oauth_app"
 )
 
 // providerErrors maps the error codes services put on the redirect to a reason.

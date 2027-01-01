@@ -386,3 +386,26 @@ func (e *env) refusalReceipt(t *testing.T, req core.ExecRequest, code string, mu
 	}
 	return signed
 }
+
+// A refused call asks about its own workspace and connection whether its app is the host's.
+func TestACallAsksWhoseAppWasRefused(t *testing.T) {
+	var asked []string
+	e := newEnvWith(t, func(c *opruntime.Config) {
+		c.HostsApp = func(_ context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
+			asked = append(asked, string(wsp)+" "+string(con))
+			return true
+		}
+	})
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.GetExecId(), Status: brokerv1.ExecResult_REFUSED,
+			Refusal: grant.RefusalOAuthClientRejected, Receipt: e.refusalReceipt(t, req, grant.RefusalOAuthClientRejected, nil)}}, nil
+	}
+	_, err := e.run(t, "github.repo.get", `{"owner":"acme","name":"api"}`)
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Refusal != grant.RefusalOAuthClientRejected || ke.Detail != core.HostAppText {
+		t.Errorf("%#v", err)
+	}
+	if len(asked) != 1 || asked[0] != "wsp_t con_gh" {
+		t.Errorf("asked about %q", asked)
+	}
+}

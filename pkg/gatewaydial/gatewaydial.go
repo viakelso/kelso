@@ -152,6 +152,7 @@ func (g *Gateway) Dial(ctx context.Context) (*Conn, error) {
 	}
 	hostport := net.JoinHostPort(u.Hostname(), port)
 	var spki []byte
+	var shown *tls.Conn
 	tr := &http.Transport{
 		Proxy:              nil, // the dialer does CONNECT itself, so TLS and the binding check run end to end
 		DisableCompression: true,
@@ -165,7 +166,7 @@ func (g *Gateway) Dial(ctx context.Context) (*Conn, error) {
 			if err != nil {
 				return nil, err
 			}
-			spki = spkiHash(tc)
+			spki, shown = spkiHash(tc), tc
 			return tc, nil
 		},
 	}
@@ -182,7 +183,7 @@ func (g *Gateway) Dial(ctx context.Context) (*Conn, error) {
 	conn := &Conn{cc: cc, origin: origin}
 	if err := g.verify(ctx, conn, origin, spki); err != nil {
 		_ = cc.Close()
-		return nil, err
+		return nil, g.alerted(err, shown)
 	}
 	return conn, nil
 }
@@ -336,6 +337,20 @@ func (g *Gateway) verify(ctx context.Context, conn *Conn, origin string, spki []
 	return nil
 }
 
+// alerted is err, marked as a refused certificate when the gateway's alert ended the connection: HTTP/2 doesn't pass on
+// an error of the connection that comes before its first request, but a tls.Conn keeps an alert it received and returns
+// it again on every Read.
+func (g *Gateway) alerted(err error, tc *tls.Conn) error {
+	if errors.Is(err, ErrCertificateRefused) || tc == nil {
+		return err
+	}
+	_ = tc.SetReadDeadline(time.Now())
+	if _, rerr := tc.Read(make([]byte, 1)); g.refused(rerr) != rerr { //nolint:errorlint // refused wraps, or returns rerr itself
+		return fmt.Errorf("%w: %w", ErrCertificateRefused, err)
+	}
+	return err
+}
+
 // refused marks a TLS alert from the gateway as a refusal of the client certificate, when one was shown.
 func (g *Gateway) refused(err error) error {
 	var op *net.OpError
@@ -381,8 +396,10 @@ func (t *Transport) RoundTrip(r *http.Request) (*http.Response, error) {
 func (t *Transport) conn(ctx context.Context) (*Conn, error) {
 	for {
 		t.mu.Lock()
-		if t.cur != nil && t.cur.Err() == nil {
-			c := t.cur
+		if c := t.cur; c != nil && c.Err() == nil {
+			// Reserved, so that closeIdle, after a Fresh, sees the request before RoundTrip has begun it. A connection at
+			// its limit of streams can't be reserved; the request then waits in RoundTrip, as without.
+			_ = c.cc.Reserve()
 			t.mu.Unlock()
 			return c, nil
 		}
@@ -403,6 +420,7 @@ func (t *Transport) conn(ctx context.Context) (*Conn, error) {
 		t.dialing = nil
 		if err == nil {
 			t.cur = c
+			_ = c.cc.Reserve()
 		}
 		t.mu.Unlock()
 		close(done)

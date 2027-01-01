@@ -47,9 +47,10 @@ func (a *Admin) withStates(ctx context.Context, rows []store.Connection, items [
 	if len(items) == 0 {
 		return nil
 	}
+	managed := a.managed(ctx, string(a.cfg.Workspace))
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, nil)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, nil)
 		return err
 	}); err != nil {
 		return err
@@ -61,8 +62,10 @@ func (a *Admin) withStates(ctx context.Context, rows []store.Connection, items [
 	now := a.now()
 	for i := range items {
 		if c, ok := byID[items[i].Id]; ok {
-			st := connectionState(c, report(hs.input(a, c, now)))
+			in := hs.input(a, c, now)
+			st := connectionState(c, report(in))
 			items[i].State = &st
+			in.tellHost(&items[i])
 		}
 	}
 	return nil
@@ -128,6 +131,7 @@ func (s stateScope) rows(ctx context.Context, q *store.Queries, wsp string) ([]s
 
 // sweepStates is SweepConnectionStates over the connections of scope.
 func (a *Admin) sweepStates(ctx context.Context, wsp core.WorkspaceID, scope stateScope) (int, error) {
+	managed := a.managed(ctx, string(wsp))
 	var changes []stateChange
 	err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		changes = changes[:0]
@@ -143,7 +147,7 @@ func (a *Admin) sweepStates(ctx context.Context, wsp core.WorkspaceID, scope sta
 		if len(rows) == 1 {
 			one = &rows[0]
 		}
-		hs, err := a.healthSources(ctx, q, wsp, one)
+		hs, err := a.healthSources(ctx, q, wsp, managed, one)
 		if err != nil {
 			return err
 		}
@@ -200,14 +204,14 @@ func (a *Admin) sweepStates(ctx context.Context, wsp core.WorkspaceID, scope sta
 // (Config.CatalogChanged) and the states of the connections it touched are swept.
 func (a *Admin) changed(ctx context.Context, scope stateScope) {
 	a.cfg.CatalogChanged()
-	a.refreshStates(ctx, scope)
+	a.refreshStates(ctx, a.cfg.Workspace, scope)
 }
 
 // refreshStates runs the sweep over scope after an admin action; its errors are logged, never the action's.
-func (a *Admin) refreshStates(ctx context.Context, scope stateScope) {
+func (a *Admin) refreshStates(ctx context.Context, wsp core.WorkspaceID, scope stateScope) {
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
-	if _, err := a.sweepStates(ctx, a.cfg.Workspace, scope); err != nil && a.cfg.Log != nil {
+	if _, err := a.sweepStates(ctx, wsp, scope); err != nil && a.cfg.Log != nil {
 		a.cfg.Log.Warn("connection state sweep", "err", err.Error())
 	}
 }

@@ -34,7 +34,7 @@ var (
 		oidc_links owner_offers passkey_enrolments pats policy_active read_taints refresh_tokens role_bindings token_family_bundles
 		services setup_modes taint_reader_sessions upstream_consumed_tokens upstream_events upstream_keys
 		upstream_requests upstream_sessions watch_batches watches workspace_key_material workspace_keys
-		workspace_manager write_marks access_bundles agents apps browser_sessions change_sets file_stages identity_providers policy_versions roles
+		workspace_manager write_marks scheduled_left destroyed_connections access_bundles agents apps browser_sessions change_sets file_stages identity_providers policy_versions roles
 		sources withheld_items approvals subscriptions token_families connections work_sessions
 		credential_orders sign_ins_under_way sign_in_places store_standings brokers
 		browser_hosts users broker_groups`)

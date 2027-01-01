@@ -122,6 +122,7 @@ type serveFlags struct {
 	checkTimeout           time.Duration       // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
 	trustPermissionTTL     time.Duration       // how long an author's looked-up push access is kept (taint.PermissionCache)
 	idempotencyRetention   time.Duration       // how long an Idempotency-Key is kept (idempotency.Keys)
+	backupDays             *int                // how long the operator keeps backups of broker stores or their keys, nil when they don't say
 	auditRetentionDays     int                 // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
 	applyTimeout           time.Duration       // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
 	diffTimeout            time.Duration       // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
@@ -243,8 +244,18 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	auditKeep := fs.String("audit-retention", env("KELSO_AUDIT_RETENTION", strconv.Itoa(audit.DefaultRetentionDays)),
 		"how many days the audit log keeps the content of its entries, default 400, at least 35, or \"keep\" for ever; what "+
 			"is dropped never comes back (KELSO_AUDIT_RETENTION)")
+	backups := fs.String("backup-days", env("KELSO_BACKUP_DAYS", ""),
+		"how many days backups of the broker pools' stores or of their keys are kept, whichever is longer, 0 if none are. Managing apps "+
+			"are told it with each destroyed credential; empty: they are told nothing (KELSO_BACKUP_DAYS)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *backups != "" {
+		days, err := strconv.Atoi(*backups)
+		if err != nil || days < 0 || days > maxRetentionDays {
+			return fmt.Errorf("--backup-days (KELSO_BACKUP_DAYS) %q: a number of days from 0 to %d", *backups, maxRetentionDays)
+		}
+		f.backupDays = &days
 	}
 	if err := f.limits.check(); err != nil {
 		return err
@@ -757,7 +768,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
-		Usage:   g.mcpUsage,
+		Usage: g.mcpUsage,
+		HostsApp: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
+			return g.admin.HostsApp(ctx, wsp, con) // set below, before anything is served
+		},
 		Files:   g.files.Runtime,
 		Uploads: &opruntime.Uploads{Stages: g.files.Stages, JKT: g.files.Handles.JKT, Router: hub}, // UP
 		OnReceiptError: func(_ core.WorkspaceID, brk core.BrokerID, call core.CallID, err error) {
@@ -805,7 +819,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Permissions: &taint.PermissionCache{Inner: rt, TTL: f.trustPermissionTTL, Clock: clock, Log: log}}
 	// The withheld store and content release (kelso.content.release@1).
 	if g.content, err = content.New(content.Config{Tx: st.WithWorkspace, Keys: km, Audit: alog, Approvals: apr,
-		Policy: tg.Policy(engine), Connections: conns, Taints: g.taint, Raise: g.taint, Filter: filter.New(), Clock: clock,
+		Policy: tg.Policy(engine), Connections: conns, Manifest: reg.Manifest, Taints: g.taint, Raise: g.taint, Filter: filter.New(), Clock: clock,
 		Log: log, Filters: contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		MaxResponse: g.hub.MaxResponse()}); err != nil { // the largest kept value follows the response size
 		return err
@@ -921,14 +935,18 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}
-		}, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere})
+		}, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere,
+		Managed: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+			c, err := g.live.Ceiling(ctx, wsp)
+			return c != nil, err
+		}})
 	if err != nil {
 		return err
 	}
 	g.admin = adm
 	limitsOp.op = adm.Ops()[core.OpSettingsLimits]
 	teams, err := team.New(team.Config{Store: st, Identity: g.idn, Audit: alog, Hub: hub, Watches: g.watches, Subscriptions: g.events,
-		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, Account: adm.Account, CatalogChanged: func() {
+		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, Destroy: adm.OrderDestroyed, TwoPerson: tp, Account: adm.Account, CatalogChanged: func() {
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}
@@ -938,6 +956,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	g.team = teams
 	g.managed.UsePeople(teams)
+	g.managed.UseConnections(adm)
 	tp.UseTeam(teams)    // approved member changes
 	an.UseInvites(teams) // joining by invite
 	disc, err := system.NewDiscovery(system.DiscoveryConfig{Identity: g.identity, Log: alog, Tx: st.WithWorkspace,
@@ -962,7 +981,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
-		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed,
+		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, BackupDays: f.backupDays,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -1805,6 +1824,7 @@ type agentLogins interface {
 	AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error)
 	AgentResetStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID) ([]string, error)
 	BundleStepUpDetails(ctx context.Context, p core.Principal, bundle string, w core.BundleWrite) ([]string, error)
+	AgentLimitsStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, version string, want core.LimitsOfAgent) ([]string, error)
 }
 
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
@@ -1866,6 +1886,12 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return logins.AgentLoginStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), lr)
+		case "PUT /v1/agents/{agent}/limits":
+			want, version, err := httpapi.AgentLimitsRequestOf(req.Body, ifMatch)
+			if err != nil {
+				return nil, err
+			}
+			return logins.AgentLimitsStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), version, want)
 		case "POST /v1/agents/{agent}/reset":
 			return logins.AgentResetStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]))
 		case "PUT /v1/me/access-bundles/{bundle}":

@@ -585,13 +585,26 @@ server (called as such, or [by an operation](31-rules-and-reach.md#operations-th
   [23 Source records](23-events-and-watches.md#source-records).
 - **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
 
-The rule covers what kelso sends for a caller. What an app does with data it has received, kelso can't follow.
+**What kelso keeps and hands out later** follows the rule too, by the way it came. kelso looks at who gets it, and at the day it
+is handed out:
+
+| Kept | What a caller whom the rule keeps off gets |
+|---|---|
+| Events that wait in a queue (always read by the API) | nothing: they stay queued until their normal end, and the page says why in `held_back` ([23](23-events-and-watches.md#who-sees-what)) |
+| The answer of an approved call, for the approval's wait | of a read `provider_rule`, which says that the call ran; of a write how it ended, without what the service answered |
+| A withheld value ([08](08-approvals.md#withheld-content-release-and-detokenisation)) | `provider_rule`, when it is asked for and again when the approved release runs; the value stays until its normal end |
+
+kelso fetches a file at the service anew for each link, so that is a call like any other. Of content from before kelso kept the way,
+and wherever the way isn't known, it takes the API. A caller whose use isn't known counts as an agent. Each refusal names the rule,
+whose it is and what the person can do.
+
+What an app does with data it has received, kelso can't follow.
 
 Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
 time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
 
-**Not built yet:** no connector has such a rule. What kelso keeps of a service's content (queued events,
-files, kept answers) doesn't say by which way it came, so a rule doesn't cover it. `abilities` and the pages don't show beforehand what a rule takes away.
+**Not built yet:** no connector has such a rule. `abilities` and the pages don't show beforehand what a rule takes away. What an
+approver sees of a held call or of a withheld value doesn't ask by which way it came.
 
 ## A daily limit
 

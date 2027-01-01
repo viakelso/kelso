@@ -779,6 +779,12 @@ type CredentialsSealed struct {
 	CreatedAt      time.Time
 }
 
+type DestroyedConnection struct {
+	WorkspaceID  string
+	ConnectionID string
+	DestroyedAt  time.Time
+}
+
 type Device struct {
 	WorkspaceID     string
 	ID              string
@@ -1334,6 +1340,13 @@ type RoleBinding struct {
 	CreatedAt   time.Time
 }
 
+type ScheduledLeft struct {
+	WorkspaceID  string
+	ID           int64
+	ConnectionID string
+	ActsAt       *time.Time
+}
+
 type Service struct {
 	WorkspaceID string
 	ID          string
@@ -1655,6 +1668,7 @@ type WithheldItem struct {
 	SubscriptionID *string
 	EventID        *string
 	ShreddedAt     *time.Time
+	Way            *string
 }
 
 type WorkSession struct {

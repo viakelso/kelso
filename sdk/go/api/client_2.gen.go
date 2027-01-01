@@ -1174,6 +1174,40 @@ func NewUpdateWorkspaceSettingsRequest(server string, params *UpdateWorkspaceSet
 	return NewUpdateWorkspaceSettingsRequestWithBody(server, params, "application/json", bodyReader)
 }
 
+// NewGetAgentLimitsRequest constructs an http.Request for the GetAgentLimits method
+func NewGetAgentLimitsRequest(server string, agent string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0 + "/limits"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetApprovalRequest constructs an http.Request for the GetApproval method
 func NewGetApprovalRequest(server string, approval ApprovalPath) (*http.Request, error) {
 	var err error
@@ -2358,7 +2392,8 @@ type ClientWithResponsesInterface interface {
 	// access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
 	// the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
 	// refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
-	// oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+	// oauth_code_rejected or endpoint_unreachable, or host_oauth_app, when an app manages the workspace and its broker pool's
+	// host has to look at the OAuth app; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
 	// rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
 	// maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
 	//
@@ -3016,6 +3051,7 @@ type ClientWithResponsesInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+	// If the connection or its credential changes while it is checked, the answer is conflict and the health stays as it was.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
 	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
@@ -3039,6 +3075,7 @@ type ClientWithResponsesInterface interface {
 	// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 	// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 	// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+	// If the connection or its credential changes while it is checked, the answer is conflict and the health stays as it was.
 	// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 	// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
 	// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
@@ -3977,6 +4014,52 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
 	BindAgentKeyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error)
+
+	// GetAgentLimitsWithResponse What one of the user's agents may do with its own login.
+	//
+	// A user's web session, or the top level of one of their devices (kelso login --admin). Conflict when the agent has no
+	// living login of its own: what an app or another agent lent it can't be changed here.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/agents/{agent}/limits (the `GetAgentLimits` operationId).
+	GetAgentLimitsWithResponse(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*GetAgentLimitsResponse, error)
+
+	// PutAgentLimitsWithBodyWithResponse Replace what one of the user's agents may do; anything more than now needs step-up.
+	//
+	// For the same callers; an agent can't change its own limits today. The body is the whole: what it leaves out is no longer
+	// a limit. If-Match (the ETag of GET) is required, and limits that changed since are a conflict. The agent's logins for
+	// the API and for MCP change together, and it keeps its key and login. A change that only takes away holds from the next
+	// request and needs no step-up; a call that waits for an approval is checked against the new limits before it runs. A
+	// change that gives the agent anything more needs one, can't give more than the caller has, and can take until the
+	// agent's token is renewed, up to 10 minutes. What the agent lent to others keeps the limits it was lent with: it loses
+	// what the agent loses, and gets that back if the agent does, but never more than it was lent. A login that follows
+	// access bundles goes on following. Besides `read_only`, connections can be taken from it, and those it names itself can
+	// be limited further; what is taken stays away from it whatever is done with the bundles, and can't be given back here.
+	// Anything else is a conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/agents/{agent}/limits (the `PutAgentLimits` operationId).
+	PutAgentLimitsWithBodyWithResponse(ctx context.Context, agent string, params *PutAgentLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAgentLimitsResponse, error)
+
+	// PutAgentLimitsWithResponse Replace what one of the user's agents may do; anything more than now needs step-up.
+	//
+	// For the same callers; an agent can't change its own limits today. The body is the whole: what it leaves out is no longer
+	// a limit. If-Match (the ETag of GET) is required, and limits that changed since are a conflict. The agent's logins for
+	// the API and for MCP change together, and it keeps its key and login. A change that only takes away holds from the next
+	// request and needs no step-up; a call that waits for an approval is checked against the new limits before it runs. A
+	// change that gives the agent anything more needs one, can't give more than the caller has, and can take until the
+	// agent's token is renewed, up to 10 minutes. What the agent lent to others keeps the limits it was lent with: it loses
+	// what the agent loses, and gets that back if the agent does, but never more than it was lent. A login that follows
+	// access bundles goes on following. Besides `read_only`, connections can be taken from it, and those it names itself can
+	// be limited further; what is taken stays away from it whatever is done with the bundles, and can't be given back here.
+	// Anything else is a conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/agents/{agent}/limits (the `PutAgentLimits` operationId).
+	PutAgentLimitsWithResponse(ctx context.Context, agent string, params *PutAgentLimitsParams, body PutAgentLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAgentLimitsResponse, error)
 
 	// CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
@@ -5089,6 +5172,37 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
 
+	// ListManagedConnectionsWithResponse The workspace's connections, the ones being destroyed and destroyed included.
+	//
+	// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+	ListManagedConnectionsWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*ListManagedConnectionsResponse, error)
+
+	// DeleteManagedConnectionWithResponse Disconnect an account and destroy its credential.
+	//
+	// Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+	// kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+	// - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+	// - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+	//   weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+	// - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+	//
+	// An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+	// after the waiting, is in scheduled_left, here, in a repeat and in the list.
+	//
+	// The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+	// with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+	// destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+	// (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws}/connections/{connection} (the `DeleteManagedConnection` operationId).
+	DeleteManagedConnectionWithResponse(ctx context.Context, ws ManagedWorkspacePath, connection string, params *DeleteManagedConnectionParams, reqEditors ...RequestEditorFn) (*DeleteManagedConnectionResponse, error)
+
 	// GetManagedOutcomeWithResponse What became of a request the app sent for a user, by its Idempotency-Key.
 	//
 	// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
@@ -5138,11 +5252,13 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteManagedUserWithResponse Remove a user and destroy the credentials of their connections.
 	//
-	// Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
-	// is, the connections go through the states of ManagedConnection.state.
+	// Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
+	// The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+	// services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+	// or after this.
 	//
-	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
-	// changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
+	// destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
 	// there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
 	// in which you have already destroyed something within the hour takes no further place. A repeat takes none.
 	//
@@ -6589,6 +6705,19 @@ func (r BindAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
 }
 
+// GetBody returns the raw response body bytes
+func (r GetAgentLimitsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAgentLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
 func (r CreateAgentLoginResponse) GetJSON201() *AgentLogin {
 	return r.JSON201
@@ -7838,6 +7967,54 @@ func (c *ClientWithResponses) ListAgentsWithResponse(ctx context.Context, params
 	return ParseListAgentsResponse(rsp)
 }
 
+// PutAgentLimitsWithBodyWithResponse Replace what one of the user's agents may do; anything more than now needs step-up.
+//
+// For the same callers; an agent can't change its own limits today. The body is the whole: what it leaves out is no longer
+// a limit. If-Match (the ETag of GET) is required, and limits that changed since are a conflict. The agent's logins for
+// the API and for MCP change together, and it keeps its key and login. A change that only takes away holds from the next
+// request and needs no step-up; a call that waits for an approval is checked against the new limits before it runs. A
+// change that gives the agent anything more needs one, can't give more than the caller has, and can take until the
+// agent's token is renewed, up to 10 minutes. What the agent lent to others keeps the limits it was lent with: it loses
+// what the agent loses, and gets that back if the agent does, but never more than it was lent. A login that follows
+// access bundles goes on following. Besides `read_only`, connections can be taken from it, and those it names itself can
+// be limited further; what is taken stays away from it whatever is done with the bundles, and can't be given back here.
+// Anything else is a conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/agents/{agent}/limits (the `PutAgentLimits` operationId).
+func (c *ClientWithResponses) PutAgentLimitsWithBodyWithResponse(ctx context.Context, agent string, params *PutAgentLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAgentLimitsResponse, error) {
+	rsp, err := c.PutAgentLimitsWithBody(ctx, agent, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutAgentLimitsResponse(rsp)
+}
+
+// PutAgentLimitsWithResponse Replace what one of the user's agents may do; anything more than now needs step-up.
+//
+// For the same callers; an agent can't change its own limits today. The body is the whole: what it leaves out is no longer
+// a limit. If-Match (the ETag of GET) is required, and limits that changed since are a conflict. The agent's logins for
+// the API and for MCP change together, and it keeps its key and login. A change that only takes away holds from the next
+// request and needs no step-up; a call that waits for an approval is checked against the new limits before it runs. A
+// change that gives the agent anything more needs one, can't give more than the caller has, and can take until the
+// agent's token is renewed, up to 10 minutes. What the agent lent to others keeps the limits it was lent with: it loses
+// what the agent loses, and gets that back if the agent does, but never more than it was lent. A login that follows
+// access bundles goes on following. Besides `read_only`, connections can be taken from it, and those it names itself can
+// be limited further; what is taken stays away from it whatever is done with the bundles, and can't be given back here.
+// Anything else is a conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/agents/{agent}/limits (the `PutAgentLimits` operationId).
+func (c *ClientWithResponses) PutAgentLimitsWithResponse(ctx context.Context, agent string, params *PutAgentLimitsParams, body PutAgentLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAgentLimitsResponse, error) {
+	rsp, err := c.PutAgentLimits(ctx, agent, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutAgentLimitsResponse(rsp)
+}
+
 // GetConsistencyProofWithResponse RFC 6962 consistency proof between two tree sizes.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -8920,6 +9097,45 @@ func ParseInviteRegisterOptionsResponse(rsp *http.Response) (*InviteRegisterOpti
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest WebAuthnCreation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListManagedConnectionsResponse parses an HTTP response from a ListManagedConnectionsWithResponse call
+func ParseListManagedConnectionsResponse(rsp *http.Response) (*ListManagedConnectionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagedConnectionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Complete bool                `json:"complete"`
+			Items    []ManagedConnection `json:"items"`
+
+			// Next Opaque cursor; absent when complete.
+			Next *string `json:"next,omitempty"`
+		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

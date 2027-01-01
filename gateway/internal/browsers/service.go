@@ -149,6 +149,7 @@ type Service struct {
 	requests *ratelimit.Limiter[netip.Addr]
 	attempts *ratelimit.Gauge[string] // by session: agents that are being let in
 	ping     time.Duration            // pingEvery; shorter in tests
+	largest  int64                    // maxCommand; smaller in tests
 
 	conns map[*conn]bool // every connection of a host to this process, also before its Hello
 
@@ -179,7 +180,7 @@ func New(cfg Config) (*Service, error) {
 		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
 	}
 	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, deletes: map[string]map[chan string]bool{}, ordered: map[string]bool{},
-		agents: map[*Stream]struct{}{}, requests: ratelimit.New[netip.Addr](agentLimit), attempts: ratelimit.NewGauge[string](maxAttempts), ping: pingEvery,
+		agents: map[*Stream]struct{}{}, requests: ratelimit.New[netip.Addr](agentLimit), attempts: ratelimit.NewGauge[string](maxAttempts), ping: pingEvery, largest: maxCommand,
 		conns: map[*conn]bool{}, recheck: recheckEvery, retry: retryEvery, confirmWithin: confirmWithin, lookLimit: lookLimit,
 		searched: map[string]time.Time{}}, nil
 }

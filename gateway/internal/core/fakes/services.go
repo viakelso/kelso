@@ -132,6 +132,7 @@ type TokenService struct {
 	Revoked map[core.FamilyID]bool
 	Epoch   int64          // Principal.ManagedEpoch as CheckLineage answers it
 	Lowered int64          // Principal.ManagedNarrowings as CheckLineage answers it
+	Stated  bool           // Principal.WithoutAgent as CheckLineage answers it: what is stated of the login now
 	Session core.SessionID // if set, the one that CheckLineage says the requester is in now
 }
 
@@ -174,6 +175,7 @@ func (t *TokenService) CheckLineage(_ context.Context, _ core.WorkspaceID, fam c
 		d.Principal.Session = t.Session
 	}
 	d.Principal.ManagedEpoch, d.Principal.ManagedNarrowings = t.Epoch, t.Lowered
+	d.Principal.WithoutAgent = t.Stated
 	return d.Principal, nil
 }
 

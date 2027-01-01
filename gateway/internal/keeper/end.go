@@ -29,6 +29,8 @@ type Limits struct {
 	Items int // asked of the service at most
 	// Last gives up what this run couldn't end, also because its broker isn't here: nobody tries it later.
 	Last bool
+	// GiveUp, if set, gives up everything with this code and asks no service: the credential goes at once.
+	GiveUp string
 }
 
 // RequestLimits are for a request that a person waits for (FollowUpTime).
@@ -172,7 +174,7 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 		}
 		unreached := false // the run's limits kept it from being tried, so the next run does that
 		giveUp := func(code string) { left.Code, left.Retrying = code, false }
-		if !reached[it.ConnectionID] && halted[it.ConnectionID].code == "" {
+		if lim.GiveUp == "" && !reached[it.ConnectionID] && halted[it.ConnectionID].code == "" {
 			reach := Here
 			if k.cfg.Reachable != nil {
 				reach = k.cfg.Reachable(ctx, wsp, con)
@@ -196,6 +198,8 @@ func (k *Keeper) End(ctx context.Context, wsp core.WorkspaceID, cons []core.Conn
 		switch {
 		case it.ActsAt != nil && !it.ActsAt.After(now):
 			giveUp(codeActed)
+		case lim.GiveUp != "":
+			giveUp(lim.GiveUp)
 		case h.code != "" && (h.final || h.away && soon(it, now)):
 			giveUp(h.code)
 		case h.code != "":
