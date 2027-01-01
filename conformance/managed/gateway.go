@@ -231,6 +231,7 @@ func caseOwnership(r *run) {
 	r.refused(foreign(post, "/"+ws+"/suspend", nil), "workspace_unknown", "")
 	r.refused(foreign(del, "/"+ws, nil), "workspace_unknown", "")
 	r.refused(foreign(put, "/"+ws+"/users/u9", nil), "workspace_unknown", "")
+	r.refused(foreign(get, "/connectors?workspace="+ws, nil), "workspace_unknown", "")
 	r.refused(r.exchange(r.Other, ws, "u1", "ops:read"), "workspace_unknown", "")
 	r.refused(r.exchange(r.App, "wsp_"+strings.Repeat("a", 26), "u1", "ops:read"), "workspace_unknown", "")
 	for _, w := range r.is(foreign(get, "", nil), http.StatusOK).items() {
@@ -452,8 +453,17 @@ func caseCeiling(r *run) {
 	c.Connectors = nil
 	r.order(Order{Do: SetCeiling, Ceiling: c})
 	r.refused(r.api(act, post, op, object{}), "ceiling_denied", "github")
+	for _, query := range []string{"", "?workspace=" + ws} {
+		for _, k := range r.is(r.manage(get, "/connectors"+query, nil), http.StatusOK).items() {
+			r.check(k["offered"] == false && k["not_offered"] != nil, "a connector outside the ceiling is offered")
+		}
+	}
+	r.order(Order{Do: SetCeiling, Ceiling: ceiling()})
 	for _, k := range r.is(r.manage(get, "/connectors", nil), http.StatusOK).items() {
-		r.check(k["offered"] == false && k["not_offered"] != nil, "a connector outside the ceiling is offered")
+		r.check(k["connector"] != "github" || k["offered"] == nil, "without a workspace a connector's availability is guessed")
+	}
+	for _, k := range r.is(r.manage(get, "/connectors?workspace="+ws, nil), http.StatusOK).items() {
+		r.check(k["connector"] != "github" || k["offered"] == true && k["oauth_app"] != nil, "a connector that works in the workspace isn't offered")
 	}
 }
 

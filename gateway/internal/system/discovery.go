@@ -70,7 +70,7 @@ func (d *DiscoverySource) Discovery(ctx context.Context, wsp core.WorkspaceID) (
 	}); err != nil {
 		return gen.Discovery{}, kelso.Wrap(problem.Internal, err, "")
 	}
-	features := []string{"managed_workspaces", "user_assertion_v1"}
+	features := []string{"managed_workspaces", "connect_sessions", "user_assertion_v1"}
 	out := gen.Discovery{History: &history, Features: &features, Version: d.cfg.Version, ApiVersions: []string{APIVersion}, McpRevision: MCPRevision,
 		AuditOrigin: d.cfg.Log.Origin(wsp), Issuer: &d.cfg.Issuer, GatewayIdentityPub: &wk.IdentityPub}
 	if d.cfg.BuildDigest != "" {
