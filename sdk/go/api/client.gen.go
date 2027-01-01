@@ -341,14 +341,14 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/broker-groups/{group}/join-tokens (the `CreateJoinToken` operationId).
 	CreateJoinToken(ctx context.Context, group string, params *CreateJoinTokenParams, body CreateJoinTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateBrokerGroupWithBody Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+	// UpdateBrokerGroupWithBody Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/broker-groups/{group}/settings (the `UpdateBrokerGroup` operationId).
 	UpdateBrokerGroupWithBody(ctx context.Context, group string, params *UpdateBrokerGroupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateBrokerGroup Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+	// UpdateBrokerGroup Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -712,28 +712,28 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-	AdoptConnectionWithBody(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	AdoptConnectionWithBody(ctx context.Context, connection ConnectionIdPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// AdoptConnection Adopt a pending connection a broker's local operator created (step-up). Never changes its ceiling or fence.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-	AdoptConnection(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	AdoptConnection(ctx context.Context, connection ConnectionIdPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// NarrowConnectionCeilingWithBody Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-	NarrowConnectionCeilingWithBody(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	NarrowConnectionCeilingWithBody(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// NarrowConnectionCeiling Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-	NarrowConnectionCeiling(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	NarrowConnectionCeiling(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CheckConnectionWithBody Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	//
@@ -756,7 +756,7 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-	CheckConnectionWithBody(ctx context.Context, connection ConnectionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CheckConnectionWithBody(ctx context.Context, connection ConnectionIdPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CheckConnection Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	//
@@ -779,7 +779,7 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-	CheckConnection(ctx context.Context, connection ConnectionPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CheckConnection(ctx context.Context, connection ConnectionIdPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutConnectionCredentialWithBody Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
@@ -801,7 +801,7 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-	PutConnectionCredentialWithBody(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutConnectionCredentialWithBody(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	//
@@ -823,14 +823,14 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-	PutConnectionCredential(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutConnectionCredential(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DisableConnection Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
 	//
 	// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection. This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and the drafts that are left are named instead of deleted.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/disable (the `DisableConnection` operationId).
-	DisableConnection(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DisableConnection(ctx context.Context, connection ConnectionIdPath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetConnectionHealth One connection's health report (see listConnectionHealth), by id or label.
 	//
@@ -849,7 +849,7 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-	ListHeldMailWithBody(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListHeldMailWithBody(ctx context.Context, connection ConnectionIdPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListHeldMail List an intake connection's newest mail with what the forwarder check says of each (step-up).
 	//
@@ -863,21 +863,21 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-	ListHeldMail(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListHeldMail(ctx context.Context, connection ConnectionIdPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DropHeldMailWithBody Dismiss messages the forwarder check holds; they stay withheld and leave the list (step-up).
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-	DropHeldMailWithBody(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DropHeldMailWithBody(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DropHeldMail Dismiss messages the forwarder check holds; they stay withheld and leave the list (step-up).
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-	DropHeldMail(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DropHeldMail(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// OpenHeldMailWithBody Read one message of an intake connection whole, for the owner (step-up).
 	//
@@ -887,7 +887,7 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-	OpenHeldMailWithBody(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	OpenHeldMailWithBody(ctx context.Context, connection ConnectionIdPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// OpenHeldMail Read one message of an intake connection whole, for the owner (step-up).
 	//
@@ -897,21 +897,21 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-	OpenHeldMail(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	OpenHeldMail(ctx context.Context, connection ConnectionIdPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReleaseHeldMailWithBody Let messages the forwarder check holds through to reads, searches and new watches (step-up).
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-	ReleaseHeldMailWithBody(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ReleaseHeldMailWithBody(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReleaseHeldMail Let messages the forwarder check holds through to reads, searches and new watches (step-up).
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-	ReleaseHeldMail(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ReleaseHeldMail(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetConnectionMembers Who may use a shared connection (everyone when unset); a personal connection's is its owner.
 	//
@@ -923,28 +923,28 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-	PutConnectionMembersWithBody(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutConnectionMembersWithBody(ctx context.Context, connection ConnectionIdPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutConnectionMembers Set who may use a shared connection (step-up when it widens; personal_connection for a personal one).
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-	PutConnectionMembers(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutConnectionMembers(ctx context.Context, connection ConnectionIdPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// BeginConnectionOAuthWithBody Start OAuth at the connection's broker (oauth.begin, step-up); returns the authorization URL to open.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-	BeginConnectionOAuthWithBody(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	BeginConnectionOAuthWithBody(ctx context.Context, connection ConnectionIdPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// BeginConnectionOAuth Start OAuth at the connection's broker (oauth.begin, step-up); returns the authorization URL to open.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-	BeginConnectionOAuth(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	BeginConnectionOAuth(ctx context.Context, connection ConnectionIdPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetConnectionOAuthFlow The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
 	//
@@ -982,7 +982,7 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-	RefreshConnectionWithBody(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RefreshConnectionWithBody(ctx context.Context, connection ConnectionIdPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	//
@@ -1000,7 +1000,7 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-	RefreshConnection(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RefreshConnection(ctx context.Context, connection ConnectionIdPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PrepareConnectionRefreshConfirmation Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.
 	//
@@ -1011,28 +1011,28 @@ type ClientInterface interface {
 	// hands the statement to a browser with POST /v1/admin/connections/confirmation/hand-off.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/refresh/confirmation (the `PrepareConnectionRefreshConfirmation` operationId).
-	PrepareConnectionRefreshConfirmation(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PrepareConnectionRefreshConfirmation(ctx context.Context, connection ConnectionIdPath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	//
 	// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker at once, disable the connection first.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
-	RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RemoveConnection(ctx context.Context, connection ConnectionIdPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RenameConnectionWithBody Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-	RenameConnectionWithBody(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RenameConnectionWithBody(ctx context.Context, connection ConnectionIdPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RenameConnection Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-	RenameConnection(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RenameConnection(ctx context.Context, connection ConnectionIdPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 	//
@@ -2385,14 +2385,14 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-	PutPersonalPolicyWithBody(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutPersonalPolicyWithBody(ctx context.Context, connection ConnectionIdPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutPersonalPolicy Set the owner's entry for a personal connection (owner only; step-up when it widens).
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-	PutPersonalPolicy(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PutPersonalPolicy(ctx context.Context, connection ConnectionIdPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// FollowWorkspacePolicy Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
 	//
@@ -2402,7 +2402,7 @@ type ClientInterface interface {
 	// something. A connection that keeps nothing follows already: no step-up is needed.
 	//
 	// Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
-	FollowWorkspacePolicy(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	FollowWorkspacePolicy(ctx context.Context, connection ConnectionIdPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListWatchKinds The watch kinds of a connection's manifest that the caller may watch.
 	//
@@ -3859,7 +3859,7 @@ func (c *Client) CreateJoinToken(ctx context.Context, group string, params *Crea
 	return c.Client.Do(req)
 }
 
-// UpdateBrokerGroupWithBody Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+// UpdateBrokerGroupWithBody Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3876,7 +3876,7 @@ func (c *Client) UpdateBrokerGroupWithBody(ctx context.Context, group string, pa
 	return c.Client.Do(req)
 }
 
-// UpdateBrokerGroup Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+// UpdateBrokerGroup Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -4600,7 +4600,7 @@ func (c *Client) GetConnectionConfirmationHandOff(ctx context.Context, challenge
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-func (c *Client) AdoptConnectionWithBody(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) AdoptConnectionWithBody(ctx context.Context, connection ConnectionIdPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAdoptConnectionRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -4617,7 +4617,7 @@ func (c *Client) AdoptConnectionWithBody(ctx context.Context, connection Connect
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-func (c *Client) AdoptConnection(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) AdoptConnection(ctx context.Context, connection ConnectionIdPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAdoptConnectionRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -4634,7 +4634,7 @@ func (c *Client) AdoptConnection(ctx context.Context, connection ConnectionPath,
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-func (c *Client) NarrowConnectionCeilingWithBody(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) NarrowConnectionCeilingWithBody(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewNarrowConnectionCeilingRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -4651,7 +4651,7 @@ func (c *Client) NarrowConnectionCeilingWithBody(ctx context.Context, connection
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewNarrowConnectionCeilingRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -4684,7 +4684,7 @@ func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection Connect
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-func (c *Client) CheckConnectionWithBody(ctx context.Context, connection ConnectionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) CheckConnectionWithBody(ctx context.Context, connection ConnectionIdPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCheckConnectionRequestWithBody(c.Server, connection, contentType, body)
 	if err != nil {
 		return nil, err
@@ -4717,7 +4717,7 @@ func (c *Client) CheckConnectionWithBody(ctx context.Context, connection Connect
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-func (c *Client) CheckConnection(ctx context.Context, connection ConnectionPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) CheckConnection(ctx context.Context, connection ConnectionIdPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCheckConnectionRequest(c.Server, connection, body)
 	if err != nil {
 		return nil, err
@@ -4749,7 +4749,7 @@ func (c *Client) CheckConnection(ctx context.Context, connection ConnectionPath,
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutConnectionCredentialRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -4781,7 +4781,7 @@ func (c *Client) PutConnectionCredentialWithBody(ctx context.Context, connection
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-func (c *Client) PutConnectionCredential(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) PutConnectionCredential(ctx context.Context, connection ConnectionIdPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutConnectionCredentialRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -4798,7 +4798,7 @@ func (c *Client) PutConnectionCredential(ctx context.Context, connection Connect
 // An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection. This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and the drafts that are left are named instead of deleted.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/disable (the `DisableConnection` operationId).
-func (c *Client) DisableConnection(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) DisableConnection(ctx context.Context, connection ConnectionIdPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDisableConnectionRequest(c.Server, connection)
 	if err != nil {
 		return nil, err
@@ -4837,7 +4837,7 @@ func (c *Client) GetConnectionHealth(ctx context.Context, connection ConnectionP
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-func (c *Client) ListHeldMailWithBody(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) ListHeldMailWithBody(ctx context.Context, connection ConnectionIdPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListHeldMailRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -4861,7 +4861,7 @@ func (c *Client) ListHeldMailWithBody(ctx context.Context, connection Connection
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-func (c *Client) ListHeldMail(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) ListHeldMail(ctx context.Context, connection ConnectionIdPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListHeldMailRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -4878,7 +4878,7 @@ func (c *Client) ListHeldMail(ctx context.Context, connection ConnectionPath, pa
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-func (c *Client) DropHeldMailWithBody(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) DropHeldMailWithBody(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDropHeldMailRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -4895,7 +4895,7 @@ func (c *Client) DropHeldMailWithBody(ctx context.Context, connection Connection
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-func (c *Client) DropHeldMail(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) DropHeldMail(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDropHeldMailRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -4915,7 +4915,7 @@ func (c *Client) DropHeldMail(ctx context.Context, connection ConnectionPath, pa
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-func (c *Client) OpenHeldMailWithBody(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) OpenHeldMailWithBody(ctx context.Context, connection ConnectionIdPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewOpenHeldMailRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -4935,7 +4935,7 @@ func (c *Client) OpenHeldMailWithBody(ctx context.Context, connection Connection
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-func (c *Client) OpenHeldMail(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) OpenHeldMail(ctx context.Context, connection ConnectionIdPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewOpenHeldMailRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -4952,7 +4952,7 @@ func (c *Client) OpenHeldMail(ctx context.Context, connection ConnectionPath, pa
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-func (c *Client) ReleaseHeldMailWithBody(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) ReleaseHeldMailWithBody(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReleaseHeldMailRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -4969,7 +4969,7 @@ func (c *Client) ReleaseHeldMailWithBody(ctx context.Context, connection Connect
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-func (c *Client) ReleaseHeldMail(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) ReleaseHeldMail(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReleaseHeldMailRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -5001,7 +5001,7 @@ func (c *Client) GetConnectionMembers(ctx context.Context, connection Connection
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-func (c *Client) PutConnectionMembersWithBody(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) PutConnectionMembersWithBody(ctx context.Context, connection ConnectionIdPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutConnectionMembersRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -5018,7 +5018,7 @@ func (c *Client) PutConnectionMembersWithBody(ctx context.Context, connection Co
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-func (c *Client) PutConnectionMembers(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) PutConnectionMembers(ctx context.Context, connection ConnectionIdPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutConnectionMembersRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -5035,7 +5035,7 @@ func (c *Client) PutConnectionMembers(ctx context.Context, connection Connection
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-func (c *Client) BeginConnectionOAuthWithBody(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) BeginConnectionOAuthWithBody(ctx context.Context, connection ConnectionIdPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBeginConnectionOAuthRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -5052,7 +5052,7 @@ func (c *Client) BeginConnectionOAuthWithBody(ctx context.Context, connection Co
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-func (c *Client) BeginConnectionOAuth(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) BeginConnectionOAuth(ctx context.Context, connection ConnectionIdPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBeginConnectionOAuthRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -5120,7 +5120,7 @@ func (c *Client) GetConnectionRefresh(ctx context.Context, connection Connection
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-func (c *Client) RefreshConnectionWithBody(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) RefreshConnectionWithBody(ctx context.Context, connection ConnectionIdPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRefreshConnectionRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -5148,7 +5148,7 @@ func (c *Client) RefreshConnectionWithBody(ctx context.Context, connection Conne
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-func (c *Client) RefreshConnection(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) RefreshConnection(ctx context.Context, connection ConnectionIdPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRefreshConnectionRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -5169,7 +5169,7 @@ func (c *Client) RefreshConnection(ctx context.Context, connection ConnectionPat
 // hands the statement to a browser with POST /v1/admin/connections/confirmation/hand-off.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/refresh/confirmation (the `PrepareConnectionRefreshConfirmation` operationId).
-func (c *Client) PrepareConnectionRefreshConfirmation(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) PrepareConnectionRefreshConfirmation(ctx context.Context, connection ConnectionIdPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPrepareConnectionRefreshConfirmationRequest(c.Server, connection)
 	if err != nil {
 		return nil, err
@@ -5186,7 +5186,7 @@ func (c *Client) PrepareConnectionRefreshConfirmation(ctx context.Context, conne
 // As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker at once, disable the connection first.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
-func (c *Client) RemoveConnection(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) RemoveConnection(ctx context.Context, connection ConnectionIdPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRemoveConnectionRequest(c.Server, connection, params)
 	if err != nil {
 		return nil, err
@@ -5203,7 +5203,7 @@ func (c *Client) RemoveConnection(ctx context.Context, connection ConnectionPath
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-func (c *Client) RenameConnectionWithBody(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) RenameConnectionWithBody(ctx context.Context, connection ConnectionIdPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenameConnectionRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -5220,7 +5220,7 @@ func (c *Client) RenameConnectionWithBody(ctx context.Context, connection Connec
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-func (c *Client) RenameConnection(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) RenameConnection(ctx context.Context, connection ConnectionIdPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenameConnectionRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -7953,7 +7953,7 @@ func (c *Client) GetPersonalPolicy(ctx context.Context, connection ConnectionPat
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-func (c *Client) PutPersonalPolicyWithBody(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) PutPersonalPolicyWithBody(ctx context.Context, connection ConnectionIdPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutPersonalPolicyRequestWithBody(c.Server, connection, params, contentType, body)
 	if err != nil {
 		return nil, err
@@ -7970,7 +7970,7 @@ func (c *Client) PutPersonalPolicyWithBody(ctx context.Context, connection Conne
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-func (c *Client) PutPersonalPolicy(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) PutPersonalPolicy(ctx context.Context, connection ConnectionIdPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutPersonalPolicyRequest(c.Server, connection, params, body)
 	if err != nil {
 		return nil, err
@@ -7990,7 +7990,7 @@ func (c *Client) PutPersonalPolicy(ctx context.Context, connection ConnectionPat
 // something. A connection that keeps nothing follows already: no step-up is needed.
 //
 // Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
-func (c *Client) FollowWorkspacePolicy(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+func (c *Client) FollowWorkspacePolicy(ctx context.Context, connection ConnectionIdPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewFollowWorkspacePolicyRequest(c.Server, connection, params)
 	if err != nil {
 		return nil, err
@@ -12343,7 +12343,7 @@ func NewGetConnectionConfirmationHandOffRequest(server string, challengeId strin
 }
 
 // NewAdoptConnectionRequest calls the generic AdoptConnection builder with application/json body
-func NewAdoptConnectionRequest(server string, connection ConnectionPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody) (*http.Request, error) {
+func NewAdoptConnectionRequest(server string, connection ConnectionIdPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12354,7 +12354,7 @@ func NewAdoptConnectionRequest(server string, connection ConnectionPath, params 
 }
 
 // NewAdoptConnectionRequestWithBody constructs an http.Request for the AdoptConnection method, with any body, and a specified content type
-func NewAdoptConnectionRequestWithBody(server string, connection ConnectionPath, params *AdoptConnectionParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewAdoptConnectionRequestWithBody(server string, connection ConnectionIdPath, params *AdoptConnectionParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12405,7 +12405,7 @@ func NewAdoptConnectionRequestWithBody(server string, connection ConnectionPath,
 }
 
 // NewNarrowConnectionCeilingRequest calls the generic NarrowConnectionCeiling builder with application/json body
-func NewNarrowConnectionCeilingRequest(server string, connection ConnectionPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody) (*http.Request, error) {
+func NewNarrowConnectionCeilingRequest(server string, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12416,7 +12416,7 @@ func NewNarrowConnectionCeilingRequest(server string, connection ConnectionPath,
 }
 
 // NewNarrowConnectionCeilingRequestWithBody constructs an http.Request for the NarrowConnectionCeiling method, with any body, and a specified content type
-func NewNarrowConnectionCeilingRequestWithBody(server string, connection ConnectionPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewNarrowConnectionCeilingRequestWithBody(server string, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12467,7 +12467,7 @@ func NewNarrowConnectionCeilingRequestWithBody(server string, connection Connect
 }
 
 // NewCheckConnectionRequest calls the generic CheckConnection builder with application/json body
-func NewCheckConnectionRequest(server string, connection ConnectionPath, body CheckConnectionJSONRequestBody) (*http.Request, error) {
+func NewCheckConnectionRequest(server string, connection ConnectionIdPath, body CheckConnectionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12478,7 +12478,7 @@ func NewCheckConnectionRequest(server string, connection ConnectionPath, body Ch
 }
 
 // NewCheckConnectionRequestWithBody constructs an http.Request for the CheckConnection method, with any body, and a specified content type
-func NewCheckConnectionRequestWithBody(server string, connection ConnectionPath, contentType string, body io.Reader) (*http.Request, error) {
+func NewCheckConnectionRequestWithBody(server string, connection ConnectionIdPath, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12514,7 +12514,7 @@ func NewCheckConnectionRequestWithBody(server string, connection ConnectionPath,
 }
 
 // NewPutConnectionCredentialRequest calls the generic PutConnectionCredential builder with application/json body
-func NewPutConnectionCredentialRequest(server string, connection ConnectionPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody) (*http.Request, error) {
+func NewPutConnectionCredentialRequest(server string, connection ConnectionIdPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12525,7 +12525,7 @@ func NewPutConnectionCredentialRequest(server string, connection ConnectionPath,
 }
 
 // NewPutConnectionCredentialRequestWithBody constructs an http.Request for the PutConnectionCredential method, with any body, and a specified content type
-func NewPutConnectionCredentialRequestWithBody(server string, connection ConnectionPath, params *PutConnectionCredentialParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewPutConnectionCredentialRequestWithBody(server string, connection ConnectionIdPath, params *PutConnectionCredentialParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12576,7 +12576,7 @@ func NewPutConnectionCredentialRequestWithBody(server string, connection Connect
 }
 
 // NewDisableConnectionRequest constructs an http.Request for the DisableConnection method
-func NewDisableConnectionRequest(server string, connection ConnectionPath) (*http.Request, error) {
+func NewDisableConnectionRequest(server string, connection ConnectionIdPath) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12671,7 +12671,7 @@ func NewGetConnectionHealthRequest(server string, connection ConnectionPath, par
 }
 
 // NewListHeldMailRequest calls the generic ListHeldMail builder with application/json body
-func NewListHeldMailRequest(server string, connection ConnectionPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody) (*http.Request, error) {
+func NewListHeldMailRequest(server string, connection ConnectionIdPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12682,7 +12682,7 @@ func NewListHeldMailRequest(server string, connection ConnectionPath, params *Li
 }
 
 // NewListHeldMailRequestWithBody constructs an http.Request for the ListHeldMail method, with any body, and a specified content type
-func NewListHeldMailRequestWithBody(server string, connection ConnectionPath, params *ListHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewListHeldMailRequestWithBody(server string, connection ConnectionIdPath, params *ListHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12733,7 +12733,7 @@ func NewListHeldMailRequestWithBody(server string, connection ConnectionPath, pa
 }
 
 // NewDropHeldMailRequest calls the generic DropHeldMail builder with application/json body
-func NewDropHeldMailRequest(server string, connection ConnectionPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody) (*http.Request, error) {
+func NewDropHeldMailRequest(server string, connection ConnectionIdPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12744,7 +12744,7 @@ func NewDropHeldMailRequest(server string, connection ConnectionPath, params *Dr
 }
 
 // NewDropHeldMailRequestWithBody constructs an http.Request for the DropHeldMail method, with any body, and a specified content type
-func NewDropHeldMailRequestWithBody(server string, connection ConnectionPath, params *DropHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewDropHeldMailRequestWithBody(server string, connection ConnectionIdPath, params *DropHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12795,7 +12795,7 @@ func NewDropHeldMailRequestWithBody(server string, connection ConnectionPath, pa
 }
 
 // NewOpenHeldMailRequest calls the generic OpenHeldMail builder with application/json body
-func NewOpenHeldMailRequest(server string, connection ConnectionPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody) (*http.Request, error) {
+func NewOpenHeldMailRequest(server string, connection ConnectionIdPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12806,7 +12806,7 @@ func NewOpenHeldMailRequest(server string, connection ConnectionPath, params *Op
 }
 
 // NewOpenHeldMailRequestWithBody constructs an http.Request for the OpenHeldMail method, with any body, and a specified content type
-func NewOpenHeldMailRequestWithBody(server string, connection ConnectionPath, params *OpenHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewOpenHeldMailRequestWithBody(server string, connection ConnectionIdPath, params *OpenHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12857,7 +12857,7 @@ func NewOpenHeldMailRequestWithBody(server string, connection ConnectionPath, pa
 }
 
 // NewReleaseHeldMailRequest calls the generic ReleaseHeldMail builder with application/json body
-func NewReleaseHeldMailRequest(server string, connection ConnectionPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody) (*http.Request, error) {
+func NewReleaseHeldMailRequest(server string, connection ConnectionIdPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12868,7 +12868,7 @@ func NewReleaseHeldMailRequest(server string, connection ConnectionPath, params 
 }
 
 // NewReleaseHeldMailRequestWithBody constructs an http.Request for the ReleaseHeldMail method, with any body, and a specified content type
-func NewReleaseHeldMailRequestWithBody(server string, connection ConnectionPath, params *ReleaseHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewReleaseHeldMailRequestWithBody(server string, connection ConnectionIdPath, params *ReleaseHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -12953,7 +12953,7 @@ func NewGetConnectionMembersRequest(server string, connection ConnectionPath) (*
 }
 
 // NewPutConnectionMembersRequest calls the generic PutConnectionMembers builder with application/json body
-func NewPutConnectionMembersRequest(server string, connection ConnectionPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody) (*http.Request, error) {
+func NewPutConnectionMembersRequest(server string, connection ConnectionIdPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -12964,7 +12964,7 @@ func NewPutConnectionMembersRequest(server string, connection ConnectionPath, pa
 }
 
 // NewPutConnectionMembersRequestWithBody constructs an http.Request for the PutConnectionMembers method, with any body, and a specified content type
-func NewPutConnectionMembersRequestWithBody(server string, connection ConnectionPath, params *PutConnectionMembersParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewPutConnectionMembersRequestWithBody(server string, connection ConnectionIdPath, params *PutConnectionMembersParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13015,7 +13015,7 @@ func NewPutConnectionMembersRequestWithBody(server string, connection Connection
 }
 
 // NewBeginConnectionOAuthRequest calls the generic BeginConnectionOAuth builder with application/json body
-func NewBeginConnectionOAuthRequest(server string, connection ConnectionPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody) (*http.Request, error) {
+func NewBeginConnectionOAuthRequest(server string, connection ConnectionIdPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -13026,7 +13026,7 @@ func NewBeginConnectionOAuthRequest(server string, connection ConnectionPath, pa
 }
 
 // NewBeginConnectionOAuthRequestWithBody constructs an http.Request for the BeginConnectionOAuth method, with any body, and a specified content type
-func NewBeginConnectionOAuthRequestWithBody(server string, connection ConnectionPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewBeginConnectionOAuthRequestWithBody(server string, connection ConnectionIdPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13152,7 +13152,7 @@ func NewGetConnectionRefreshRequest(server string, connection ConnectionPath) (*
 }
 
 // NewRefreshConnectionRequest calls the generic RefreshConnection builder with application/json body
-func NewRefreshConnectionRequest(server string, connection ConnectionPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody) (*http.Request, error) {
+func NewRefreshConnectionRequest(server string, connection ConnectionIdPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -13163,7 +13163,7 @@ func NewRefreshConnectionRequest(server string, connection ConnectionPath, param
 }
 
 // NewRefreshConnectionRequestWithBody constructs an http.Request for the RefreshConnection method, with any body, and a specified content type
-func NewRefreshConnectionRequestWithBody(server string, connection ConnectionPath, params *RefreshConnectionParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewRefreshConnectionRequestWithBody(server string, connection ConnectionIdPath, params *RefreshConnectionParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13214,7 +13214,7 @@ func NewRefreshConnectionRequestWithBody(server string, connection ConnectionPat
 }
 
 // NewPrepareConnectionRefreshConfirmationRequest constructs an http.Request for the PrepareConnectionRefreshConfirmation method
-func NewPrepareConnectionRefreshConfirmationRequest(server string, connection ConnectionPath) (*http.Request, error) {
+func NewPrepareConnectionRefreshConfirmationRequest(server string, connection ConnectionIdPath) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13248,7 +13248,7 @@ func NewPrepareConnectionRefreshConfirmationRequest(server string, connection Co
 }
 
 // NewRemoveConnectionRequest constructs an http.Request for the RemoveConnection method
-func NewRemoveConnectionRequest(server string, connection ConnectionPath, params *RemoveConnectionParams) (*http.Request, error) {
+func NewRemoveConnectionRequest(server string, connection ConnectionIdPath, params *RemoveConnectionParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -13297,7 +13297,7 @@ func NewRemoveConnectionRequest(server string, connection ConnectionPath, params
 }
 
 // NewRenameConnectionRequest calls the generic RenameConnection builder with application/json body
-func NewRenameConnectionRequest(server string, connection ConnectionPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody) (*http.Request, error) {
+func NewRenameConnectionRequest(server string, connection ConnectionIdPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
@@ -13308,7 +13308,7 @@ func NewRenameConnectionRequest(server string, connection ConnectionPath, params
 }
 
 // NewRenameConnectionRequestWithBody constructs an http.Request for the RenameConnection method, with any body, and a specified content type
-func NewRenameConnectionRequestWithBody(server string, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader) (*http.Request, error) {
+func NewRenameConnectionRequestWithBody(server string, connection ConnectionIdPath, params *RenameConnectionParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string

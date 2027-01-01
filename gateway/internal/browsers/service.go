@@ -38,6 +38,8 @@ const (
 	MaxQueueEach = 5
 	// askedFor is how long a session that waits for a person is kept: longer than any approval can still run.
 	askedFor = 25 * time.Hour
+	// sweepTime is how long Sweep may take for one profile.
+	sweepTime = 5 * time.Second
 )
 
 // The states of a session, as browser_sessions keeps them.
@@ -61,7 +63,7 @@ const (
 	EventFileMoved         = "browser.file_moved"
 	EventViewerGone        = "browser.viewer_gone"
 	// EventProfileFreed: the profile was given back without the provider's word that no browser has it. With an actor a person
-	// did so, and an older browser may still run.
+	// did so, and an older browser may still run. With a host, that one was given up, and the gateway knew of no session there.
 	EventProfileFreed = "browser.profile_freed"
 	// EventLateBrowser: a browser turned up that nobody waited for, late or forgotten. If somebody else has the profile, sign-ins
 	// in it may be older than expected.
@@ -109,6 +111,8 @@ type Config struct {
 	Audit core.AuditLog
 	Clock core.Clock
 	Log   *slog.Logger
+	// Leased is told after a profile got a lease and had none, so that somebody calls Sweep when it runs out. Optional.
+	Leased func()
 	// Providers are the adapters, by the connector of the connection that holds the provider's key.
 	Providers map[string]Provider
 	// Host is the browser host at the other end of a connection, from its certificate and never from what it says. Without
@@ -136,6 +140,8 @@ type Service struct {
 
 	recheck, retry, confirmWithin, lookLimit time.Duration // recheckEvery, retryEvery, confirmWithin and lookLimit; shorter in tests
 	afterLook                                func()        // in tests, between the look at a host and its connection's number
+
+	swept string // the profile that Sweep tried last
 
 	starts   sync.WaitGroup       // the browsers that this process is starting
 	searched map[string]time.Time // by provider: when this process last had a complete list of its browsers

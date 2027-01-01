@@ -37,7 +37,7 @@ import (
 
 // ConnectionNames is implemented by *policy.Store.
 type ConnectionNames interface {
-	// ShowNames writes the connections in lines by their names.
+	// ShowNames writes the connections and broker groups in lines by their names.
 	ShowNames(ctx context.Context, wsp core.WorkspaceID, lines []string) []string
 	// SourceWithNames writes those of a policy's source so that saving it again gives the same version.
 	SourceWithNames(ctx context.Context, wsp core.WorkspaceID, source string) (string, error)
@@ -536,6 +536,7 @@ var proposeReadable = map[string]bool{
 
 // authMiddleware authenticates every operation that needs it (step 1) and checks its workspace class and its scope.
 func (s *Server) authMiddleware(f gen.StrictHandlerFunc, op string) gen.StrictHandlerFunc {
+	f = changesByID(f)
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
 		switch authOf[op] {
 		case authNone:

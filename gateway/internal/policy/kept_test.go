@@ -568,7 +568,7 @@ func TestShareTrust(t *testing.T) {
 // The refusal names the connection; it gives the ready form only when that is the whole way out.
 func TestRefusedDetail(t *testing.T) {
 	more := map[string]TrustSpec{"google": {Domains: List{"corp.example"}}}
-	byService := personalLine("bob-mail", "trust.connectors.google.domains adds an entry")
+	byService := personalLine(PersonalConnection{ID: "bob-mail"}, "trust.connectors.google.domains adds an entry")
 	d := refusedDetail([]string{byService}, more)
 	i := strings.Index(d, `{"trust"`)
 	if i < 0 || !strings.Contains(d, "bob-mail") || !strings.Contains(d, "--trust-shared") {
@@ -579,7 +579,7 @@ func TestRefusedDetail(t *testing.T) {
 		!slices.Equal(form.Trust.Connectors["google"].Shared.Domains, List{"corp.example"}) {
 		t.Fatalf("the form: %v in %s", err, d)
 	}
-	if d := refusedDetail([]string{byService, personalLine("bob-mail", "modes.connections.bob-mail switches taint off")}, more); strings.Contains(d, "--trust-shared") {
+	if d := refusedDetail([]string{byService, personalLine(PersonalConnection{ID: "bob-mail"}, "modes.connections.bob-mail switches taint off")}, more); strings.Contains(d, "--trust-shared") {
 		t.Fatalf("offers a form that doesn't cure it: %s", d)
 	}
 }

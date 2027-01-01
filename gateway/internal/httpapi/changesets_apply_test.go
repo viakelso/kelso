@@ -251,8 +251,8 @@ func TestSetupModeUndoRenamesBack(t *testing.T) {
 func TestChangeSetHoldsTheScopeItShows(t *testing.T) {
 	c, adm := newRenameWorld(t)
 	adm.scope = "personal"
-	v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": "default"}),
-		item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "team", "broker_group": "default", "scope": "shared"}))
+	v := c.proposed(c.agentP(c.agent), item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": testGroup}),
+		item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "team", "broker_group": testGroup, "scope": "shared"}))
 	var shown string
 	for _, f := range *v.Items[0].Diff.Fields {
 		if f.Name == "scope" {
@@ -303,7 +303,7 @@ func TestSetupModeLogsTheScope(t *testing.T) {
 	c, adm := newRenameWorld(t)
 	adm.scope = "personal"
 	m := c.openMode()
-	if r := c.send(c.agentP(c.agent), http.MethodPost, "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": "default"}); r.code != http.StatusCreated {
+	if r := c.send(c.agentP(c.agent), http.MethodPost, "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": testGroup}); r.code != http.StatusCreated {
 		t.Fatalf("create in mode: %d %s", r.code, r.body)
 	}
 	if len(adm.carried) != 1 || adm.carried[0] != "personal" {

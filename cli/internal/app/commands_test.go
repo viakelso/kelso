@@ -472,6 +472,16 @@ func TestBrokersRenameMoveAndGroupSet(t *testing.T) {
 	if m := r.json(t); r.code != 0 || m["required_assurance"] != "self-reported" || fmt.Sprint(m["labels"]) != "map[network:corp region:eu]" {
 		t.Fatalf("group-set: %d %s %s", r.code, r.out, r.err)
 	}
+	if r := h.run("brokers", "join-token", "corp-vpn"); r.code != 0 {
+		t.Fatalf("join-token by name: %d %s", r.code, r.err)
+	}
+	sent := len(h.g.StepUpRequests)
+	for _, args := range [][]string{{"join-token", "nowhere"}, {"move", brk, "nowhere"}, {"group-set", "nowhere", "--name", "x"}} {
+		if r := h.run(append([]string{"brokers"}, args...)...); r.code != 2 || !strings.Contains(r.err, "no broker group is named nowhere") ||
+			len(h.g.StepUpRequests) != sent {
+			t.Fatalf("%v: %d %s", args, r.code, r.err)
+		}
+	}
 	if r := h.run("brokers", "group-set", "corp-vpn"); r.code == 0 || !strings.Contains(r.err, "nothing to change") {
 		t.Fatalf("group-set without changes: %d %s", r.code, r.err)
 	}
@@ -989,6 +999,19 @@ func TestCreateConnectionWithAHost(t *testing.T) {
 	if sr := h.g.StepUpRequests[len(h.g.StepUpRequests)-1]; sr.Route != "/v1/admin/connections" ||
 		!strings.Contains(h.g.StepUpSummaries[len(h.g.StepUpSummaries)-1], "host acme.atlassian.net") {
 		t.Fatalf("step-up %+v %q", sr, h.g.StepUpSummaries)
+	}
+	h.g.Connectors.BrokerGroups = append(h.g.Connectors.BrokerGroups, struct {
+		ConfirmationRequired bool   `json:"confirmation_required"`
+		Id                   string `json:"id"`
+		Name                 string `json:"name"`
+	}{Id: "bgr_home", Name: "home"})
+	if r := h.run("connections", "create", "--group", "home", "--connector", "github", "--label", "by-name"); r.code != 0 ||
+		h.g.Creates[len(h.g.Creates)-1].BrokerGroup != "bgr_home" {
+		t.Fatalf("a group by its name: %d %s %s", r.code, r.out, r.err)
+	}
+	if r := h.run("connections", "create", "--group", "away", "--connector", "github", "--label", "gh"); r.code != 2 ||
+		!strings.Contains(r.err, "no broker group is named away") {
+		t.Fatalf("an unknown group: %d %s", r.code, r.err)
 	}
 	steps := len(h.g.StepUpRequests)
 	r = h.run("connections", "create", "--group", "bgr_home", "--connector", "atlassian", "--config", "host=jira.example.com", "--label", "dc-jira")

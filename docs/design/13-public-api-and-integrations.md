@@ -38,7 +38,7 @@ Kelso was pre-release when the rename landed, so the old forms (`ten_…`, `kels
 | Resource | Routes (abbreviated) | Notes |
 |---|---|---|
 | Catalog | `GET /v1/catalog` | every op the caller can call on at least one visible connection: id, version, hash, schemas, summary template, effects, per-connection outcome preview (`allow`/`ask`/`deny`) |
-| Connections | `GET /v1/connections`, `GET /v1/connections/{c}` | visible connections only; status (`ok`, `failing`, `offline`), broker group, scope |
+| Connections | `GET /v1/connections`, `GET /v1/connections/{c}` | by id or name; a request that changes a connection or a broker group takes the id only and refuses a name with `invalid_input`; visible connections only; status (`ok`, `failing`, `offline`), broker group, scope |
 | Operation call | `POST /v1/connections/{c}/ops/{op}[@v]` | body = op input; `dry_run`, `idempotency_key` in headers/fields; `GET` never used, so inputs stay out of URLs and logs |
 | Outcome by key | `GET /v1/idempotency-key` (header `Idempotency-Key`) | what became of the caller's request with this key, without running it ([below](#looking-up-a-key)); the scopes of the request looked up |
 | Raw HTTP | `POST /v1/connections/{c}/http` (the request as JSON: method, path, query, headers, body) | scope `http:raw` |

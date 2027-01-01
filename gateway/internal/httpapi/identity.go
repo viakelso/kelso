@@ -316,6 +316,10 @@ func coreStepUpRequest(r gen.StepUpRequest) (core.StepUpRequest, error) {
 		}
 		out.Body = b
 	}
+	// Refused before the person touches their passkey, not after.
+	if err := heldIDs(out.Method+" "+out.Route, out.Params, out.Body); err != nil {
+		return core.StepUpRequest{}, err
+	}
 	return out, nil
 }
 
@@ -413,7 +417,7 @@ func (s *Server) GetStepUp(ctx context.Context, req gen.GetStepUpRequestObject) 
 	if err != nil {
 		return nil, err
 	}
-	out := gen.StepUpStatus{ChallengeId: st.ChallengeID, Status: gen.StepUpStatusStatus(st.Status), Summary: st.Summary,
+	out := gen.StepUpStatus{ChallengeId: st.ChallengeID, Status: gen.StepUpStatusStatus(st.Status), Summary: s.showNames(ctx, []string{st.Summary})[0],
 		ExpiresAt: st.ExpiresAt}
 	if st.Assertion != nil {
 		a := genStepUpAssertion(*st.Assertion)
@@ -440,7 +444,7 @@ func (s *Server) GetStepUpHandOff(ctx context.Context, req gen.GetStepUpHandOffR
 		m := gen.ConfirmMethod(h.Method)
 		opts.Method = &m
 	}
-	out := gen.StepUpHandOff{ChallengeId: h.ChallengeID, Summary: h.Summary,
+	out := gen.StepUpHandOff{ChallengeId: h.ChallengeID, Summary: s.showNames(ctx, []string{h.Summary})[0],
 		RequestHash: b64s(h.RequestHash[:]), Request: genStepUpRequest(h.Request), ExpiresAt: h.ExpiresAt, Options: opts,
 		RequestedBy: gen.StepUpRequester{Principal: string(h.RequestedBy.Principal),
 			Kind: gen.StepUpRequesterKind(h.RequestedBy.Kind), Via: gen.StepUpRequesterVia(h.RequestedBy.Via)}}

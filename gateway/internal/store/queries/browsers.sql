@@ -65,11 +65,14 @@ JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
 WHERE p.workspace_id = @workspace_id AND c.browser_host_id = @host_id::text ORDER BY p.connection_id;
 
 -- name: BrowserProfilesDue :many
--- Profiles whose lease has run out, or with a session that has waited too long.
+-- Profiles whose lease has run out, with a session that has waited too long, or taken on a browser host that was given up.
 SELECT p.connection_id FROM browser_profiles p
 WHERE p.workspace_id = @workspace_id AND (p.lease_end <= @now::timestamptz OR EXISTS (
   SELECT 1 FROM browser_sessions s WHERE s.workspace_id = p.workspace_id AND s.connection_id = p.connection_id
-    AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= @queued_before::timestamptz))
+    AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= @queued_before::timestamptz)
+  OR (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND EXISTS (
+    SELECT 1 FROM connections c JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+    WHERE c.workspace_id = p.workspace_id AND c.id = p.connection_id AND h.status = 'gone'))
 ORDER BY p.connection_id;
 
 -- name: BrowserHostGet :many
