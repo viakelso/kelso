@@ -31,6 +31,7 @@ import (
 // connector itself needs only repo: its conformance goldens run with a repo-only token (the fake checks scopes).
 type GitHub struct {
 	tokens *Tokens
+	oauth  *OAuthServer
 
 	mu       sync.Mutex
 	users    map[string]GHUser // login → user
@@ -265,6 +266,7 @@ func (g *GitHub) handler() http.Handler {
 		g.Script.Apply = g.apply
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE /applications/{client}/token", g.revokeToken)
 	mux.HandleFunc("GET /user", g.auth(g.getUser))
 	mux.HandleFunc("GET /user/repos", g.auth(g.listRepos))
 	mux.HandleFunc("GET /repos/{owner}/{repo}", g.auth(g.repo(g.getRepo)))

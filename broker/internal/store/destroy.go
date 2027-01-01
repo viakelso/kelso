@@ -488,7 +488,7 @@ func (t *Tx) rewrap(ctx context.Context, next keywrap.KeyRef, retired uint64) er
 // openManaged finishes Open for a pool's store. It changes no key before it knows that the store's keys are its own.
 func (s *Store) openManaged(ctx context.Context) error {
 	var space string
-	if err := s.view(func(t *Tx) error {
+	if err := s.endingView(true, func(t *Tx) error {
 		space = string(t.tx.Bucket(bucketMeta).Get(keyKeySpace))
 		if !validKeySpace(space) || s.enrolment != nil && s.enrolment.KeySpace != space {
 			return fmt.Errorf("%w: key space", ErrCorrupt)
@@ -508,7 +508,7 @@ func (s *Store) openManaged(ctx context.Context) error {
 		return nil // CatchUp does the rest
 	}
 	var isNew bool
-	if err := s.view(func(t *Tx) error { isNew = t.isNew(); return nil }); err != nil {
+	if err := s.endingView(true, func(t *Tx) error { isNew = t.isNew(); return nil }); err != nil {
 		openKeySpaces.Delete(space)
 		return err
 	}

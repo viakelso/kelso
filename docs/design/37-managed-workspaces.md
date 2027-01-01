@@ -1687,7 +1687,7 @@ allow is refused with that state's code:
   |---|---|
   | at once | every use: each call, token and connect session is refused, waiting approvals are cancelled, watches pause |
   | for 7 days, the grace period | nothing more. The credentials stay at the broker, unused, and a restore gives the connections and scheduled drafts back as they were |
-  | after it | connections are stopped for good, scheduled drafts deleted at their services (tried for 24 hours), authorizations ended there where that is asked for (tried for up to 7 days), then all credentials destroyed. In the worst case that is about 15 days after the deletion began |
+  | after it | connections are stopped for good, scheduled drafts deleted at their services (tried for 24 hours), eligible independent GitHub tokens ended there (tried for the pool host's time, 7 days by default), then all credentials destroyed. With the default this is about 15 days after the deletion began |
   | after that | rows, keys and stores |
 
   `credentials_destroyed_at` says when the credentials were gone. Until then the workspace is, for whoever holds the broker or
@@ -1707,9 +1707,11 @@ allow is refused with that state's code:
   is known by kelso's id only, and a search by its `external_id` finds nothing. Entries outside the workspace name it by
   kelso's id from the start. Only the operator's backups may still hold the `external_id`, as long as they hold the rows.
 - **Access not ended at services.** `service_access` in the workspace answer and permanent deletion record groups known
-  connections by service: `service`, `not_ended`, `page` and `instructions`. These counts say nothing of which accounts
-  they were; no account or connection identity is retained. The first delivery sends no revocation requests, so all known
-  accesses are counted. The page and sentence come from the release manifest and are the same regardless of other uses.
+  connections by service: `service`, `ended`, `not_ended`, `not_known`, `page` and `instructions`. An access is ended only
+  when every eligible token was confirmed ended by the service; refusal or ineligibility is not ended, and lost answers,
+  missing results or unconfirmed stores are not known. These counts say nothing of which accounts they were; no account
+  or connection identity is retained in the permanent record. Only independent GitHub tokens obtained by this broker
+  without a refresh pair are attempted; other accesses name their manual page. The page and sentence come from the release manifest and are the same regardless of other uses.
   An empty array means no known accesses; absent on an older record means there is no inventory, not that access ended.
 - **What services still do by themselves.** A scheduled draft that couldn't be deleted goes out at its time, when nobody can look into
   the workspace any more. So the same record says how many there are, and of the first 100 the connection and the time

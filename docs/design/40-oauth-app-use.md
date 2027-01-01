@@ -589,7 +589,7 @@ whatever follows.
 
 #### First step: pooled workspace deletion
 
-The first delivery records manual revocation guidance and counts; automatic ending follows separately. Only a workspace
+This step records manual revocation guidance and attempts independent GitHub tokens. Only a workspace
 in a broker pool gets an ending order. Ordinary store replacement and standalone brokers keep their existing behavior.
 A pasted credential, an old credential without issuance provenance, or a token with a refresh pair is not revoked.
 Only GitHub's single-token endpoint is eligible, for a token obtained by this broker's exchange for this connection.
@@ -611,6 +611,27 @@ Retries and restarts keep the mark's deadline. A restore from before the mark st
 unused, sealed credential longer for the operator who restored it, and cannot affect a newer authorization.
 The store is destroyed when the ending finishes or the time is over; deletion waits at most for that time.
 Existing store confirmations, epochs, former-store handling and lost-pool settlements stay in force.
+The existing `RemoveStore` order carries `PURPOSE_WORKSPACE_DELETION`; absent or unknown purposes mean remove only.
+This includes former stores removed by a workspace deletion. The first purpose wins: a store already being removed
+for replacement or another reason is not upgraded to ending. Removal is recorded in the existing pool register before
+the ending mark is written; a crash between those writes removes only on restart, without inventing an ending order.
+
+The pool host sets `service_ending_for` in its `broker.json` before starting `pool run`: absent means seven days,
+`"none"` means the one ten-second attempt, and a positive Go duration such as `"24h"` sets another window. Changes
+apply only to newly marked stores. Each request gets at most ten seconds and never outlives the mark's deadline;
+transient failures retry with exponential delay bounded by that deadline. A lost answer followed by a refusal stays
+unknown, because the first request may have ended the token. Only a later affirmative confirmation can establish success.
+New exchanges record provenance inside the encrypted token bundle, never a token fingerprint. Old bundles lack it.
+The OAuth app secret must already permit the recipe's origin as well as its token endpoint: entering a GitHub app
+with `pool oauth-app set` records both. Existing secret destination pins are never widened silently; without that
+permission the broker sends no request and leaves manual guidance.
+
+Terminal per-connection results travel with the existing `StoreRemoved` confirmation and stay in the pool's existing
+removal tombstone for replay. They hold no account name or credential. The gateway temporarily keeps them with
+present and former store confirmations, under the same epoch locks; the outside note reduces them to service counts.
+The seal clears these temporary connection references, and a later replay cannot add them back. An inventory too large
+for the existing frame limit omits optional outcomes and is unknown; it never holds up destruction confirmation. A returned store
+before the seal requires a fresh confirmation, and stale or missing results cannot establish that access ended.
 
 The terminal result is `ended`, `not ended` or `not known`. Only the service's affirmative confirmation gives `ended`;
 an error or a lost answer never does. Replaying a request is allowed only because this endpoint names the independent

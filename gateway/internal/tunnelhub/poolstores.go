@@ -382,7 +382,11 @@ func (l *poolLink) former(ctx context.Context, ref *brokerv1.StoreRef) (bool, er
 	case "": // its host removes it
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_REMOVED)
 	default:
-		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: ref}}})
+		purpose, err := l.removalPurpose(ctx, core.WorkspaceID(ref.GetWorkspace()))
+		if err != nil {
+			return false, err
+		}
+		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: ref, Purpose: purpose}}})
 	}
 	return true, nil
 }
@@ -409,7 +413,9 @@ func (l *poolLink) bound(ctx context.Context, ref *brokerv1.StoreRef) (*brokerpo
 		}
 		st.State = brokerpools.StoreRemoving
 		delete(l.asked, st.WorkspaceID)
-		l.ask(*st)
+		if err := l.ask(ctx, *st); err != nil {
+			return nil, err
+		}
 	default:
 		return st, nil
 	}
@@ -683,13 +689,18 @@ func (l *poolLink) caughtUp(ctx context.Context, ref *brokerv1.StoreRef, digest 
 
 // removed takes the pool's word that nothing is left of a store. It counts also when the gateway ordered nothing: a gateway from a
 // backup has forgotten its order.
-func (l *poolLink) removed(ctx context.Context, ref *brokerv1.StoreRef) error {
-	gone, err := l.h.cfg.Pools.Gone(ctx, core.WorkspaceID(ref.GetWorkspace()), l.epoch, l.h.cfg.Clock.Now(), l.meant(ref))
+func (l *poolLink) removed(ctx context.Context, message *brokerv1.StoreRemoved) error {
+	ref := message.GetStore()
+	endings, err := l.accessEndings(ctx, message)
+	if err != nil {
+		return err
+	}
+	gone, err := l.h.cfg.Pools.Gone(ctx, core.WorkspaceID(ref.GetWorkspace()), l.epoch, l.h.cfg.Clock.Now(), l.meant(ref), endings)
 	if err != nil {
 		return err
 	}
 	if !gone {
-		return l.formerRemoved(ctx, ref)
+		return l.formerRemoved(ctx, ref, endings)
 	}
 	delete(l.words, ref.GetWorkspace())
 	delete(l.asked, ref.GetWorkspace())
@@ -699,13 +710,13 @@ func (l *poolLink) removed(ctx context.Context, ref *brokerv1.StoreRef) error {
 
 // formerRemoved is removed for a store that the workspace had before. A pool from a backup, in which it was there still, refused the
 // wish for the next one, so that is asked for again.
-func (l *poolLink) formerRemoved(ctx context.Context, ref *brokerv1.StoreRef) error {
+func (l *poolLink) formerRemoved(ctx context.Context, ref *brokerv1.StoreRef, endings []poolwire.AccessEnding) error {
 	wsp := core.WorkspaceID(ref.GetWorkspace())
 	f, err := l.h.cfg.Pools.Former(ctx, wsp, ref.GetEnrolmentId())
 	if err != nil || f == nil || f.PoolID != string(l.p.brk) || f.BrokerID != ref.GetBrokerId() {
 		return err
 	}
-	if err := l.h.cfg.Pools.FormerGone(ctx, wsp, f.EnrolmentID, l.epoch); err != nil {
+	if err := l.h.cfg.Pools.FormerGone(ctx, wsp, f.EnrolmentID, l.epoch, endings); err != nil {
 		return err
 	}
 	if st, err := l.h.cfg.Pools.Store(ctx, wsp); err != nil {
@@ -750,8 +761,7 @@ func (l *poolLink) askAgain(ctx context.Context, wsp string) error {
 	}
 	if st.State != brokerpools.StoreActive {
 		delete(l.asked, wsp)
-		l.ask(*st)
-		return nil
+		return l.ask(ctx, *st)
 	}
 	if l.words[wsp] == nil {
 		return nil
@@ -765,4 +775,48 @@ func (l *poolLink) askAgain(ctx context.Context, wsp string) error {
 	}
 	l.sendWord(refOf(*st), word)
 	return nil
+}
+
+func (l *poolLink) accessEndings(ctx context.Context, m *brokerv1.StoreRemoved) ([]poolwire.AccessEnding, error) {
+	if len(m.Accesses) == 0 || len(m.Accesses) > 10000 {
+		return nil, nil
+	}
+	var known []store.RemovalAccessInventoryRow
+	if err := l.h.cfg.Tx(ctx, core.WorkspaceID(m.GetStore().GetWorkspace()), func(q *store.Queries) (err error) {
+		known, err = q.RemovalAccessInventory(ctx, m.GetStore().GetWorkspace())
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	byID := map[string]string{}
+	for _, c := range known {
+		byID[c.ID] = c.Connector
+	}
+	out := []poolwire.AccessEnding{}
+	seen := map[string]bool{}
+	for _, a := range m.Accesses {
+		if byID[a.GetConnection()] == "" || byID[a.GetConnection()] != a.GetService() {
+			continue
+		}
+		state := "not_known"
+		switch a.GetResult() {
+		case brokerv1.AccessEnding_RESULT_ENDED:
+			if a.GetService() == "github" {
+				state = "ended"
+			}
+		case brokerv1.AccessEnding_RESULT_NOT_ENDED:
+			state = "not_ended"
+		}
+		if seen[a.GetConnection()] {
+			for i := range out {
+				if out[i].Connection == a.GetConnection() {
+					out[i].State = "not_known"
+				}
+			}
+			continue
+		}
+		seen[a.GetConnection()] = true
+		out = append(out, poolwire.AccessEnding{Connection: a.GetConnection(), Service: a.GetService(), State: state})
+	}
+	return out, nil
 }

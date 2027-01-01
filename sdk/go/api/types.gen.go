@@ -10076,11 +10076,17 @@ type SensitiveText string
 
 // ServiceAccess defines model for ServiceAccess.
 type ServiceAccess struct {
+	// Ended Connections whose eligible tokens were all confirmed ended by the service.
+	Ended int64 `json:"ended"`
+
 	// Instructions How the person can end access at the service; independent of other uses.
 	Instructions string `json:"instructions"`
 
-	// NotEnded Accesses kelso did not end at this service; destroying credentials does not end this access.
+	// NotEnded Known connections whose access kelso did not end at this service.
 	NotEnded int64 `json:"not_ended"`
+
+	// NotKnown Connections without a conclusive service ending result, including lost answers or missing store confirmations.
+	NotKnown int64 `json:"not_known"`
 
 	// Page The release manifest's manual revocation page; empty for an unknown connector.
 	Page string `json:"page"`

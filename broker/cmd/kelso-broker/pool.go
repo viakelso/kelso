@@ -16,12 +16,14 @@ import (
 	"sync"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/outbound"
 	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/tunnel"
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
+	"viakelso.com/kelso/pkg/netguard"
 )
 
 // Files of a broker pool's folder, beside broker.json, identity.json, certificate.der and keyring (config.go). Each store has
@@ -249,8 +251,24 @@ func (h *poolHost) open(ctx context.Context) error {
 	if h.opts.poolKeys != nil {
 		keys = h.opts.poolKeys(h.kr)
 	}
+	var endingFor *time.Duration
+	if text := h.cfg.ServiceEndingFor; text != "" {
+		var d time.Duration
+		if text != "none" {
+			d, err = time.ParseDuration(text)
+			if err != nil || d <= 0 {
+				return errors.New("service_ending_for: use none or a positive duration such as 168h")
+			}
+		}
+		endingFor = &d
+	}
+	dialer := h.opts.dialer
+	if dialer == nil {
+		dialer = &netguard.Dialer{AllowPrivate: h.cfg.OutboundAllowPrivate}
+	}
+	endingHTTP := outbound.Client(outbound.Config{Dialer: dialer, RootCAs: h.opts.outboundRoots, UserAgent: userAgent()})
 	h.pool, err = pool.New(pool.Config{Dir: h.dir, Identity: h.id, Gateway: h.gw, Certificates: certs.ForPool(), Keys: keys,
-		Register: h.reg, Open: h.openStore, Version: version, Log: h.log, MinBackoff: h.opts.minBackoff, MaxBackoff: h.opts.maxBackoff, Stuck: h.opts.poolStuck})
+		Register: h.reg, Open: h.openStore, EndingFor: endingFor, HTTP: endingHTTP, Version: version, Log: h.log, MinBackoff: h.opts.minBackoff, MaxBackoff: h.opts.maxBackoff, Stuck: h.opts.poolStuck})
 	return err
 }
 

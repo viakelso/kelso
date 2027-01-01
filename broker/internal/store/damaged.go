@@ -72,6 +72,10 @@ func (t *Tx) sum() []byte {
 		add(v)
 		return nil
 	})
+	if ending := m.Get(keyEnding); ending != nil {
+		add(keyEnding)
+		add(ending)
+	}
 	return h.Sum(nil)
 }
 

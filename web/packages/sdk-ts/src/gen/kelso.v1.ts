@@ -8992,9 +8992,19 @@ export interface components {
             service: string;
             /**
              * Format: int64
-             * @description Accesses kelso did not end at this service; destroying credentials does not end this access.
+             * @description Known connections whose access kelso did not end at this service.
              */
             not_ended: number;
+            /**
+             * Format: int64
+             * @description Connections whose eligible tokens were all confirmed ended by the service.
+             */
+            ended: number;
+            /**
+             * Format: int64
+             * @description Connections without a conclusive service ending result, including lost answers or missing store confirmations.
+             */
+            not_known: number;
             /** @description The release manifest's manual revocation page; empty for an unknown connector. */
             page: string;
             /** @description How the person can end access at the service; independent of other uses. */

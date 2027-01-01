@@ -147,6 +147,7 @@ func start() (*Env, error) {
 	env.Tokens = newTokens()
 	env.OAuth = newOAuthServer(env.Tokens)
 	env.GitHub = newGitHub(env.Tokens)
+	env.GitHub.oauth = env.OAuth
 	env.Slack = newSlack(env.Tokens)
 	env.Gmail = newGmail(env.Tokens)
 	env.Calendar = newCalendar(env.Tokens)

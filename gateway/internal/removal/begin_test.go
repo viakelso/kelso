@@ -703,7 +703,7 @@ func TestTheDeletionWaitsForTheStore(t *testing.T) {
 	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("pool_stores")+` WHERE workspace_id = $1 AND state = 'removing'`, string(a)); n != 1 {
 		t.Error("the store isn't ordered removed")
 	}
-	_, err := w.pools.Gone(t.Context(), a, 1, time.Now(), func(brokerpools.Store) bool { return true })
+	_, err := w.pools.Gone(t.Context(), a, 1, time.Now(), func(brokerpools.Store) bool { return true }, nil)
 	w.must(err)
 	w.fix.Exec(`UPDATE ` + w.fix.Ident("broker_pools") + ` SET epoch = 2`)
 	waits("the pool connected again")
@@ -808,7 +808,8 @@ func TestTheRecordSaysWhatBecameOfTheCredentials(t *testing.T) {
                     AND jsonb_array_length(r.service_access) = 1
                     AND r.service_access->0->>'service' = 'github' AND r.service_access->0->>'not_ended' = '2'
                     AND r.service_access->0->>'page' = 'https://github.com/settings/applications'
-                    AND (r.service_access->0) - 'service' - 'not_ended' - 'page' - 'instructions' = '{}'`, string(a), removal.EventCredentials)
+                    AND r.service_access->0->>'ended' = '0' AND r.service_access->0->>'not_known' = '0'
+                    AND (r.service_access->0) - 'service' - 'not_ended' - 'ended' - 'not_known' - 'page' - 'instructions' = '{}'`, string(a), removal.EventCredentials)
 				if n != 1 {
 					t.Fatalf("missing permanent service guidance: %d", n)
 				}

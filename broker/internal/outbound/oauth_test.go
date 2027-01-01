@@ -71,6 +71,9 @@ func TestOAuthWithPKCE(t *testing.T) {
 	if err != nil || len(tokens.Refresh) == 0 {
 		t.Fatal("tokens not stored with a refresh token")
 	}
+	if !tokens.IssuedHere {
+		t.Fatal("the code exchange did not record its issuance provenance")
+	}
 	tr := w.env.Requests(fakes.HostOAuth)
 	form, _ := url.ParseQuery(string(tr[len(tr)-1].Body))
 	if form.Get("code_verifier") == "" || form.Get("redirect_uri") != redirectURI || form.Get("client_id") != fakes.GitHubClient.ID {

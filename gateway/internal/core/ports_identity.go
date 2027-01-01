@@ -305,6 +305,8 @@ type ManagedConnection struct {
 
 // ServiceAccess is the deletion's count of accesses not ended at one service, without account identities.
 type ServiceAccess struct {
+	Ended        int64  `json:"ended"`
+	NotKnown     int64  `json:"not_known"`
 	Service      string `json:"service"`
 	NotEnded     int64  `json:"not_ended"`
 	Page         string `json:"page"`

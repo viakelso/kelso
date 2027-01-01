@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -98,7 +99,7 @@ func TestFormerConfirmationAndPoolReconnect(t *testing.T) {
 			}
 			must(t, err)
 			gone := make(chan error, 1)
-			go func() { gone <- pools.FormerGone(ctx, wsp, "enr_a", 1) }()
+			go func() { gone <- pools.FormerGone(ctx, wsp, "enr_a", 1, nil) }()
 			if first == "confirmation" {
 				waits("UPDATE former_pool_stores", gone)
 				connected := make(chan error, 1)
@@ -123,7 +124,7 @@ func TestFormerConfirmationAndPoolReconnect(t *testing.T) {
 			}
 			must(t, idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}))
 			must(t, idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}))
-			refusedWith(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(string) (store.HomeEntry, error) {
+			refusedWith(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(string, json.RawMessage) (store.HomeEntry, error) {
 				t.Error("an unconfirmed former store reached the outside note")
 				return store.HomeEntry{}, nil
 			}), "hasn't ended")
@@ -132,9 +133,9 @@ func TestFormerConfirmationAndPoolReconnect(t *testing.T) {
 				must(t, pools.Settle(ctx, wsp, time.Now()))
 				word = "not_confirmed"
 			} else {
-				must(t, pools.FormerGone(ctx, wsp, "enr_a", 2))
+				must(t, pools.FormerGone(ctx, wsp, "enr_a", 2, nil))
 			}
-			must(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(got string) (store.HomeEntry, error) {
+			must(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(got string, _ json.RawMessage) (store.HomeEntry, error) {
 				if got != word {
 					t.Errorf("the deletion says %s, want %s", got, word)
 				}

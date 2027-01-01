@@ -214,7 +214,7 @@ func (s *Server) managedWorkspace(w managed.Workspace) gen.ManagedWorkspace {
 	if w.ServiceAccess != nil {
 		services := make([]gen.ServiceAccess, len(w.ServiceAccess))
 		for i, access := range w.ServiceAccess {
-			services[i] = gen.ServiceAccess{Service: access.Service, NotEnded: access.NotEnded, Page: access.Page, Instructions: access.Instructions}
+			services[i] = gen.ServiceAccess{Service: access.Service, NotEnded: access.NotEnded, Ended: access.Ended, NotKnown: access.NotKnown, Page: access.Page, Instructions: access.Instructions}
 		}
 		out.ServiceAccess = &services
 	}

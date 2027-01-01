@@ -281,23 +281,37 @@ func (l *poolLink) look() error {
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("client certificate expired"))
 	}
 	for _, st := range open {
-		l.ask(st)
+		if err := l.ask(ctx, st); err != nil {
+			return err
+		}
 	}
 	former, err := l.h.cfg.Pools.FormerInPool(ctx, l.p.brk)
 	if err != nil {
 		return err
 	}
 	for _, f := range former {
-		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: &brokerv1.StoreRef{
+		purpose, err := l.removalPurpose(ctx, core.WorkspaceID(f.WorkspaceID))
+		if err != nil {
+			return err
+		}
+		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Purpose: purpose, Store: &brokerv1.StoreRef{
 			Workspace: f.WorkspaceID, EnrolmentId: f.EnrolmentID, BrokerId: f.BrokerID}}}})
 	}
 	return nil
 }
 
 // ask asks the pool once in a connection for a store that is wanted, or for the end of one.
-func (l *poolLink) ask(st brokerpools.Store) {
+func (l *poolLink) ask(ctx context.Context, st brokerpools.Store) error {
 	if l.asked[st.WorkspaceID] == st.State {
-		return
+		return nil
+	}
+	purpose := brokerv1.RemoveStore_PURPOSE_REMOVE_ONLY
+	if st.State == brokerpools.StoreRemoving {
+		var err error
+		purpose, err = l.removalPurpose(ctx, core.WorkspaceID(st.WorkspaceID))
+		if err != nil {
+			return err
+		}
 	}
 	l.asked[st.WorkspaceID] = st.State
 	switch st.State {
@@ -309,8 +323,9 @@ func (l *poolLink) ask(st brokerpools.Store) {
 		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: e}})
 	case brokerpools.StoreRemoving:
 		delete(l.words, st.WorkspaceID) // what the store still answers to it doesn't count
-		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: refOf(st)}}})
+		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: refOf(st), Purpose: purpose}}})
 	}
+	return nil
 }
 
 func refOf(st brokerpools.Store) *brokerv1.StoreRef {
@@ -409,7 +424,7 @@ func (l *poolLink) receive(f *brokerv1.PoolFrame) {
 		}
 	case *brokerv1.PoolFrame_Removed:
 		if ref := m.Removed.GetStore(); valid(ref) {
-			l.step(ref, 0, func(ctx context.Context) error { return l.removed(ctx, ref) })
+			l.step(ref, 0, func(ctx context.Context) error { return l.removed(ctx, m.Removed) })
 		}
 	case *brokerv1.PoolFrame_Refusal:
 		// The pool's answer to a wish names no enrolment.
@@ -461,4 +476,12 @@ func (l *poolLink) sendWord(ref *brokerv1.StoreRef, word poolwire.List) {
 func (l *poolLink) saidWord(wsp string, digest []byte) bool {
 	word := l.words[wsp]
 	return word != nil && bytes.Equal(word, digest)
+}
+
+func (l *poolLink) removalPurpose(ctx context.Context, wsp core.WorkspaceID) (brokerv1.RemoveStore_Purpose, error) {
+	final, err := l.h.cfg.Pools.WorkspaceDeletion(ctx, wsp)
+	if final && err == nil {
+		return brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION, nil
+	}
+	return brokerv1.RemoveStore_PURPOSE_REMOVE_ONLY, err
 }

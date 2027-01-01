@@ -747,7 +747,7 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 	refusedWith(t, s.CloseWorkspace(ctx, b, 2, 0, 0), "workspace of the install")
 }
 
-func noEntry(string) (store.HomeEntry, error) { return store.HomeEntry{}, nil }
+func noEntry(string, json.RawMessage) (store.HomeEntry, error) { return store.HomeEntry{}, nil }
 
 // A restore that meets the step after which there is none waits for it and then loses. Were it to win as well, a workspace would
 // be back whose things at brokers and browser hosts are being removed.
@@ -799,7 +799,7 @@ func TestOutsideStepAgainstAPoolThatComesBack(t *testing.T) {
 	must(t, idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}))
 	gone := func(epoch int64) {
 		t.Helper()
-		_, err := pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true })
+		_, err := pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true }, nil)
 		must(t, err)
 	}
 	// waits returns once a statement like query waits for a lock. It fails when done has something before that.
@@ -840,7 +840,7 @@ func TestOutsideStepAgainstAPoolThatComesBack(t *testing.T) {
 	}
 
 	connected := make(chan error, 1)
-	must(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(credentials string) (store.HomeEntry, error) {
+	must(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(credentials string, _ json.RawMessage) (store.HomeEntry, error) {
 		if credentials != "destroyed" {
 			t.Errorf("the record says %s", credentials)
 		}

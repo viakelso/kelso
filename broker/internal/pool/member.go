@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	bolterrors "go.etcd.io/bbolt/errors"
 
@@ -36,12 +37,13 @@ type member struct {
 	repin   bool          // the host has the store trust the grant keys that the next binding brings
 
 	// The lane's alone.
-	files  *files
-	st     *store.Store
-	runner Runner
-	end    context.CancelFunc // of runner's Run
-	ended  chan struct{}
-	anew   bool // the host gave up what the store held, so its next binding makes it although there are keys (Reset)
+	files       *files
+	st          *store.Store
+	runner      Runner
+	end         context.CancelFunc // of runner's Run
+	ended       chan struct{}
+	endingTimer *time.Timer
+	anew        bool // the host gave up what the store held, so its next binding makes it although there are keys (Reset)
 }
 
 func (t *member) ref() *brokerv1.StoreRef {
@@ -450,7 +452,12 @@ func (p *Pool) permit(l *link, t *member, word uint64, permit []byte) {
 func (p *Pool) halt(t *member) {
 	p.mu.Lock()
 	t.forbid()
+	closing := p.closing || p.life.Err() != nil
 	p.mu.Unlock()
+	if closing && t.endingTimer != nil {
+		t.endingTimer.Stop()
+		t.endingTimer = nil
+	}
 	if t.end != nil {
 		t.end()
 		<-t.ended
@@ -470,7 +477,7 @@ func (p *Pool) halt(t *member) {
 }
 
 // remove carries out an order for ref, which may be another store than the workspace's present one.
-func (p *Pool) remove(l *link, t *member, ref *brokerv1.StoreRef) {
+func (p *Pool) remove(l *link, t *member, ref *brokerv1.StoreRef, purpose brokerv1.RemoveStore_Purpose) {
 	if e := p.read(t); e.ID != ref.GetEnrolmentId() || e.Broker != ref.GetBrokerId() {
 		p.removeFormer(l, t, ref)
 		return
@@ -483,6 +490,17 @@ func (p *Pool) remove(l *link, t *member, ref *brokerv1.StoreRef) {
 			return
 		}
 		p.set(t, func() { t.entry.State = Removing })
+		p.halt(t)
+		// If a crash loses the purpose before its mark, startup removes only; it never invents an ending order.
+		if err := p.open(p.life, t, false); err == nil {
+			budget := 7 * 24 * time.Hour
+			if p.c.EndingFor != nil {
+				budget = *p.c.EndingFor
+			}
+			if _, err = t.st.BeginEnding(purpose == brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION, p.c.Now(), budget); err != nil {
+				p.trouble(t, err)
+			}
+		}
 	}
 	p.answerRemoved(l, t)
 }
@@ -501,7 +519,7 @@ func (p *Pool) removeFormer(l *link, t *member, ref *brokerv1.StoreRef) {
 		return
 	}
 	if i >= 0 {
-		l.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: ref}}})
+		l.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: ref, Accesses: endingFrames(former[i])}}})
 		return
 	}
 	code := brokerv1.StoreRefusal_CODE_NOT_HERE
@@ -518,13 +536,28 @@ func (p *Pool) answerRemoved(l *link, t *member) {
 		l.refuse(t.ref(), brokerv1.StoreRefusal_CODE_UNAVAILABLE)
 		return
 	}
-	l.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: t.ref()}}})
+	l.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Removed{Removed: &brokerv1.StoreRemoved{Store: t.ref(), Accesses: endingFrames(p.read(t))}}})
 }
 
 // finishRemoval destroys the store's keys, then its files, and notes it. It can be repeated, and also takes away what a backup
 // brought back.
 func (p *Pool) finishRemoval(t *member) error {
 	e := p.read(t)
+	if e.State == Removing {
+		if err := p.open(p.life, t, false); err == nil {
+			pending, err := p.endingRound(t)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return store.ErrEnding
+			}
+		}
+	}
+	if t.endingTimer != nil {
+		t.endingTimer.Stop()
+		t.endingTimer = nil
+	}
 	err := func() error {
 		p.halt(t)
 		if err := p.destroyKeys(e); err != nil {

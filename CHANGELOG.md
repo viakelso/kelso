@@ -32,6 +32,14 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
   release, update all gateways of an installation together; running older and newer gateways together is not supported.
 
+- Broker pools now try to end an independently issued GitHub token before destroying a deleted workspace's store.
+  The pool host sets `service_ending_for` in `broker.json`: seven days by default, a positive duration such as `24h`, or
+  `none` for one attempt of at most ten seconds. Other services, pasted or older tokens and refresh pairs name their
+  manual page. The API adds `ended` and `not_known` counts to `service_access`; `not_ended` may now be zero. Pool removal
+  orders carry a purpose, absent or unknown means removal only, and confirmations carry service outcomes. Upgrade broker
+  pools before gateways and update gateways together before the first release. See [the first step](docs/design/40-oauth-app-use.md#first-step-pooled-workspace-deletion)
+  for retries, restoration and existing app-secret destination pins. Standalone brokers keep their existing behavior.
+
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
 
 ### Services
