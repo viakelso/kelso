@@ -298,7 +298,8 @@ runs no connector code, so a watch kind is data only:
   refuses a route without it, and a covered read that no route returns;
 - `raw_reads` also on a route of another read where a raw request can return more than the op does: it names the op and the other
   reads of the connector. Google Drive answers a file's details and, with `alt=media`, its content on one path, so a raw
-  request there counts as both, and a token that allows only the details can't fetch the content;
+  request there counts as both, and whoever may have only the details can't fetch the content. The refusal names the operations,
+  so that the caller can call the one it may;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
