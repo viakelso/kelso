@@ -65,6 +65,8 @@ var notDue = map[string]string{
 	"token_families.told_end":                   "the end that its person was told of, not one itself",
 	"token_families.held_since":                 "when a limit was set, long past; nothing is due then",
 	"token_families.end_seen_at":                "when its person saw that it ended; nothing is due then",
+	"unreachable_accounts.due_since":            "when it was due first; next_try says when it is due again",
+	"unreachable_accounts.next_try":             "identity side; the job asks for it, and says itself when to run again",
 	"unreachable_accounts.since":                "never to come, unless a clock was ahead; the job looks every half hour",
 	"upstream_consumed_tokens.expires_at":       "a used token's id; the token's own exp refuses it later; pruned with the next one",
 	"upstream_events.expires_at":                "a used event's id; pruned with the next one",

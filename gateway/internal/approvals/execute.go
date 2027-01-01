@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/grant"
@@ -108,7 +109,7 @@ func (s *Service) expireIfDue(ctx context.Context, wsp core.WorkspaceID, id core
 // Sweep expires every open approval past its expiry, cancels those from before a stop, and drops spent approval challenges.
 // A gateway runs it every minute; readers also expire what they touch, and leave the cancelling to it. It returns how many approvals ended.
 func (s *Service) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
-	expired, err := s.sweepExpired(ctx, wsp)
+	expired, err := s.sweepExpired(ctx, wsp, &s.expiring)
 	cancelled, cerr := s.cancelOutdated(ctx, wsp)
 	return expired + cancelled, errors.Join(err, cerr)
 }
@@ -124,33 +125,36 @@ func (s *Service) cancelOutdated(ctx context.Context, wsp core.WorkspaceID) (int
 	if err != nil || now == (core.Begun{}) {
 		return 0, err
 	}
-	total := 0
-	for {
-		var rows []store.ApprovalsFromBeforeRow
-		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
-			rows, err = q.ApprovalsFromBefore(ctx, store.ApprovalsFromBeforeParams{Stops: now.Stops, Narrowings: now.Narrowings,
-				WorkspaceID: string(wsp), Now: s.now(), Lim: sweepBatch})
-			return err
-		}); err != nil {
-			return total, internal("outdated", err)
-		}
-		var errs []error
-		for _, r := range rows {
-			code, what := CodeNarrowed, reasonNarrowed
-			if r.Stopped {
-				code, what = CodeStopped, reasonStopped
+	total, stopped := 0, map[string]bool{}
+	err = s.cancelling.Each(ctx, wsp, func(ctx context.Context, after string) (due []string, err error) {
+		err = s.tx(ctx, wsp, func(q *store.Queries) error {
+			rows, err := q.ApprovalsFromBefore(ctx, store.ApprovalsFromBeforeParams{Stops: now.Stops, Narrowings: now.Narrowings,
+				WorkspaceID: string(wsp), Now: s.now(), After: after, Lim: sweepBatch})
+			if err != nil {
+				return internal("outdated", err)
 			}
-			switch err := s.cancelIn(ctx, wsp, core.ApprovalID(r.ID), "system", "", code, what, core.ApprovalPending, core.ApprovalApproved); {
-			case err == nil:
-				total++
-			case kelso.CodeOf(err) != problem.ApprovalClosed: // else it ended or runs meanwhile
-				errs = append(errs, err)
+			due = nil
+			for _, r := range rows {
+				due, stopped[r.ID] = append(due, r.ID), r.Stopped
 			}
+			return nil
+		})
+		return due, err
+	}, func(ctx context.Context, id string) error {
+		code, what := CodeNarrowed, reasonNarrowed
+		if stopped[id] {
+			code, what = CodeStopped, reasonStopped
 		}
-		if len(rows) < sweepBatch || len(errs) > 0 {
-			return total, errors.Join(errs...)
+		err := s.cancelIn(ctx, wsp, core.ApprovalID(id), "system", "", code, what, core.ApprovalPending, core.ApprovalApproved)
+		if kelso.CodeOf(err) == problem.ApprovalClosed { // it ended or runs meanwhile
+			return nil
 		}
-	}
+		if err == nil {
+			total++
+		}
+		return err
+	})
+	return total, err
 }
 
 const (
@@ -158,13 +162,13 @@ const (
 	reasonNarrowed = "the operator's limit for the app was lowered"
 )
 
-func (s *Service) sweepExpired(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+// sweepExpired expires what is due. rows knows where the round before ended.
+func (s *Service) sweepExpired(ctx context.Context, wsp core.WorkspaceID, rows *jobs.Rows) (int, error) {
 	total := 0
-	for {
-		var due []string
-		err := s.tx(ctx, wsp, func(q *store.Queries) error {
+	err := rows.Each(ctx, wsp, func(ctx context.Context, after string) (due []string, err error) {
+		err = s.tx(ctx, wsp, func(q *store.Queries) error {
 			var err error
-			due, err = q.ApprovalDueExpiry(ctx, string(wsp), s.now(), sweepBatch)
+			due, err = q.ApprovalDueExpiry(ctx, string(wsp), s.now(), after, sweepBatch)
 			if err != nil {
 				return internal("due", err)
 			}
@@ -174,19 +178,15 @@ func (s *Service) sweepExpired(ctx context.Context, wsp core.WorkspaceID) (int, 
 			}
 			return nil
 		})
-		if err != nil {
-			return total, err
+		return due, err
+	}, func(ctx context.Context, id string) error {
+		err := s.expireIfDue(ctx, wsp, core.ApprovalID(id))
+		if err == nil {
+			total++
 		}
-		for _, id := range due {
-			if err := s.expireIfDue(ctx, wsp, core.ApprovalID(id)); err != nil {
-				return total, err
-			}
-		}
-		total += len(due)
-		if len(due) < sweepBatch {
-			return total, nil
-		}
-	}
+		return err
+	})
+	return total, err
 }
 
 // Claim implements core.ApprovalService (08 rules 1–3). In one transaction under the row lock it checks the

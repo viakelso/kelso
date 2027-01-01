@@ -846,6 +846,8 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   shown stays the true one. A chosen or an absolute end isn't moved, an access that was over before the pause stays over, and
   a client that sends bearer tokens still has to renew once a day. The stored time never goes back: a start with a clock
   that is behind counts no pause. A database restored from a backup counts as a pause since the backup.
+  The pause is added to all accesses at once, so while another transaction holds one of them, the round marks no access as ended
+  and signs no device out. Going on without it could end accesses too early; those that are over are refused all the same.
 - **A use is written only while the access lives,** on its locked row, so a use and an end at the same time have one
   order. A change of limits has an order too, against every access it judges: a use is either recorded before it, under
   the old limits, and seen by it, or after it, under the new ones.

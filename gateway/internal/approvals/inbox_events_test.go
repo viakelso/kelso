@@ -96,6 +96,7 @@ func TestClientInboxEvents(t *testing.T) {
 	x := w.comment("alice's")
 	x.spec = core.ApproverSpec{Users: []core.UserID{w.aliceID}}
 	xa := w.hold(x)
+	w.clock.Advance(time.Second) // the sweep ends what expired first before the rest
 	e := w.hold(w.comment("expired"))
 	w.clock.Advance(48 * time.Hour)
 	if _, err := w.svc.Sweep(w.ctx, w.wsp); err != nil {

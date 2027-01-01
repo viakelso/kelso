@@ -1,14 +1,18 @@
 package events_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/events"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 )
 
 type gapEvent struct {
@@ -139,6 +143,74 @@ func TestSweepExpiresWithAGap(t *testing.T) {
 	}
 	if p := w.read(w.appX, sub.ID, "", 10); len(p.Events) != 0 {
 		t.Fatalf("after the gap expired: %d events", len(p.Events))
+	}
+}
+
+// expiring makes n subscriptions of app Z, in the order of their ids, each with an event that goes after an hour.
+func (w *world) expiring(src core.SourceID, n int) (subs []core.SubscriptionID) {
+	w.t.Helper()
+	for i := range n {
+		subs = append(subs, w.create(w.appZ, core.SubscriptionRequest{TTL: time.Hour}).ID)
+		w.enqueue(subs[i], w.event(src, "item", itoa(i), "a", core.TaintNone))
+	}
+	slices.Sort(subs)
+	return subs
+}
+
+// More subscriptions than one read takes can't expire their events, and never will. They keep neither one that comes after them all
+// nor the rest of the round.
+func TestSubscriptionsThatFailDontKeepTheOthers(t *testing.T) {
+	w := newWorld(t, func(c *events.QueueConfig) { c.Limits.WorkspaceQueueBytes = 20000 })
+	src := newSource()
+	w.q.ReadExpired(2)
+	big, subs := w.create(w.appZ, core.SubscriptionRequest{}), w.expiring(src, 6)
+	good := subs[5]
+	for i := range 10 {
+		w.enqueue(big.ID, w.event(src, "b", itoa(i), longText(2500), core.TaintNone))
+	}
+	w.audit.Fail = func(e core.AuditEntry) error {
+		if e.Event == core.EventSubscriptionGap && e.Fields["reason"] == "expired" && e.Fields["subscription"] != string(good) {
+			return errors.New("no entry")
+		}
+		return nil
+	}
+	w.clock.Advance(2 * time.Hour)
+	if _, err := w.q.Sweep(w.ctx, w.wsp); err == nil {
+		t.Error("nobody is told of what failed")
+	}
+	if g := gaps(t, w.read(w.appZ, good, "", 10)); len(g) != 1 || g[0].Data.Reason != "expired" {
+		t.Errorf("the events of the last one didn't expire: %+v", g)
+	}
+	if g := gaps(t, w.read(w.appZ, big.ID, "", 100)); len(g) != 1 || g[0].Data.Reason != "workspace_storage" {
+		t.Errorf("the workspace's limit didn't hold: %+v", g)
+	}
+}
+
+// A subscription that somebody else has locked is passed over soon. The others' events expire meanwhile, and its own in the next round
+// after the lock is gone.
+func TestALockedSubscriptionDoesntKeepTheOthers(t *testing.T) {
+	w := newWorld(t, nil)
+	subs := w.expiring(newSource(), 2)
+	w.clock.Advance(2 * time.Hour)
+	release := storetest.HoldRows(t, w.db, "subscriptions", string(subs[0]))
+	sweep := func() error {
+		ctx, cancel := context.WithTimeout(w.ctx, 12*time.Second)
+		defer cancel()
+		_, err := w.q.Sweep(ctx, w.wsp)
+		return err
+	}
+	if err := sweep(); err == nil || !strings.Contains(err.Error(), string(subs[0])) || strings.Contains(err.Error(), string(subs[1])) {
+		t.Errorf("%v, want the locked one named", err)
+	}
+	if g := gaps(t, w.read(w.appZ, subs[1], "", 10)); len(g) != 1 {
+		t.Errorf("the events of the other one didn't expire: %+v", g)
+	}
+	release()
+	if err := sweep(); err != nil {
+		t.Error(err)
+	}
+	if g := gaps(t, w.read(w.appZ, subs[0], "", 10)); len(g) != 1 {
+		t.Errorf("its events didn't expire after the lock was gone: %+v", g)
 	}
 }
 

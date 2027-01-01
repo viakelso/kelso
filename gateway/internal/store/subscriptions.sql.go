@@ -301,14 +301,21 @@ func (q *Queries) EventExpireSub(ctx context.Context, workspaceID string, subscr
 const eventExpiredSubs = `-- name: EventExpiredSubs :many
 SELECT DISTINCT subscription_id FROM event_queue
 WHERE workspace_id = $1 AND expires_at <= $2 AND NOT (type = 'subscription.gap' AND deliveries = 0)
-LIMIT $3
+  AND subscription_id > $3
+ORDER BY subscription_id
+LIMIT $4
 `
 
 // Subscriptions with events whose time is up (the sweeper then expires each under its row lock). A gap event no
 // reader has been given doesn't expire on its own (it is carried into the next gap when other events expire), so it
-// doesn't name its subscription here.
-func (q *Queries) EventExpiredSubs(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]string, error) {
-	rows, err := q.db.Query(ctx, eventExpiredSubs, workspaceID, now, lim)
+// doesn't name its subscription here. From an id on, so that those that can't be expired aren't read again and again.
+func (q *Queries) EventExpiredSubs(ctx context.Context, workspaceID string, now time.Time, after string, lim int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, eventExpiredSubs,
+		workspaceID,
+		now,
+		after,
+		lim,
+	)
 	if err != nil {
 		return nil, err
 	}
