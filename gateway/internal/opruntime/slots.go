@@ -44,8 +44,8 @@ func (r slotStreams) ExecuteStream(ctx context.Context, req core.ExecRequest) (F
 }
 
 // answerSlots are the credential slots that an answer may have come by, none for a refused request, which brought nothing. An
-// MCP session may use a different manifest at the broker: keep its reported slot alongside the predictions, provided
-// the connection can have that slot. A missing or unknown name leaves the predictions alone.
+// MCP session may use a different manifest at the broker: its reported slot counts whenever the connection can have
+// it, predicted or not. A missing or unknown name leaves all predicted slots.
 func answerSlots(req core.ExecRequest, r *brokerv1.ExecResult) []string {
 	if r == nil || r.GetStatus() == brokerv1.ExecResult_REFUSED {
 		return nil
@@ -61,7 +61,6 @@ func answerSlots(req core.ExecRequest, r *brokerv1.ExecResult) []string {
 		if slot == "" || !slices.Contains(req.ConnectionSlots, slot) {
 			return req.Slots
 		}
-		return slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(req.Slots), slot))))
 	}
 	if slot == "" {
 		slot = brokerlocal.SlotDefault

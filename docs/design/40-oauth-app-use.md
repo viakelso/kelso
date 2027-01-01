@@ -423,8 +423,8 @@ and which slots hold a credential.
   credentials, it came by, and refuses to keep or to hand out content without that.
 - **The slot is the one that brought it.** An MCP session uses the sign-in for its server, or the connection's own
   credential while there is none, and the broker says which it was. What a later call would use doesn't matter. If a
-  broker reports a slot the connection can have, it counts alongside every slot the gateway predicted: their manifest
-  versions may differ. A missing or unknown slot leaves the predictions alone.
+  broker doesn't say, each slot that it may have been counts. A reported slot the connection can have counts even if
+  the gateway didn't predict it: their manifest versions may differ. An unknown slot leaves the predictions alone.
 - **A call to come needs everything that the broker asks for**, by the first of its slots that holds a credential. That is
   decided before anybody is asked, before signing, and once more in the transaction that records a yes: somebody may have
   withdrawn in between. A no is always recorded. Of an approval from before the gateway kept what its call needs, only the

@@ -180,8 +180,8 @@ func TestAReleasedValueFollowsItsConsent(t *testing.T) {
 	}
 }
 
-// A broker's different manifest may choose the other sign-in. A kept answer follows both the reported sign-in and
-// the gateway's prediction, even after the call has finished and somebody withdraws.
+// A broker's different manifest may choose the other sign-in. A kept answer follows the reported sign-in alone,
+// even after the call has finished and somebody withdraws from either sign-in.
 func TestKeptMCPResultFollowsTheReportedSlotAcrossManifestVersions(t *testing.T) {
 	for _, oneApp := range []bool{false, true} {
 		predicted, actual := manifest.MCPSignIn, "default"
@@ -237,12 +237,12 @@ func TestKeptMCPResultFollowsTheReportedSlotAcrossManifestVersions(t *testing.T)
 					changed.Entries = []appuse.SlotEntry{{Apps: []string{w.app}, Withdrawn: withdrawn}}
 					w.consents[w.conn.Ref.ID][withdrawnSlot] = changed
 					got, ok := w.results.Look(t.Context(), w.wsp, w.principal(), a)
-					if withdrawn {
+					if withdrawn && withdrawnSlot == actual {
 						if !ok || consents.Withheld(got.Err) == nil || got.Response.Output != nil {
 							t.Errorf("%s withdrawn: %v %+v", withdrawnSlot, ok, got)
 						}
 					} else if !ok || got.Err != nil || string(got.Response.Output) != string(done.Output) {
-						t.Errorf("%s agreed: %v %+v", withdrawnSlot, ok, got)
+						t.Errorf("%s withdrawn=%v: %v %+v", withdrawnSlot, withdrawn, ok, got)
 					}
 				}
 			}

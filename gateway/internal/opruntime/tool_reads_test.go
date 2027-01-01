@@ -163,8 +163,8 @@ func TestReadsTakeTheOpsWay(t *testing.T) {
 	}
 }
 
-// What a tool call brought keeps both its predicted slots and the valid one its broker reports. A broker that doesn't say,
-// or says what can't be, leaves the predictions alone. What the API answered came by the connection's own.
+// What a call brought is bound to the credential that its broker used for it, even if another manifest predicted a different
+// slot. A broker that doesn't say, or says what can't be, leaves all predictions. The API uses the connection's own.
 func TestACallTellsBySlot(t *testing.T) {
 	both := []string{"default", manifest.MCPSignIn}
 	for name, c := range map[string]struct {
@@ -174,11 +174,11 @@ func TestACallTellsBySlot(t *testing.T) {
 		own   bool
 	}{
 		"by the API":                     {true, "", []string{"default"}, false},
-		"the sign-in for the tools":      {false, manifest.MCPSignIn, both, false},
-		"the connection's own":           {false, "default", both, false},
+		"the sign-in for the tools":      {false, manifest.MCPSignIn, []string{manifest.MCPSignIn}, false},
+		"the connection's own":           {false, "default", []string{"default"}, false},
 		"a broker from before":           {false, "", both, false},
 		"a slot that it can't be by":     {false, "stream", both, false},
-		"another manifest chose default": {false, "default", both, true},
+		"another manifest chose default": {false, "default", []string{"default"}, true},
 	} {
 		at := ruleStart
 		if c.early {
