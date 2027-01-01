@@ -38,3 +38,40 @@ test("setup's worker selection reaches the profile and its existing sign-in cont
   await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Paste a token", exact: true })).toHaveCount(0);
 });
+
+for (const status of ["paused", "removed"] as const) {
+  test(`Website names a ${status} worker and its recovery instead of first setup`, async ({ signedIn: page, mockLog }) => {
+    await page.request.post("/__mock/browser-profiles", { data: { workers: [], hosts: [
+      { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "personal", owner: "usr_dddddddddddddddddddddddddd", status, last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+      { id: "brh_otherotherotherotherother", name: "private-other-worker", scope: "personal", owner: "usr_otherotherotherotherothero", status, last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+    ] } });
+    await go(page, "/connections/website");
+    await expect(page.getByText(status === "paused" ? /home: Paused/ : /home: Withdrawn/)).toBeVisible();
+    await expect(page.getByText("private-other-worker", { exact: false })).toHaveCount(0);
+    await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
+    if (status === "paused") {
+      await expect(page.locator("[data-command]")).toHaveCount(0);
+      await page.getByRole("button", { name: "Resume home", exact: true }).click();
+      await confirmStepUp(page, "Resume browser worker");
+      await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+      expect((await mockLog()).log.some((r) => r.method === "POST" && r.path.endsWith("/resume"))).toBe(true);
+    } else {
+      await expect(page.locator("[data-command]")).toContainText(/kelso browser setup .*--name home/);
+    }
+    await axe(page, `recover ${status} worker`);
+  });
+}
+
+test("Website warns when the selected worker has never connected and does not invent an online state", async ({ signedIn: page }) => {
+  const id = "brh_homehomehomehomehomehomeho";
+  await page.request.post("/__mock/browser-profiles", { data: {
+    workers: [{ id, name: "home", scope: "personal" }],
+    hosts: [{ id, name: "home", scope: "personal", owner: "usr_dddddddddddddddddddddddddd", status: "active", last_connection: 0, created_at: "2027-01-01T00:00:00Z" }],
+  } });
+  await go(page, "/connections/website");
+  await expect(page.getByText(/home: No worker connection has been accepted yet/)).toBeVisible();
+  await expect(page.getByText(/Check Docker and the network on that machine/)).toBeVisible();
+  await page.request.post("/__mock/browser-profiles", { data: { hosts: [{ id, name: "home", scope: "personal", owner: "usr_dddddddddddddddddddddddddd", status: "active", last_connection: 4, created_at: "2027-01-01T00:00:00Z" }] } });
+  await go(page, "/connections/website");
+  await expect(page.getByText(/gateway recorded connection 4; it does not report whether that connection is still open/)).toBeVisible();
+});

@@ -13,10 +13,15 @@ export function hostCommand(command: string, install: Install | undefined): stri
   return install?.compose && /^kelso-(gateway|broker) /.test(command) && !command.startsWith("kelso-broker join ") ? `./${command}` : command;
 }
 
+/** shellArgument keeps a displayed argument intact in a POSIX shell, including bracketed IPv6 hosts. */
+export function shellArgument(value: string): string {
+  return /^[a-zA-Z0-9._:/-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 /** loginCommand is the line that signs a CLI in. Without a public authority the identity alone vouches for the gateway. */
 export function loginCommand(origin: string, identity: string | undefined, install: Install | undefined): string {
-  if (!identity) return `kelso login --gateway ${origin}`;
-  return `kelso login --gateway ${origin} --gateway-identity ${identity}${install?.private_ca && origin.startsWith("https:") ? " --tls-binding-only" : ""}`;
+  if (!identity) return `kelso login --gateway ${shellArgument(origin)}`;
+  return `kelso login --gateway ${shellArgument(origin)} --gateway-identity ${identity}${install?.private_ca && origin.startsWith("https:") ? " --tls-binding-only" : ""}`;
 }
 
 /** onlyThisComputer reports whether an address leads every computer to itself. */

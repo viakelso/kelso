@@ -37,6 +37,16 @@ Worker images are not published yet. Setup currently builds from a checkout of k
 No website password or browser address needs copying into kelso's settings. Pictures and typed input are not stored or
 logged at the gateway or worker; the browser's saved profile remains on the worker.
 
+## Recover an existing worker
+
+Website names visible paused or withdrawn workers instead of treating them as a first installation. Resume a paused
+worker there with its ordinary passkey review. A withdrawn worker's setup command carries its name so the normal
+re-enrolment checks apply. Another person's personal worker is not shown in this flow.
+
+Beside a selected worker, the page shows whether the gateway has ever accepted a connection. A recorded connection
+number is not a live connectivity check. If sign-in waits, check Docker and network access on that worker's machine.
+The page does not invent an online state from that number.
+
 ## Update or remove
 
 Update the CLI and rerun setup from the checkout, or with `--source DIR`. It warns that active browsers end and waits for

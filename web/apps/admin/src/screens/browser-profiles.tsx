@@ -16,6 +16,12 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
   const { loc, navigate } = useRouter();
   const stepUp = useStepUp();
   const profiles = useLoad(() => api.listBrowserProfiles(), [api]);
+  const hostInfo = useLoad(async () => {
+    if (!website) return undefined;
+    try { return await api.listBrowserHosts(); }
+    catch (e) { if (e instanceof ApiError && e.status === 403) return undefined; throw e; }
+  }, [api, website]);
+  const knownWorkers = (hostInfo.data?.items ?? []).filter((h) => h.scope === "shared" || h.owner === me?.principal);
   const [label, setLabel] = useState("");
   const [worker, setWorker] = useState("");
   const [shared, setShared] = useState(false);
@@ -41,7 +47,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
   return (
     <Page title={website ? "Website accounts" : "Browser profiles"} description={website ? "Sign in to a website without an API, then let an agent use that signed-in account." : "Your saved browsers, ready for your agents."}>
       {website ? <BackLink to="/connections">Accounts</BackLink> : null}
-      <ErrorAlert error={profiles.error ?? create.error} />
+      <ErrorAlert error={profiles.error ?? hostInfo.error ?? create.error} />
       {profiles.loading && !profiles.data ? <Loading what="browser profiles" /> : null}
       <ul className="flex flex-col gap-3">
         {profiles.data?.items.map((v) => (
@@ -51,7 +57,8 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
           </li>
         ))}
       </ul>
-      {website && !profiles.data ? null : website && workers.length === 0 ? <BrowserSetup /> : <Card>
+      {website ? <WorkerRecovery workers={knownWorkers} chosen={chosen?.id} reload={() => { hostInfo.reload(); profiles.reload(); }} /> : null}
+      {website && (!profiles.data || hostInfo.loading) ? null : website && workers.length === 0 ? (knownWorkers.length ? null : <BrowserSetup />) : <Card>
         <CardHeader><CardTitle>{website ? "Connect a website" : "New profile"}</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3">
           <Field label="Name" htmlFor="profile-name">
@@ -80,6 +87,22 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
       </Card>}
     </Page>
   );
+}
+
+function WorkerRecovery({ workers, chosen, reload }: { workers: Schemas["BrowserHost"][]; chosen: string | undefined; reload: () => void }) {
+  const { api } = useSession();
+  const stepUp = useStepUp();
+  const resume = useAction(async (worker: Schemas["BrowserHost"]) => {
+    await api.resumeBrowserHost(worker.id, stepUp({ title: "Resume browser worker", lines: [{ label: "Worker", value: worker.name }] }));
+    reload();
+  });
+  return <div className="flex flex-col gap-3">
+    <ErrorAlert error={resume.error} />
+    {workers.filter((w) => w.status !== "active" || w.id === chosen).map((w) => <div key={w.id} className="flex flex-col gap-2">
+      <p><PlainText text={w.name} />: {w.status === "active" ? w.last_connection === 0 ? "No worker connection has been accepted yet. Check Docker and the network on that machine." : `The gateway recorded connection ${w.last_connection}; it does not report whether that connection is still open. If sign-in waits, check Docker and the network on that machine.` : w.status === "paused" ? "Paused. Resume it before setting it up or signing in." : w.status === "removed" || w.status === "gone" ? "Withdrawn. Set it up again on its machine to enrol it anew." : "Waiting for enrolment. Finish setup on its machine."}</p>
+      {w.status === "paused" ? <Button disabled={resume.busy} onClick={() => void resume.run(w)}>Resume <PlainText text={w.name} /></Button> : w.status !== "active" ? <BrowserSetup workerName={w.name} /> : null}
+    </div>)}
+  </div>;
 }
 
 export function BrowserProfileDetail({ id }: { id: string }) {

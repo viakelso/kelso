@@ -2573,7 +2573,9 @@ finish() {
 	# A certificate from the local CA or a private one (--ca-file) isn't in the system roots the CLI checks: the CLI
 	# then trusts the gateway's TLS key through its identity's binding, as the broker here does. A re-run may not name
 	# the private CA again: the broker's copy of it says so.
-	_login="kelso login --gateway $ORIGIN --gateway-identity $GID"
+	_gateway=$ORIGIN
+	case $ORIGIN in *[!a-zA-Z0-9._:/-]*) _gateway=$(quoted "$ORIGIN") ;; esac
+	_login="kelso login --gateway $_gateway --gateway-identity $GID"
 	_roots=$DIR/secrets/ca.pem
 	[ "$MODE" = compose ] || _roots=$BR_ETC/ca.pem
 	if [ "$TLS" = self-signed ] || [ -s "$_roots" ]; then _login="$_login --tls-binding-only"; fi
