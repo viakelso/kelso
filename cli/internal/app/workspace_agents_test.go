@@ -104,3 +104,60 @@ func TestWhatLeavesOutAnAgentWithEverySharedConnection(t *testing.T) {
 		}
 	}
 }
+
+// Each side of a hand-over confirms exactly what it sends: the person their choice, and who accepts the offer that was listed, by its
+// id, so that one which took its place isn't accepted. Words that contradict each other are refused before anything is sent.
+func TestHandOverInTheCLI(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	const id = "agt_wwwwwwwwwwwwwwwwwwwwwwwwww"
+	github := "con_" + strings.Repeat("g", 26)
+	h.g.Connections = []gen.Connection{{Id: github, Label: "github"}}
+	h.g.Team.Agents = []gen.WorkspaceAgent{{Id: id, Name: "nightly", EveryShared: true, Connections: []gen.GivenConnection{}, Scopes: []string{}}}
+	h.g.Team.Offers = []gen.AgentOffer{{Id: "aof_listed", Agent: id, Name: "nightly", By: "usr_x", Scopes: []string{},
+		Connections: []gen.OfferedConnection{{Id: github, Label: "github", Connector: "github"}}}}
+	for _, args := range [][]string{{"agent", "offer", id}, {"agent", "offer", id, "--withdraw", "--connections", "github"},
+		{"agent", "offer", id, "--connections", "github", "--name", "n"}, {"team", "agent", "accept", "nobody"}} {
+		if r := h.run(args...); r.code != 2 || len(h.g.Team.AgentsDid) != 0 {
+			t.Errorf("%v: %d %s, did %v", args, r.code, r.err, h.g.Team.AgentsDid)
+		}
+	}
+	if r := h.run("team", "agent", "offers"); r.code != 0 || !strings.Contains(r.out, "github") || !strings.Contains(r.out, "usr_x") {
+		t.Errorf("the offers: %d %s %s", r.code, r.out, r.err)
+	}
+	for _, args := range [][]string{{"agent", "offer", id, "--connections", "github", "--read-only", "github"}, {"agent", "offer", id, "--connections", "all-shared", "--accept", "--name", "n"},
+		{"agent", "offer", id, "--withdraw"}, {"team", "agent", "accept", "nightly", "--name", "reports"}, {"team", "agent", "decline", id},
+		{"team", "agent", "responsible", "nightly", "usr_y"}} {
+		if r := h.run(args...); r.code != 0 {
+			t.Errorf("%v: %d %s", args, r.code, r.err)
+		}
+	}
+	want := []string{"POST /v1/agents/{agent}/offer " + id + ` {"connections":["` + github + `"],"may":{"` + github + `":["read"]}}`,
+		"POST /v1/agents/{agent}/offer " + id + ` {"accept":true,"every_shared":true,"name":"n"}`,
+		"DELETE /v1/agents/{agent}/offer " + id + " ",
+		"POST /v1/admin/agent-offers/{agent}/accept " + id + ` {"name":"reports","offer":"aof_listed"}`,
+		"POST /v1/admin/agent-offers/{agent}/decline " + id + ` {"offer":"aof_listed"}`,
+		"PUT /v1/admin/agents/{agent}/responsible " + id + ` {"user":"usr_y"}`}
+	if got := h.g.Team.AgentsDid; strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("did\n%q\nwant\n%q", got, want)
+	}
+}
+
+// Both the offerer's combined decision and the administrator's acceptance explain personal policy changes before confirmation.
+func TestHandOverPolicyWarningsInTheCLI(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	const id = "agt_wwwwwwwwwwwwwwwwwwwwwwwwww"
+	con := "con_" + strings.Repeat("g", 26)
+	warning := "Rule person-deny will no longer hold. To keep it, use of: workspace or a rule for agent " + id
+	h.g.Connections = []gen.Connection{{Id: con, Label: "github"}}
+	h.g.Team.Agents = []gen.WorkspaceAgent{{Id: id, Name: "nightly", EveryShared: true, Connections: []gen.GivenConnection{}, Scopes: []string{}}}
+	h.g.Team.HandoverWarnings = []string{warning}
+	h.g.Team.Offers = []gen.AgentOffer{{Id: "aof_listed", Agent: id, Name: "nightly", By: "usr_x", PolicyWarnings: &h.g.Team.HandoverWarnings, Connections: []gen.OfferedConnection{{Id: con, Label: "github"}}, Scopes: []string{}}}
+	for _, args := range [][]string{{"agent", "offer", id, "--connections", "github", "--accept"}, {"team", "agent", "accept", "nightly"}} {
+		r := h.run(args...)
+		if r.code != 0 || !strings.Contains(r.out+r.err, warning) {
+			t.Errorf("%v: status %d, warning missing", args, r.code)
+		}
+	}
+}

@@ -104,6 +104,7 @@ func TestLeavingNamesWhatEnds(t *testing.T) {
 	}
 	deploy := agent("deploy", used, false)
 	agent("old", used, true)
+	e.offer(deploy, bob)
 	app := ids.New(ids.PrefixApp)
 	e.exec(`INSERT INTO apps (workspace_id, id, name, client_id, client_auth_method) VALUES ($1, $2, 'Board', 'board', 'none')`, w, app)
 	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, app_id)
@@ -123,7 +124,11 @@ func TestLeavingNamesWhatEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Agents) != 1 || l.Agents[0].ID != deploy || !l.Agents[0].LastUsed.Equal(used) || !slices.Equal(l.Apps, []team.LeavingApp{{ID: app, Name: "Board"}}) ||
+	e.exec(`UPDATE agent_offers SET expires_at = now() - interval '1 minute'`)
+	if over, err := e.svc.Leaving(t.Context(), e.as(e.owner), bob); err != nil || over.Agents[0].Offered {
+		t.Errorf("an offer that ran out counts: %+v, %v", over.Agents, err)
+	}
+	if len(l.Agents) != 1 || l.Agents[0].ID != deploy || !l.Agents[0].Offered || !l.Agents[0].LastUsed.Equal(used) || !slices.Equal(l.Apps, []team.LeavingApp{{ID: app, Name: "Board"}}) ||
 		l.Requests != 1 || l.Invites != 1 || l.Watches != 2 || l.WatchesActive != 1 || l.Drafts != 0 {
 		t.Fatalf("%+v", l)
 	}
@@ -145,4 +150,10 @@ func TestLeavingIsForWhoeverMayRemove(t *testing.T) {
 	if _, err := e.svc.Leaving(t.Context(), e.as(ada), bob); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// offer leaves an open offer of the person's agent to the workspace.
+func (e *env) offer(agent string, by core.UserID) {
+	e.exec(`INSERT INTO agent_offers (workspace_id, agent_id, id, offered_by, every_shared, connections, expires_at) VALUES ($1, $2, 'aof_' || $2, $3, true, '{}', now() + interval '1 day')`,
+		string(e.wsp), agent, string(by))
 }

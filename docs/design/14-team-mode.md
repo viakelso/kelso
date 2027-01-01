@@ -252,11 +252,17 @@ removing, and `kelso team leaving` name:
 - apart from those, the shared connections of which kelso knows neither whose account it is nor who signed it in. A bot's
   account is in neither list where the connector tells a bot, nor is one that somebody else signed in;
 - what ends: their agents with their last use, the apps they let in, their personal connections, and how many watches, drafts,
-  waiting requests and open invites.
+  waiting requests and open invites. An agent that its person offers to the workspace is marked (`offered`).
+
+**Their agents end with them,** whatever colleagues rely on. Only the member can [hand one
+over](05-identity-and-tokens.md#handing-an-agent-over) before; the page and the CLI say so with the agents' names. Nobody does it in their
+place, and a removal doesn't wait for it: an open offer ends with the membership, so an owner or admin accepts it first if the agent is to
+go on. An agent of the workspace that names the member as the person to ask about it goes on, and the Team page says that they aren't active
+any more.
 
 While a member is disabled, their agents, apps and personal connections rest, and go on when they are enabled. Their watches
 are paused until somebody resumes them. Their requests wait on, but one that is approved meanwhile ends without running. Their
-open invites are revoked for good.
+open invites are revoked for good, and so are their offers of an agent to the workspace.
 
 The gateway records the person with the credential of a connection's default slot (`connection_activity.credential_set_by`).
 A renewal by the broker and a check change nothing there. A sign-in begun on the broker's host names nobody. A credential

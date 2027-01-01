@@ -5159,6 +5159,73 @@ type AgentLogin struct {
 	UntilEnded bool `json:"until_ended"`
 }
 
+// AgentOffer defines model for AgentOffer.
+type AgentOffer struct {
+	Agent string `json:"agent"`
+
+	// By The user whose agent it is.
+	By string `json:"by"`
+
+	// Connections What it would be given by name; empty with every_shared. One that was removed meanwhile is missing.
+	Connections []OfferedConnection `json:"connections"`
+	CreatedAt   Time                `json:"created_at"`
+	EveryShared bool                `json:"every_shared"`
+	ExpiresAt   Time                `json:"expires_at"`
+
+	// Id aof_…, another one for each offer.
+	Id string `json:"id"`
+
+	// Name The agent's name. Display-escaped.
+	Name string `json:"name"`
+
+	// PolicyWarnings The policy identity change; rule details are shown only to policy readers or accepting administrators.
+	PolicyWarnings *[]string `json:"policy_warnings,omitempty"`
+
+	// RequiresNamedConnections An existing login has per-connection action caps, so an offer of every shared connection cannot be accepted.
+	RequiresNamedConnections *bool `json:"requires_named_connections,omitempty"`
+
+	// Scopes The scopes it would keep.
+	Scopes []string `json:"scopes"`
+}
+
+// AgentOfferAnswer defines model for AgentOfferAnswer.
+type AgentOfferAnswer struct {
+	// Name Accepting - the agent's name from then on. Absent - the one it has.
+	Name *string `json:"name,omitempty"`
+
+	// Offer The id of the offer that was read. One that took its place isn't answered.
+	Offer string `json:"offer"`
+}
+
+// AgentOfferCreate What a person offers - `connections` or `every_shared`, and one of them has to be there.
+type AgentOfferCreate struct {
+	// Accept Accept it in the same step. Needs admin:users and admin:connections.
+	Accept *bool `json:"accept,omitempty"`
+
+	// Connections The shared connections it is to keep, each by its id. The person has to be able to use each now.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared As in WorkspaceAgentChoice.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// May As in WorkspaceAgentChoice.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// Name With accept - its name from then on. Absent - the one it has.
+	Name *string `json:"name,omitempty"`
+}
+
+// AgentOfferList defines model for AgentOfferList.
+type AgentOfferList struct {
+	Items []AgentOffer `json:"items"`
+}
+
+// AgentOffered One of the two.
+type AgentOffered struct {
+	Key   *AgentKeyCode `json:"key,omitempty"`
+	Offer *AgentOffer   `json:"offer,omitempty"`
+}
+
 // AgentPage defines model for AgentPage.
 type AgentPage struct {
 	Complete bool    `json:"complete"`
@@ -5188,7 +5255,9 @@ type AgentRule struct {
 
 // AgentRules defines model for AgentRules.
 type AgentRules struct {
-	Rules []AgentRule `json:"rules"`
+	// HandoverWarnings Restrictive rules that may cease holding after the ownership change, with how to retain them.
+	HandoverWarnings *[]string   `json:"handover_warnings,omitempty"`
+	Rules            []AgentRule `json:"rules"`
 }
 
 // AgentRulesQuery defines model for AgentRulesQuery.
@@ -5198,6 +5267,12 @@ type AgentRulesQuery struct {
 
 	// EveryShared Every shared connection, in place of connections.
 	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// HandoverAgent For a handover preview, the agent id; uses the active policy.
+	HandoverAgent *string `json:"handover_agent,omitempty"`
+
+	// HandoverFrom For a handover preview, the former person's user id; requires handover_agent.
+	HandoverFrom *string `json:"handover_from,omitempty"`
 
 	// Source A draft policy document as YAML; the active version without it.
 	Source *string `json:"source,omitempty"`
@@ -8337,6 +8412,9 @@ type LeavingAgent struct {
 	// LastUsedAt Absent when it was never used.
 	LastUsedAt *Time  `json:"last_used_at,omitempty"`
 	Name       string `json:"name"`
+
+	// Offered True when its person offers it to the workspace and nobody has accepted yet. Removing or disabling them ends the offer.
+	Offered *bool `json:"offered,omitempty"`
 }
 
 // LeavingApp defines model for LeavingApp.
@@ -9053,6 +9131,18 @@ type OAuthFlowStatus struct {
 
 	// Status pending, the service hasn't answered at this instance yet; done, result says how it ended; expired, the state expired unanswered. (A pattern, not an enum: the values would clash with other enums' in generated code.)
 	Status string `json:"status"`
+}
+
+// OfferedConnection defines model for OfferedConnection.
+type OfferedConnection struct {
+	Connector string `json:"connector"`
+	Id        string `json:"id"`
+
+	// Label Display-escaped.
+	Label string `json:"label"`
+
+	// May What it may do there; absent when it would have no limit of its own.
+	May *[]ActionCategory `json:"may,omitempty"`
 }
 
 // OpCallRequest defines model for OpCallRequest.
@@ -10104,6 +10194,9 @@ type SignedInDevice struct {
 	// Follows The access bundles its logins follow. `connections` has what is in them now.
 	Follows *[]NamedRef `json:"follows,omitempty"`
 
+	// HandoverNamedConnections An own login has per-connection action caps; choose named shared connections when offering this agent.
+	HandoverNamedConnections *bool `json:"handover_named_connections,omitempty"`
+
 	// Id The device (dev_) or agent (agt_) principal.
 	Id   string             `json:"id"`
 	Kind SignedInDeviceKind `json:"kind"`
@@ -10121,6 +10214,9 @@ type SignedInDevice struct {
 
 	// Name The name given at approval (device) or registration (agent). Display-escaped.
 	Name string `json:"name"`
+
+	// Offer Agents: its open offer to the workspace; absent without one.
+	Offer *AgentOffer `json:"offer,omitempty"`
 
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
@@ -10812,7 +10908,7 @@ type WorkspaceAgent struct {
 	// Name Display-escaped.
 	Name string `json:"name"`
 
-	// Responsible The user to ask about it, at first who made it. It gives them no right, and they may have left.
+	// Responsible The user to ask about it, at first who made or accepted it. It gives them no right, and they may have left.
 	Responsible *string `json:"responsible,omitempty"`
 
 	// Scopes The scopes of its living logins
@@ -11104,6 +11200,12 @@ type OauthTokenParams struct {
 	DPoP *DPoPHeader `json:"DPoP,omitempty"`
 }
 
+// AcceptAgentOfferParams defines parameters for AcceptAgentOffer.
+type AcceptAgentOfferParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // CreateWorkspaceAgentParams defines parameters for CreateWorkspaceAgent.
 type CreateWorkspaceAgentParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -11120,6 +11222,12 @@ type SetWorkspaceAgentConnectionsParams struct {
 type ResetWorkspaceAgentKeyParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// SetWorkspaceAgentResponsibleJSONBody defines body for SetWorkspaceAgentResponsible for application/json ContentType.
+type SetWorkspaceAgentResponsibleJSONBody struct {
+	// User The user (usr_…).
+	User string `json:"user"`
 }
 
 // ListAppsParams defines parameters for ListApps.
@@ -11676,6 +11784,12 @@ type CreateAgentLoginParams struct {
 // CreateAgentLoginJSONBodyResources defines model for CreateAgentLoginJSONBody.Resources.
 type CreateAgentLoginJSONBodyResources string
 
+// OfferAgentParams defines parameters for OfferAgent.
+type OfferAgentParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // ResetAgentKeyParams defines parameters for ResetAgentKey.
 type ResetAgentKeyParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -12192,6 +12306,12 @@ type OauthRevokeFormdataRequestBody OauthRevokeFormdataBody
 // OauthTokenFormdataRequestBody defines body for OauthToken for application/x-www-form-urlencoded ContentType.
 type OauthTokenFormdataRequestBody = TokenForm
 
+// AcceptAgentOfferJSONRequestBody defines body for AcceptAgentOffer for application/json ContentType.
+type AcceptAgentOfferJSONRequestBody = AgentOfferAnswer
+
+// DeclineAgentOfferJSONRequestBody defines body for DeclineAgentOffer for application/json ContentType.
+type DeclineAgentOfferJSONRequestBody = AgentOfferAnswer
+
 // CreateWorkspaceAgentJSONRequestBody defines body for CreateWorkspaceAgent for application/json ContentType.
 type CreateWorkspaceAgentJSONRequestBody = WorkspaceAgentCreate
 
@@ -12200,6 +12320,9 @@ type PreviewAgentRulesJSONRequestBody = AgentRulesQuery
 
 // SetWorkspaceAgentConnectionsJSONRequestBody defines body for SetWorkspaceAgentConnections for application/json ContentType.
 type SetWorkspaceAgentConnectionsJSONRequestBody = WorkspaceAgentChoice
+
+// SetWorkspaceAgentResponsibleJSONRequestBody defines body for SetWorkspaceAgentResponsible for application/json ContentType.
+type SetWorkspaceAgentResponsibleJSONRequestBody SetWorkspaceAgentResponsibleJSONBody
 
 // RegisterAppJSONRequestBody defines body for RegisterApp for application/json ContentType.
 type RegisterAppJSONRequestBody = AppRegistration
@@ -12359,6 +12482,9 @@ type PutAgentLimitsJSONRequestBody = AgentLimits
 
 // CreateAgentLoginJSONRequestBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONRequestBody CreateAgentLoginJSONBody
+
+// OfferAgentJSONRequestBody defines body for OfferAgent for application/json ContentType.
+type OfferAgentJSONRequestBody = AgentOfferCreate
 
 // DecideApprovalBatchJSONRequestBody defines body for DecideApprovalBatch for application/json ContentType.
 type DecideApprovalBatchJSONRequestBody DecideApprovalBatchJSONBody

@@ -776,6 +776,24 @@ type AgentKeyCode struct {
 	ExpiresAt Time   `json:"expires_at"`
 }
 
+// AgentOfferCreate What a person offers - `connections` or `every_shared`, and one of them has to be there.
+type AgentOfferCreate struct {
+	// Accept Accept it in the same step. Needs admin:users and admin:connections.
+	Accept *bool `json:"accept,omitempty"`
+
+	// Connections The shared connections it is to keep, each by its id. The person has to be able to use each now.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared As in WorkspaceAgentChoice.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// May As in WorkspaceAgentChoice.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// Name With accept - its name from then on. Absent - the one it has.
+	Name *string `json:"name,omitempty"`
+}
+
 // App defines model for App.
 type App struct {
 	// ApprovalMaxAge The approval_max_age in force
@@ -1169,6 +1187,18 @@ type ManagedWorkspacePage struct {
 // NotificationDestinationKind defines model for NotificationDestination.Kind.
 type NotificationDestinationKind string
 
+// OfferedConnection defines model for OfferedConnection.
+type OfferedConnection struct {
+	Connector string `json:"connector"`
+	Id        string `json:"id"`
+
+	// Label Display-escaped.
+	Label string `json:"label"`
+
+	// May What it may do there; absent when it would have no limit of its own.
+	May *[]ActionCategory `json:"may,omitempty"`
+}
+
 // PasskeyProvenance 29 Passkey provenance: account admits to every workspace the account belongs to; idp only to the workspace whose provider admitted the session that registered it.
 type PasskeyProvenance string
 
@@ -1503,6 +1533,12 @@ type CreateAgentJSONBody struct {
 // CreateAgentParams defines parameters for CreateAgent.
 type CreateAgentParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// OfferAgentParams defines parameters for OfferAgent.
+type OfferAgentParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // DecideApprovalBatchJSONBody defines body for DecideApprovalBatch for application/json ContentType.
@@ -1926,6 +1962,20 @@ func (siw *ServerInterfaceWrapper) OauthAuthorize(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.OauthAuthorize(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAgentOffers operation middleware
+func (siw *ServerInterfaceWrapper) ListAgentOffers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAgentOffers(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3011,6 +3061,23 @@ func (response GetReadinessdefaultApplicationProblemPlusJSONResponse) VisitGetRe
 	return err
 }
 
+func (response ListAgentOffersdefaultApplicationProblemPlusJSONResponse) VisitListAgentOffersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response DeclineAgentOffer204Response) VisitDeclineAgentOfferResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
 func (response ListWorkspaceAgentsdefaultApplicationProblemPlusJSONResponse) VisitListWorkspaceAgentsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -3915,6 +3982,10 @@ func (response GetAgentLimits200JSONResponse) VisitGetAgentLimitsResponse(w http
 type CreateAgentLogindefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
+}
+
+type WithdrawAgentOfferRequestObject struct {
+	Agent string `json:"agent"`
 }
 
 type ResetAgentKeyResponseObject interface {
@@ -4833,6 +4904,30 @@ func (sh *strictHandler) OauthAuthorize(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(OauthAuthorizeResponseObject); ok {
 		if err := validResponse.VisitOauthAuthorizeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAgentOffers operation middleware
+func (sh *strictHandler) ListAgentOffers(w http.ResponseWriter, r *http.Request) {
+	var request ListAgentOffersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAgentOffers(ctx, request.(ListAgentOffersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAgentOffers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAgentOffersResponseObject); ok {
+		if err := validResponse.VisitListAgentOffersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
