@@ -293,7 +293,7 @@ export class PolicyWorld {
       if (more) reasons.push(`trust.connectors.${more[1]}.domains adds an entry`);
       const shared = v.active || sharedTrust(this.active().source!) ? null : sharedTrust(v.source!);
       if (shared) reasons.push(`trust.connectors.${shared[1]}.shared.domains adds an entry`);
-      const no = more ? this.others().filter((c) => c.connector === more[1]).map((c) => `personal connection ${c.label}: trust.connectors.${more[1]}.domains adds an entry`) : [];
+      const no = more ? this.others().filter((c) => c.connector === more[1]).map((c) => `personal connection ${c.connector}@${c.label}: trust.connectors.${more[1]}.domains adds an entry`) : [];
       if (no.length) v.personal_refusal = { reasons: no, trust_shared: true };
       else delete v.personal_refusal;
       v.widening = reasons.length > 0;

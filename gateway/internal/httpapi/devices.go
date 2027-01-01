@@ -61,6 +61,9 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		if d.LimitsUnreadable {
 			g.LimitsUnreadable = &d.LimitsUnreadable
 		}
+		if d.AwaitsKey {
+			g.AwaitsKey = &d.AwaitsKey
+		}
 		if d.Access != nil {
 			a := accessEnd(*d.Access)
 			g.Access = &a
@@ -234,6 +237,8 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 	if err != nil {
 		return nil, err
 	}
+	// What the step-up showed is handed to the login, which compares it with what it derives under its lock.
+	ctx, _ = core.WithStepUpShown(ctx)
 	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}

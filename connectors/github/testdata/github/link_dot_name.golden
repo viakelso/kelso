@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "target_unresolved",
+    "kind": "kit",
+    "message": "target name could not be resolved"
+  },
+  "input": {
+    "link": "https://github.com/kelso-test/.."
+  },
+  "op": "github.link.resolve@1",
+  "requests": []
+}

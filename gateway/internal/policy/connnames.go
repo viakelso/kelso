@@ -101,10 +101,39 @@ func replaceIDs(text string, cons []ConnectionName, name func(ConnectionName) st
 	})
 }
 
-// ShowNames is lines with the connections' present names instead of their ids, for a person to read. What is stored or
+var brokerGroupIDRe = regexp.MustCompile(`bgr_[a-z2-7]{26}`)
+
+// showGroups writes the broker groups of lines by their names, for a caller who may read those.
+func (s *Store) showGroups(ctx context.Context, wsp core.WorkspaceID, lines []string) []string {
+	if !slices.ContainsFunc(lines, brokerGroupIDRe.MatchString) {
+		return lines
+	}
+	if p, ok := core.PrincipalFrom(ctx); ok && !p.HasScope(core.ScopeAdminBrokers) && !p.HasScope(core.ScopeAdminPropose) &&
+		!p.HasScope(core.ScopeAdminConnections) && !p.HasScope(core.ScopeAdminPersonalConnections) {
+		return lines
+	}
+	names := map[string]string{}
+	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		gs, err := q.BrokerGroupList(ctx, string(wsp))
+		for _, g := range gs {
+			names[g.ID] = g.Name
+		}
+		return err
+	}); err != nil {
+		return lines
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = brokerGroupIDRe.ReplaceAllStringFunc(l, func(id string) string { return cmp.Or(names[id], id) })
+	}
+	return out
+}
+
+// ShowNames is lines with the connections' and the broker groups' present names instead of their ids, for a person to read. What is stored or
 // compared keeps the ids: a name may lead to another connection by then. The id of a connection whose name the caller may
 // not learn stays; without the names (the database doesn't answer) all do.
 func (s *Store) ShowNames(ctx context.Context, wsp core.WorkspaceID, lines []string) []string {
+	lines = s.showGroups(ctx, wsp, lines)
 	var in []string
 	for _, l := range lines {
 		in = append(in, connectionIDRe.FindAllString(l, -1)...)

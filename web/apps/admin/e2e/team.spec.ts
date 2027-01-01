@@ -215,6 +215,51 @@ test("removing a member names what will be revoked, steps up, and leaves them as
   expect(log.some((x) => x.method === "DELETE" && x.path === `/v1/admin/users/${bob}` && x.status === 200)).toBe(true);
 });
 
+test("removing or disabling a member names the shared connections that go on with their account, and what stops", async ({ signedIn: page }) => {
+  await team(page, { personal: true, twoPerson: "off" });
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
+  const manage = page.getByRole("dialog", { name: /Bob Member/ });
+  await expect(manage.getByTestId("shared-accounts")).toContainText("Bob Member signed this in. If it is Bob Member's own account, connect another one; a team's or bot's account can stay.");
+  // Whoever only changes a role isn't shown what disabling does, nor what nobody knows.
+  const effects = manage.getByTestId("disable-effects");
+  await expect(effects.getByTestId("shared-unknown")).toBeHidden();
+  await effects.getByText("What disabling does").click();
+  await expect(effects).toContainText("2 agents, 1 app, 1 personal connection, 1 watch");
+  await expect(effects).toContainText("Watches stay paused until somebody resumes them.");
+  await expect(effects).toContainText("Open invites they made (1) stop working for good.");
+  await expect(effects.getByTestId("shared-unknown")).toBeVisible();
+  await axe(page, "manage dialog with shared accounts");
+  await manage.getByRole("button", { name: "Remove from the workspace…" }).click();
+  const leave = page.getByRole("dialog", { name: "Remove Bob Member?" });
+  const list = leave.getByTestId("leave-consequences");
+  await expect(list).toContainText(/deploy-bot \(last used .*\), draft-bot \(never used\)/);
+  await expect(list).toContainText("Board");
+  await expect(list).toContainText("Requests of theirs that wait for a decision are cancelled: 2.");
+  const shared = leave.getByTestId("shared-accounts");
+  await expect(shared.getByRole("link", { name: "work-github" })).toBeVisible();
+  await expect(shared.getByRole("link", { name: "connect another one" }).first()).toHaveAttribute("href", /\/connections\/new\?connector=github$/);
+  // What nobody knows is folded behind its count, so it doesn't hide the connection that is known.
+  const unknown = leave.getByTestId("shared-unknown");
+  await expect(unknown.getByRole("link", { name: "team-slack" })).toBeHidden();
+  await unknown.locator("summary").click();
+  await expect(unknown.getByRole("link", { name: "team-slack" })).toBeVisible();
+  await axe(page, "remove dialog with shared accounts");
+});
+
+test("a member can be removed when what it does to others can't be read", async ({ signedIn: page }) => {
+  await team(page, { personal: true, twoPerson: "off", leavingFails: true });
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
+  await page.getByRole("dialog", { name: /Bob Member/ }).getByRole("button", { name: "Remove from the workspace…" }).click();
+  const leave = page.getByRole("dialog", { name: "Remove Bob Member?" });
+  await expect(leave.getByTestId("leave-consequences")).toContainText("bob-mail");
+  await expect(leave.getByTestId("shared-accounts")).toHaveCount(0);
+  await leave.getByRole("button", { name: "Remove with passkey" }).click();
+  await confirmStepUp(page, /Remove user/);
+  await expect(page.getByTestId("team-member").filter({ hasText: "Bob Member" })).toContainText("Left");
+});
+
 test("removing a member names the draft that could not be deleted", async ({ signedIn: page }) => {
   await team(page, { personal: true, twoPerson: "off" });
   await page.evaluate(async (id) => {
@@ -393,7 +438,7 @@ test("a version that trusts more on another member's personal connection is offe
   await src.fill((await src.inputValue()) + "trust:\n  connectors: { google: { domains: [corp.example] } }\n");
   await page.getByRole("button", { name: "Save as a new version" }).click();
   const no = page.getByTestId("policy-saved").getByTestId("policy-personal-refused");
-  await expect(no).toContainText("personal connection bob-mail: trust.connectors.google.domains");
+  await expect(no).toContainText("personal connection google@bob-mail: trust.connectors.google.domains");
   await expect(page.getByTestId("policy-saved").getByRole("button", { name: "Activate with passkey" })).toBeDisabled();
   await axe(page, "a version refused for a personal connection");
   await no.getByRole("button", { name: "Activate for the shared connections only" }).click();

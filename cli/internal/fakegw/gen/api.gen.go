@@ -2910,6 +2910,24 @@ func (e LatencyClass) Valid() bool {
 	}
 }
 
+// Defines values for LeavingConnectionReason.
+const (
+	SameAccount LeavingConnectionReason = "same_account"
+	SignedIn    LeavingConnectionReason = "signed_in"
+)
+
+// Valid indicates whether the value is a known member of the LeavingConnectionReason enum.
+func (e LeavingConnectionReason) Valid() bool {
+	switch e {
+	case SameAccount:
+		return true
+	case SignedIn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Level.
 const (
 	Reviewer Level = "reviewer"
@@ -5591,7 +5609,7 @@ type BrokerManagementMode string
 
 // BrokerMove defines model for BrokerMove.
 type BrokerMove struct {
-	// Group The target group
+	// Group The id of the target group (bgr_…). A name is refused.
 	Group string `json:"group"`
 }
 
@@ -6717,6 +6735,7 @@ type ConnectionConfirmationProof struct {
 
 // ConnectionCreate defines model for ConnectionCreate.
 type ConnectionCreate struct {
+	// BrokerGroup The id of the broker group (bgr_…). A name is refused.
 	BrokerGroup string `json:"broker_group"`
 
 	// Ceiling The broker ceiling (api/cddl/broker-local.cddl).
@@ -7923,6 +7942,36 @@ type KeptSettings struct {
 // LatencyClass api/schemas/latency-classes.json.
 type LatencyClass string
 
+// LeavingAgent defines model for LeavingAgent.
+type LeavingAgent struct {
+	Id string `json:"id"`
+
+	// LastUsedAt Absent when it was never used.
+	LastUsedAt *Time  `json:"last_used_at,omitempty"`
+	Name       string `json:"name"`
+}
+
+// LeavingApp defines model for LeavingApp.
+type LeavingApp struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// LeavingConnection defines model for LeavingConnection.
+type LeavingConnection struct {
+	// AccountLabel Display-escaped.
+	AccountLabel *string `json:"account_label,omitempty"`
+	Connector    string  `json:"connector"`
+	Id           string  `json:"id"`
+	Label        string  `json:"label"`
+
+	// Reason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+	Reason *LeavingConnectionReason `json:"reason,omitempty"`
+}
+
+// LeavingConnectionReason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+type LeavingConnectionReason string
+
 // Level defines model for Level.
 type Level string
 
@@ -8404,6 +8453,39 @@ type Me struct {
 
 // MeKind defines model for Me.Kind.
 type MeKind string
+
+// MemberLeaving defines model for MemberLeaving.
+type MemberLeaving struct {
+	// Agents The member's agents that can still work, the last used first.
+	Agents []LeavingAgent `json:"agents"`
+
+	// Apps The apps that the member let in and that still have access.
+	Apps []LeavingApp `json:"apps"`
+
+	// Drafts The drafts kelso keeps at services with their personal connections; a removal deletes them.
+	Drafts int `json:"drafts"`
+
+	// Invites The open invites the member made; they stop working.
+	Invites int `json:"invites"`
+
+	// Personal The member's personal connections that are in use.
+	Personal []LeavingConnection `json:"personal"`
+
+	// Requests The requests of the member, their agents and their apps that wait for a decision; a removal cancels them.
+	Requests int `json:"requests"`
+
+	// SharedTheirs Shared connections in use whose account may be this member's; reason says why each is listed. A bot's account isn't listed where the connector tells a bot from a person.
+	SharedTheirs []LeavingConnection `json:"shared_theirs"`
+
+	// SharedUnknown Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example because the credential was set on the broker's host. One that somebody else signed in isn't listed.
+	SharedUnknown []LeavingConnection `json:"shared_unknown"`
+
+	// Watches The watches of the member, their agents and their apps, the paused ones too; a removal deletes them.
+	Watches int `json:"watches"`
+
+	// WatchesActive Those of the watches that aren't paused; disabling pauses them.
+	WatchesActive int `json:"watches_active"`
+}
 
 // MembershipEnded defines model for MembershipEnded.
 type MembershipEnded struct {
@@ -9554,6 +9636,9 @@ type SignedInDevice struct {
 	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
 	AppName *string `json:"app_name,omitempty"`
 
+	// AwaitsKey Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
 	// Bundles Agents: the access bundles it was authorized from, as far as the page or the command line said so.
 	Bundles  *[]NamedRef `json:"bundles,omitempty"`
 	ClientId *string     `json:"client_id,omitempty"`
@@ -10094,7 +10179,7 @@ type WatchStatus string
 type WatchCreate struct {
 	Args *JSONObject `json:"args,omitempty"`
 
-	// Connection Connection id (con_…) or label.
+	// Connection Connection id (con_…) or label. In a change set only the id.
 	Connection string   `json:"connection"`
 	Events     []string `json:"events"`
 	Kind       string   `json:"kind"`
@@ -10339,6 +10424,9 @@ type BundlePath = string
 // ConnectSessionPath defines model for ConnectSessionPath.
 type ConnectSessionPath = string
 
+// ConnectionIdPath defines model for ConnectionIdPath.
+type ConnectionIdPath = string
+
 // ConnectionPath defines model for ConnectionPath.
 type ConnectionPath = string
 
@@ -10575,6 +10663,12 @@ type ApproveBrowserHostJSONBody struct {
 
 // ApproveBrowserHostParams defines parameters for ApproveBrowserHost.
 type ApproveBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// GiveUpBrowserHostParams defines parameters for GiveUpBrowserHost.
+type GiveUpBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
@@ -12405,7 +12499,7 @@ type ServerInterface interface {
 	// CreateJoinToken Create a single-use join token for the group (step-up). The secret is shown once.
 	// (POST /v1/admin/broker-groups/{group}/join-tokens)
 	CreateJoinToken(w http.ResponseWriter, r *http.Request, group string, params CreateJoinTokenParams)
-	// UpdateBrokerGroup Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+	// UpdateBrokerGroup Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 	// (POST /v1/admin/broker-groups/{group}/settings)
 	UpdateBrokerGroup(w http.ResponseWriter, r *http.Request, group string, params UpdateBrokerGroupParams)
 	// ListBrokers Brokers, including pending ones with their short authentication string.
@@ -12441,6 +12535,9 @@ type ServerInterface interface {
 	// ApproveBrowserHost Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
 	// (POST /v1/admin/browser-hosts/{host}/approve)
 	ApproveBrowserHost(w http.ResponseWriter, r *http.Request, host string, params ApproveBrowserHostParams)
+	// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	// (POST /v1/admin/browser-hosts/{host}/give-up)
+	GiveUpBrowserHost(w http.ResponseWriter, r *http.Request, host string, params GiveUpBrowserHostParams)
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	// (POST /v1/admin/browser-hosts/{host}/pause)
 	PauseBrowserHost(w http.ResponseWriter, r *http.Request, host string, params PauseBrowserHostParams)
@@ -12488,43 +12585,43 @@ type ServerInterface interface {
 	GetConnectionConfirmationHandOff(w http.ResponseWriter, r *http.Request, challengeId string)
 	// AdoptConnection Adopt a pending connection a broker's local operator created (step-up). Never changes its ceiling or fence.
 	// (POST /v1/admin/connections/{connection}/adopt)
-	AdoptConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params AdoptConnectionParams)
+	AdoptConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params AdoptConnectionParams)
 	// NarrowConnectionCeiling Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
 	// (POST /v1/admin/connections/{connection}/ceiling)
-	NarrowConnectionCeiling(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params NarrowConnectionCeilingParams)
+	NarrowConnectionCeiling(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params NarrowConnectionCeilingParams)
 	// CheckConnection Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
 	// (POST /v1/admin/connections/{connection}/check)
-	CheckConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
+	CheckConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath)
 	// PutConnectionCredential Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
 	// (POST /v1/admin/connections/{connection}/credentials)
-	PutConnectionCredential(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params PutConnectionCredentialParams)
+	PutConnectionCredential(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params PutConnectionCredentialParams)
 	// DisableConnection Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
 	// (POST /v1/admin/connections/{connection}/disable)
-	DisableConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
+	DisableConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath)
 	// GetConnectionHealth One connection's health report (see listConnectionHealth), by id or label.
 	// (GET /v1/admin/connections/{connection}/health)
 	GetConnectionHealth(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params GetConnectionHealthParams)
 	// ListHeldMail List an intake connection's newest mail with what the forwarder check says of each (step-up).
 	// (POST /v1/admin/connections/{connection}/held-mail)
-	ListHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params ListHeldMailParams)
+	ListHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params ListHeldMailParams)
 	// DropHeldMail Dismiss messages the forwarder check holds; they stay withheld and leave the list (step-up).
 	// (POST /v1/admin/connections/{connection}/held-mail/drop)
-	DropHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params DropHeldMailParams)
+	DropHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params DropHeldMailParams)
 	// OpenHeldMail Read one message of an intake connection whole, for the owner (step-up).
 	// (POST /v1/admin/connections/{connection}/held-mail/open)
-	OpenHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params OpenHeldMailParams)
+	OpenHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params OpenHeldMailParams)
 	// ReleaseHeldMail Let messages the forwarder check holds through to reads, searches and new watches (step-up).
 	// (POST /v1/admin/connections/{connection}/held-mail/release)
-	ReleaseHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params ReleaseHeldMailParams)
+	ReleaseHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params ReleaseHeldMailParams)
 	// GetConnectionMembers Who may use a shared connection (everyone when unset); a personal connection's is its owner.
 	// (GET /v1/admin/connections/{connection}/members)
 	GetConnectionMembers(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
 	// PutConnectionMembers Set who may use a shared connection (step-up when it widens; personal_connection for a personal one).
 	// (PUT /v1/admin/connections/{connection}/members)
-	PutConnectionMembers(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params PutConnectionMembersParams)
+	PutConnectionMembers(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params PutConnectionMembersParams)
 	// BeginConnectionOAuth Start OAuth at the connection's broker (oauth.begin, step-up); returns the authorization URL to open.
 	// (POST /v1/admin/connections/{connection}/oauth)
-	BeginConnectionOAuth(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params BeginConnectionOAuthParams)
+	BeginConnectionOAuth(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params BeginConnectionOAuthParams)
 	// GetConnectionOAuthFlow The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
 	// (GET /v1/admin/connections/{connection}/oauth/{flow})
 	GetConnectionOAuthFlow(w http.ResponseWriter, r *http.Request, connection ConnectionPath, flow string)
@@ -12533,16 +12630,16 @@ type ServerInterface interface {
 	GetConnectionRefresh(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
 	// RefreshConnection Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
 	// (POST /v1/admin/connections/{connection}/refresh)
-	RefreshConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RefreshConnectionParams)
+	RefreshConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params RefreshConnectionParams)
 	// PrepareConnectionRefreshConfirmation Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.
 	// (POST /v1/admin/connections/{connection}/refresh/confirmation)
-	PrepareConnectionRefreshConfirmation(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
+	PrepareConnectionRefreshConfirmation(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath)
 	// RemoveConnection Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
 	// (POST /v1/admin/connections/{connection}/remove)
-	RemoveConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RemoveConnectionParams)
+	RemoveConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params RemoveConnectionParams)
 	// RenameConnection Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
 	// (POST /v1/admin/connections/{connection}/rename)
-	RenameConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RenameConnectionParams)
+	RenameConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params RenameConnectionParams)
 	// GetSealTarget The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
 	// (GET /v1/admin/connections/{connection}/seal-target)
 	GetSealTarget(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params GetSealTargetParams)
@@ -12657,6 +12754,9 @@ type ServerInterface interface {
 	// UpdateUser Change a user's display name or status (disable or enable; step-up).
 	// (PATCH /v1/admin/users/{user})
 	UpdateUser(w http.ResponseWriter, r *http.Request, user UserPath, params UpdateUserParams)
+	// GetUserLeaving What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+	// (GET /v1/admin/users/{user}/leaving)
+	GetUserLeaving(w http.ResponseWriter, r *http.Request, user UserPath)
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(w http.ResponseWriter, r *http.Request, user UserPath, role string, params RevokeUserRoleParams)
@@ -12824,10 +12924,10 @@ type ServerInterface interface {
 	GetPersonalPolicy(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
 	// PutPersonalPolicy Set the owner's entry for a personal connection (owner only; step-up when it widens).
 	// (PUT /v1/connections/{connection}/policy)
-	PutPersonalPolicy(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params PutPersonalPolicyParams)
+	PutPersonalPolicy(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params PutPersonalPolicyParams)
 	// FollowWorkspacePolicy Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
 	// (POST /v1/connections/{connection}/policy/follow)
-	FollowWorkspacePolicy(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params FollowWorkspacePolicyParams)
+	FollowWorkspacePolicy(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params FollowWorkspacePolicyParams)
 	// ListWatchKinds The watch kinds of a connection's manifest that the caller may watch.
 	// (GET /v1/connections/{connection}/watch-kinds)
 	ListWatchKinds(w http.ResponseWriter, r *http.Request, connection ConnectionPath)
@@ -13065,7 +13165,7 @@ type ServerInterface interface {
 	// PauseWatch Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
 	// (POST /v1/watches/{watch}/pause)
 	PauseWatch(w http.ResponseWriter, r *http.Request, watch WatchPath)
-	// ResumeWatch Resume a paused watch (policy is evaluated again; only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 	// (POST /v1/watches/{watch}/resume)
 	ResumeWatch(w http.ResponseWriter, r *http.Request, watch WatchPath)
 }
@@ -14490,6 +14590,56 @@ func (siw *ServerInterfaceWrapper) ApproveBrowserHost(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// GiveUpBrowserHost operation middleware
+func (siw *ServerInterfaceWrapper) GiveUpBrowserHost(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GiveUpBrowserHostParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GiveUpBrowserHost(w, r, host, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PauseBrowserHost operation middleware
 func (siw *ServerInterfaceWrapper) PauseBrowserHost(w http.ResponseWriter, r *http.Request) {
 
@@ -15045,7 +15195,7 @@ func (siw *ServerInterfaceWrapper) AdoptConnection(w http.ResponseWriter, r *htt
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15095,7 +15245,7 @@ func (siw *ServerInterfaceWrapper) NarrowConnectionCeiling(w http.ResponseWriter
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15145,7 +15295,7 @@ func (siw *ServerInterfaceWrapper) CheckConnection(w http.ResponseWriter, r *htt
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15171,7 +15321,7 @@ func (siw *ServerInterfaceWrapper) PutConnectionCredential(w http.ResponseWriter
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15221,7 +15371,7 @@ func (siw *ServerInterfaceWrapper) DisableConnection(w http.ResponseWriter, r *h
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15289,7 +15439,7 @@ func (siw *ServerInterfaceWrapper) ListHeldMail(w http.ResponseWriter, r *http.R
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15339,7 +15489,7 @@ func (siw *ServerInterfaceWrapper) DropHeldMail(w http.ResponseWriter, r *http.R
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15389,7 +15539,7 @@ func (siw *ServerInterfaceWrapper) OpenHeldMail(w http.ResponseWriter, r *http.R
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15439,7 +15589,7 @@ func (siw *ServerInterfaceWrapper) ReleaseHeldMail(w http.ResponseWriter, r *htt
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15515,7 +15665,7 @@ func (siw *ServerInterfaceWrapper) PutConnectionMembers(w http.ResponseWriter, r
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15565,7 +15715,7 @@ func (siw *ServerInterfaceWrapper) BeginConnectionOAuth(w http.ResponseWriter, r
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15676,7 +15826,7 @@ func (siw *ServerInterfaceWrapper) RefreshConnection(w http.ResponseWriter, r *h
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15726,7 +15876,7 @@ func (siw *ServerInterfaceWrapper) PrepareConnectionRefreshConfirmation(w http.R
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15752,7 +15902,7 @@ func (siw *ServerInterfaceWrapper) RemoveConnection(w http.ResponseWriter, r *ht
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -15802,7 +15952,7 @@ func (siw *ServerInterfaceWrapper) RenameConnection(w http.ResponseWriter, r *ht
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -17242,6 +17392,32 @@ func (siw *ServerInterfaceWrapper) UpdateUser(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateUser(w, r, user, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetUserLeaving operation middleware
+func (siw *ServerInterfaceWrapper) GetUserLeaving(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "user" -------------
+	var user UserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", r.PathValue("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetUserLeaving(w, r, user)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -19243,7 +19419,7 @@ func (siw *ServerInterfaceWrapper) PutPersonalPolicy(w http.ResponseWriter, r *h
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -19312,7 +19488,7 @@ func (siw *ServerInterfaceWrapper) FollowWorkspacePolicy(w http.ResponseWriter, 
 	_ = err
 
 	// ------------- Path parameter "connection" -------------
-	var connection ConnectionPath
+	var connection ConnectionIdPath
 
 	err = runtime.BindStyledParameterWithOptions("simple", "connection", r.PathValue("connection"), &connection, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -22163,6 +22339,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/pause", wrapper.PauseBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/resume", wrapper.ResumeBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/withdraw", wrapper.WithdrawBrowserHost)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/give-up", wrapper.GiveUpBrowserHost)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit/entries", wrapper.ListAuditEntries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/audit/entries/{seq}/erase", wrapper.EraseAuditEntry)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit/checkpoints/latest", wrapper.GetLatestCheckpoint)
@@ -22230,6 +22407,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.RemoveUser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.GetUser)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.UpdateUser)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/users/{user}/leaving", wrapper.GetUserLeaving)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/users/{user}/roles/{role}", wrapper.RevokeUserRole)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/users/{user}/roles/{role}", wrapper.GrantUserRole)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/invites", wrapper.ListInvites)
@@ -23593,6 +23771,46 @@ func (response ApproveBrowserHostdefaultApplicationProblemPlusJSONResponse) Visi
 	return err
 }
 
+type GiveUpBrowserHostRequestObject struct {
+	Host   string `json:"host"`
+	Params GiveUpBrowserHostParams
+}
+
+type GiveUpBrowserHostResponseObject interface {
+	VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error
+}
+
+type GiveUpBrowserHost200JSONResponse BrowserHostCut
+
+func (response GiveUpBrowserHost200JSONResponse) VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GiveUpBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GiveUpBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PauseBrowserHostRequestObject struct {
 	Host   string `json:"host"`
 	Params PauseBrowserHostParams
@@ -24188,7 +24406,7 @@ func (response GetConnectionConfirmationHandOffdefaultApplicationProblemPlusJSON
 }
 
 type AdoptConnectionRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     AdoptConnectionParams
 	Body       *AdoptConnectionJSONRequestBody
 }
@@ -24229,7 +24447,7 @@ func (response AdoptConnectiondefaultApplicationProblemPlusJSONResponse) VisitAd
 }
 
 type NarrowConnectionCeilingRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     NarrowConnectionCeilingParams
 	Body       *NarrowConnectionCeilingJSONRequestBody
 }
@@ -24270,7 +24488,7 @@ func (response NarrowConnectionCeilingdefaultApplicationProblemPlusJSONResponse)
 }
 
 type CheckConnectionRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Body       *CheckConnectionJSONRequestBody
 }
 
@@ -24310,7 +24528,7 @@ func (response CheckConnectiondefaultApplicationProblemPlusJSONResponse) VisitCh
 }
 
 type PutConnectionCredentialRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     PutConnectionCredentialParams
 	Body       *PutConnectionCredentialJSONRequestBody
 }
@@ -24351,7 +24569,7 @@ func (response PutConnectionCredentialdefaultApplicationProblemPlusJSONResponse)
 }
 
 type DisableConnectionRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 }
 
 type DisableConnectionResponseObject interface {
@@ -24430,7 +24648,7 @@ func (response GetConnectionHealthdefaultApplicationProblemPlusJSONResponse) Vis
 }
 
 type ListHeldMailRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     ListHeldMailParams
 	Body       *ListHeldMailJSONRequestBody
 }
@@ -24471,7 +24689,7 @@ func (response ListHeldMaildefaultApplicationProblemPlusJSONResponse) VisitListH
 }
 
 type DropHeldMailRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     DropHeldMailParams
 	Body       *DropHeldMailJSONRequestBody
 }
@@ -24512,7 +24730,7 @@ func (response DropHeldMaildefaultApplicationProblemPlusJSONResponse) VisitDropH
 }
 
 type OpenHeldMailRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     OpenHeldMailParams
 	Body       *OpenHeldMailJSONRequestBody
 }
@@ -24553,7 +24771,7 @@ func (response OpenHeldMaildefaultApplicationProblemPlusJSONResponse) VisitOpenH
 }
 
 type ReleaseHeldMailRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     ReleaseHeldMailParams
 	Body       *ReleaseHeldMailJSONRequestBody
 }
@@ -24633,7 +24851,7 @@ func (response GetConnectionMembersdefaultApplicationProblemPlusJSONResponse) Vi
 }
 
 type PutConnectionMembersRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     PutConnectionMembersParams
 	Body       *PutConnectionMembersJSONRequestBody
 }
@@ -24674,7 +24892,7 @@ func (response PutConnectionMembersdefaultApplicationProblemPlusJSONResponse) Vi
 }
 
 type BeginConnectionOAuthRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     BeginConnectionOAuthParams
 	Body       *BeginConnectionOAuthJSONRequestBody
 }
@@ -24809,7 +25027,7 @@ func (response GetConnectionRefreshdefaultApplicationProblemPlusJSONResponse) Vi
 }
 
 type RefreshConnectionRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     RefreshConnectionParams
 	Body       *RefreshConnectionJSONRequestBody
 }
@@ -24850,7 +25068,7 @@ func (response RefreshConnectiondefaultApplicationProblemPlusJSONResponse) Visit
 }
 
 type PrepareConnectionRefreshConfirmationRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 }
 
 type PrepareConnectionRefreshConfirmationResponseObject interface {
@@ -24889,7 +25107,7 @@ func (response PrepareConnectionRefreshConfirmationdefaultApplicationProblemPlus
 }
 
 type RemoveConnectionRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     RemoveConnectionParams
 }
 
@@ -24929,7 +25147,7 @@ func (response RemoveConnectiondefaultApplicationProblemPlusJSONResponse) VisitR
 }
 
 type RenameConnectionRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     RenameConnectionParams
 	Body       *RenameConnectionJSONRequestBody
 }
@@ -26727,6 +26945,45 @@ type UpdateUserdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response UpdateUserdefaultApplicationProblemPlusJSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUserLeavingRequestObject struct {
+	User UserPath `json:"user"`
+}
+
+type GetUserLeavingResponseObject interface {
+	VisitGetUserLeavingResponse(w http.ResponseWriter) error
+}
+
+type GetUserLeaving200JSONResponse MemberLeaving
+
+func (response GetUserLeaving200JSONResponse) VisitGetUserLeavingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUserLeavingdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetUserLeavingdefaultApplicationProblemPlusJSONResponse) VisitGetUserLeavingResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -29029,7 +29286,7 @@ func (response GetPersonalPolicydefaultApplicationProblemPlusJSONResponse) Visit
 }
 
 type PutPersonalPolicyRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     PutPersonalPolicyParams
 	Body       *PutPersonalPolicyJSONRequestBody
 }
@@ -29070,7 +29327,7 @@ func (response PutPersonalPolicydefaultApplicationProblemPlusJSONResponse) Visit
 }
 
 type FollowWorkspacePolicyRequestObject struct {
-	Connection ConnectionPath `json:"connection"`
+	Connection ConnectionIdPath `json:"connection"`
 	Params     FollowWorkspacePolicyParams
 }
 
@@ -32435,7 +32692,7 @@ type StrictServerInterface interface {
 	// CreateJoinToken Create a single-use join token for the group (step-up). The secret is shown once.
 	// (POST /v1/admin/broker-groups/{group}/join-tokens)
 	CreateJoinToken(ctx context.Context, request CreateJoinTokenRequestObject) (CreateJoinTokenResponseObject, error)
-	// UpdateBrokerGroup Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Join commands and requests naming the group by its old name stop resolving.
+	// UpdateBrokerGroup Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 	// (POST /v1/admin/broker-groups/{group}/settings)
 	UpdateBrokerGroup(ctx context.Context, request UpdateBrokerGroupRequestObject) (UpdateBrokerGroupResponseObject, error)
 	// ListBrokers Brokers, including pending ones with their short authentication string.
@@ -32471,6 +32728,9 @@ type StrictServerInterface interface {
 	// ApproveBrowserHost Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
 	// (POST /v1/admin/browser-hosts/{host}/approve)
 	ApproveBrowserHost(ctx context.Context, request ApproveBrowserHostRequestObject) (ApproveBrowserHostResponseObject, error)
+	// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	// (POST /v1/admin/browser-hosts/{host}/give-up)
+	GiveUpBrowserHost(ctx context.Context, request GiveUpBrowserHostRequestObject) (GiveUpBrowserHostResponseObject, error)
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	// (POST /v1/admin/browser-hosts/{host}/pause)
 	PauseBrowserHost(ctx context.Context, request PauseBrowserHostRequestObject) (PauseBrowserHostResponseObject, error)
@@ -32687,6 +32947,9 @@ type StrictServerInterface interface {
 	// UpdateUser Change a user's display name or status (disable or enable; step-up).
 	// (PATCH /v1/admin/users/{user})
 	UpdateUser(ctx context.Context, request UpdateUserRequestObject) (UpdateUserResponseObject, error)
+	// GetUserLeaving What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+	// (GET /v1/admin/users/{user}/leaving)
+	GetUserLeaving(ctx context.Context, request GetUserLeavingRequestObject) (GetUserLeavingResponseObject, error)
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(ctx context.Context, request RevokeUserRoleRequestObject) (RevokeUserRoleResponseObject, error)
@@ -33095,7 +33358,7 @@ type StrictServerInterface interface {
 	// PauseWatch Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
 	// (POST /v1/watches/{watch}/pause)
 	PauseWatch(ctx context.Context, request PauseWatchRequestObject) (PauseWatchResponseObject, error)
-	// ResumeWatch Resume a paused watch (policy is evaluated again; only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 	// (POST /v1/watches/{watch}/resume)
 	ResumeWatch(ctx context.Context, request ResumeWatchRequestObject) (ResumeWatchResponseObject, error)
 }
@@ -34107,6 +34370,33 @@ func (sh *strictHandler) ApproveBrowserHost(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// GiveUpBrowserHost operation middleware
+func (sh *strictHandler) GiveUpBrowserHost(w http.ResponseWriter, r *http.Request, host string, params GiveUpBrowserHostParams) {
+	var request GiveUpBrowserHostRequestObject
+
+	request.Host = host
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GiveUpBrowserHost(ctx, request.(GiveUpBrowserHostRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GiveUpBrowserHost")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GiveUpBrowserHostResponseObject); ok {
+		if err := validResponse.VisitGiveUpBrowserHostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PauseBrowserHost operation middleware
 func (sh *strictHandler) PauseBrowserHost(w http.ResponseWriter, r *http.Request, host string, params PauseBrowserHostParams) {
 	var request PauseBrowserHostRequestObject
@@ -34549,7 +34839,7 @@ func (sh *strictHandler) GetConnectionConfirmationHandOff(w http.ResponseWriter,
 }
 
 // AdoptConnection operation middleware
-func (sh *strictHandler) AdoptConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params AdoptConnectionParams) {
+func (sh *strictHandler) AdoptConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params AdoptConnectionParams) {
 	var request AdoptConnectionRequestObject
 
 	request.Connection = connection
@@ -34583,7 +34873,7 @@ func (sh *strictHandler) AdoptConnection(w http.ResponseWriter, r *http.Request,
 }
 
 // NarrowConnectionCeiling operation middleware
-func (sh *strictHandler) NarrowConnectionCeiling(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params NarrowConnectionCeilingParams) {
+func (sh *strictHandler) NarrowConnectionCeiling(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params NarrowConnectionCeilingParams) {
 	var request NarrowConnectionCeilingRequestObject
 
 	request.Connection = connection
@@ -34617,7 +34907,7 @@ func (sh *strictHandler) NarrowConnectionCeiling(w http.ResponseWriter, r *http.
 }
 
 // CheckConnection operation middleware
-func (sh *strictHandler) CheckConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath) {
+func (sh *strictHandler) CheckConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath) {
 	var request CheckConnectionRequestObject
 
 	request.Connection = connection
@@ -34653,7 +34943,7 @@ func (sh *strictHandler) CheckConnection(w http.ResponseWriter, r *http.Request,
 }
 
 // PutConnectionCredential operation middleware
-func (sh *strictHandler) PutConnectionCredential(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params PutConnectionCredentialParams) {
+func (sh *strictHandler) PutConnectionCredential(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params PutConnectionCredentialParams) {
 	var request PutConnectionCredentialRequestObject
 
 	request.Connection = connection
@@ -34687,7 +34977,7 @@ func (sh *strictHandler) PutConnectionCredential(w http.ResponseWriter, r *http.
 }
 
 // DisableConnection operation middleware
-func (sh *strictHandler) DisableConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath) {
+func (sh *strictHandler) DisableConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath) {
 	var request DisableConnectionRequestObject
 
 	request.Connection = connection
@@ -34740,7 +35030,7 @@ func (sh *strictHandler) GetConnectionHealth(w http.ResponseWriter, r *http.Requ
 }
 
 // ListHeldMail operation middleware
-func (sh *strictHandler) ListHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params ListHeldMailParams) {
+func (sh *strictHandler) ListHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params ListHeldMailParams) {
 	var request ListHeldMailRequestObject
 
 	request.Connection = connection
@@ -34774,7 +35064,7 @@ func (sh *strictHandler) ListHeldMail(w http.ResponseWriter, r *http.Request, co
 }
 
 // DropHeldMail operation middleware
-func (sh *strictHandler) DropHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params DropHeldMailParams) {
+func (sh *strictHandler) DropHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params DropHeldMailParams) {
 	var request DropHeldMailRequestObject
 
 	request.Connection = connection
@@ -34808,7 +35098,7 @@ func (sh *strictHandler) DropHeldMail(w http.ResponseWriter, r *http.Request, co
 }
 
 // OpenHeldMail operation middleware
-func (sh *strictHandler) OpenHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params OpenHeldMailParams) {
+func (sh *strictHandler) OpenHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params OpenHeldMailParams) {
 	var request OpenHeldMailRequestObject
 
 	request.Connection = connection
@@ -34842,7 +35132,7 @@ func (sh *strictHandler) OpenHeldMail(w http.ResponseWriter, r *http.Request, co
 }
 
 // ReleaseHeldMail operation middleware
-func (sh *strictHandler) ReleaseHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params ReleaseHeldMailParams) {
+func (sh *strictHandler) ReleaseHeldMail(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params ReleaseHeldMailParams) {
 	var request ReleaseHeldMailRequestObject
 
 	request.Connection = connection
@@ -34902,7 +35192,7 @@ func (sh *strictHandler) GetConnectionMembers(w http.ResponseWriter, r *http.Req
 }
 
 // PutConnectionMembers operation middleware
-func (sh *strictHandler) PutConnectionMembers(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params PutConnectionMembersParams) {
+func (sh *strictHandler) PutConnectionMembers(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params PutConnectionMembersParams) {
 	var request PutConnectionMembersRequestObject
 
 	request.Connection = connection
@@ -34936,7 +35226,7 @@ func (sh *strictHandler) PutConnectionMembers(w http.ResponseWriter, r *http.Req
 }
 
 // BeginConnectionOAuth operation middleware
-func (sh *strictHandler) BeginConnectionOAuth(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params BeginConnectionOAuthParams) {
+func (sh *strictHandler) BeginConnectionOAuth(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params BeginConnectionOAuthParams) {
 	var request BeginConnectionOAuthRequestObject
 
 	request.Connection = connection
@@ -35026,7 +35316,7 @@ func (sh *strictHandler) GetConnectionRefresh(w http.ResponseWriter, r *http.Req
 }
 
 // RefreshConnection operation middleware
-func (sh *strictHandler) RefreshConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RefreshConnectionParams) {
+func (sh *strictHandler) RefreshConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params RefreshConnectionParams) {
 	var request RefreshConnectionRequestObject
 
 	request.Connection = connection
@@ -35063,7 +35353,7 @@ func (sh *strictHandler) RefreshConnection(w http.ResponseWriter, r *http.Reques
 }
 
 // PrepareConnectionRefreshConfirmation operation middleware
-func (sh *strictHandler) PrepareConnectionRefreshConfirmation(w http.ResponseWriter, r *http.Request, connection ConnectionPath) {
+func (sh *strictHandler) PrepareConnectionRefreshConfirmation(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath) {
 	var request PrepareConnectionRefreshConfirmationRequestObject
 
 	request.Connection = connection
@@ -35089,7 +35379,7 @@ func (sh *strictHandler) PrepareConnectionRefreshConfirmation(w http.ResponseWri
 }
 
 // RemoveConnection operation middleware
-func (sh *strictHandler) RemoveConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RemoveConnectionParams) {
+func (sh *strictHandler) RemoveConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params RemoveConnectionParams) {
 	var request RemoveConnectionRequestObject
 
 	request.Connection = connection
@@ -35116,7 +35406,7 @@ func (sh *strictHandler) RemoveConnection(w http.ResponseWriter, r *http.Request
 }
 
 // RenameConnection operation middleware
-func (sh *strictHandler) RenameConnection(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params RenameConnectionParams) {
+func (sh *strictHandler) RenameConnection(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params RenameConnectionParams) {
 	var request RenameConnectionRequestObject
 
 	request.Connection = connection
@@ -36239,6 +36529,32 @@ func (sh *strictHandler) UpdateUser(w http.ResponseWriter, r *http.Request, user
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateUserResponseObject); ok {
 		if err := validResponse.VisitUpdateUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetUserLeaving operation middleware
+func (sh *strictHandler) GetUserLeaving(w http.ResponseWriter, r *http.Request, user UserPath) {
+	var request GetUserLeavingRequestObject
+
+	request.User = user
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetUserLeaving(ctx, request.(GetUserLeavingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetUserLeaving")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetUserLeavingResponseObject); ok {
+		if err := validResponse.VisitGetUserLeavingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -37847,7 +38163,7 @@ func (sh *strictHandler) GetPersonalPolicy(w http.ResponseWriter, r *http.Reques
 }
 
 // PutPersonalPolicy operation middleware
-func (sh *strictHandler) PutPersonalPolicy(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params PutPersonalPolicyParams) {
+func (sh *strictHandler) PutPersonalPolicy(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params PutPersonalPolicyParams) {
 	var request PutPersonalPolicyRequestObject
 
 	request.Connection = connection
@@ -37881,7 +38197,7 @@ func (sh *strictHandler) PutPersonalPolicy(w http.ResponseWriter, r *http.Reques
 }
 
 // FollowWorkspacePolicy operation middleware
-func (sh *strictHandler) FollowWorkspacePolicy(w http.ResponseWriter, r *http.Request, connection ConnectionPath, params FollowWorkspacePolicyParams) {
+func (sh *strictHandler) FollowWorkspacePolicy(w http.ResponseWriter, r *http.Request, connection ConnectionIdPath, params FollowWorkspacePolicyParams) {
 	var request FollowWorkspacePolicyRequestObject
 
 	request.Connection = connection

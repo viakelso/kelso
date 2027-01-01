@@ -165,6 +165,46 @@ func check[In any](summary string) string {
 	return joined(kit.CheckOp(kit.Op[In, out1]{ID: "demo.thing.get", Version: 1, Title: "T", Summary: summary, Run: run[In]}))
 }
 
+type placeIn struct {
+	Link string `json:"link" kelso:"free_text" doc:"Link"`
+	Team string `json:"team,omitempty" kelso:"target" doc:"Team"`
+}
+
+// placeOp names its place inside a link: the rules get it as a computed target.
+func placeOp(summary string) kit.Op[placeIn, out1] {
+	return kit.Op[placeIn, out1]{ID: "demo.thing.find", Version: 1, Title: "T", Summary: summary, Run: run[placeIn],
+		Targets: kit.Targets{"place": lower, "team": lower},
+		RuleFields: func(in placeIn) map[string][]string {
+			_, place, _ := strings.Cut(in.Link, "#")
+			return map[string][]string{"place": {place}, "other": {"x"}}
+		}}
+}
+
+// A summary can say which place the rules see, as they see it, and nothing of the text it was taken from.
+func TestASummaryNamesAComputedTarget(t *testing.T) {
+	if p := kit.CheckOp(placeOp("Find {place}[ or {place|trim:3}]")); len(p) != 0 {
+		t.Fatalf("problems %v", p)
+	}
+	d, err := placeOp("Find {place}[ or {place|trim:3}]").Describe(newCtx(mThingGet, nil), json.RawMessage(`{"link":"sec=1#ACME"}`))
+	if err != nil || d.Summary != "Find acme or ac…" {
+		t.Errorf("summary %q, %v", d.Summary, err)
+	}
+	noFields := placeOp("Find {place}")
+	noFields.RuleFields = nil
+	for name, op := range map[string]kit.Op[placeIn, out1]{
+		"the text itself": placeOp("Find {link}"), "an input target that isn't marked": placeOp("Find {team}"),
+		"a target without a canonical form": placeOp("Find {other}"), "nothing computes it": noFields,
+		"trimmed past the limit": placeOp("Find {place|trim:81}"),
+	} {
+		if p := joined(kit.CheckOp(op)); !strings.Contains(p, "summary placeholder") {
+			t.Errorf("%s: %q", name, p)
+		}
+		if _, err := op.Describe(newCtx(mThingGet, nil), json.RawMessage(`{"link":"a#b"}`)); err == nil {
+			t.Errorf("%s: an invalid op was described", name)
+		}
+	}
+}
+
 func TestCheckOpSummaries(t *testing.T) {
 	tests := []struct {
 		name, got, want string

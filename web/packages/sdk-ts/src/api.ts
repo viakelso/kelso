@@ -51,6 +51,7 @@ export const routes = {
   deleteAccessBundle: ["DELETE", "/v1/me/access-bundles/{bundle}"],
   createAgent: ["POST", "/v1/agents"],
   createAgentLogin: ["POST", "/v1/agents/{agent}/login"],
+  resetAgentKey: ["POST", "/v1/agents/{agent}/reset"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
   listCLIDownloads: ["GET", "/v1/downloads/cli"],
   getDeviceAuthorization: ["GET", "/v1/device-authorizations/{user_code}"],
@@ -177,6 +178,7 @@ export const routes = {
   getUser: ["GET", "/v1/admin/users/{user}"],
   updateUser: ["PATCH", "/v1/admin/users/{user}"],
   removeUser: ["DELETE", "/v1/admin/users/{user}"],
+  getUserLeaving: ["GET", "/v1/admin/users/{user}/leaving"],
   grantUserRole: ["PUT", "/v1/admin/users/{user}/roles/{role}"],
   revokeUserRole: ["DELETE", "/v1/admin/users/{user}/roles/{role}"],
   listInvites: ["GET", "/v1/admin/invites"],
@@ -350,6 +352,8 @@ export class Api {
   deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
   createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
+  /** resetAgentKey takes an agent's key away and gives the code with which its machine gets a new one (step-up). */
+  resetAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetAgentKey", { params: { agent }, stepUp });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
   listCLIDownloads = () => this.data<Schemas["CLIDownloadList"]>("listCLIDownloads");
 
@@ -575,6 +579,8 @@ export class Api {
   // result (kelso.team.member@1, kelso.settings.team@1): those calls return the approval or the result.
   listUsers = (q: { cursor?: string; limit?: number } = {}) => this.data<Schemas["TeamUserPage"]>("listUsers", { query: { cursor: q.cursor, limit: q.limit } });
   getUser = (user: string) => this.data<Schemas["TeamUser"]>("getUser", { params: { user } });
+  /** getUserLeaving is what removing or disabling a member stops, and the shared connections that go on with an account that may be theirs. */
+  getUserLeaving = (user: string) => this.data<Schemas["MemberLeaving"]>("getUserLeaving", { params: { user } });
   /** updateUser renames, disables or enables a member (step-up). */
   updateUser = (user: string, change: Schemas["TeamUserPatch"], stepUp: StepUpSigner) =>
     this.data<Schemas["TeamUser"] | Schemas["Approval"]>("updateUser", { params: { user }, body: j(change), stepUp });

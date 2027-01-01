@@ -424,7 +424,7 @@ func (a *Admin) PutConnectionCredential(ctx context.Context, req gen.PutConnecti
 		a.recordAppClient(ctx, c.ID, r.GetClientId())
 	case !brokerlocal.IsAppSlot(body.Slot):
 		a.recordSignIn(ctx, p.ID, c.ID, c, body.Slot, ex.run, r)
-		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, ex.run, r)
+		a.recordCredential(ctx, c.ID, body.Slot, credentialPasted, p.ID, ex.run, r)
 		a.forgetSlotCheck(c.ID, body.Slot)
 	}
 	return gen.PutConnectionCredential200JSONResponse(metadata(body.Slot, r)), nil
@@ -529,7 +529,7 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	switch {
 	case err == nil && r.GetAccountId() != "":
 		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, run, r)
-		a.recordCredential(ctx, c.ID, slot, "", run, r)
+		a.recordCredential(ctx, c.ID, slot, "", "", run, r)
 	case err == nil:
 		a.recordHealth(ctx, c.ID, "ok", "")
 	case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
@@ -1147,6 +1147,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	// finish it.
 	done := func(result, reason string) { a.finishFlow(ctx, sh[:], con, result, reason, "", false) }
 	f, began := a.oauth.take(state, a.cfg.Clock.Now())
+	signedIn := f.who.id // empty when nobody knows who began it
 	if !began {
 		if req.Params.Error != nil {
 			// Nothing to route: the provider says consent was refused, and the broker's state expires by itself. The
@@ -1166,8 +1167,8 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 			return nil, err
 		}
 		f.slot = stateSlot(state)
-		// Begun by another instance (or before a restart): its row has the scopes asked for, for scopes_missing.
-		f.scopes = a.flowScopes(ctx, sh[:], con)
+		// Begun by another instance (or before a restart): its row has the scopes asked for, for scopes_missing, and who began it.
+		f.scopes, signedIn = a.flowBegun(ctx, sh[:], con)
 	}
 	if string(f.brk) != brk || f.con != con {
 		return nil, kelso.New(problem.OAuthStateUnknown, "")
@@ -1225,7 +1226,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 		return nil, err
 	}
 	a.recordSignIn(ctx, f.who.id, f.con, before, f.slot, ex.run, r)
-	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, ex.run, r)
+	a.recordCredential(ctx, f.con, f.slot, credentialOAuth, signedIn, ex.run, r)
 	a.forgetSlotCheck(f.con, f.slot)
 	if missingScopes(f.scopes, brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())) {
 		done(httpapi.OAuthConnected, httpapi.ReasonScopesMissing)
@@ -1403,17 +1404,16 @@ func (a *Admin) finishFlow(ctx context.Context, sh []byte, con, result, reason, 
 	}
 }
 
-// flowScopes returns the scopes asked for by the flow whose state hashes to sh, or none without its row.
-func (a *Admin) flowScopes(ctx context.Context, sh []byte, con string) []string {
-	var scopes []string
+// flowBegun returns the scopes asked for by the flow whose state hashes to sh, and who began it; nothing without its row.
+func (a *Admin) flowBegun(ctx context.Context, sh []byte, con string) (scopes []string, by core.PrincipalID) {
 	_ = a.tx(ctx, func(q *store.Queries) error {
 		f, err := q.OAuthFlowByState(ctx, string(a.cfg.Workspace), sh, con)
 		if err == nil {
-			scopes = f.Scopes
+			scopes, by = f.Scopes, core.PrincipalID(f.PrincipalID)
 		}
 		return nil
 	})
-	return scopes
+	return scopes, by
 }
 
 // SweepOAuthFlows deletes the flows whose outcome was kept OAuthStateTTL after their state expired (the periodic

@@ -219,6 +219,15 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), into which no gateway
   store, or were replaced. `kelso-gateway admin broker-pools stores` shows it. Look first for a newer copy of the pool's files.
   If there is none, `kelso-gateway admin broker-pools settle --workspace ID --yes` takes this one store for gone. The pool and its
   other stores go on.
+- **To change the secret of an OAuth app** that people sign in with, make a second one at the service and give it to
+  `kelso-broker pool oauth-app set CONNECTOR --client-id ID`, on standard input. All stores use it at once and try the old one when
+  the service refuses the new one. When sign-ins and renewals work, end the old one at the service and run
+  `pool oauth-app forget-previous`. `pool oauth-app list` shows which apps still have an old one.
+- **After an older `pool.db` was brought back, go through the OAuth apps.** The old file has forgotten what changed since, and
+  the keys of secrets that were replaced or removed since are gone for good. Compare `kelso-broker pool oauth-app list` with
+  what should be there. Where it names a `problem`, the secret can't be opened: enter it with `set`. Enter the apps that are
+  missing. Then repeat each `refuse` and each `remove` made since the backup, because until then the old permissions hold.
+  The pool's log names an app that a workspace needed and didn't get.
 - **Never run a copy of the whole pool.** It has the same identity. The gateway then admits only the one that connected
   last, ends the tunnels of the other within minutes, and counts nothing that the other says it destroyed. But the copy has the credentials too and can use them at the services. Revoke
   the pool then (`kelso-gateway admin broker-pools revoke`), and have the accounts connected again.
@@ -635,7 +644,8 @@ identity key rotates only with `kelso-gateway identity rotate`.
 
 One runner in the gateway does the work that no request waits for, for every workspace of the install: the audit log
 (numbers, checkpoints, lost entries, [retention](12-audit-log.md#retention-pruning-and-erasure)), watches and their sources, notifications, kept items, connection states, the care
-of keys, the index of memberships, and the removal of whatever has ended.
+of keys, the index of memberships, the end of access to a browser whose lease ran out, and the removal of whatever has
+ended.
 
 - **Which workspaces:** those in `workspace_directory` ([29](29-workspaces-and-teams.md#the-identity-schema)), read again
   every minute and when this gateway makes a workspace. A row whose workspace doesn't exist gets no work, and goes after

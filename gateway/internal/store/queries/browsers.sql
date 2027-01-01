@@ -64,12 +64,21 @@ SELECT p.connection_id FROM browser_profiles p
 JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
 WHERE p.workspace_id = @workspace_id AND c.browser_host_id = @host_id::text ORDER BY p.connection_id;
 
+-- name: BrowserHostPersonalProfiles :many
+-- The personal profiles on a host that aren't removed, with their owners.
+SELECT id, owner_user_id FROM connections
+WHERE workspace_id = @workspace_id AND browser_host_id = @host_id::text AND scope = 'personal' AND status <> 'removed'
+ORDER BY id;
+
 -- name: BrowserProfilesDue :many
--- Profiles whose lease has run out, or with a session that has waited too long.
+-- Profiles whose lease has run out, with a session that has waited too long, or taken on a browser host that was given up.
 SELECT p.connection_id FROM browser_profiles p
 WHERE p.workspace_id = @workspace_id AND (p.lease_end <= @now::timestamptz OR EXISTS (
   SELECT 1 FROM browser_sessions s WHERE s.workspace_id = p.workspace_id AND s.connection_id = p.connection_id
-    AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= @queued_before::timestamptz))
+    AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= @queued_before::timestamptz)
+  OR (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND EXISTS (
+    SELECT 1 FROM connections c JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+    WHERE c.workspace_id = p.workspace_id AND c.id = p.connection_id AND h.status = 'gone'))
 ORDER BY p.connection_id;
 
 -- name: BrowserHostGet :many
@@ -330,6 +339,14 @@ FROM browser_runs r JOIN connections c ON c.workspace_id = r.workspace_id AND c.
 LEFT JOIN connections p ON p.workspace_id = r.workspace_id AND p.id = r.connection_id
 WHERE r.workspace_id = @workspace_id
   AND kelso_browser_open(r.state, r.freed_by, r.gone_by, r.over_at, @now::timestamptz) ORDER BY r.sent_at, r.id;
+
+-- name: BrowserHostsLeft :many
+-- The workers that keep the workspace from being sealed (kelso_seal_browser_profiles), with the profiles that hold it up.
+SELECT h.id, h.name, h.status, string_agg(c.label, ', ' ORDER BY c.label)::text AS profiles
+FROM browser_profiles p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+WHERE p.workspace_id = @workspace_id AND (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND h.status <> 'gone'
+GROUP BY h.id, h.name, h.status ORDER BY h.id;
 
 -- name: BrowsersHoldStop :one
 -- KeptHoldsStop for browsers alone.

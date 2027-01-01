@@ -45,7 +45,7 @@ var Routes = kinds(map[Kind][]string{
 		ListAuditEntries GetLatestCheckpoint GetInclusionProof GetConsistencyProof GetHealth GetReadiness
 		ListWatchKinds ListWatches GetWatch ListSubscriptions GetSubscription ListDeadLetters GetRecoveryKey ListApps
 		GetApp ListMyApps CheckAppReturn UpstreamCallback ListIdentities ListIdentityProviders GetIdentityProvider
-		GetConfirmationSettings GetTeamSettings GetAccessLimits PreviewAccessLimits CreateConfirmation GetConfirmation ListUsers GetUser ListInvites
+		GetConfirmationSettings GetTeamSettings GetAccessLimits PreviewAccessLimits CreateConfirmation GetConfirmation ListUsers GetUser GetUserLeaving ListInvites
 		LookupInvite AcceptInvite InviteRegisterOptions InviteRegister GetConnectionMembers GetPersonalPolicy
 		ListManagedWorkspaces ListManagedConnectors GetManagedWorkspace GetManagedUser GetManagedOutcome
 		GetConnectSession ListManagedConnections ListManagingAppKeys BeginUpstream UpstreamEvent
@@ -69,7 +69,7 @@ var Routes = kinds(map[Kind][]string{
 		DisableConnection NarrowConnectionCeiling RemoveConnection ReleaseHeldMail DropHeldMail
 		PutConnectionCredential BeginConnectionOAuth UpdateWorkspaceSettings CreateBrokerGroup UpdateBrokerGroup
 		CreateJoinToken ApproveBroker RevokeBroker RenameBroker MoveBroker NarrowBrokerSettings EraseAuditEntry
-		CreateBrowserHostToken ApproveBrowserHost PauseBrowserHost ResumeBrowserHost WithdrawBrowserHost
+		CreateBrowserHostToken ApproveBrowserHost PauseBrowserHost ResumeBrowserHost WithdrawBrowserHost GiveUpBrowserHost
 		CreateWatch DeleteWatch CreateSubscription DeleteSubscription SetRecoveryKey RegisterApp UpdateApp DisableApp
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings
@@ -110,7 +110,7 @@ var Jobs = map[string]Kind{
 	"event queues": Never, "idempotency keys": Never, "withheld values": Never, "files": Never, "signed-out devices": Never,
 	"kept items": Never, "orders to destroy": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
 	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "MCP usage": Never, "workspace deletion": Never,
-	"unreachable accounts": Never, "managed workspaces": Never,
+	"unreachable accounts": Never, "managed workspaces": Never, "browser sessions": Never,
 }
 
 func kinds(m map[Kind][]string) map[string]Kind {

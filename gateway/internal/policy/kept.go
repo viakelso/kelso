@@ -575,8 +575,11 @@ func ownKept(e *PersonalEntry, cur PersonalEntry) *PersonalEntry {
 }
 
 // personalLine is one reason a version widens a personal connection, as views, change sets and step-up screens list
-// it.
-func personalLine(label, reason string) string { return personalPrefix + label + ": " + reason }
+// it. It holds the connection's id, so that what an owner confirmed for one connection never covers another that got its
+// name.
+func personalLine(c PersonalConnection, reason string) string {
+	return personalPrefix + string(c.ID) + ": " + reason
+}
 
 const personalPrefix = "personal connection "
 
@@ -594,7 +597,7 @@ func WithPersonalNote(reasons []string) []string {
 func personalLines(prev, next *Document, ix OpIndex, c PersonalConnection) []string {
 	reasons := PersonalWidening(prev, next, ix, []PersonalConnection{c})[c.ID]
 	for i, r := range reasons {
-		reasons[i] = personalLine(c.Label, r)
+		reasons[i] = personalLine(c, r)
 	}
 	return reasons
 }

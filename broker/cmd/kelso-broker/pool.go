@@ -171,6 +171,7 @@ type poolHost struct {
 	limits *store.Limits
 	kr     *localfile.Keyring
 	ms     *state.Manifests
+	signIn *pool.Apps // the OAuth apps, nil until needOAuthApps
 
 	pool *pool.Pool      // nil when it doesn't run
 	gw   *tunnel.Gateway // the pool's own connection's
@@ -217,10 +218,11 @@ func (h *poolHost) open(ctx context.Context) error {
 	if h.limits, err = store.OpenLimits(ctx, store.LimitsOptions{Path: filepath.Join(h.dir, limitsFile), KeyWrapper: h.kr}); err != nil {
 		return fmt.Errorf("limits: %w", err)
 	}
-	if h.ms = h.opts.manifests; h.ms == nil {
-		if h.ms, err = state.EmbeddedManifests(); err != nil {
-			return err
-		}
+	if err := h.needOAuthApps(); err != nil {
+		return err
+	}
+	if err := h.signIn.EndKeys(ctx); err != nil { // the next start or change tries again
+		h.log.Error("OAuth apps", "err", err)
 	}
 	bundle, err := os.ReadFile(filepath.Join(h.dir, poolBundleFile))
 	if err != nil {
@@ -378,6 +380,11 @@ var poolHandlers = map[string]poolHandler{
 	"pool.limits":            {run: poolLimits},
 	"pool.host-list.show":    {run: poolHostListShow},
 	"pool.host-list.apply":   {run: poolHostListApply},
+	"pool.oauth-app.set":     {run: poolOAuthAppSet},
+	"pool.oauth-app.allow":   {run: poolOAuthAppAllow},
+	"pool.oauth-app.forget":  {run: poolOAuthAppForget},
+	"pool.oauth-app.remove":  {run: poolOAuthAppRemove},
+	"pool.oauth-app.list":    {run: poolOAuthAppList},
 	"pool.accept":            {run: poolAccept, daemon: true},
 	"pool.adopt":             {run: poolAdopt, daemon: true},
 	"pool.reset":             {run: poolReset, daemon: true},
@@ -402,6 +409,7 @@ func executePool(ctx context.Context, dir string, opts options, cmd string, args
 	if err != nil {
 		return controlResponse{}, err
 	}
+	defer clear(raw)
 	req := controlRequest{Cmd: cmd, Args: raw}
 	for {
 		resp, err := callControl(ctx, dir, req)
@@ -648,6 +656,13 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
   managing-app allow APP | refuse APP        let the workspaces of a managing app have stores here, or no new ones
   ordinary allow | refuse                    the same for workspaces that no app manages
   host-list show | apply [--file FILE]       which apps belong to which product, for all stores (JSON on stdin by default)
+  oauth-app set CONNECTOR --client-id ID [--owner APP]     enter an OAuth app that people sign in with, or its new secret (on
+                                             stdin): a managing app's own one, or without --owner the host's
+  oauth-app allow | refuse CONNECTOR --client-id ID --managing-app APP
+                                             let a managing app's workspaces use one of the host's apps, or no longer
+  oauth-app forget-previous CONNECTOR --client-id ID       end the secret before, which is tried until then
+  oauth-app remove CONNECTOR --client-id ID  take an app away: what people signed in to with it can't be renewed
+  oauth-app list                             the OAuth apps, without their secrets
   limits show | set                          the most stores, enrolments under way, and disk space that stays free
   store accept WORKSPACE                     go on with a store whose file and keys come from different backups
   store adopt WORKSPACE                      take in a store that the pool's register, from an older backup,
@@ -673,7 +688,7 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 		_, err := fmt.Fprint(e.stdout, poolUsage)
 		return err
 	}
-	if slices.Contains([]string{"managing-app", "ordinary", "host-list", "limits", "store"}, name) {
+	if slices.Contains([]string{"managing-app", "ordinary", "host-list", "oauth-app", "limits", "store"}, name) {
 		if len(rest) == 0 {
 			return usagef("pool %s: missing subcommand\n\n%s", name, poolUsage)
 		}
@@ -748,6 +763,8 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 			return err
 		}
 		return call("pool.host-list.apply", in)
+	case "oauth-app set", "oauth-app allow", "oauth-app refuse", "oauth-app forget-previous", "oauth-app remove", "oauth-app list":
+		return poolOAuthAppCommand(name[len("oauth-app "):], rest, e, fs, call)
 	case "limits set":
 		var in limitsArgs
 		stores, pending := fs.Uint("stores", 0, "the most stores that aren't removed"), fs.Uint("pending", 0, "the most enrolments under way at once")

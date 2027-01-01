@@ -39,13 +39,13 @@ ORDER BY id LIMIT @lim;
 
 -- name: WatchUpdate :execrows
 -- A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
--- it was evaluated under. None from before a reset, which may have come since the caller looked. @anew says that it gets
--- something else from now on, so WatchesTakeUp sets its time again.
+-- it was evaluated under. One from before a reset, which may have come since the caller looked, only @by_its_person, for whom it
+-- isn't one any more. @anew says that it gets something else from now on, so WatchesTakeUp sets its time again.
 UPDATE watches w SET events = @events::text[], subscription_id = @subscription_id::text, source_id = @source_id,
                    cap_s = @cap_s, max_latency_s = @max_latency_s, principal = @principal, policy_decision = @policy_decision,
-                   policy_version = @policy_version::bytea, managed_epoch = @managed_epoch, updated_at = @now,
+                   policy_version = @policy_version::bytea, managed_epoch = @managed_epoch, before_reset = false, updated_at = @now,
                    active_since = CASE WHEN @anew::boolean THEN NULL ELSE w.active_since END
-WHERE w.workspace_id = @workspace_id AND w.id = @id AND NOT kelso_watch_before_reset(w);
+WHERE w.workspace_id = @workspace_id AND w.id = @id AND (@by_its_person::boolean OR NOT kelso_watch_before_reset(w));
 
 -- name: WatchesTakeUp :exec
 -- Active watches get what their sources find from @now on: the ids are WatchesToTakeUp's, @now is read after them.
@@ -131,6 +131,12 @@ SELECT EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = @workspace_id AND 
 -- paused one waits for the person from now on, whatever it was paused for; Enforce pauses the active ones.
 UPDATE watches SET before_reset = true, paused_reason = CASE WHEN status = 'paused' THEN 'reset' END, updated_at = @now
 WHERE workspace_id = @workspace_id AND principal->'chain'->'ids' ? @agent::text;
+
+-- name: WatchesPausedBeforeAReset :exec
+-- Paused watches from before a reset that it didn't mark, since a request that made or paused one was under way, take it as their
+-- reason, whatever it was: only the person lets them go on.
+UPDATE watches w SET paused_reason = 'reset'
+WHERE w.workspace_id = @workspace_id AND w.status = 'paused' AND w.paused_reason <> 'reset' AND kelso_watch_before_reset(w);
 
 -- name: WatchesToHandOver :many
 -- Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:

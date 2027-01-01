@@ -56,6 +56,28 @@ func (h *hostRecords) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id
 	return row, err
 }
 
+func (h *hostRecords) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID, shown func(*store.Queries) error) (row store.BrowserHost, err error) {
+	h.w.q(func(q *store.Queries) error {
+		if _, e := q.BrowserHostLock(ctx, string(wsp), id); e != nil {
+			err = e
+			return nil
+		}
+		if shown != nil {
+			if err = shown(q); err != nil {
+				return nil
+			}
+		}
+		rows, e := q.BrowserHostGiveUp(ctx, string(by), time.Now(), string(wsp), id)
+		if err = e; len(rows) == 1 {
+			row = rows[0]
+		} else if e == nil {
+			err = kelso.New(problem.Conflict, "the host was given up already")
+		}
+		return nil
+	})
+	return row, err
+}
+
 // hostsWorld is a world whose admin manages browser hosts. cut is what the cut saw of the host's record, below the
 // number below which it ended connections.
 type hostsWorld struct {
@@ -248,4 +270,124 @@ func TestTheListOfBrowserHosts(t *testing.T) {
 	if _, err := w.admin.GetBrowserHost(w.asMember(ann), gen.GetBrowserHostRequestObject{Host: study}); err != nil {
 		t.Errorf("ann looks at her withdrawn host: %v", err)
 	}
+}
+
+// addProfile records a profile on a host; owner "" makes it shared.
+func (w *hostsWorld) addProfile(host, label string, owner core.PrincipalID, status string) string {
+	w.t.Helper()
+	id, scope, by := ids.New(ids.PrefixConnection), "shared", (*string)(nil)
+	if owner != "" {
+		scope, by = "personal", ptr(string(owner))
+	}
+	w.q(func(q *store.Queries) error {
+		_, err := q.ConnectionInsert(w.ctx, store.ConnectionInsertParams{WorkspaceID: string(w.wsp), ID: id, Label: label,
+			Connector: core.ConnectorBrowser, ConnectorMajor: 1, Scope: scope, OwnerUserID: by, BrowserHostID: &host,
+			Config: json.RawMessage(`{}`), Status: status, Health: "unknown", Origin: "tunnel", Now: time.Now()})
+		return err
+	})
+	return id
+}
+
+// Before a person says that a host doesn't come back, they are shown every personal profile of another person on it,
+// whose data may stay there; not their own, not shared ones, not removed ones. Giving up raises the number, cuts below
+// it and is final; a member may not give up a host that isn't their own, nor learn what is on it.
+func TestGivingUpABrowserHost(t *testing.T) {
+	w := newHostsWorld(t)
+	ann, bob := w.join("ann"), w.join("bob")
+	office, den := w.addHost("office", ""), w.addHost("den", ann)
+	bobs := w.addProfile(office, "bobs-shop", bob, "active")
+	w.addProfile(office, "team", "", "active")
+	w.addProfile(office, "owners", w.owner, "active")
+	w.addProfile(office, "gone", ann, "removed")
+
+	details := func(ctx context.Context, host string) ([]string, error) {
+		p, _ := core.PrincipalFrom(ctx)
+		return w.admin.GiveUpStepUpDetails(ctx, p, host)
+	}
+	lines, err := details(w.as(), office)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], bobs) || !strings.Contains(lines[0], "bob") {
+		t.Errorf("the step-up shows %q", lines)
+	}
+	if _, err := details(w.asMember(ann), office); kelso.CodeOf(err) != problem.NotFound {
+		t.Errorf("ann asks about the shared host: %v", err)
+	}
+	if _, err := w.admin.GiveUpBrowserHost(w.asMember(ann), gen.GiveUpBrowserHostRequestObject{Host: office}); kelso.CodeOf(err) != problem.NotFound {
+		t.Errorf("ann gives up the shared host: %v", err)
+	}
+	if len(w.cut) != 0 {
+		t.Errorf("cut after a refusal: %v", w.cut)
+	}
+	if lines, err := details(w.asMember(ann), den); err != nil || len(lines) != 0 {
+		t.Errorf("ann's own host shows %q, %v", lines, err)
+	}
+
+	// A request that carries no step-up of its own (one over a change set or setup mode) has shown nobody the profiles.
+	if _, err := w.admin.GiveUpBrowserHost(w.as(), gen.GiveUpBrowserHostRequestObject{Host: office}); kelso.CodeOf(err) != problem.StepUpRequired {
+		t.Errorf("a give-up that showed nothing: %v", err)
+	}
+	res, err := w.admin.GiveUpBrowserHost(w.steppedGiveUp(office), gen.GiveUpBrowserHostRequestObject{Host: office})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := res.(gen.GiveUpBrowserHost200JSONResponse); c.Host.Status != gen.BrowserHostStatusGone || !slices.Equal(c.Unreached, []string{"two"}) {
+		t.Errorf("given up: %+v", c)
+	}
+	if len(w.cut) != 1 || w.cut[0].Status != "gone" || w.cut[0].Connection != 1 || !slices.Equal(w.below, []int64{1}) {
+		t.Errorf("the cut saw %+v below %v", w.cut, w.below)
+	}
+	if _, err := w.admin.GiveUpBrowserHost(w.steppedGiveUp(office), gen.GiveUpBrowserHostRequestObject{Host: office}); err == nil {
+		t.Error("a host given up twice")
+	}
+	if len(w.cut) != 1 {
+		t.Errorf("a second cut: %v", w.cut)
+	}
+}
+
+// What the step-up showed is what the change finds under the host's lock: a profile of another person attached since
+// refuses the change, which is confirmed again with it named.
+func TestAGiveUpComparesWhatWasShown(t *testing.T) {
+	w := newHostsWorld(t)
+	bob, carl := w.join("bob"), w.join("carl")
+	office := w.addHost("office", "")
+	w.addProfile(office, "bobs-shop", bob, "active")
+	stepped := func() context.Context { return w.steppedGiveUp(office) }
+	ctx := stepped()
+	carls := w.addProfile(office, "carls-shop", carl, "pending")
+	if _, err := w.admin.GiveUpBrowserHost(ctx, gen.GiveUpBrowserHostRequestObject{Host: office}); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("a give-up that doesn't name %s: %v", carls, err)
+	}
+	if len(w.cut) != 0 || w.hostRow(office).Status != "active" {
+		t.Errorf("refused, but cut %v, status %s", w.cut, w.hostRow(office).Status)
+	}
+	if _, err := w.admin.GiveUpBrowserHost(stepped(), gen.GiveUpBrowserHostRequestObject{Host: office}); err != nil {
+		t.Errorf("confirmed again: %v", err)
+	}
+}
+
+func (w *hostsWorld) hostRow(id string) (row store.BrowserHost) {
+	w.t.Helper()
+	w.q(func(q *store.Queries) error {
+		rows, err := q.BrowserHostGet(w.ctx, string(w.wsp), id)
+		if len(rows) == 1 {
+			row = rows[0]
+		}
+		return err
+	})
+	return row
+}
+
+// steppedGiveUp is the owner's context after a step-up over giving host up, which showed what it shows now.
+func (w *hostsWorld) steppedGiveUp(host string) context.Context {
+	w.t.Helper()
+	ctx, _ := core.WithStepUpShown(w.as())
+	p, _ := core.PrincipalFrom(ctx)
+	lines, err := w.admin.GiveUpStepUpDetails(ctx, p, host)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	core.VerifiedStepUpShown(ctx, lines)
+	return ctx
 }

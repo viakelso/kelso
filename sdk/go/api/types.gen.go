@@ -2903,6 +2903,24 @@ func (e LatencyClass) Valid() bool {
 	}
 }
 
+// Defines values for LeavingConnectionReason.
+const (
+	SameAccount LeavingConnectionReason = "same_account"
+	SignedIn    LeavingConnectionReason = "signed_in"
+)
+
+// Valid indicates whether the value is a known member of the LeavingConnectionReason enum.
+func (e LeavingConnectionReason) Valid() bool {
+	switch e {
+	case SameAccount:
+		return true
+	case SignedIn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Level.
 const (
 	Reviewer Level = "reviewer"
@@ -5584,7 +5602,7 @@ type BrokerManagementMode string
 
 // BrokerMove defines model for BrokerMove.
 type BrokerMove struct {
-	// Group The target group
+	// Group The id of the target group (bgr_…). A name is refused.
 	Group string `json:"group"`
 }
 
@@ -6710,6 +6728,7 @@ type ConnectionConfirmationProof struct {
 
 // ConnectionCreate defines model for ConnectionCreate.
 type ConnectionCreate struct {
+	// BrokerGroup The id of the broker group (bgr_…). A name is refused.
 	BrokerGroup string `json:"broker_group"`
 
 	// Ceiling The broker ceiling (api/cddl/broker-local.cddl).
@@ -7916,6 +7935,36 @@ type KeptSettings struct {
 // LatencyClass api/schemas/latency-classes.json.
 type LatencyClass string
 
+// LeavingAgent defines model for LeavingAgent.
+type LeavingAgent struct {
+	Id string `json:"id"`
+
+	// LastUsedAt Absent when it was never used.
+	LastUsedAt *Time  `json:"last_used_at,omitempty"`
+	Name       string `json:"name"`
+}
+
+// LeavingApp defines model for LeavingApp.
+type LeavingApp struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// LeavingConnection defines model for LeavingConnection.
+type LeavingConnection struct {
+	// AccountLabel Display-escaped.
+	AccountLabel *string `json:"account_label,omitempty"`
+	Connector    string  `json:"connector"`
+	Id           string  `json:"id"`
+	Label        string  `json:"label"`
+
+	// Reason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+	Reason *LeavingConnectionReason `json:"reason,omitempty"`
+}
+
+// LeavingConnectionReason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+type LeavingConnectionReason string
+
 // Level defines model for Level.
 type Level string
 
@@ -8397,6 +8446,39 @@ type Me struct {
 
 // MeKind defines model for Me.Kind.
 type MeKind string
+
+// MemberLeaving defines model for MemberLeaving.
+type MemberLeaving struct {
+	// Agents The member's agents that can still work, the last used first.
+	Agents []LeavingAgent `json:"agents"`
+
+	// Apps The apps that the member let in and that still have access.
+	Apps []LeavingApp `json:"apps"`
+
+	// Drafts The drafts kelso keeps at services with their personal connections; a removal deletes them.
+	Drafts int `json:"drafts"`
+
+	// Invites The open invites the member made; they stop working.
+	Invites int `json:"invites"`
+
+	// Personal The member's personal connections that are in use.
+	Personal []LeavingConnection `json:"personal"`
+
+	// Requests The requests of the member, their agents and their apps that wait for a decision; a removal cancels them.
+	Requests int `json:"requests"`
+
+	// SharedTheirs Shared connections in use whose account may be this member's; reason says why each is listed. A bot's account isn't listed where the connector tells a bot from a person.
+	SharedTheirs []LeavingConnection `json:"shared_theirs"`
+
+	// SharedUnknown Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example because the credential was set on the broker's host. One that somebody else signed in isn't listed.
+	SharedUnknown []LeavingConnection `json:"shared_unknown"`
+
+	// Watches The watches of the member, their agents and their apps, the paused ones too; a removal deletes them.
+	Watches int `json:"watches"`
+
+	// WatchesActive Those of the watches that aren't paused; disabling pauses them.
+	WatchesActive int `json:"watches_active"`
+}
 
 // MembershipEnded defines model for MembershipEnded.
 type MembershipEnded struct {
@@ -9547,6 +9629,9 @@ type SignedInDevice struct {
 	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
 	AppName *string `json:"app_name,omitempty"`
 
+	// AwaitsKey Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
 	// Bundles Agents: the access bundles it was authorized from, as far as the page or the command line said so.
 	Bundles  *[]NamedRef `json:"bundles,omitempty"`
 	ClientId *string     `json:"client_id,omitempty"`
@@ -10087,7 +10172,7 @@ type WatchStatus string
 type WatchCreate struct {
 	Args *JSONObject `json:"args,omitempty"`
 
-	// Connection Connection id (con_…) or label.
+	// Connection Connection id (con_…) or label. In a change set only the id.
 	Connection string   `json:"connection"`
 	Events     []string `json:"events"`
 	Kind       string   `json:"kind"`
@@ -10332,6 +10417,9 @@ type BundlePath = string
 // ConnectSessionPath defines model for ConnectSessionPath.
 type ConnectSessionPath = string
 
+// ConnectionIdPath defines model for ConnectionIdPath.
+type ConnectionIdPath = string
+
 // ConnectionPath defines model for ConnectionPath.
 type ConnectionPath = string
 
@@ -10568,6 +10656,12 @@ type ApproveBrowserHostJSONBody struct {
 
 // ApproveBrowserHostParams defines parameters for ApproveBrowserHost.
 type ApproveBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// GiveUpBrowserHostParams defines parameters for GiveUpBrowserHost.
+type GiveUpBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }

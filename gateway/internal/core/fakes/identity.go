@@ -422,6 +422,11 @@ type Reassigner struct {
 	Users []core.UserID
 }
 
+// WithdrawAll implements core.ApprovalReassigner.
+func (r *Reassigner) WithdrawAll(context.Context, core.WorkspaceID, []string, string, string) error {
+	return nil
+}
+
 // ReassignFor implements core.ApprovalReassigner.
 func (r *Reassigner) ReassignFor(_ context.Context, _ core.WorkspaceID, user core.UserID) error {
 	r.mu.Lock()

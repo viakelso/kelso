@@ -109,8 +109,10 @@ GetStepUpHandOff -
 GetSubscription events:read admin:connections
 GetTeamSettings admin:users
 GetUser admin:users
+GetUserLeaving admin:users
 GetWatch events:watch events:read admin:connections
 GetWorkspaceSettings admin:connections admin:personal_connections
+GiveUpBrowserHost admin:brokers admin:personal_connections
 GrantUserRole admin:users
 KeepAccess -
 KeepAccessUntilEnded -
@@ -185,7 +187,7 @@ ResetAgentKey -
 RestoreManagedWorkspace workspaces:manage
 ResumeBrowserHost admin:brokers admin:personal_connections
 ResumeManagedWorkspace workspaces:manage
-ResumeWatch events:watch
+ResumeWatch events:watch events:read
 RetireManagingAppKey workspaces:manage
 RevokeBroker admin:brokers
 RevokeInvite admin:users

@@ -423,7 +423,9 @@ all. The provider's connection and its key are removed after the browsers, not b
 
 A profile on kelso's own worker counts as well, from the moment a session gets it until the worker has said that no browser is
 left. So a worker that is away holds up the deletion, unless it is given up as one that [doesn't come
-back](38-browser-host.md#setting-up). `browser-gone` is only about browsers at a provider.
+back](38-browser-host.md#setting-up). Nobody of the workspace may be left to say that either, so `browser-gone` lists these
+workers too, with the profiles that hold up the deletion, and `--worker <worker>` gives one up as the operator's word. That is
+as final as the statement on the page. The command takes either word only while the workspace is being deleted.
 
 ### The grants that end and find sessions
 
@@ -618,7 +620,7 @@ The gateway's part was written for an own browser host, which is now kelso's wor
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
 | `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract gets streams and loses `Token` and `View`; the program `kelso-browserd`, enrolment and the ways in for agents and people are still to come |
-| The profile is free when the host's lease has run out | gone for the worker too: only its confirmation frees the profile. The statement that it doesn't come back has no page or command yet |
+| The profile is free when the host's lease has run out | gone for the worker too: only its confirmation frees the profile. The statement that it doesn't come back ends its sessions and frees its profiles, but has no page or command yet |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:
 

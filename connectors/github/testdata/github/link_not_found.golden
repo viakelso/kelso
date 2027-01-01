@@ -1,0 +1,38 @@
+{
+  "args": {
+    "link": "https://github.com/kelso-test/nope/issues/1"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "Not Found",
+    "status": 404
+  },
+  "input": {
+    "link": "https://github.com/kelso-test/nope/issues/1"
+  },
+  "op": "github.link.resolve@1",
+  "requests": [
+    {
+      "header": {
+        "Accept": "application/vnd.github+json",
+        "X-Github-Api-Version": "2022-11-28"
+      },
+      "method": "GET",
+      "status": 404,
+      "url": "https://api.github.com/repos/kelso-test/nope"
+    }
+  ],
+  "summary": "Find what a link into kelso-test/nope points to",
+  "targets": {
+    "name": [
+      "nope"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/nope"
+    ]
+  }
+}

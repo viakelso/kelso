@@ -57,3 +57,60 @@ func TestBrowserGone(t *testing.T) {
 		t.Errorf("the audit log has %q", got)
 	}
 }
+
+// A lost worker never says that its browsers are gone. In a workspace that is being deleted nobody may be left to give it up
+// either, so the operator does. Only that frees the deletion, and only for the worker that was named.
+func TestBrowserGoneForAWorker(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+	cli(t, "init", "--origin", "https://gw.test", "--owner-handle", "alice")
+	st, err := store.Open(t.Context(), db.AppDSN, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := storetest.NewWorkspace(t, db, st, "bob", nil)
+	wsp := string(w.ID)
+	storetest.SeedBrowserWorkers(t, db, w.ID)
+	do := func(args ...string) (string, error) {
+		var out, errb bytes.Buffer
+		err := run(t.Context(), append([]string{"admin", "browser-gone"}, args...), &out, &errb)
+		return out.String(), err
+	}
+	if out, err := do(); err != nil || strings.Contains(out, "brh_") {
+		t.Fatalf("another workspace's worker is listed: %s, %v", out, err)
+	}
+	out, err := do("--workspace", wsp)
+	if err != nil || !strings.Contains(out, "brh_lost") || !strings.Contains(out, "bank, shop") || !strings.Contains(out, "brh_other") || strings.Contains(out, "brh_idle") {
+		t.Fatalf("the list is %s, %v", out, err)
+	}
+	status := func() string {
+		return strings.Join(storetest.Column(t, db, `SELECT status FROM browser_hosts WHERE workspace_id = $1 ORDER BY id`, wsp), " ")
+	}
+	if _, err := do("--workspace", wsp, "--worker", "brh_lost"); err == nil || !strings.Contains(err.Error(), "isn't being deleted") || status() != "active active active" {
+		t.Fatalf("in an open workspace: %v, %s", err, status())
+	}
+	if err := st.CloseWorkspace(t.Context(), w.ID, 1, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := do("--worker", "brh_lost"); err == nil {
+		t.Fatal("found in another workspace")
+	}
+	if _, err := do("--workspace", wsp, "--worker", "brh_lost", "--run", "brr_x"); err == nil || status() != "active active active" {
+		t.Fatalf("both at once: %v, %s", err, status())
+	}
+	if _, err := do("--workspace", wsp, "--worker", "brh_lost"); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got != "active gone active" {
+		t.Errorf("the workers are %s", got)
+	}
+	if out, err := do("--workspace", wsp); err != nil || strings.Contains(out, "brh_lost") || !strings.Contains(out, "brh_other") {
+		t.Errorf("after the word the list is %s, %v", out, err)
+	}
+	if got := storetest.Column(t, db, `SELECT convert_from(content, 'UTF8')::jsonb->>'via' FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = 'browser.host_gone'`, wsp); len(got) != 1 || got[0] != "host" {
+		t.Errorf("the audit log has %q", got)
+	}
+}

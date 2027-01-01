@@ -334,7 +334,15 @@ func TestRejoinIsANewMembership(t *testing.T) {
 }
 
 // fakeReassigner, fakeWatches and fakeSubs record the leave procedure's calls to their blocks.
-type fakeReassigner struct{ users []core.UserID }
+type fakeReassigner struct {
+	users     []core.UserID
+	withdrawn []string
+}
+
+func (f *fakeReassigner) WithdrawAll(_ context.Context, _ core.WorkspaceID, ids []string, _, _ string) error {
+	f.withdrawn = append(f.withdrawn, ids...)
+	return nil
+}
 
 func (f *fakeReassigner) ReassignFor(_ context.Context, _ core.WorkspaceID, u core.UserID) error {
 	f.users = append(f.users, u)
@@ -358,8 +366,16 @@ func TestLeaveReachesApprovalsWatchesAndSubscriptions(t *testing.T) {
 	r, w, s := &fakeReassigner{}, &fakeWatches{}, &fakeSubs{}
 	e := newEnv(t, func(c *team.Config) { c.Reassigner, c.Watches, c.Subscriptions = r, w, s })
 	bob, _ := e.member("bob", "member", "approver")
+	// Of the requests only those of the member that wait are withdrawn.
+	e.request("apr_waits", bob, "pending", time.Hour)
+	e.request("apr_denied", bob, "denied", time.Hour)
+	e.request("apr_late", bob, "pending", -time.Hour)
+	e.request("apr_others", e.owner, "pending", time.Hour)
 	if _, err := e.svc.LeaveSelf(stepped(), e.as(bob)); err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(r.withdrawn, []string{"apr_waits"}) {
+		t.Fatalf("withdrawn %v", r.withdrawn)
 	}
 	if !slices.Equal(r.users, []core.UserID{bob}) || w.n != 1 || !slices.Equal(s.roots, []core.PrincipalID{core.PrincipalID(bob)}) {
 		t.Fatalf("reassigned %v, watches enforced %d, subscriptions of %v", r.users, w.n, s.roots)

@@ -174,7 +174,7 @@ func TestPersonalActivation(t *testing.T) {
 		n := e.create(t, c.next)
 		got, err := e.s.Activate(ctx, e.ta, n, e.admin, "", true)
 		if slices.Contains(refusedWidenings, c.name) {
-			if a, _ := e.s.Active(ctx, e.ta); code(err) != problem.PersonalConnection || !strings.Contains(err.Error(), "personal connection mine") ||
+			if a, _ := e.s.Active(ctx, e.ta); code(err) != problem.PersonalConnection || !strings.Contains(err.Error(), "personal connection "+string(e.mine)) ||
 				a.Version != e.active || e.keeps(t) != nil {
 				t.Fatalf("%s: %v, active %d", c.name, err, a.Version)
 			}
@@ -942,7 +942,7 @@ func TestPersonalActivationByOwner(t *testing.T) {
 	bob := core.PrincipalID(e.bob)
 	wide := e.create(t, wideWrites)
 	lines, err := e.s.ActivationWidening(ctx, e.ta, wide)
-	if err != nil || !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "personal connection mine: ") }) {
+	if err != nil || !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "personal connection "+string(e.mine)+": ") }) {
 		t.Fatalf("the lines a change set lists: %q %v", lines, err)
 	}
 	approved := core.WithApproved(ctx, "apr_heldheldheldheldheldheldhe")
@@ -952,7 +952,12 @@ func TestPersonalActivationByOwner(t *testing.T) {
 	keeps(e, "an admin's undo of a set", core.WithOwnerUndo(ctx), wide, e.admin)
 	keeps(e, "the owner's touch over a set that didn't list mine", core.WithOwnerTouch(ctx, []string{"rule w (allow) is new or less restrictive"}), wide, bob)
 	keeps(e, "the owner's touch over a set that listed something else about mine",
-		core.WithOwnerTouch(ctx, []string{"personal connection mine: permissions: other_changes"}), wide, bob)
+		core.WithOwnerTouch(ctx, []string{"personal connection " + string(e.mine) + ": permissions: other_changes"}), wide, bob)
+	byName := make([]string, len(lines)) // what a set would list for the connection that had the name before
+	for i, l := range lines {
+		byName[i] = strings.ReplaceAll(l, string(e.mine), "mine")
+	}
+	keeps(e, "the owner's touch over a set that listed the name mine, not the connection", core.WithOwnerTouch(ctx, byName), wide, bob)
 	keeps(e, "an approved activation whose hold didn't bind mine", approved, wide, bob)
 	keeps(e, "an approved activation whose hold bound another connection", core.WithOwnerConfirmed(approved, []core.ConnectionID{"con_other"}), wide, bob)
 	for name, ctx := range map[string]context.Context{
@@ -982,7 +987,7 @@ func TestPersonalActivationByOwner(t *testing.T) {
 	v, err := e.s.Get(asBob, e.ta, n)
 	if err != nil || !slices.Equal(v.KeepsSettings, []string{"hers"}) ||
 		slices.ContainsFunc(v.WideningReasons, func(r string) bool { return strings.Contains(r, "hers") || strings.Contains(r, hers) }) ||
-		!slices.ContainsFunc(v.WideningReasons, func(r string) bool { return strings.Contains(r, "personal connection mine") }) {
+		!slices.ContainsFunc(v.WideningReasons, func(r string) bool { return strings.Contains(r, "personal connection "+string(e.mine)) }) {
 		t.Fatalf("the version as B sees it: %+v %v", v, err)
 	}
 	shown, err := e.s.ActivationStepUpDetails(asBob, e.ta, strconv.Itoa(n), "")
@@ -1067,7 +1072,7 @@ func TestPersonalWideningInViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Widening || !slices.ContainsFunc(got.WideningReasons, func(r string) bool { return strings.Contains(r, "personal connection mine") }) {
+	if !got.Widening || !slices.ContainsFunc(got.WideningReasons, func(r string) bool { return strings.Contains(r, "personal connection "+string(e.mine)) }) {
 		t.Fatalf("the view of a version that removes mine's entry: %v %v", got.Widening, got.WideningReasons)
 	}
 	cur, err := e.s.Permissions(ctx, e.ta, nil, "en")
@@ -1084,7 +1089,7 @@ func TestPersonalWideningInViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !pv.Widening || !slices.ContainsFunc(pv.WideningReasons, func(r string) bool { return strings.Contains(r, "personal connection mine") }) {
+	if !pv.Widening || !slices.ContainsFunc(pv.WideningReasons, func(r string) bool { return strings.Contains(r, "personal connection "+string(e.mine)) }) {
 		t.Fatalf("the preview of dropping mine's own settings: %v %v", pv.Widening, pv.WideningReasons)
 	}
 }

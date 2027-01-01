@@ -36,7 +36,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id, browser_host_id or browser_provider_id (exactly one), config (jsonb, non-secret), fence (jsonb), env, status, for a browser provider how many browsers there kelso can't tell to be its own ([38](38-browser-sessions.md#finding-forgotten-browsers)) | — |
 | | `connection_members` | connection_id, principal or role, access | — |
 | | `credentials_sealed` | connection_id, slot, ciphertext, wrapped_dek, key_ref, aad_version, version (only in `gateway-sealed` broker mode; opaque to the gateway) | the whole row is broker-encrypted |
-| | `connection_activity` | connection_id, last_ok_at (moved at most once a minute), the last failed call (at, error code, refusal, op, call id, the problem's safe detail as the caller got it, at most 200 characters; a failure of the same code within 5 seconds isn't rewritten), rate_limited_until, how the credential was set (`pasted`/`oauth`) and its expiry when the broker reports one; written in the call's audit transaction, read by the health view ([22](22-user-interfaces.md)) | — |
+| | `connection_activity` | connection_id, last_ok_at (moved at most once a minute), the last failed call (at, error code, refusal, op, call id, the problem's safe detail as the caller got it, at most 200 characters; a failure of the same code within 5 seconds isn't rewritten), rate_limited_until, how the credential was set (`pasted`/`oauth`), by which user (`credential_set_by`, empty when nobody knows) and its expiry when the broker reports one; written in the call's audit transaction, read by the health view ([22](22-user-interfaces.md)) | — |
 | | `mcp_usage` | the calls to a service's MCP server with a [daily limit](09-connectors.md#a-daily-limit): connection_id, server, day, consumer, used; an estimate, kept for 35 days | — |
 | | `inbound_hooks` | connection_id, hook_id, scheme, status | `signing_secret` |
 | Browsers | `browser_hosts` | name, status (active/paused/removed), events_stored (the last of the host's events that is in the audit log), connection (the number of its newest one) | — |
@@ -382,7 +382,9 @@ can't, so a pool's store doesn't open with it.
        deletion of a workspace that a broker pool was ever asked for a store of stops here with that reason: it is neither
        sealed nor recorded as complete.
     6. **Outside:** what brokers and browser hosts have is removed, and they confirm it (planned; until then no deletion gets past
-       this step). An operator can go on without them; the record then has no time at which the credentials were destroyed.
+       this step). A browser host takes the order and confirms it ([38, annex](38-browser-host.md#setting-up), The end of
+       a workspace); the deletion doesn't give it yet. An operator can go on without them; the record then has no time at
+       which the credentials were destroyed.
        Nor has it one for a workspace on a broker that people run themselves: such a broker takes no order to destroy, and
        whoever runs it does that there.
        The step ends only when no connection of the workspace can be used any more: closing the workspace refuses no call.

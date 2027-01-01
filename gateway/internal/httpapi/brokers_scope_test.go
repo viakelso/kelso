@@ -7,6 +7,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 )
@@ -38,14 +39,15 @@ func (a *brokerAdmin) UpdateBrokerGroup(context.Context, gen.UpdateBrokerGroupRe
 func TestPolicyRelevantBrokerEditsNeedAdminPolicy(t *testing.T) {
 	adm := &brokerAdmin{}
 	w := newWorld(t, func(cfg *httpapi.Config) { cfg.Admin = adm })
+	corp := ids.New(ids.PrefixBrokerGroup)
 	brokersOnly := w.principal(core.ScopeAdminBrokers)
 	for _, c := range []struct {
 		path string
 		body any
 	}{
-		{"/v1/admin/brokers/brk_x/move", map[string]any{"group": "corp"}},
-		{"/v1/admin/broker-groups/corp/settings", map[string]any{"labels": map[string]string{"env": "dev"}}},
-		{"/v1/admin/broker-groups/corp/settings", map[string]any{"required_assurance": "none"}},
+		{"/v1/admin/brokers/brk_x/move", map[string]any{"group": corp}},
+		{"/v1/admin/broker-groups/" + corp + "/settings", map[string]any{"labels": map[string]string{"env": "dev"}}},
+		{"/v1/admin/broker-groups/" + corp + "/settings", map[string]any{"required_assurance": "none"}},
 		{"/v1/admin/broker-groups", map[string]any{"name": "dev", "labels": map[string]string{"env": "dev"}}},
 	} {
 		r := w.send(brokersOnly, http.MethodPost, c.path, c.body)
@@ -54,7 +56,7 @@ func TestPolicyRelevantBrokerEditsNeedAdminPolicy(t *testing.T) {
 		}
 	}
 	// A rename with admin:brokers alone passes the scope check and reaches the step-up.
-	r := w.send(brokersOnly, http.MethodPost, "/v1/admin/broker-groups/corp/settings", map[string]any{"name": "corp2"})
+	r := w.send(brokersOnly, http.MethodPost, "/v1/admin/broker-groups/"+corp+"/settings", map[string]any{"name": "corp2"})
 	if r.problem()["code"] == string(problem.InsufficientScope) {
 		t.Fatalf("rename refused for scope: %d %s", r.code, r.body)
 	}

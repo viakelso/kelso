@@ -583,6 +583,38 @@ func (q *Queries) BrowserHostPause(ctx context.Context, pause bool, workspaceID 
 	return items, nil
 }
 
+const browserHostPersonalProfiles = `-- name: BrowserHostPersonalProfiles :many
+SELECT id, owner_user_id FROM connections
+WHERE workspace_id = $1 AND browser_host_id = $2::text AND scope = 'personal' AND status <> 'removed'
+ORDER BY id
+`
+
+type BrowserHostPersonalProfilesRow struct {
+	ID          string
+	OwnerUserID *string
+}
+
+// The personal profiles on a host that aren't removed, with their owners.
+func (q *Queries) BrowserHostPersonalProfiles(ctx context.Context, workspaceID string, hostID string) ([]BrowserHostPersonalProfilesRow, error) {
+	rows, err := q.db.Query(ctx, browserHostPersonalProfiles, workspaceID, hostID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserHostPersonalProfilesRow{}
+	for rows.Next() {
+		var i BrowserHostPersonalProfilesRow
+		if err := rows.Scan(&i.ID, &i.OwnerUserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserHostRetoken = `-- name: BrowserHostRetoken :many
 UPDATE browser_hosts SET name = $1, status = $2, scope = $3, owner_user_id = $4,
   join_token_id = $5, sas = $6, version = $7, registered_from = $8,
@@ -716,6 +748,47 @@ func (q *Queries) BrowserHostWithdraw(ctx context.Context, by string, now time.T
 			&i.ApprovedAt,
 			&i.WithdrawnBy,
 			&i.WithdrawnAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserHostsLeft = `-- name: BrowserHostsLeft :many
+SELECT h.id, h.name, h.status, string_agg(c.label, ', ' ORDER BY c.label)::text AS profiles
+FROM browser_profiles p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+WHERE p.workspace_id = $1 AND (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND h.status <> 'gone'
+GROUP BY h.id, h.name, h.status ORDER BY h.id
+`
+
+type BrowserHostsLeftRow struct {
+	ID       string
+	Name     string
+	Status   string
+	Profiles string
+}
+
+// The workers that keep the workspace from being sealed (kelso_seal_browser_profiles), with the profiles that hold it up.
+func (q *Queries) BrowserHostsLeft(ctx context.Context, workspaceID string) ([]BrowserHostsLeftRow, error) {
+	rows, err := q.db.Query(ctx, browserHostsLeft, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserHostsLeftRow{}
+	for rows.Next() {
+		var i BrowserHostsLeftRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.Profiles,
 		); err != nil {
 			return nil, err
 		}
@@ -1070,11 +1143,14 @@ const browserProfilesDue = `-- name: BrowserProfilesDue :many
 SELECT p.connection_id FROM browser_profiles p
 WHERE p.workspace_id = $1 AND (p.lease_end <= $2::timestamptz OR EXISTS (
   SELECT 1 FROM browser_sessions s WHERE s.workspace_id = p.workspace_id AND s.connection_id = p.connection_id
-    AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= $3::timestamptz))
+    AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= $3::timestamptz)
+  OR (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND EXISTS (
+    SELECT 1 FROM connections c JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+    WHERE c.workspace_id = p.workspace_id AND c.id = p.connection_id AND h.status = 'gone'))
 ORDER BY p.connection_id
 `
 
-// Profiles whose lease has run out, or with a session that has waited too long.
+// Profiles whose lease has run out, with a session that has waited too long, or taken on a browser host that was given up.
 func (q *Queries) BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error) {
 	rows, err := q.db.Query(ctx, browserProfilesDue, workspaceID, now, queuedBefore)
 	if err != nil {
