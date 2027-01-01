@@ -7,8 +7,7 @@ metadata:
 
 # kelso
 
-kelso reaches the user's services for you. It holds the credentials; you never see or pass them. Use it for the
-user's own service content. For the project's own git repository, keep to the project's git, gh or glab.
+Use kelso for the user's service content; it holds the credentials. For the project's own repository, use git, gh or glab.
 
 ## First steps
 
@@ -47,6 +46,8 @@ Output: JSON on stdout. `--fields a,b.c` keeps some paths, `--envelope` adds `sc
 `--dry-run` shows decision and account without acting.
 `--all` reads every page of a list, one JSON item a line: send it to a file. If it breaks off, run the
 `kelso continue …` it names.
+
+A signed-in browser: `kelso browser open --help`.
 
 ## Accounts
 

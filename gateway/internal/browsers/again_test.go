@@ -428,3 +428,37 @@ func TestWorkspaceAgentUsesItsSharedBrowser(t *testing.T) {
 	_, err = w.s().Request(w.ctx, p, request(other))
 	w.refused(err, problem.NotFound)
 }
+
+// A wrapper's stale active read cannot close a session after a person takes control; manual close still can.
+func TestAutomaticCloseLeavesNewPersonControl(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	agent := w.agent(w.owner.ID)
+	id := w.ran(agent, con)
+	if _, err := w.s().Get(w.ctx, agent, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().control(w.ctx, agent, id, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	number := w.wanted(con).Number
+	if err := w.s().Close(w.ctx, agent, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if b := w.row(id); b.State == stateEnding || b.State == stateEnded || w.wanted(con).Number != number {
+		t.Fatal("automatic close interrupted the new viewer")
+	}
+	w.reach(con, 0)
+	if err := w.s().Close(w.ctx, agent, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if b := w.row(id); b.State != statePerson {
+		t.Fatalf("automatic close ended person state: %s", b.State)
+	}
+	if err := w.s().Close(w.ctx, agent, id); err != nil {
+		t.Fatal(err)
+	}
+	if b := w.row(id); b.State != stateEnding {
+		t.Fatalf("manual close: %s", b.State)
+	}
+}
