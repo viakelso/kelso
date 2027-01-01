@@ -15,6 +15,11 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Services
 
+- `slack.channel.activity.list` reads a conversation's messages and thread replies between dates, page by page, with a
+  position to continue after an interruption. Every page names its fixed end and thread lookback; the last page gives
+  a resume position and says what was covered alongside what such a read cannot show. The existing permission for
+  whole histories applies, and ordinary reads stay as they are. Slack real-workspace validation is pending.
+
 - Connectors for Atlassian (Jira and Confluence Cloud), GitHub, GitLab, Google (Gmail and Calendar), Linear, mail over
   IMAP and SMTP, Mattermost, Notion, Slack and Telegram.
 - Notion connects with a sign-in (your own Notion OAuth integration) as well as with a pasted integration secret. After a

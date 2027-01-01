@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/cli/internal/config"
 	"viakelso.com/kelso/cli/internal/fakegw"
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
+	"viakelso.com/kelso/cli/internal/output"
 )
 
 // pages is an op whose answers come in pages of two items; cursors are the number of the item they go on behind.
@@ -627,5 +628,21 @@ func TestContinueRefusals(t *testing.T) {
 	}
 	if r := h.run("continue", "zzzzzzzz"); r.code != 3 {
 		t.Errorf("an unknown read: exit %d", r.code)
+	}
+}
+
+// A terminal report must show the fixed end and effective thread scope, not only an enum without its date.
+func TestAllReadShowsThreadWindow(t *testing.T) {
+	for _, mode := range []output.Mode{output.JSON, output.Table} {
+		var stderr bytes.Buffer
+		inv := &invocation{env: Env{Stderr: &stderr, StdoutTTY: true}, mode: mode}
+		r := &allRead{}
+		last := map[string]any{"complete": false, "until": "2026-12-01T00:00:00Z", "threads_from": "2026-09-01T00:00:00Z"}
+		if err := inv.reportRead(r, last); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(stderr.String(), "2026-09-01T00:00:00Z") || !strings.Contains(stderr.String(), "2026-12-01T00:00:00Z") {
+			t.Fatalf("window absent: %s", stderr.String())
+		}
 	}
 }

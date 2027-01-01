@@ -3,8 +3,9 @@
 > **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
 > conformance test, and so are the [half of a rate group](#budget) for background work, also shared by the connections
 > that share a limit, and [one approval for a whole read](#one-approval-for-a-whole-read). The first operation that uses
-> them is `github.repo.activity.list`. [Links](#finding-a-place-and-the-command-line) are built for both services. The
-> rest isn't built.
+> them are `github.repo.activity.list` and `slack.channel.activity.list`. Slack has been tested against the fake only;
+> its real-workspace checks are still required before it is ready. [Links](#finding-a-place-and-the-command-line) are
+> built for both services. The rest isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
 time: to catch up, to write a summary, or to begin with some history before it watches. Today that takes many
@@ -53,8 +54,9 @@ subscription's queue expires and holds at most 10 000 events, so it is no place 
 
 **Input:** the place, and one of `since` (a time) and `resume` (from an earlier read). `limit` is the most items a page
 may hold (default 50, at most 100; [200 later](#rules-filters-taint-and-approvals)), `cursor` the `next` of the page
-before. Slack also takes [`threads_from`](#replies-to-older-threads). There is no `until`: a read goes to its end, and
-`covered_until` says where that was.
+before. Slack also takes [`threads_from`](#replies-to-older-threads) and an optional `until` (exclusive). Its end is
+fixed at the start, at the earlier of `until` and two minutes before the clock, never before `since`. The approval
+names that end. The shared reader supports this fixed end; GitHub does not take `until` and keeps reading to its end.
 
 **Output:**
 
@@ -62,6 +64,8 @@ before. Slack also takes [`threads_from`](#replies-to-older-threads). There is n
 {
   "place": { "type": "slack.channel", "id": "C0123456789" },
   "since": "2026-12-01T00:00:00Z",
+  "until": "2026-12-02T00:00:00Z",
+  "threads_from": "2026-09-02T00:00:00Z",
   "items": [
     { "type": "slack.message", "id": "C0123456789:1764547200.000100", "version": "1764547200.000100",
       "kind": "message", "at": "2026-12-01T00:00:00Z", "author": "U0123456789", "text": "…" },
@@ -73,7 +77,7 @@ before. Slack also takes [`threads_from`](#replies-to-older-threads). There is n
   "next": "kc1.…",
   "complete": false,
   "not_covered": [ { "what": "threads_before", "time": "2026-09-02T00:00:00Z" }, { "what": "deletions" },
-                   { "what": "edits" }, { "what": "other_content", "kinds": ["files", "canvases", "reactions"] } ]
+                   { "what": "edits" }, { "what": "retention" }, { "what": "other_content", "kinds": ["files", "canvases", "reactions"] } ]
 }
 ```
 
@@ -85,6 +89,7 @@ before. Slack also takes [`threads_from`](#replies-to-older-threads). There is n
 | `number` | GitHub: the number of the issue or pull request itself, or of the one that a comment or a review belongs to. GitHub's lists of comments name only that number, no id, so a comment has no `parent` |
 | `at`, `changed_at` | when it was written; when it last changed, if the service says |
 | `author`, `author_association`, `title`, `text`, `state`, `url` | as in the service's other operations |
+| `until`, `threads_from` | Slack: the fixed end and effective thread lookback, on every page, also beside `complete` and `not_covered` on the last one |
 | `continues` | the item whose replies or reviews go on in the next page |
 | `next` | there is more of this read |
 | `resume`, `covered_until` | only on the last page: where the next read starts, and the time up to which this one gives what the service showed |
@@ -117,8 +122,8 @@ So a deletion can't shift the rest, and a read can go on after a week.
 
 - **Slack** reads fixed stretches of time from old to new. Slack answers a stretch newest first, so a stretch that
   doesn't fit in one answer is made smaller and asked for again. New messages always land after the stretches already
-  read. `covered_until` is fixed when the read starts, two minutes before the gateway's clock. What is newer comes with
-  the next read.
+  read. The end is fixed when the read starts, at the earlier of `until` and two minutes before the gateway's clock.
+  `covered_until` names that end on the last page. What is newer comes with the next read.
 - **GitHub** has three lists for a whole repository that can be sorted by last change: issues with pull requests,
   comments, and review comments. The operation reads them side by side, each with a position of its own, and gives out
   items up to the time that all three have reached. For more it asks again **from one second before the last time
@@ -178,7 +183,10 @@ read.
 Slack doesn't say which old threads have new replies. The operation looks through the messages before `since` for ones
 whose last reply is newer, back to **`threads_from`: 90 days before `since` by default,** and any earlier time on
 request. A time the caller gave stays the same through `resume`; the default moves on with the read. The answer always
-states it as `threads_before`. Replies in threads that began before that aren't found.
+states the effective `threads_from`. If visible messages exist before that time, `not_covered: threads_before` says
+that later replies to those older parents are outside this read. A read that starts at the beginning of the channel
+has no such warning. A missing last-reply time, or one older than a reply already seen, makes the reader fetch the
+thread. It does not fetch a thread for every ordinary message.
 
 A reply sent to the channel as well is a message of the channel and a reply of its thread. It may come in both places,
 with one `id`.
@@ -239,7 +247,7 @@ doesn't make a read incomplete.
 | GitHub: every answer, until it is [checked](#to-check-first) that the list of reviews has a lasting order and that a review changes its pull request's time | `not_covered: reviews`, without a pull request |
 | GitHub: more changes around one second than one answer holds, or an item too large to read, so that the read goes on [by page number](#position) | `not_covered: same_second`, with the time from which something may be missing: a new read with `since` set to it finds that |
 | An item too large to read | `incomplete: withheld` and `not_covered: too_large`, with the time of the item before it |
-| Slack: a retention rule | `not_covered: retention`, with the days where Slack names the channel's own rule. Slack doesn't say that messages have expired |
+| Slack: messages that may already have expired | `not_covered: retention`. The history methods do not name a retention period, so `days` is absent. A free-workspace cap reported as `is_limited` also gives `incomplete: service_cap` |
 
 A new word in `not_covered` is an addition, so readers must accept words they don't know, and treat them as "something
 may be missing".
@@ -613,9 +621,18 @@ between any two requests, and the test checks that:
 
 ## To check first
 
-The documentation doesn't settle these. Each is checked against the real service, with test accounts. Slack's come
-before its operation is written. GitHub's operation takes the answer to be no until its check, and says so in every
-answer.
+The documentation doesn't settle these. Each is checked against the real service, with test accounts. Slack's
+operation is tested against the fake only and stays a draft until its real-workspace trial passes. The trial checks
+user and bot access, private conversations, time boundaries, interrupted threads, changing messages, caps and shared
+rate limits. GitHub's operation takes the answer to be no until its check, and says so in every answer.
+
+Slack sources read on 2027-01-01: [history](https://docs.slack.dev/reference/methods/conversations.history/),
+[replies](https://docs.slack.dev/reference/methods/conversations.replies/), and
+[retrieving messages](https://docs.slack.dev/messaging/retrieving-messages/). History lists newest first; replies list
+oldest first and repeat the parent. The operation reads bounded time ranges and keeps timestamps, not Slack's cursor.
+Both methods use their existing app-and-workspace rate groups, shared with polls and ordinary calls; no new budget
+is introduced. Slack's organisation-only app limits apply, while other app classes can have tighter limits. The
+[permission decision](#possible-and-permitted) still comes before a request.
 
 | Question | If the answer is no |
 |---|---|

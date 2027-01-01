@@ -482,6 +482,13 @@ func (inv *invocation) reportRead(r *allRead, last map[string]any) error {
 		until = ", up to " + s
 	}
 	inv.note("%d %s in %d %s%s", said.Items, plural(said.Items, "item", "items"), said.Pages, plural(said.Pages, "page", "pages"), until)
+	if end, _ := last["until"].(string); end != "" && until == "" {
+		inv.note("read ends before %s", end)
+	}
+	if from, _ := last["threads_from"].(string); from != "" {
+		inv.note("threads looked at from %s", from)
+	}
+
 	if !complete {
 		inv.note("not complete: %s", strings.Join(said.Incomplete, ", "))
 	}

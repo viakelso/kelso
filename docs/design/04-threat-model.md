@@ -93,6 +93,7 @@ document: a design change that touches a boundary updates this file in the same 
 | D | a service stops reading its WebSocket stream | a write it doesn't take within the read timeout closes the stream, which reconnects |
 | E | a read op or a read-only connection used to write | ceiling and manifest routes: the broker refuses non-read methods/paths on `read` connections whatever the grant says |
 | E | a typed history is requested without the app permission it needs | the broker decides the manifest's tied use from the credential's app and consumer; hosted own use needs the operator's entry, and outside products stay closed through a customer's app. The gateway makes the same decision before approval ([40](40-oauth-app-use.md#permitted-use)) |
+| T | a Slack history page changes or cannot be read faithfully | timestamp positions rather than service offsets; bounded pages, safe errors for unreadable lists, fixed approved end, and `complete` beside the applicable `not_covered` warnings ([39](39-long-reads.md)) |
 
 ### Content (TB4 → TB1): what services return
 

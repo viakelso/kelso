@@ -81,19 +81,26 @@ type SlackChannel struct {
 
 // SlackMessage is a message.
 type SlackMessage struct {
-	Type       string          `json:"type"`
-	Subtype    string          `json:"subtype,omitempty"`
-	User       string          `json:"user,omitempty"`
-	BotID      string          `json:"bot_id,omitempty"`
-	Text       string          `json:"text"`
-	TS         string          `json:"ts"`
-	ThreadTS   string          `json:"thread_ts,omitempty"`
-	ReplyCount int             `json:"reply_count,omitempty"`
-	Edited     *SlackEdited    `json:"edited,omitempty"`
-	Reactions  []SlackReaction `json:"reactions,omitempty"`
+	Type        string           `json:"type"`
+	Subtype     string           `json:"subtype,omitempty"`
+	User        string           `json:"user,omitempty"`
+	BotID       string           `json:"bot_id,omitempty"`
+	Text        string           `json:"text"`
+	TS          string           `json:"ts"`
+	ThreadTS    string           `json:"thread_ts,omitempty"`
+	ReplyCount  int              `json:"reply_count,omitempty"`
+	LatestReply string           `json:"latest_reply,omitempty"`
+	Replies     []SlackReplyHint `json:"replies,omitempty"`
+	Edited      *SlackEdited     `json:"edited,omitempty"`
+	Reactions   []SlackReaction  `json:"reactions,omitempty"`
 	// Blocks and Attachments are as Slack answers them (connector 1.22.0 reads their links).
 	Blocks      []map[string]any `json:"blocks,omitempty"`
 	Attachments []map[string]any `json:"attachments,omitempty"`
+}
+
+// SlackReplyHint is a reply timestamp included in a parent's metadata.
+type SlackReplyHint struct {
+	TS string `json:"ts"`
 }
 
 // The deploy message's blocks and attachments (connector 1.22.0): a rich text list with a link to the merge request
