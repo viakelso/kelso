@@ -6248,7 +6248,7 @@ export interface components {
             /** @enum {string} */
             outcome: "allow" | "ask" | "ask_judge" | "deny";
             rules: string[];
-            /** @description The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are. */
             decided_as?: string[];
             approvers?: components["schemas"]["JSONObject"];
             descriptor_hash?: components["schemas"]["Hash"];
@@ -6477,7 +6477,7 @@ export interface components {
                 escapes?: string[];
             };
             rules?: string[];
-            /** @description The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did. */
             decided_as?: string[];
             quorum?: number;
             status: components["schemas"]["ApprovalStatus"];
@@ -7207,7 +7207,7 @@ export interface components {
             outcome: "allow" | "ask" | "ask_judge" | "deny";
             rules: string[];
             reasons?: string[];
-            /** @description The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are. */
+            /** @description The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are. */
             decided_as?: string[];
             matched: {
                 id: string;
