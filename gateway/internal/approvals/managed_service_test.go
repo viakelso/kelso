@@ -10,11 +10,16 @@ import (
 )
 
 func TestAProductsActKeyAnswersOnlyItsPersonsExactServiceQuestion(t *testing.T) {
-	for _, verdict := range []string{"approve", "reject"} {
-		t.Run(verdict, func(t *testing.T) {
+	for _, choice := range []struct {
+		verdict  string
+		name     string
+		position int
+	}{{"approve", "one-time", 1}, {"approve", "lasting", 2}, {"reject", "one-time", 1}, {"reject", "lasting", 2}} {
+		t.Run(choice.verdict+" "+choice.name, func(t *testing.T) {
+			verdict := choice.verdict
 			w, h := serviceWorld(t)
 			client := newManagedClient(w)
-			w.svc = w.service(approvals.Config{Clients: client.decisions, QuestionVisible: func(context.Context, core.Principal, core.Approval, mcpwire.Pending) error { return nil }})
+			w.svc = w.service(approvals.Config{Clients: client.decisions, MayChangeConnection: func(context.Context, core.Principal, core.ConnectionID) error { return nil }, QuestionVisible: func(context.Context, core.Principal, core.Approval, mcpwire.Pending) error { return nil }})
 			p := client.token(w.ownerID, "owner")
 			p.ActingUser = &core.ActingUser{ID: w.ownerID, ExternalID: "customer", StatedBy: client.app.App}
 			call := client.ask("private input")
@@ -31,7 +36,7 @@ func TestAProductsActKeyAnswersOnlyItsPersonsExactServiceQuestion(t *testing.T) 
 			if a.ActingUser == nil || a.ActingUser.StatedBy != client.app.App {
 				t.Fatal("service question lost the product's user statement")
 			}
-			one := 1
+			one := choice.position
 			st, err := w.svc.ServiceClientStatement(w.ctx, p, a.ID, []mcpwire.Answer{{Action: "accept", Choice: &one}})
 			if err != nil {
 				t.Fatal(err)
@@ -46,6 +51,12 @@ func TestAProductsActKeyAnswersOnlyItsPersonsExactServiceQuestion(t *testing.T) 
 			claimed, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if claimed.Refusal != nil {
+				t.Fatal("valid product response was refused at claim", claimed.Refusal)
+			}
+			if _, err := claimed.Again(w.ctx, nil); err != nil {
+				t.Fatal("valid product response was refused before dispatch", err)
 			}
 			defer clear(claimed.Payload)
 			defer clear(claimed.Reply)

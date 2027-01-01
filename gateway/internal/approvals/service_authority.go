@@ -16,6 +16,14 @@ import (
 // A consumed statement records a person's decision, not a lasting settings right. Resolve the actual decider
 // of the chosen nonce, including decisions through an app, with today's role and client scopes before dispatch.
 func (s *Service) serviceAuthority(ctx context.Context, rec record) error {
+	clients := s.cfg.Clients
+	if snapshots, ok := clients.(core.ClientDecisionSnapshotter); ok {
+		var err error
+		clients, err = snapshots.Snapshot(ctx, rec.workspace())
+		if err != nil {
+			return err
+		}
+	}
 	return s.tx(ctx, rec.workspace(), func(q *store.Queries) error {
 		ctx = store.Join(ctx, q)
 		questions, err := q.ServiceQuestionGet(ctx, rec.row.WorkspaceID, rec.row.ID)
@@ -54,10 +62,10 @@ func (s *Service) serviceAuthority(ctx context.Context, rec record) error {
 			user := core.PrincipalID(decision.ByPrincipal)
 			person := core.Principal{Workspace: rec.workspace(), ID: user, Kind: user.Kind(), Level: core.Level(decision.Level), Roles: states[0].Roles, Scopes: authn.ScopesFor(permissions), Chain: core.Chain{IDs: []core.PrincipalID{user}}}
 			if decision.ViaApp != nil {
-				if s.cfg.Clients == nil {
+				if clients == nil {
 					return kelso.New(problem.InsufficientScope, "the deciding app is no longer available")
 				}
-				client, err := s.cfg.Clients.DecisionClient(ctx, q, rec.workspace(), core.AppID(*decision.ViaApp))
+				client, err := clients.DecisionClient(ctx, q, rec.workspace(), core.AppID(*decision.ViaApp))
 				if err != nil {
 					return err
 				}
