@@ -50,6 +50,7 @@ const en = {
     source_failing: "its source kept failing",
     consent: "the user revoked the app or unticked this connection",
     stopped: "the workspace or the app that runs it was stopped; it goes on once it is resumed",
+    reset: "its agent got a new key, and whoever had the old one may have made it; the agent can delete it and make a new one",
   } satisfies Record<NonNullable<Watch["paused_reason"]>, string>,
   fields: { events: "Events", latency: "Latency", cadence: "Cadence", lastBatch: "Last batch", lastGap: "Last gap", subscription: "Subscription", arguments: "Arguments" },
   noneYet: "none yet",

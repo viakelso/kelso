@@ -28,12 +28,13 @@ func SetLastUse(t testing.TB, db *testkit.DB, access string, ago time.Duration, 
 }
 
 // PassTime makes every token family as if d had gone by since its making, last use and renewal, for the database's clock, its
-// chosen end included.
+// chosen end included, and since the code for an agent's new key.
 func PassTime(t testing.TB, db *testkit.DB, d time.Duration) {
 	t.Helper()
 	exec(t, db, `UPDATE token_families SET last_used_at = last_used_at - make_interval(secs => $1),
 		renewed_at = renewed_at - make_interval(secs => $1), not_before = not_before - make_interval(secs => $1), held_since = held_since - make_interval(secs => $1),
 		not_after = not_after - make_interval(secs => $1), told_end = told_end - make_interval(secs => $1), created_at = created_at - make_interval(secs => $1)`, d.Seconds())
+	exec(t, db, `UPDATE agent_key_codes SET expires_at = expires_at - make_interval(secs => $1)`, d.Seconds())
 }
 
 // SwitchedOff makes it as if kelso had been off for d until now.
@@ -245,6 +246,24 @@ func AddWatch(t testing.TB, db *testkit.DB, wsp, owner, family, source string, p
 		wsp, ids.New(ids.PrefixWatch), source, owner, family, paused)
 }
 
+// AddPausedWatch makes a watch on src_a of WatchSources, paused for reason, whose owner is principal (a core.Principal as JSON), and
+// returns what it is paused for later.
+func AddPausedWatch(t testing.TB, db *testkit.DB, wsp, owner, principal, reason string) func() string {
+	t.Helper()
+	id := ids.New(ids.PrefixWatch)
+	exec(t, db, `INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s,
+		owner_principal_id, chain, root_principal_id, client, principal, status, paused_reason)
+		VALUES ($1, $2, 'con_a', 'k', '{}', '{e}', 'sub_a', 'src_a', 60, $3, ARRAY[$3], $3, 'c', $4::text::jsonb, 'paused', $5)`,
+		wsp, id, owner, principal, reason)
+	return func() (now string) {
+		t.Helper()
+		if err := db.Admin.QueryRow(t.Context(), `SELECT coalesce(paused_reason, '') FROM watches WHERE id = $1`, id).Scan(&now); err != nil {
+			t.Fatal(err)
+		}
+		return now
+	}
+}
+
 // AgeFamily makes a token family as if it was made that long ago.
 func AgeFamily(t testing.TB, db *testkit.DB, family string, ago time.Duration) {
 	t.Helper()
@@ -344,4 +363,22 @@ func begin(t testing.TB, db *testkit.DB) pgx.Tx {
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 	return tx
+}
+
+// FillFamily gives a family a value of its own in the columns that a new one leaves empty and that say what its person knows of its end.
+func FillFamily(t testing.TB, db *testkit.DB, family string) {
+	t.Helper()
+	exec(t, db, `UPDATE token_families SET told_end = now() + interval '3 days', told_idle_s = 86400, told_count = 3, idle_lifted = true,
+		held_since = now() - interval '1 day', not_before = now() + interval '2 days' WHERE id = $1`, family)
+}
+
+// FamiliesDiffer returns the columns in which the family a and the root one of its principal that waits for a key differ.
+func FamiliesDiffer(t testing.TB, db *testkit.DB, a string) (columns []string) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT array_agg(o.key ORDER BY o.key)
+		FROM token_families f JOIN token_families n ON n.principal_id = f.principal_id AND n.awaits_key AND n.parent_family_id IS NULL,
+		jsonb_each(to_jsonb(f)) o WHERE f.id = $1 AND o.value IS DISTINCT FROM to_jsonb(n) -> o.key`, a).Scan(&columns); err != nil {
+		t.Fatal(err)
+	}
+	return columns
 }

@@ -368,12 +368,13 @@ This will be the first public release. **There is no upgrade path from an instal
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
-- **A workspace can set shorter times for the access of agents, apps and devices:** the longest time without use, and the
-  longest time in all, also for accesses that somebody keeps until they end them. Nothing is set at first. An access
-  that a new limit would end within 7 days goes on for those days, or until the end it had, and its person is told. A longer
-  time takes the admin's passkey and brings nothing back that has ended. For now in the API only
-  (`/v1/admin/settings/access-limits`, with a preview of whom it reaches). `limited_by` says of each access whether its
-  person, whoever runs kelso or the workspace set its end, and `idle_limit_s` how long it lasts without use.
+- **A workspace can set shorter times for the access of agents, apps and devices:** the longest time without use, and
+  the longest time in all, also for accesses that somebody keeps until they end them. Nothing is set at first. An
+  access that a new limit would end within 7 days goes on for those days, or until the end it had, and its person is
+  told. A longer time takes the admin's passkey and brings nothing back that has ended. The permissions page says whom
+  a shorter time reaches before you save it, and so does the API (`/v1/admin/settings/access-limits`). `limited_by`
+  says of each access whether its person, whoever runs kelso or the workspace set its end, and `idle_limit_s` how long
+  it lasts without use.
 - **A token or an agent's login that is limited to connections keeps their ids.** You still write names or ids; what the API
   returns are ids (`connections` of an agent's login and of a signed-in device, with the names of now in
   `connection_labels`). So the login goes on after a rename. A name that no connection you can use has is refused, where it
@@ -393,6 +394,10 @@ This will be the first public release. **There is no upgrade path from an instal
   end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
   which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
   without one, and `until_ended` says whether it is kept.
+- An agent whose key may have been copied, or whose machine is gone, can get a new key and stay the same agent, over the API for
+  now: `POST /v1/agents/{agent}/reset`, with your confirmation, stops everything of the old key at once and gives you a code; with
+  it the agent's machine binds a new key within 10 minutes (`POST /v1/agents/{agent}/key`). Limits, end, last use and what the agent
+  has read stay. Its watches pause with the new `paused_reason` `reset`, and the agent can't resume them itself.
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
@@ -426,6 +431,11 @@ This will be the first public release. **There is no upgrade path from an instal
   stays closed, and such a login shows as stopped in the list of devices (`stopped`), until you remove it. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
   [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an app does at each answer.
+- An approval no longer fails because the work session of its app or agent went on in the next one: it runs in the session of
+  now, decided by the policy and the taint of now, and starts the next session itself if nobody has renewed since. The same request
+  joins the approval that waits, and the pages of an approved long read go on. A session that somebody closed still ends its
+  approvals, and so do a lent agent's session and one in a managed workspace. An approval to release a withheld item, or for
+  another of kelso's own operations, stays with its session and fails with `session_went_on`.
 - Removing a member (`DELETE /v1/admin/users/{user}`) and leaving a workspace answer 200 with a body, no longer 204: it
   says what became of the drafts of their personal connections. A connection's page, and the answers to disabling and
   removing it, have `drafts` too.

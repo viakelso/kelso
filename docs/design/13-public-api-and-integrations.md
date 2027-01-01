@@ -433,8 +433,9 @@ contract:
 - To end the access yourself, revoke the first refresh token: all that was exchanged from it ends too. Without it, revoke
   every refresh token you have.
 - After a renewal the token answer may name another `kelso_session`. Don't store it as something that stays.
-- With the old session go its pseudonyms (`[PERSON_3]`), its withheld items and its undecided approvals. Read again what is
-  needed, and ask again for what still has to be done.
+- With the old session go its pseudonyms (`[PERSON_3]`) and its withheld items: read again what is needed. Its approvals stay,
+  and one that is given runs in the session of then. In a workspace that your product manages they go too: ask again for what
+  still has to be done.
 - **An agent the app started** ends at its session's limits. Its token endpoint answers `invalid_grant` with
   `code: session_ended`. Start another agent; the person has nothing to do.
 

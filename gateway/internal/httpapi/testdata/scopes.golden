@@ -172,6 +172,7 @@ RemoveUser admin:users
 RenameBroker admin:brokers
 RenameConnection admin:connections admin:personal_connections
 RequestContentRelease content:release
+ResetAgentKey -
 RestoreManagedWorkspace workspaces:manage
 ResumeManagedWorkspace workspaces:manage
 ResumeWatch events:watch

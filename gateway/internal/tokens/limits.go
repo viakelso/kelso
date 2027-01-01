@@ -96,14 +96,15 @@ func (l WorkspaceLimits) looserThan(o WorkspaceLimits) bool {
 	return later(l.IdleMax, o.IdleMax) || later(l.AgeMax, o.AgeMax)
 }
 
-// within refuses limits that are no limits of a workspace under the host's.
-func (l WorkspaceLimits) within(host AccessLimits) error {
+// within refuses limits that are no limits of a workspace under the host's. One that stays as it was isn't looked at: the host may
+// have become stricter since, and then the host's holds.
+func (l WorkspaceLimits) within(host AccessLimits, was WorkspaceLimits) error {
 	for _, c := range []struct {
-		name      string
-		own, host int32
-	}{{"idle_max_s", l.IdleMax, host.IdleMax}, {"age_max_s", l.AgeMax, host.AgeMax}} {
+		name           string
+		own, was, host int32
+	}{{"idle_max_s", l.IdleMax, was.IdleMax, host.IdleMax}, {"age_max_s", l.AgeMax, was.AgeMax, host.AgeMax}} {
 		switch {
-		case c.own == 0:
+		case c.own == 0 || c.own == c.was:
 		case time.Duration(c.own)*time.Second < minAccessLimit || time.Duration(c.own)*time.Second > maxAccessLimit:
 			return kelso.New(problem.InvalidInput, c.name+": at least a day and at most 50 years")
 		case c.host != 0 && c.own > c.host:
@@ -241,7 +242,7 @@ func (a *AccessLimiter) setOwn(ctx context.Context, p core.Principal, want Works
 				if was != nil && s.Own != *was {
 					return s, kelso.New(problem.Conflict, "somebody changed these limits in the meantime; look at them again")
 				}
-				if err := want.within(s.Holds); err != nil {
+				if err := want.within(s.Holds, s.Own); err != nil {
 					return s, err
 				}
 				if out.Loosens = want.looserThan(s.Own); out.Loosens && !stepped {

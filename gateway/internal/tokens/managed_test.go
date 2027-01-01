@@ -60,6 +60,12 @@ func (h *halfway) Standing(ctx context.Context, wsp core.WorkspaceID) core.Stand
 
 func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 	t.Helper()
+	return setupManagedAfter(t, func(*managedEnv) {}, mod...)
+}
+
+// setupManagedAfter is setupManaged with what before does while the workspace isn't managed yet.
+func setupManagedAfter(t *testing.T, before func(*managedEnv), mod ...func(*tokens.Config)) *managedEnv {
+	t.Helper()
 	m := &managedEnv{gap: &between{}}
 	m.env = setupDeps(t, func(d *tokens.Deps) {
 		// The home workspace is another one: it is never managed.
@@ -103,6 +109,7 @@ func setupManaged(t *testing.T, mod ...func(*tokens.Config)) *managedEnv {
 	m.dev = m.login(m.user, m.dk, "ops:read agents:mint")
 	m.a, m.ak = m.agent(m.mustVerify(m.dev.AccessToken, m.dk), "a")
 	m.agt = m.mustExchange(m.dev.AccessToken, m.a, m.ak, exch{})
+	before(m)
 	storetest.Manage(t, m.db, string(m.wsp), string(m.app))
 	storetest.SetFamilyKey(t, m.db, string(m.wsp), "act-1")
 	m.p, m.ap = m.mustVerify(m.dev.AccessToken, m.dk), m.mustVerify(m.agt.AccessToken, m.ak)

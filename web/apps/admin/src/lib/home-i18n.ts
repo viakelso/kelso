@@ -94,6 +94,7 @@ const en = {
       source_failing: "paused after its source kept failing",
       consent: "its app needs consent again",
       stopped: "paused by a stop until it is resumed",
+      reset: "paused since its agent got a new key",
     } as Record<NonNullable<Watch["paused_reason"]>, string>,
   },
   changes: {

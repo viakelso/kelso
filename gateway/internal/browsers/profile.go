@@ -70,7 +70,7 @@ func (s *Service) changeIn(ctx context.Context, q *store.Queries, con string, fn
 	}
 	if p.dirty {
 		if err := q.BrowserProfileSet(ctx, store.BrowserProfileSetParams{Number: p.row.Number, Want: p.row.Want, SessionID: p.row.SessionID,
-			LeaseEnd: p.row.LeaseEnd, WorkspaceID: string(s.cfg.Workspace), ConnectionID: con}); err != nil {
+			LeaseEnd: p.row.LeaseEnd, UncertainSince: p.row.UncertainSince, WorkspaceID: string(s.cfg.Workspace), ConnectionID: con}); err != nil {
 			return err
 		}
 	}
@@ -134,6 +134,9 @@ func runningOf(row store.BrowserProfile) (*v1.Running, error) {
 
 // next gives the free profile to the first in the queue who may still have it. It reports whether there is one.
 func (p *profile) next() (bool, error) {
+	if p.uncertainHere() {
+		return false, nil
+	}
 	if p.atProvider() {
 		if held, err := p.holding(); err != nil || held != nil {
 			return false, err // by a browser without a session that anybody remembers
@@ -187,34 +190,48 @@ func (p *profile) end(b *store.BrowserSession, reason string) error {
 		return p.endBrowser(reason)
 	}
 	if p.row.LeaseEnd == nil {
-		p.lease(p.now.Add(Lease))
+		p.lease(p.now.Add(Lease)) // for the host's word
 	}
 	p.wantNone()
 	return nil
 }
 
-// stop is for a host that has something else than this gateway knows of. It ends the current session with a state above
-// the host's number. The host may have a lease that this gateway, restored from a backup, doesn't remember.
-func (p *profile) stop(above int64, reason string) error {
-	p.row.Number = max(p.row.Number, above)
-	if p.cur == nil {
-		p.wantNone()
+// uncertainHere reports whether nobody can tell if a browser of the profile runs on its worker. Nobody gets the profile then.
+func (p *profile) uncertainHere() bool { return p.row.UncertainSince != nil }
+
+// unsure keeps the profile from everybody until its host has said that no browser runs. No time does that.
+func (p *profile) unsure() error {
+	p.row.LeaseEnd, p.dirty = nil, true
+	if p.uncertainHere() {
 		return nil
 	}
-	p.lease(p.now.Add(Lease))
-	if p.cur.State == stateEnding {
+	p.row.UncertainSince = &p.now
+	return p.s.audit(p.ctx, p.q, core.AuditConfig, EventUncertain, map[string]any{"connection": p.row.ConnectionID, "host": deref(p.con.BrowserHostID),
+		"session": deref(p.row.SessionID)})
+}
+
+// stop is for a host that has something else than this gateway knows of. It ends the current session with a state above
+// the host's number. The host may run a browser that this gateway, restored from a backup, doesn't remember.
+func (p *profile) stop(above int64, reason string) error {
+	p.row.Number = max(p.row.Number, above)
+	if err := p.unsure(); err != nil {
+		return err
+	}
+	if p.cur == nil || p.cur.State == stateEnding {
 		p.wantNone()
 		return nil
 	}
 	return p.end(p.cur, reason)
 }
 
-// finish is called when the browser of the current session is certainly gone.
+// finish is called when the profile's browser is certainly gone, that of the current session or one nobody knows of.
 func (p *profile) finish(reason string) error {
-	if err := p.ended(p.cur, reason); err != nil {
-		return err
+	if p.cur != nil {
+		if err := p.ended(p.cur, reason); err != nil {
+			return err
+		}
 	}
-	p.cur, p.row.SessionID, p.row.LeaseEnd, p.dirty = nil, nil, nil, true
+	p.cur, p.row.SessionID, p.row.LeaseEnd, p.row.UncertainSince, p.dirty = nil, nil, nil, nil, true
 	if found, err := p.next(); found || err != nil {
 		return err
 	}

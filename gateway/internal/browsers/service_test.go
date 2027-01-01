@@ -941,6 +941,8 @@ func TestWaitingTooLong(t *testing.T) {
 	w.isOver(first, stateEnding, "waited_too_long") // the host may be starting it
 	w.clock.Advance(Lease)
 	sweep()
+	w.isOver(first, stateEnding, "waited_too_long")
+	w.reach(con, 0)
 	w.isOver(first, stateEnded, "waited_too_long")
 	if got := w.wanted(con); got.Want != nil || got.SessionID != nil {
 		t.Errorf("%+v", got)
@@ -964,7 +966,7 @@ func TestAskedForIsForgotten(t *testing.T) {
 	w.isOver(kept.ID, stateAsked, "")
 }
 
-// A question that comes after the lease has run out renews nothing: the browser is gone by then.
+// A question that comes after the lease has run out renews nothing. It is no word that the browser is gone.
 func TestLateQuestion(t *testing.T) {
 	w := testWorld(t)
 	con := w.profile("shop")
@@ -973,6 +975,8 @@ func TestLateQuestion(t *testing.T) {
 	if w.renew(con, 0) {
 		t.Error("renewed")
 	}
+	w.isOver(id, stateEnding, "lease_ended")
+	w.reach(con, 0)
 	w.isOver(id, stateEnded, "lease_ended")
 }
 
@@ -1245,4 +1249,193 @@ func TestDatabaseRefuses(t *testing.T) {
 			t.Errorf("done: %s", sql)
 		}
 	}
+}
+
+func (w *world) hello(con string, st *v1.ProfileState) {
+	w.Helper()
+	st.ProfileId = con
+	if err := w.s().hello(w.ctx, w.from(), &v1.Hello{Profiles: []*v1.ProfileState{st}}); err != nil {
+		w.Fatal(err)
+	}
+}
+
+func (w *world) sweep() {
+	w.Helper()
+	if err := w.s().Sweep(w.ctx); err != nil {
+		w.Fatal(err)
+	}
+}
+
+// Only a host that says "none" frees the profile of a session that it no longer names. Access ends either way.
+func TestHostNamesNoSession(t *testing.T) {
+	for name, c := range map[string]struct {
+		said v1.Presence
+		free bool
+	}{
+		"none":            {v1.Presence_PRESENCE_NONE, true},
+		"unsure":          {v1.Presence_PRESENCE_UNSURE, false},
+		"it doesn't say":  {v1.Presence_PRESENCE_UNSPECIFIED, false},
+		"another's":       {v1.Presence_PRESENCE_RUNNING, false},
+		"a newer meaning": {99, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := testWorld(t)
+			con := w.profile("shop")
+			p := w.agent(w.owner.ID)
+			first, second := w.ran(p, con), w.approved(p, con)
+			w.hello(con, &v1.ProfileState{Number: uint64(w.wanted(con).Number), Presence: c.said})
+			if c.free {
+				w.isOver(first, stateEnded, "browser_gone")
+				if got := deref(w.wanted(con).SessionID); got != second {
+					t.Errorf("%q has the profile", got)
+				}
+				return
+			}
+			w.isOver(first, stateEnding, "browser_gone")
+			w.isOver(second, stateWaiting, "")
+			w.uncertain(p, second)
+			// Much later the host has cleaned up. It hasn't heard yet what is wanted.
+			w.clock.Advance(MaxWait / 2)
+			w.sweep()
+			w.hello(con, &v1.ProfileState{Number: 1, Presence: v1.Presence_PRESENCE_NONE})
+			w.isOver(first, stateEnded, "browser_gone")
+			if got := w.wanted(con); deref(got.SessionID) != second || got.UncertainSince != nil {
+				t.Errorf("%+v", got)
+			}
+		})
+	}
+}
+
+// uncertain fails unless who waits hears why, and isn't told that somebody could release the profile.
+func (w *world) uncertain(p core.Principal, id string) {
+	w.Helper()
+	got, err := w.s().Get(w.ctx, p, id)
+	if err != nil || !strings.Contains(got.Uncertain, "until its worker is back") || strings.Contains(got.Uncertain, "release") {
+		w.Errorf("%+v, %v", got, err)
+	}
+	if n := len(w.said(EventUncertain)); n != 1 {
+		w.Errorf("%d audit entries", n)
+	}
+}
+
+// A session that never started waits for its host, which has nothing running and hasn't heard of it.
+func TestHostHasNotHeard(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	id := w.approved(w.agent(w.owner.ID), con)
+	w.hello(con, &v1.ProfileState{Number: 1, Presence: v1.Presence_PRESENCE_NONE})
+	w.isOver(id, stateWaiting, "")
+	if got := deref(w.wanted(con).SessionID); got != id {
+		t.Errorf("%q has the profile", got)
+	}
+}
+
+// A session was closed before its host said that its browser runs. The host comes back without one, and that ends it.
+func TestNoneEndsAnEndingSession(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	id := w.approved(p, con)
+	if err := w.s().Close(w.ctx, p, id); err != nil {
+		t.Fatal(err)
+	}
+	w.isOver(id, stateEnding, "closed")
+	w.hello(con, &v1.ProfileState{Number: 1, Presence: v1.Presence_PRESENCE_NONE})
+	w.isOver(id, stateEnded, "closed")
+}
+
+// No time frees a profile whose host is away, whoever asks for it.
+func TestNoTimeFreesAProfile(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	first := w.ran(w.agent(w.owner.ID), con)
+	w.clock.Advance(Lease)
+	w.sweep()
+	w.isOver(first, stateEnding, "lease_ended")
+	for range 3 {
+		w.clock.Advance(24 * time.Hour)
+		w.sweep()
+	}
+	w.isOver(first, stateEnding, "lease_ended")
+	p := w.agent(w.owner.ID) // the first one's access has ended by now
+	second := w.approved(p, con)
+	w.isOver(second, stateWaiting, "")
+	w.uncertain(p, second)
+	list, err := w.s().Uncertain(w.ctx, w.owner, con)
+	if err != nil || len(list) != 1 || list[0].Run != "" || list[0].Until != nil {
+		t.Errorf("%+v, %v", list, err)
+	}
+	w.reach(con, 0)
+	w.isOver(first, stateEnded, "lease_ended")
+	if got := deref(w.wanted(con).SessionID); got != second {
+		t.Errorf("%q has the profile", got)
+	}
+}
+
+// A restored gateway knows of no session, and its host is further than it. What the host runs isn't known, so nobody gets the
+// profile before the host has confirmed the new number.
+func TestRestoredWithoutASession(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	w.hello(con, &v1.ProfileState{Number: 9, SessionId: ids.New(ids.PrefixBrowserSession), Presence: v1.Presence_PRESENCE_RUNNING})
+	since := w.wanted(con).UncertainSince
+	w.clock.Advance(time.Minute)
+	w.hello(con, &v1.ProfileState{Number: 19, Presence: v1.Presence_PRESENCE_RUNNING}) // still the same uncertainty
+	if got := w.wanted(con).UncertainSince; since == nil || got == nil || !got.Equal(*since) {
+		t.Errorf("uncertain since %v, then since %v", since, got)
+	}
+	id := w.approved(p, con)
+	w.uncertain(p, id)
+	if got := w.wanted(con); got.Number != 20 || got.Want != nil || got.SessionID != nil {
+		t.Errorf("%+v", got)
+	}
+	w.reach(con, v1.Failure_FAILURE_NUMBER) // says nothing about the browser
+	if got := w.wanted(con); got.UncertainSince == nil {
+		t.Errorf("%+v", got)
+	}
+	w.reach(con, 0)
+	if got := w.wanted(con); deref(got.SessionID) != id || got.UncertainSince != nil {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A workspace that is being deleted waits for the browsers of its own workers too, unless a worker is gone for good.
+func TestSealWaitsForTheHost(t *testing.T) {
+	for name, settle := range map[string]func(w *world, con string){
+		"the host's word": func(w *world, con string) { w.reach(con, 0) },
+		"a host that is gone": func(w *world, _ string) {
+			w.exec(`UPDATE browser_hosts SET status = 'gone'`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := testWorld(t)
+			con := w.profile("shop")
+			w.ran(w.agent(w.owner.ID), con)
+			w.closes()
+			refused := func() {
+				t.Helper()
+				if err := w.st.SealWorkspace(w.ctx, w.wsp, 1); err == nil || !strings.Contains(err.Error(), "the browser profile "+con) {
+					t.Errorf("sealed, or for another reason not: %v", err)
+				}
+			}
+			refused()
+			w.clock.Advance(Lease)
+			w.sweep()
+			refused()
+			settle(w, con)
+			w.seals()
+		})
+	}
+	t.Run("restored, without a session", func(t *testing.T) {
+		w := testWorld(t)
+		con := w.profile("shop")
+		w.hello(con, &v1.ProfileState{Number: 9, Presence: v1.Presence_PRESENCE_RUNNING})
+		w.closes()
+		if err := w.st.SealWorkspace(w.ctx, w.wsp, 1); err == nil {
+			t.Error("sealed")
+		}
+		w.reach(con, 0)
+		w.seals()
+	})
 }

@@ -106,6 +106,7 @@ var Fakes = Sides{
 const (
 	trustsEqualNumber    = "gateway trusts an equal number"
 	staysBehind          = "gateway stays behind the host"
+	freesAfterLease      = "gateway frees a profile when the lease is over"
 	runsOnAfterConflict  = "host runs on after a conflict"
 	knowsOnlyLastSession = "host knows only the last session"
 	needsNoAnswer        = "host gives a lease before the first answer"

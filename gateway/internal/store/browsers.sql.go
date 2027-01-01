@@ -810,7 +810,7 @@ func (q *Queries) BrowserProfileConnection(ctx context.Context, workspaceID stri
 }
 
 const browserProfileGet = `-- name: BrowserProfileGet :many
-SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2
+SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2
 `
 
 func (q *Queries) BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error) {
@@ -837,6 +837,7 @@ func (q *Queries) BrowserProfileGet(ctx context.Context, workspaceID string, con
 			&i.EverySite,
 			&i.UnclearStart,
 			&i.ReleasedAt,
+			&i.UncertainSince,
 		); err != nil {
 			return nil, err
 		}
@@ -889,7 +890,7 @@ func (q *Queries) BrowserProfileInsertAtProvider(ctx context.Context, arg Browse
 
 const browserProfileLock = `-- name: BrowserProfileLock :many
 
-SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE
+SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE
 `
 
 // Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
@@ -918,6 +919,7 @@ func (q *Queries) BrowserProfileLock(ctx context.Context, workspaceID string, co
 			&i.EverySite,
 			&i.UnclearStart,
 			&i.ReleasedAt,
+			&i.UncertainSince,
 		); err != nil {
 			return nil, err
 		}
@@ -954,17 +956,19 @@ func (q *Queries) BrowserProfileRelease(ctx context.Context, now time.Time, work
 }
 
 const browserProfileSet = `-- name: BrowserProfileSet :exec
-UPDATE browser_profiles SET number = $1, want = $2, session_id = $3, lease_end = $4
-WHERE workspace_id = $5 AND connection_id = $6
+UPDATE browser_profiles SET number = $1, want = $2, session_id = $3, lease_end = $4,
+  uncertain_since = $5
+WHERE workspace_id = $6 AND connection_id = $7
 `
 
 type BrowserProfileSetParams struct {
-	Number       int64
-	Want         json.RawMessage
-	SessionID    *string
-	LeaseEnd     *time.Time
-	WorkspaceID  string
-	ConnectionID string
+	Number         int64
+	Want           json.RawMessage
+	SessionID      *string
+	LeaseEnd       *time.Time
+	UncertainSince *time.Time
+	WorkspaceID    string
+	ConnectionID   string
 }
 
 // The wanted state with its number, the session that has the profile and its lease, in one step.
@@ -974,6 +978,7 @@ func (q *Queries) BrowserProfileSet(ctx context.Context, arg BrowserProfileSetPa
 		arg.Want,
 		arg.SessionID,
 		arg.LeaseEnd,
+		arg.UncertainSince,
 		arg.WorkspaceID,
 		arg.ConnectionID,
 	)

@@ -322,8 +322,8 @@ type TokenService interface {
 	// returns the principal with its effective constraints (the intersection along the chain).
 	VerifyAccess(ctx context.Context, req AccessRequest) (Principal, error)
 	// CheckLineage re-validates a stored requester at approval execution (08 State machine, rule 3): the family and
-	// every ancestor still unrevoked and the request still inside the family's current constraints. It returns the
-	// requester as a principal with the current session taint.
+	// every ancestor still unrevoked and the request still inside the family's current constraints. A session of the request
+	// that ran out may go on in a next one, which this starts. It returns the requester in the session it acts in now.
 	CheckLineage(ctx context.Context, wsp WorkspaceID, family FamilyID, d Descriptor) (Principal, error)
 	// RevokeFamily revokes a family and its subtree immediately at every gateway instance.
 	RevokeFamily(ctx context.Context, wsp WorkspaceID, family FamilyID, reason string) error

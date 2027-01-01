@@ -51,6 +51,8 @@ func TestWrongFakes(t *testing.T) {
 	for _, c := range []struct{ rule, inCase string }{
 		{trustsEqualNumber, "a restored gateway has the same number"},
 		{staysBehind, "a restored gateway is behind"},
+		{freesAfterLease, "the host is cut off"},
+		{freesAfterLease, "the gateway restarts"},
 		{runsOnAfterConflict, "one number with two contents"},
 		{knowsOnlyLastSession, "a session starts once"},
 		{needsNoAnswer, "no lease before the first answer"},
