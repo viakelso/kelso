@@ -132,6 +132,7 @@ func poolOAuthAppSet(ctx context.Context, h *poolHost, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	h.notifyApps()
 	to := ". Its secret goes only to " + strings.Join(servers, " and ")
 	switch {
 	case !created:
@@ -155,6 +156,7 @@ func poolOAuthAppAllow(_ context.Context, h *poolHost, raw json.RawMessage) (any
 	if err := h.signIn.Allow(in.Connector, in.ClientID, in.ManagingApp, in.Allow); err != nil {
 		return nil, oauthAppError(err)
 	}
+	h.notifyApps()
 	if in.Allow {
 		return "workspaces of " + in.ManagingApp + " may sign in at " + in.Connector + " with this app. If " + in.ManagingApp +
 			" has an app of its own there, that one is used" + note, nil
@@ -171,6 +173,7 @@ func poolOAuthAppForget(ctx context.Context, h *poolHost, raw json.RawMessage) (
 	if err := h.signIn.ForgetPrevious(ctx, in.Connector, in.ClientID); err != nil {
 		return nil, oauthAppError(err)
 	}
+	h.notifyApps()
 	return "only the present secret is used", nil
 }
 
@@ -182,6 +185,7 @@ func poolOAuthAppRemove(ctx context.Context, h *poolHost, raw json.RawMessage) (
 	if err := h.signIn.Remove(ctx, in.Connector, in.ClientID); err != nil {
 		return nil, oauthAppError(err)
 	}
+	h.notifyApps()
 	return "removed the OAuth app. Sign-ins made with it aren't renewed: people sign in again with another one", nil
 }
 
@@ -268,4 +272,17 @@ func poolOAuthAppCommand(name string, rest []string, e *env, fs *flag.FlagSet, c
 		return call("pool.oauth-app.forget", in)
 	}
 	return call("pool.oauth-app.remove", in)
+}
+
+// notifyApps reports host app changes to every open store, including stores with no credential yet.
+func (h *poolHost) notifyApps() {
+	h.mu.Lock()
+	var apps []*app
+	for _, a := range h.apps {
+		apps = append(apps, a)
+	}
+	h.mu.Unlock()
+	for _, a := range apps {
+		a.notify()
+	}
 }

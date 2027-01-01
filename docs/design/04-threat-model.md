@@ -703,6 +703,15 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |
 
 
+### Pool sign-in offers
+
+A pool's existing consent report can describe OAuth sign-in availability even without a credential. App choice follows
+the immutable enrolment and the host's list/permissions, never a gateway-supplied product or client. The snapshot
+contains only connector/authorization identifiers and product/shared availability, without client ids, product names
+or secrets; building it never opens a secret or contacts a provider. Unknown state is explicit. Host app changes notify
+open stores, and health reports detect changes independently. The report does not authorize an exchange or a call:
+those still check the current host state themselves.
+
 ### Staged pool sign-in orders
 
 A pool advertises staging_v1 only with the staged handler and immutable managing-app enrolment. A signed staging hash

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/leakscan"
 	"viakelso.com/kelso/broker/internal/mail"
@@ -32,6 +33,7 @@ import (
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 	"viakelso.com/kelso/pkg/tunnelwire"
 )
@@ -235,11 +237,20 @@ func (a *app) wire(ctx context.Context) error {
 	var list func() (brokerlocal.HostList, error)
 	var lists func() ([]store.ListChange, error)
 	var oauthApp func(connector, client string) (string, bool, error)
+	var signIns func() (*brokerv1.SignInOffers, error)
 	if a.in != nil {
 		limits, list, lists = a.in.host.limits, a.in.host.reg.HostList, a.in.host.reg.HostListChanges
 		oauthApp = a.in.host.reg.OAuthApp
+		if app := a.st.ManagingApp(); app != "" {
+			offered := a.in.host.signIn.Of(app)
+			var manifests []manifest.Manifest
+			for _, m := range ms.All() {
+				manifests = append(manifests, m.Manifest)
+			}
+			signIns = func() (*brokerv1.SignInOffers, error) { return offered.SignIns(manifests) }
+		}
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err

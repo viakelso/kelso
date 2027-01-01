@@ -763,6 +763,20 @@ message ConsentReport {
   uint64 number = 1;
   // The slots with a credential, and those in which somebody withdrew. In every other one nobody is refused.
   repeated SlotConsents slots = 2;
+  // Pool-store sign-in availability from the host, also before the store has credentials. Absent: unknown/older broker.
+  SignInOffers sign_ins = 3;
+}
+
+message SignInOffers {
+  repeated SignInOffer offers = 1; // a complete snapshot, ordered by ConsentReport.number and Hello.run
+}
+
+message SignInOffer {
+  string connector = 1;
+  uint32 major = 2;
+  string authorization = 3; // manifest OAuth authorization variant id
+  string app = 4; // "product" or "shared" when offered; no client id or product name
+  string reason = 5; // empty when offered, otherwise "no_oauth_app" or "app_needs_servers"
 }
 
 message SlotConsents {

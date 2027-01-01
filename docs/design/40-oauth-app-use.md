@@ -509,7 +509,10 @@ If both the table and the missing consent refuse, the reason is the table's, so 
 that is refused afterwards. For a history the reasons of [39](39-long-reads.md#possible-and-permitted) are added.
 
 The answer never names another product. `abilities` on a connection, and in the list of what a managing app can offer,
-say the same before anybody signs in.
+say the same before anybody signs in. For an empty managed pool store, the broker's existing consent report also
+carries [sign-in offers](37-managed-workspaces.md#oauth-apps), chosen by its host: connector, authorization, whether the
+app is the product's or shared, or `no_oauth_app`. It sends no new client id or product name. Unknown reports grant no
+availability, and these offers do not replace the per-credential use decision.
 
 ## What the broker can't know
 
