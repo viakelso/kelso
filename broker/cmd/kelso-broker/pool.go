@@ -314,9 +314,7 @@ func (h *poolHost) openStore(ctx context.Context, o *pool.Opened) (pool.Runner, 
 		a.repin(gid)
 	}
 	// Only now, so that a change of the list either finds this store in h.apps or is noted here.
-	if err := a.state.NoteHostList(); err != nil {
-		a.log.Error("change log: the host's list", "err", err)
-	}
+	_ = h.noteHostList(a) // it logs what fails, and the next change or opening writes it down
 	return poolStore{a}, nil
 }
 
@@ -666,10 +664,19 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 	if len(args) == 0 {
 		return usagef("pool: missing subcommand\n\n%s", poolUsage)
 	}
+	help := func(arg string) bool { return slices.Contains([]string{"help", "-h", "-help", "--help"}, arg) }
 	name, rest := args[0], args[1:]
+	if help(name) {
+		_, err := fmt.Fprint(e.stdout, poolUsage)
+		return err
+	}
 	if slices.Contains([]string{"managing-app", "ordinary", "host-list", "limits", "store"}, name) {
 		if len(rest) == 0 {
 			return usagef("pool %s: missing subcommand\n\n%s", name, poolUsage)
+		}
+		if help(rest[0]) {
+			_, err := fmt.Fprint(e.stdout, poolUsage)
+			return err
 		}
 		name, rest = name+" "+rest[0], rest[1:]
 	}

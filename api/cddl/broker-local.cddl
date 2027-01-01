@@ -68,7 +68,7 @@ change-log-entry = {
   prev_digest: bstr .size 32,
   new_digest: bstr .size 32,
   outcome: "applied" / "clipped" / "refused" / "applied_locally",
-  ? code: tstr,
+  ? code: tstr,                              ; "changes_missing": of a pool's host list, changes between the two digests aren't here
   prev: bstr .size 32                        ; hash of the previous log entry (all zero for the first)
 }
 

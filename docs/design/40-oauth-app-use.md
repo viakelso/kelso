@@ -246,9 +246,11 @@ many sign-ins it concerns. A withdrawal names the id too, so it stops holding fo
 command counts those as well. The list belongs to one broker, so a host with several applies it on each.
 
 **A broker pool has one list for all its stores** (`kelso-broker pool host-list`). It always counts as hosted. A store reads it
-whenever it needs it and takes none of its own, so a change counts in every store at once; each writes the change into its own
-change log, one that isn't in use when it is opened. The command asks the stores in use whose sign-ins the change
-concerns, and says how many it couldn't ask.
+whenever it needs it and takes none of its own, so a change counts in every store at once; each writes every change into its own
+change log, in order. One that isn't in use, or couldn't write, catches up when it is opened or the list is applied again. The pool
+keeps the last 100 changes for that; a store that missed more has an entry with the code `changes_missing` in their place. The
+command asks the stores in use whose sign-ins the change concerns, and says how many it couldn't ask. It waits 15 seconds for them
+in all. If somebody else changes the list while it asks, it asks once more, and then gives up without a change.
 
 An app that the list doesn't name is recorded without a consent. It is another consumer than anybody who has one, so its
 sign-in on their credential is refused like a listed app's. Only a gateway that doesn't say who begins, because it is

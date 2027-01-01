@@ -4,7 +4,9 @@ package pool
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,6 +42,8 @@ var (
 	ErrRemoved = errors.New("pool: the store is removed")
 	// ErrNotFound is returned for a workspace without an enrolment.
 	ErrNotFound = errors.New("pool: no such enrolment")
+	// ErrListChanged is returned for a host's list that should replace another one than the present.
+	ErrListChanged = errors.New("pool: the host's list was changed meanwhile")
 )
 
 // State is how far an enrolment is. It only moves on.
@@ -81,8 +85,9 @@ const formatRegister = 1
 var (
 	bucketMeta   = []byte("meta")
 	bucketApps   = []byte("apps")
-	bucketStores = []byte("stores") // by workspace
-	bucketFormer = []byte("former") // by workspace and enrolment: what bucketStores had before the workspace got its next store
+	bucketStores = []byte("stores")     // by workspace
+	bucketFormer = []byte("former")     // by workspace and enrolment: what bucketStores had before the workspace got its next store
+	bucketLists  = []byte("host_lists") // the last changes of the host's list, by number (8 bytes, big-endian)
 
 	keyFormat   = []byte("format")
 	keyPool     = []byte("pool")
@@ -204,21 +209,92 @@ func (r *Register) HostList() (l brokerlocal.HostList, err error) {
 	return l, nil
 }
 
-// SetHostList replaces the host's list, one that can't be read too, and says whether that changed it.
-func (r *Register) SetHostList(l brokerlocal.HostList) (changed bool, err error) {
+// keptLists is how many changes of the host's list stay for the stores that haven't noted them yet.
+const keptLists = 100
+
+type listChange struct {
+	Prev []byte `cbor:"prev"`
+	Next []byte `cbor:"next"`
+}
+
+// HostListNumber returns the number of the last change of the host's list, 0 before the first, also when the list can't be read.
+func (r *Register) HostListNumber() (n uint64, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error { n, _, err = lastList(tx); return err })
+	return n, err
+}
+
+// HostListChanges returns the last changes of the host's list, the oldest first.
+func (r *Register) HostListChanges() (out []store.ListChange, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketLists)
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(k, v []byte) error {
+			c, err := readList(k, v)
+			out = append(out, c)
+			return err
+		})
+	})
+	return out, err
+}
+
+func lastList(tx *bolt.Tx) (n uint64, digest []byte, err error) {
+	if b := tx.Bucket(bucketLists); b != nil {
+		if k, v := b.Cursor().Last(); k != nil {
+			c, err := readList(k, v)
+			return c.Number, c.Next, err
+		}
+	}
+	none, err := brokerlocal.HostListDigest(brokerlocal.HostList{Hosted: true})
+	return 0, none, err
+}
+
+func readList(k, v []byte) (store.ListChange, error) {
+	var c listChange
+	if err := dcbor.Unmarshal(v, &c); err != nil || len(k) != 8 || len(c.Prev) != sha256.Size || len(c.Next) != sha256.Size {
+		return store.ListChange{}, errors.New("pool: a change of the host's list can't be read")
+	}
+	return store.ListChange{Number: binary.BigEndian.Uint64(k), Prev: c.Prev, Next: c.Next}, nil
+}
+
+// SetHostList replaces the host's list whose last change has the number at, one that can't be read too, and says whether that
+// changed it. The change gets the next number in the same step, for the stores' change logs.
+func (r *Register) SetHostList(l brokerlocal.HostList, at uint64) (changed bool, err error) {
 	l.V, l.Hosted = brokerlocal.Version, true
 	next, err := brokerlocal.MarshalHostList(l)
 	if err != nil {
 		return false, err
 	}
 	err = r.update(func(tx *bolt.Tx) error {
+		n, prev, err := lastList(tx)
+		if err != nil {
+			return err
+		}
+		if n != at {
+			return ErrListChanged
+		}
 		m := tx.Bucket(bucketMeta)
 		old := m.Get(keyHostList)
 		if bytes.Equal(old, next) || old == nil && len(l.Products) == 0 {
 			return nil
 		}
 		changed = true
-		return m.Put(keyHostList, next)
+		digest := sha256.Sum256(next)
+		v, err := dcbor.Marshal(listChange{Prev: prev, Next: digest[:]})
+		if err != nil {
+			return err
+		}
+		lists, err := tx.CreateBucketIfNotExists(bucketLists)
+		if err != nil {
+			return err
+		}
+		if n >= keptLists {
+			if err := lists.Delete(binary.BigEndian.AppendUint64(nil, n+1-keptLists)); err != nil {
+				return err
+			}
+		}
+		return errors.Join(lists.Put(binary.BigEndian.AppendUint64(nil, n+1), v), m.Put(keyHostList, next))
 	})
 	return changed && err == nil, err
 }

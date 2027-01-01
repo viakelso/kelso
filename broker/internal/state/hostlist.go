@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"slices"
 
@@ -16,7 +17,8 @@ import (
 // metaHostList is the store meta key of the host's list (dCBOR host-list).
 const metaHostList = "host_list"
 
-// metaHostListNoted is the store meta key of the digest of the pool's list that the change log has last (NoteHostList).
+// metaHostListNoted is the store meta key of the last change of the pool's list that the change log has (NoteHostList): its number
+// (8 bytes, big-endian) and the digest of the list after it.
 const metaHostListNoted = "host_list_noted"
 
 // ErrPoolsList is returned for a list that is set in a pool's store: the pool has one for all of them.
@@ -159,51 +161,69 @@ func (s *State) SetHostList(l brokerlocal.HostList) (bool, error) {
 	return changed, err
 }
 
-// NoteHostList writes a change of the pool's list into this store's change log, as SetHostList does for a broker's own. The list
-// counts without it; a store that wasn't in use when the list changed notes it when it is opened.
+// NoteHostList writes the changes of the pool's list that this store hasn't noted into its change log, one after the other, as
+// SetHostList does for a broker's own. The list counts without it. A store that wasn't in use, or couldn't write, catches up the
+// next time. One that missed more than the pool keeps has an entry with the code changes_missing in their place.
 func (s *State) NoteHostList() error {
-	if s.poolList == nil {
+	if s.poolLists == nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	l, err := s.HostList()
+	changes, err := s.poolLists()
 	if err != nil {
 		return err
 	}
-	next, err := hostListDigest(l)
+	none, err := brokerlocal.HostListDigest(brokerlocal.HostList{Hosted: true})
 	if err != nil {
 		return err
 	}
-	none, err := hostListDigest(brokerlocal.HostList{V: brokerlocal.Version, Hosted: true})
-	if err != nil {
+	last := store.ListChange{Next: none}
+	if len(changes) > 0 {
+		last = changes[len(changes)-1]
+	}
+	var have []byte
+	if err := s.st.View(func(tx *store.Tx) error { have = tx.Meta(metaHostListNoted); return nil }); err != nil {
 		return err
 	}
-	noted := func(tx *store.Tx) []byte {
-		if d := tx.Meta(metaHostListNoted); d != nil {
-			return d
-		}
-		return none
-	}
-	same := false
-	if err := s.st.View(func(tx *store.Tx) error { same = bytes.Equal(noted(tx), next); return nil }); err != nil || same {
-		return err
+	now := append(binary.BigEndian.AppendUint64(nil, last.Number), last.Next...)
+	if bytes.Equal(have, now) {
+		return nil
 	}
 	return s.update(func(tx *store.Tx) error {
-		old := bytes.Clone(noted(tx))
-		if err := tx.PutMeta(metaHostListNoted, next); err != nil {
-			return err
+		entry := func(prev, next []byte, code string) error {
+			return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindSettings,
+				ID: brokerlocal.HostListID, PrevDigest: prev, NewDigest: next, Outcome: brokerlocal.OutcomeAppliedLocally, Code: code})
 		}
-		return s.logChange(tx, brokerlocal.ChangeLogEntry{Source: SourceLocal, Kind: brokerlocal.KindSettings,
-			ID: brokerlocal.HostListID, PrevDigest: old, NewDigest: next, Outcome: brokerlocal.OutcomeAppliedLocally})
+		if len(have) != len(now) {
+			// The store's first look. What the list was before the store came is no change of it.
+			changes = nil
+			if !bytes.Equal(last.Next, none) {
+				changes = []store.ListChange{{Prev: none, Next: last.Next}}
+			}
+		} else {
+			number, digest := binary.BigEndian.Uint64(have[:8]), have[8:]
+			i := slices.IndexFunc(changes, func(c store.ListChange) bool { return c.Number > number })
+			if i < 0 {
+				i = len(changes)
+			}
+			from := last.Next // where what the pool still has goes on
+			if i < len(changes) {
+				from = changes[i].Prev
+			}
+			follows := i < len(changes) && changes[i].Number == number+1 || last.Number == number
+			if !follows || !bytes.Equal(digest, from) { // too far behind, or the pool's register comes from another backup
+				if err := entry(digest, from, brokerlocal.CodeChangesMissing); err != nil {
+					return err
+				}
+			}
+			changes = changes[i:]
+		}
+		for _, c := range changes {
+			if err := entry(c.Prev, c.Next, ""); err != nil {
+				return err
+			}
+		}
+		return tx.PutMeta(metaHostListNoted, now)
 	})
-}
-
-func hostListDigest(l brokerlocal.HostList) ([]byte, error) {
-	b, err := brokerlocal.MarshalHostList(l)
-	if err != nil {
-		return nil, err
-	}
-	d := sha256.Sum256(b)
-	return d[:], nil
 }

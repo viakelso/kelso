@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -119,12 +121,113 @@ func TestPoolHostList(t *testing.T) {
 	is(first, "planner")
 }
 
-// A store whose disk hangs holds up neither the host's command nor the other stores.
+// A store that can't write holds up neither the command nor the others, however often the list changes meanwhile. Once it can, it
+// writes down every change, though the last list is the first one again.
+func TestAStoreThatHangsNotesEveryChangeLater(t *testing.T) {
+	f, h := newPool(t)
+	h.start(t)
+	stuck, other := h.want(t, f), h.want(t, f)
+	notes := func(workspace string) (n int) {
+		t.Helper()
+		log, err := h.inUse(workspace).state.ChangeLog(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range log {
+			if e.ID == brokerlocal.HostListID {
+				n++
+			}
+		}
+		return n
+	}
+	hangs, free := make(chan struct{}), make(chan struct{})
+	ended := make(chan error, 1)
+	go func() {
+		ended <- h.inUse(stuck).st.Update(func(*store.Tx) error { close(hangs); <-free; return nil })
+	}()
+	<-hangs
+	apps := h.status().Stores
+	planner := brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "planner", ManagingApp: apps[0].App}}}
+	for i, l := range []brokerlocal.HostList{planner, {}, planner, {}} {
+		began := time.Now()
+		if out, err := applyPoolHostList(context.Background(), h.pool, l, 200*time.Millisecond); err != nil || !strings.Contains(out, "applied") {
+			t.Fatalf("change %d: %s, %v", i, out, err)
+		}
+		if took := time.Since(began); took > 5*time.Second {
+			t.Errorf("change %d took %v", i, took)
+		}
+	}
+	eventually(t, "the other store has every change", func() bool { return notes(other) == 4 })
+	if n := notes(stuck); n != 0 {
+		t.Errorf("%d changes in the log of the store that can't write", n)
+	}
+	close(free)
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the store that hung has every change", func() bool { return notes(stuck) == 4 })
+}
+
+// What the command says is about the list that it replaced. One that came in between is looked at too, and when there is always
+// another one nothing changes.
+func TestAHostListThatChangesMeanwhile(t *testing.T) {
+	_, h := newPool(t)
+	h.start(t)
+	reg := h.pool.reg
+	app := "app_" + strings.Repeat("a", 26)
+	named := func(id string) brokerlocal.HostList {
+		return brokerlocal.HostList{Products: []brokerlocal.Product{{ID: id, ManagingApp: app}}}
+	}
+	present := func() string {
+		t.Helper()
+		l, err := reg.HostList()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(l.Products) == 0 {
+			return ""
+		}
+		return l.Products[0].ID
+	}
+	somebody := func(id string) {
+		t.Helper()
+		n, err := reg.HostListNumber()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.SetHostList(named(id), n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := 0
+	found, changed, err := replaceHostList(reg, named("mine"), func() string {
+		saw := present()
+		if asked++; asked == 1 {
+			somebody("theirs")
+		}
+		return saw
+	})
+	if err != nil || !changed || found != "theirs" || present() != "mine" {
+		t.Errorf("replaced %q, %v, %v, and now it is %q", found, changed, err, present())
+	}
+	asked = 0
+	if _, changed, err := replaceHostList(reg, named("again"), func() string {
+		asked++
+		somebody([]string{"one", "two", "three"}[asked-1])
+		return ""
+	}); !errors.Is(err, pool.ErrListChanged) || changed || present() != "two" {
+		t.Errorf("changed %v, %v, and now it is %q", changed, err, present())
+	}
+}
+
+// A store whose disk hangs holds up neither the host's command nor the other stores, and isn't asked again while it hangs.
 func TestAskingTheStoresWaitsForNoneForever(t *testing.T) {
 	h := &poolHost{apps: map[string]*app{"wsp_a": {dir: "a"}, "wsp_b": {dir: "b"}, "wsp_c": {dir: "c"}}}
 	hang := make(chan struct{})
 	defer close(hang)
-	got := askStores(h, 100*time.Millisecond, func(a *app) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	got := askStores(ctx, h, func(a *app) string {
 		if a.dir == "b" {
 			<-hang
 		}
@@ -132,5 +235,20 @@ func TestAskingTheStoresWaitsForNoneForever(t *testing.T) {
 	})
 	if len(got) != 2 || got["wsp_a"] != "a" || got["wsp_c"] != "c" {
 		t.Errorf("answers %v", got)
+	}
+	busy := &app{}
+	busy.hostList.scans = true
+	if l := h.scanHostList(context.Background(), busy, brokerlocal.HostList{}); !errors.Is(l.err, errStillAsked) {
+		t.Errorf("a store that hasn't answered yet was asked again: %v", l.err)
+	}
+}
+
+// A group of pool's commands says what is in it. The check of the operations guide asks it, too.
+func TestHelpOfThePoolsCommands(t *testing.T) {
+	h := &testPool{t: t, dir: t.TempDir()}
+	for _, args := range [][]string{{"pool", "--help"}, {"pool", "host-list", "--help"}} {
+		if out, err := h.cmd(args...); err != nil || !strings.Contains(out, "host-list show | apply") {
+			t.Errorf("%v: %v\n%s", args, err, out)
+		}
 	}
 }

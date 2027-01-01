@@ -106,6 +106,8 @@ type app struct {
 
 	late sync.WaitGroup // what the tunnel left to be written; run waits for it
 
+	hostList struct{ scans, notes, again bool } // what runs for the pool's list, guarded by poolHost.mu
+
 	mu     sync.Mutex // guards cfg and client
 	cfg    *config
 	client *tunnel.Client       // set while `run` serves
@@ -227,10 +229,11 @@ func (a *app) wire(ctx context.Context) error {
 	a.srcs = watch.NewSources(ms, a.opts.watchClock)
 	var limits *store.Limits
 	var list func() (brokerlocal.HostList, error)
+	var lists func() ([]store.ListChange, error)
 	if a.in != nil {
-		limits, list = a.in.host.limits, a.in.host.reg.HostList
+		limits, list, lists = a.in.host.limits, a.in.host.reg.HostList, a.in.host.reg.HostListChanges
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err
