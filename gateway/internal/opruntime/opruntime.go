@@ -397,6 +397,22 @@ func (r *Runtime) Run(ctx context.Context, call core.RunRequest) (core.RunResult
 	var open atomic.Int64
 	res, err := r.run(context.WithValue(ctx, openGrantsKey{}, &open), call)
 	res.NothingSent = open.Load() == 0
+	if err == nil {
+		if journal := core.CallJournalFrom(ctx); journal != nil {
+			if failure := journal.Finish(); failure != nil {
+				err = journalFailure(failure)
+				res.Output = nil
+				res.File = nil
+			}
+		}
+	}
+	if flow := core.ServiceCallFrom(ctx); flow != nil && flow.Question() != nil {
+		res.ServiceQuestion = flow.Question()
+		res.Output = nil
+		res.File = nil
+		res.Unscreened = nil
+		err = core.ErrJournalWaiting
+	}
 	return res, err
 }
 
@@ -438,6 +454,9 @@ func (r *Runtime) run(ctx context.Context, call core.RunRequest) (core.RunResult
 		return core.RunResult{}, err
 	}
 	now := r.cfg.Clock.Now()
+	if journal := core.CallJournalFrom(ctx); journal != nil {
+		now = journal.Started()
+	}
 	byTool, err := way(e.Manifest, e.Op, d.Principal, now)
 	if err != nil {
 		return core.RunResult{}, err
@@ -610,14 +629,15 @@ func prepare(m *manifest.Manifest, op manifest.Op, config map[string]string, req
 // runCtx is the Ctx of an executing call.
 type runCtx struct {
 	describeCtx
-	rt     *Runtime
-	call   core.RunRequest
-	conn   catalog.Connection
-	m      *manifest.Manifest
-	op     manifest.Op
-	broker core.BrokerID
-	signer grant.Signer
-	chain  grant.Chain
+	rt      *Runtime
+	call    core.RunRequest
+	conn    catalog.Connection
+	m       *manifest.Manifest
+	op      manifest.Op
+	broker  core.BrokerID
+	mcpSlot string
+	signer  grant.Signer
+	chain   grant.Chain
 
 	mu         sync.Mutex
 	sent       int
@@ -829,8 +849,12 @@ func (c *runCtx) hold() time.Duration {
 // (ReturnGrant) if the router refused it or ranNothing says so; any other stays counted there. A failed return leaves the
 // grant counted: the run's next grant then fails closed if the statement is used up.
 func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte) {
+	c.unexecutedFor(notSent, r, gid, rh, c.call.Approval)
+}
+
+func (c *runCtx) unexecutedFor(notSent bool, r *brokerv1.ExecResult, gid, rh []byte, approval core.ApprovalID) {
 	wsp := c.call.Descriptor.Workspace
-	back := c.call.Approval != "" && (notSent || ranNothing(r))
+	back := approval != "" && (notSent || ranNothing(r))
 	if !notSent {
 		if !sentNothing(r, c.call.Descriptor.MCP != nil || manifest.UsesTools(c.op)) {
 			return
@@ -853,7 +877,7 @@ func (c *runCtx) unexecuted(notSent bool, r *brokerv1.ExecResult, gid, rh []byte
 	if back {
 		ctx, cancel := audit.Outlive(c)
 		defer cancel()
-		_ = c.rt.cfg.Approvals.ReturnGrant(ctx, wsp, c.call.Approval)
+		_ = c.rt.cfg.Approvals.ReturnGrant(ctx, wsp, approval)
 	}
 }
 
@@ -992,6 +1016,12 @@ func paceWait(base time.Duration, attempt int, id string) time.Duration {
 // send signs one grant for a prepared request and sends it to the broker as exec id. notSent reports a refusal by
 // the router before sending (no broker, the gateway's in-flight limit): no grant reached a broker.
 func (c *runCtx) send(p *kit.Prepared, target string, rh []byte, id string) (resp *kit.Response, notSent bool, err error) {
+	return journalSend(c, "http", journalHTTPIdentity(p.Slot, target, rh), func(core.JournalRequest) (*kit.Response, bool, error) {
+		return c.sendHTTP(p, target, rh, id)
+	}, nil)
+}
+
+func (c *runCtx) sendHTTP(p *kit.Prepared, target string, rh []byte, id string) (resp *kit.Response, notSent bool, err error) {
 	wsp := c.call.Descriptor.Workspace
 	if err := c.useGrant(); err != nil {
 		return nil, false, err
@@ -1053,15 +1083,20 @@ func (c *runCtx) useGrant() error {
 // start commits that the request under grant gid may run (core.RunRequest.Started), as the last step before the router
 // gets it. When that fails the grant is not sent. A write that has sent another one before may have changed something, so
 // its outcome is unknown and no caller is invited to repeat it.
-func (c *runCtx) start(gid []byte) error {
-	if c.call.Started == nil {
-		return nil
+func (c *runCtx) start(gid []byte) error { return c.startFor(gid, c.call.Approval) }
+
+func (c *runCtx) startFor(gid []byte, approval core.ApprovalID) error {
+	var err error
+	if c.call.Started != nil {
+		err = c.call.Started(c, c.broker, gid)
 	}
-	err := c.call.Started(c, c.broker, gid)
+	if err == nil {
+		err = c.journalDispatch(gid)
+	}
 	if err == nil {
 		return nil
 	}
-	c.unexecuted(true, nil, gid, nil)
+	c.unexecutedFor(true, nil, gid, nil, approval)
 	return c.unrecorded(err)
 }
 

@@ -53,6 +53,7 @@ func TestEveryWayOutIsDecided(t *testing.T) {
 		"internal/state.State.slotCredential":    "opens it for PermitSlot, which decides, and for what the report says of it",
 		"internal/ratekey.Keys.app":              "reads which app a credential was made with, to count its limit",
 		"internal/store.Store.commit":            "compares what it stored",
+		"internal/store.Store.MCPLineage":        "derives a sign-in identity without returning its secret; the executor and outbound decide use with PermitSlot",
 		"cmd/kelso-broker.shareApp":              "copies an app's secret on the host, for the operator",
 		"cmd/kelso-broker.app.wire":              "gives the mail transport its store",
 		"cmd/kelso-broker.initStore":             "the same",

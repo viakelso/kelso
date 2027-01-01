@@ -146,10 +146,13 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 ## Upgrades
 
+The release adding service-question approvals requires stopping every gateway sharing the database before migrating
+and starting only the new version afterwards ([operator steps](../../deploy/upgrades.md#re-runs-upgrades-and-downgrades)).
+
 - **Versioning:** SemVer per release. Gateway, broker and screening service release together but are compatible
   across one minor version in each direction (N-1 ↔ N), so rolling upgrades and brokers on laptops upgraded later
-  both work ([17](17-engineering-standards.md#versioning)). The one exception so far is the release that brings the
-  record of a call and the end of an unused access, below.
+  both work ([17](17-engineering-standards.md#versioning)). The exceptions are upgrades introducing service-question
+  approvals and the record of a call with the end of an unused access, below.
 - **Database migrations:** forward-only, expand/contract. Release N adds new columns or tables and writes both
   forms. Release N+1 drops the old ones. Migrations run as `kelso_owner` in one transaction under an advisory lock
   on the database, so two gateways never migrate it at once. `kelso_owner` is not a superuser and has no BYPASSRLS,
@@ -713,6 +716,13 @@ life of what it signs), and `--revoke-previous` cuts it to nothing after a compr
 identity key rotates only with `kelso-gateway identity rotate`.
 
 ### Background work
+
+Service-question recovery joins the existing interrupted-execution search. A live lease protects an executing journal;
+a dead executor may only retrieve an uncertain held response's retained result, never send that response again.
+Unanswered expired questions are ended without dispatch. The approval sweep removes sealed question, answer and result
+rows in foreign-key order when `service_question_calls.drop_at` is due. The default 24-hour post-termination retention
+is set by `--service-question-retention` (`KELSO_SERVICE_QUESTION_RETENTION`); see
+[08](08-approvals.md#the-services-own-question). Workspace removal includes all three tables.
 
 One runner in the gateway does the work that no request waits for, for every workspace of the install: the audit log
 (numbers, checkpoints, lost entries, [retention](12-audit-log.md#retention-pruning-and-erasure)), watches and their sources, notifications, kept items, connection states, the care

@@ -517,3 +517,16 @@ func TestServeChangeSetDiffTimeout(t *testing.T) {
 		t.Errorf("env: %v", err)
 	}
 }
+
+func TestServeServiceQuestionRetention(t *testing.T) {
+	for _, value := range []string{"0s", "-1s", "500ms", "8761h", "1.5s"} {
+		err := cmdServe(context.Background(), []string{"--service-question-retention", value}, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "--service-question-retention") {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+	t.Setenv("KELSO_SERVICE_QUESTION_RETENTION", "soon")
+	if err := cmdServe(context.Background(), nil, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "KELSO_SERVICE_QUESTION_RETENTION") {
+		t.Errorf("env: %v", err)
+	}
+}

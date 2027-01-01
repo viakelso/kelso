@@ -61,7 +61,12 @@ func (c *runCtx) CallTool(req *kit.ToolRequest) (out json.RawMessage, err error)
 		if err == nil {
 			return c.toolAnswer(p, answer)
 		}
-		wait, again := c.pace(err, attempt, notSent, &waited, id)
+		var wait time.Duration
+		again := false
+		var continued *serviceResponseError
+		if !errors.As(err, &continued) {
+			wait, again = c.pace(err, attempt, notSent, &waited, id)
+		}
 		if !again {
 			return nil, marked(c.rt.mcpRefused(c, c.call.Descriptor.Workspace, c.conn, c.m, srv, err))
 		}

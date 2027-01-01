@@ -4438,6 +4438,30 @@ func (c *ClientWithResponses) DecideApprovalByClientWithResponse(ctx context.Con
 	return ParseDecideApprovalByClientResponse(rsp)
 }
 
+// BuildClientApprovalStatementWithBodyWithResponse Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
+//
+// The caller is a registered app's own DPoP-bound token for a person, with approvals:decide, whose app has
+// signed_approval_decisions on (client_approval_disabled otherwise). The approval must be the app's own request
+// for the person, or, with approvals:read_all, any approval the person may decide (not_found otherwise); the
+// person must be able to decide it as on kelso's page, and no asking rule may keep it there
+// (client_approval_refused, kelso_page; an owner's widening of their own personal connection always stays). Only a decision from the same app for
+// the same person may use the statement.
+// The statement is built as for kelso's page (06 Approval statement: broker now, iat now, exp at most 10
+// minutes later and never past the approval's expiry, a fresh nonce) and stored; no WebAuthn challenge is made.
+// The client signs SHA-256 of the statement bytes (statement_hash) into its decision. A request too large to be
+// approved gets no statement (invalid_input, detail too_large); the client can still reject it, without st_hash.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/approvals/{approval}/client-statement (the `BuildClientApprovalStatement` operationId).
+func (c *ClientWithResponses) BuildClientApprovalStatementWithBodyWithResponse(ctx context.Context, approval ApprovalPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BuildClientApprovalStatementResponse, error) {
+	rsp, err := c.BuildClientApprovalStatementWithBody(ctx, approval, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBuildClientApprovalStatementResponse(rsp)
+}
+
 // GetLatestCheckpointWithResponse The latest signed checkpoint (C2SP signed note) with cosignatures.
 //
 // Returns a wrapper object for the known response body format(s).

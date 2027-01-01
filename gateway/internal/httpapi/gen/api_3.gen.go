@@ -83,6 +83,7 @@ const (
 	ApprovalSingleReasonHighRisk ApprovalSingleReason = "high_risk"
 	ApprovalSingleReasonInternal ApprovalSingleReason = "internal"
 	ApprovalSingleReasonNotOwn   ApprovalSingleReason = "not_own"
+	ApprovalSingleReasonService  ApprovalSingleReason = "service"
 	ApprovalSingleReasonTaint    ApprovalSingleReason = "taint"
 )
 
@@ -1580,6 +1581,12 @@ type UpdateWorkspaceSettingsParams struct {
 type DecideApprovalByClientJSONBody struct {
 	// Decision The compact JWS.
 	Decision string `json:"decision"`
+}
+
+// BuildClientApprovalStatementJSONBody defines body for BuildClientApprovalStatement for application/json ContentType.
+type BuildClientApprovalStatementJSONBody struct {
+	// ServiceAnswers One explicit response for every question, in original order. Only an eligible person or their authorized approval app supplies this. Choices use their original zero-based indexes, never their displayed labels. A service question is always prepared on its own. Closing its page sends no response.
+	ServiceAnswers ServiceQuestionAnswers `json:"service_answers"`
 }
 
 // ListAuditEntriesParams defines parameters for ListAuditEntries.
@@ -4465,6 +4472,7 @@ type DecideApprovalByClientRequestObject struct {
 
 type BuildClientApprovalStatementRequestObject struct {
 	Approval ApprovalPath `json:"approval"`
+	Body     *BuildClientApprovalStatementJSONRequestBody
 }
 
 func (response BuildClientApprovalStatementdefaultApplicationProblemPlusJSONResponse) VisitBuildClientApprovalStatementResponse(w http.ResponseWriter) error {

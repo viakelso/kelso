@@ -1,0 +1,389 @@
+package opruntime_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/opruntime"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/mcpwire"
+)
+
+type serviceGrantCounter struct {
+	returned []core.ApprovalID
+	core.ApprovalService
+	calls int
+}
+
+func (s *serviceGrantCounter) UseGrant(context.Context, core.WorkspaceID, core.ApprovalID) error {
+	s.calls++
+	return nil
+}
+
+func (s *serviceGrantCounter) ReturnGrant(_ context.Context, _ core.WorkspaceID, id core.ApprovalID) error {
+	s.returned = append(s.returned, id)
+	return nil
+}
+
+func questionRuntime(t *testing.T, ignore bool, skip ...*bool) (*capEnv, *serviceGrantCounter, mcpwire.Pending) {
+	t.Helper()
+	counter := &serviceGrantCounter{}
+	run := func(ctx kit.Ctx, in toolIn) (toolOut, error) {
+		if len(skip) > 0 && *skip[0] {
+			return toolOut{ID: "guessed"}, nil
+		}
+		var first, second toolOut
+		if err := kit.CallTool(ctx, "docs/create", map[string]any{"name": in.Title}, &first); err != nil {
+			return first, err
+		}
+		err := kit.CallTool(ctx, "docs/create", map[string]any{"name": first.ID}, &second)
+		if ignore {
+			_ = kit.CallTool(ctx, "docs/create", map[string]any{"name": "later"}, &second)
+			return second, nil
+		}
+		return second, err
+	}
+	c := kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{kit.Op[toolIn, toolOut]{ID: "demo.page.create", Version: 1, Title: "Create", Summary: "Create {title}", Run: run,
+		Preview: func(kit.Ctx, toolIn) (kit.Preview, error) { return kit.Preview{Text: "Create"}, nil }}}}
+	m := manifest.Manifest{ID: "demo", Version: "1.0.0", Contract: manifest.ContractVersion,
+		Auth: manifest.Auth{Variants: []manifest.AuthVariant{{ID: "token", Kind: "bearer"}}}, Fence: map[string][]string{"default": {"https://mcp.demo.example/docs"}},
+		MCP: manifest.MCPServers{{ID: "docs", URL: "https://mcp.demo.example/docs"}},
+		Ops: []manifest.Op{{ID: "demo.page.create", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireMulti,
+			Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Tool: &manifest.ToolRoute{Name: "docs/create", Returns: map[string]string{"id": "string"}}}}}}}
+	e := newCapEnv(t, c, m, nil, func(cfg *opruntime.Config) { cfg.Approvals = counter })
+	pending := mcpwire.Pending{V: 1, Continuation: "12345678901234567890123456789012", QuestionDigest: "1234567890123456789012345678901234567890123456789012345678901234", Deadline: time.Now().Add(time.Hour).UnixMilli(),
+		Questions: []mcpwire.Question{{Message: "Allow?", Choices: []mcpwire.Choice{{Label: "This time", Lifetime: "once"}}}}}
+	raw, err := pending.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		n := len(e.router.Requests)
+		body := []byte(`{"result":{"structuredContent":{"id":"created"}}}`)
+		if n == 2 {
+			body = raw
+		}
+		if n > 3 {
+			t.Error("sent after a question or repeated an earlier write")
+		}
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.ExecId, Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: body}}}, nil
+	}
+	return e, counter, pending
+}
+
+func TestAServiceAnswerResumesOnlyTheHeldRuntimeStep(t *testing.T) {
+	e, counter, pending := questionRuntime(t, false)
+	journal := core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)
+	flow := &core.ServiceCall{Journal: journal}
+	first, err := e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if !errors.Is(err, core.ErrJournalWaiting) || first.ServiceQuestion == nil || e.sent() != 2 {
+		t.Fatal("question was not held", err)
+	}
+	raw, err := journal.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := core.RestoreCallJournal(raw, core.ServiceCallJournalMaxBytes, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.AnswerReady()
+	index := 0
+	reply, err := (mcpwire.Reply{V: 1, Mode: "answer", Continuation: pending.Continuation, QuestionDigest: pending.QuestionDigest, Answers: []mcpwire.Answer{{Action: "accept", Choice: &index}}}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow = &core.ServiceCall{Journal: held, Reply: reply, Approval: "appr_service"}
+	result, err := e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if err != nil || e.sent() != 3 || counter.calls != 1 || string(result.Output) != `{"id":"created"}` {
+		t.Fatalf("resume: %v, sent %d, counted %d", err, e.sent(), counter.calls)
+	}
+	if len(result.Grants) != 3 || !bytes.Equal(first.Grants[0], result.Grants[0]) {
+		t.Fatal("earlier execution provenance replaced")
+	}
+	request := e.router.Requests[2]
+	if !bytes.Equal(request.Exec.GetMcp().Reply, reply) || string(request.Exec.GetMcp().Arguments) != `{"name":"created"}` {
+		t.Fatal("changed held request")
+	}
+	signed, err := grant.Verify(request.Exec.Grant, grant.Keyset{V: 1, Wsp: "wsp_t", Keys: []grant.KeysetKey{{Kid: "key_g", Alg: grant.AlgEd25519, Pub: e.pub}}})
+	sum, _ := grant.JSONHash(reply)
+	if err != nil || !bytes.Equal(signed.Act.Reply, sum) {
+		t.Fatal("response not bound by grant", err)
+	}
+}
+
+func TestAConnectorCannotIgnoreAServiceQuestionAndSendAnotherWrite(t *testing.T) {
+	e, _, _ := questionRuntime(t, true)
+	flow := &core.ServiceCall{Journal: core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)}
+	result, err := e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if !errors.Is(err, core.ErrJournalWaiting) || result.ServiceQuestion == nil || e.sent() != 2 || len(result.Output) != 0 {
+		t.Fatal("question ignored", err)
+	}
+}
+
+func TestALostServiceAnswerCanOnlyRetrieveItsRetainedResult(t *testing.T) {
+	e, counter, pending := questionRuntime(t, false)
+	journal := core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)
+	_, err := e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: journal}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if !errors.Is(err, core.ErrJournalWaiting) {
+		t.Fatal(err)
+	}
+	raw, err := journal.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted []byte
+	save := func(_ context.Context, b []byte) error { persisted = bytes.Clone(b); return nil }
+	held, err := core.RestoreCallJournal(raw, core.ServiceCallJournalMaxBytes, save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.AnswerReady()
+	index := 0
+	reply, err := (mcpwire.Reply{V: 1, Mode: "answer", Continuation: pending.Continuation, QuestionDigest: pending.QuestionDigest, Answers: []mcpwire.Answer{{Action: "accept", Choice: &index}}}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.router.Func = func(core.ExecRequest) (core.ExecResult, error) { return core.ExecResult{}, context.DeadlineExceeded }
+	_, err = e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: held, Reply: reply, Approval: "appr_service"}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if kelso.CodeOf(err) != problem.UnknownOutcome || counter.calls != 1 {
+		t.Fatal("lost response did not stay unknown", err)
+	}
+	restored, err := core.RestoreCallJournal(persisted, core.ServiceCallJournalMaxBytes, save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored.RecoveryReady()
+	e.router.Func = func(request core.ExecRequest) (core.ExecResult, error) {
+		lookup, err := mcpwire.ReadReply(request.Exec.GetMcp().Reply)
+		if err != nil || lookup.Mode != "result" || len(lookup.Answers) != 0 {
+			t.Fatal("recovery sent another response", err)
+		}
+		sum, _ := grant.JSONHash(reply)
+		if lookup.AnswerDigest != hex.EncodeToString(sum) {
+			t.Fatal("recovery lost response binding")
+		}
+		// The fake router includes the recovery lookup as its fourth tunnel request. Only the broker decides whether
+		// the retained result is known; this response represents a result already recorded before tunnel delivery.
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: request.Exec.ExecId, Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: []byte(`{"result":{"structuredContent":{"id":"created"}}}`)}}}, nil
+	}
+	result, err := e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: restored, Reply: reply, Approval: "appr_service"}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if err != nil || string(result.Output) != `{"id":"created"}` || counter.calls != 1 || e.sent() != 4 {
+		t.Fatal("recovery dispatched or counted another answer", err)
+	}
+	lost, err := grant.Verify(e.router.Requests[2].Exec.Grant, grant.Keyset{V: 1, Wsp: "wsp_t", Keys: []grant.KeysetKey{{Kid: "key_g", Alg: grant.AlgEd25519, Pub: e.pub}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for i, gid := range result.Grants {
+		if bytes.Equal(gid, lost.Gid) {
+			found = true
+			if len(result.Receipts[i]) != 0 {
+				t.Fatal("lost response invented a receipt")
+			}
+		}
+	}
+	if !found || len(result.Grants) != 4 {
+		t.Fatal("result lookup replaced the original answer's execution provenance")
+	}
+}
+
+func TestARefusedServiceResponseIsNeverPacedAsTheOriginalTool(t *testing.T) {
+	e, counter, pending := questionRuntime(t, false)
+	journal := core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)
+	_, err := e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: journal}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if !errors.Is(err, core.ErrJournalWaiting) {
+		t.Fatal(err)
+	}
+	raw, err := journal.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := core.RestoreCallJournal(raw, core.ServiceCallJournalMaxBytes, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.AnswerReady()
+	index := 0
+	reply, err := (mcpwire.Reply{V: 1, Mode: "answer", Continuation: pending.Continuation, QuestionDigest: pending.QuestionDigest, Answers: []mcpwire.Answer{{Action: "accept", Choice: &index}}}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.router.Func = func(request core.ExecRequest) (core.ExecResult, error) {
+		if len(e.router.Requests) > 3 || len(request.Exec.GetMcp().Reply) == 0 {
+			t.Fatal("retried an original tool call after the person's response")
+		}
+		if request.Exec.ExecId == e.router.Requests[1].Exec.ExecId {
+			t.Fatal("reused the held execution id")
+		}
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: request.Exec.ExecId, Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalRateLimited, RetryAfterMs: 1}}, nil
+	}
+	_, err = e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: held, Reply: reply, Approval: "appr_service"}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if err == nil || e.sent() != 3 || counter.calls != 1 {
+		t.Fatal("response was repeated", err)
+	}
+}
+
+func TestAServiceResponseNeverRefundsItsOriginalKelsoApproval(t *testing.T) {
+	for _, stopAtStart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "router refused", true: "start not recorded"}[stopAtStart], func(t *testing.T) {
+			e, counter, pending := questionRuntime(t, false)
+			input := json.RawMessage(`{"title":"first"}`)
+			def, op, err := e.cat.Resolve(t.Context(), principal, e.conn, "demo.page.create", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			descriptor, _, err := e.rt.Describe(t.Context(), principal, def, op, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := core.RunRequest{Call: "call_1", Descriptor: descriptor, Def: def, Op: op, Input: input, DH: [32]byte{1}, Approval: "apr_parent", Decision: core.Decision{Outcome: core.OutcomeAllow, Rules: []string{"r"}}}
+			journal := core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)
+			_, err = e.rt.Run(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: journal}), request)
+			if !errors.Is(err, core.ErrJournalWaiting) {
+				t.Fatal(err)
+			}
+			raw, err := journal.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored, err := core.RestoreCallJournal(raw, core.ServiceCallJournalMaxBytes, func(context.Context, []byte) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored.AnswerReady()
+			index := 0
+			reply, err := (mcpwire.Reply{V: 1, Mode: "answer", Continuation: pending.Continuation, QuestionDigest: pending.QuestionDigest, Answers: []mcpwire.Answer{{Action: "accept", Choice: &index}}}).Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stopAtStart {
+				request.Started = func(context.Context, core.BrokerID, []byte) error { return errors.New("store unavailable") }
+			} else {
+				e.router.Func = func(core.ExecRequest) (core.ExecResult, error) {
+					return core.ExecResult{}, kelso.New(problem.BrokerUnavailable, "")
+				}
+			}
+			_, err = e.rt.Run(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: restored, Reply: reply, Approval: "apr_service"}), request)
+			if err == nil || counter.calls != 3 || len(counter.returned) != 0 {
+				t.Fatal("wrong approval budget was returned", err, counter.calls, counter.returned)
+			}
+		})
+	}
+}
+
+func TestChangedConnectorCodeCannotSkipTheHeldRequestAndReportSuccess(t *testing.T) {
+	skip := false
+	e, _, _ := questionRuntime(t, false, &skip)
+	journal := core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)
+	_, err := e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: journal}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if !errors.Is(err, core.ErrJournalWaiting) {
+		t.Fatal(err)
+	}
+	raw, err := journal.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := core.RestoreCallJournal(raw, core.ServiceCallJournalMaxBytes, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored.AnswerReady()
+	skip = true
+	result, err := e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: restored}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if err == nil || len(result.Output) != 0 || e.sent() != 2 {
+		t.Fatal("unfinished held call became success", err)
+	}
+}
+
+func TestALostDeclaredReadResponseKeepsItsOwnAuditGrant(t *testing.T) {
+	counter, sink := &serviceGrantCounter{}, &auditSink{}
+	c := kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{
+		kit.Op[toolIn, toolOut]{ID: "demo.page.get", Version: 1, Title: "Get", Summary: "Get {title}", Run: func(ctx kit.Ctx, in toolIn) (out toolOut, err error) {
+			return out, kit.CallTool(ctx, "docs/get", map[string]any{"name": in.Title}, &out)
+		}},
+		kit.Op[toolIn, toolOut]{ID: "demo.page.create", Version: 1, Title: "Create", Summary: "Create {title}", Run: func(ctx kit.Ctx, in toolIn) (out toolOut, err error) {
+			return out, kit.ReadOp(ctx, "demo.page.get", in, &out)
+		}, Preview: func(kit.Ctx, toolIn) (kit.Preview, error) { return kit.Preview{Text: "Create"}, nil }},
+	}}
+	m := ruleManifest()
+	m.ProviderRules = nil
+	m.Ops = []manifest.Op{
+		{ID: "demo.page.get", Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{}, Routes: []manifest.Route{{Tool: &manifest.ToolRoute{Name: "docs/get", Hints: map[string]bool{"readOnlyHint": true}, Returns: map[string]string{"id": "string"}}}}},
+		{ID: "demo.page.create", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle, Reads: []string{"demo.page.get"}, Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Tool: &manifest.ToolRoute{Name: "docs/create"}}}},
+	}
+	e := newCapEnv(t, c, m, nil, func(cfg *opruntime.Config) { cfg.Approvals, cfg.Audit = counter, sink.append })
+	pending := mcpwire.Pending{V: 1, Continuation: "12345678901234567890123456789012", QuestionDigest: "1234567890123456789012345678901234567890123456789012345678901234", Deadline: time.Now().Add(time.Hour).UnixMilli(), Questions: []mcpwire.Question{{Message: "Allow?", Choices: []mcpwire.Choice{{Label: "Once", Lifetime: "once"}}}}}
+	question, _ := pending.Encode()
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: question}}}, nil
+	}
+	journal := core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)
+	_, err := e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: journal}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if !errors.Is(err, core.ErrJournalWaiting) {
+		t.Fatal("declared read was not held", err)
+	}
+	raw, err := journal.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted []byte
+	save := func(_ context.Context, b []byte) error { persisted = bytes.Clone(b); return nil }
+	held, err := core.RestoreCallJournal(raw, core.ServiceCallJournalMaxBytes, save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.AnswerReady()
+	index := 0
+	reply, _ := (mcpwire.Reply{V: 1, Mode: "answer", Continuation: pending.Continuation, QuestionDigest: pending.QuestionDigest, Answers: []mcpwire.Answer{{Action: "accept", Choice: &index}}}).Encode()
+	e.router.Func = func(core.ExecRequest) (core.ExecResult, error) { return core.ExecResult{}, context.DeadlineExceeded }
+	_, err = e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: held, Reply: reply, Approval: "appr_service"}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if kelso.CodeOf(err) != problem.UnknownOutcome || counter.calls != 1 {
+		t.Fatal("lost read did not stay unknown", err)
+	}
+	entries, err := opruntime.JournalReadAudits(persisted)
+	if err != nil || len(entries) != 1 || entries[0].ID == "" {
+		t.Fatal("read dispatch audit was not durable", err)
+	}
+	request := e.router.Requests[len(e.router.Requests)-1]
+	signed, err := grant.Verify(request.Exec.Grant, grant.Keyset{V: 1, Wsp: "wsp_t", Keys: []grant.KeysetKey{{Kid: "key_g", Alg: grant.AlgEd25519, Pub: e.pub}}})
+	if err != nil || entries[0].Fields["grant"] != hex.EncodeToString(signed.Gid) {
+		t.Fatal("durable audit lost the original read grant", err)
+	}
+	prefix, err := opruntime.JournalExecution(persisted, core.RunResult{Grants: [][]byte{{9}}})
+	if err != nil || len(prefix.Grants) != 1 || !bytes.Equal(prefix.Grants[0], []byte{9}) {
+		t.Fatal("declared read replaced the parent execution", err)
+	}
+	restored, err := core.RestoreCallJournal(persisted, core.ServiceCallJournalMaxBytes, save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored.RecoveryReady()
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		lookup, err := mcpwire.ReadReply(req.Exec.GetMcp().Reply)
+		if err != nil || lookup.Mode != "result" {
+			t.Fatal("repeated the read response", err)
+		}
+		return core.ExecResult{Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: []byte(`{"result":{"structuredContent":{"id":"known"}}}`)}}}, nil
+	}
+	result, err := e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: restored, Reply: reply, Approval: "appr_service"}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if err != nil || string(result.Output) != `{"id":"known"}` || counter.calls != 1 {
+		t.Fatal("read recovery failed", err)
+	}
+	entries, err = opruntime.JournalReadAudits(persisted)
+	if err != nil || len(entries) != 2 || entries[0].ID == entries[1].ID {
+		t.Fatal("read and lookup audits were merged", err)
+	}
+}

@@ -68,6 +68,8 @@ const MaxMCPServers = 16
 
 // MCP is one remote MCP server of a connector.
 type MCP struct {
+	Confirmations *MCPConfirmations `json:"confirmations,omitempty"`
+
 	// ID is the server's short name, needed as soon as the connector has a second one. The tools of a server with an ID
 	// are written "<id>/<tool>" everywhere outside the server (ToolAddress); those of one without are written plainly.
 	ID string `json:"id,omitempty"`
@@ -540,6 +542,7 @@ func (l *linter) oneClient(at string, s *MCP) {
 // mcpServer lints one server: an https URL inside the fence of its slot, known variants and a valid header.
 func (l *linter) mcpServer(at string, s *MCP) {
 	l.dailyLimit(at+".daily", s.Daily)
+	l.mcpConfirmations(at+".confirmations", s.Confirmations)
 	if s.Tools != "" && s.Tools != MCPToolsFiltered {
 		l.add(at+".tools", "mcp_tools", "%q: %q or nothing", s.Tools, MCPToolsFiltered)
 	}

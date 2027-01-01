@@ -7089,9 +7089,80 @@ export interface components {
                 wait_url: string;
             };
         };
+        /** @description One explicit response for every question, in original order. Only an eligible person or their authorized approval app supplies this. Choices use their original zero-based indexes, never their displayed labels. A service question is always prepared on its own. Closing its page sends no response. */
+        ServiceQuestionAnswers: {
+            /** @enum {string} */
+            action: "accept" | "decline";
+            /** @description Required for accept with choices; absent for decline and a question with no choices. */
+            choice?: number;
+        }[];
+        ServiceQuestionChoice: {
+            index: number;
+            /** @description The service's words, display-escaped. Render as plain text with the original choice number. */
+            label: string;
+            /** @description Display-escaped plain text. */
+            description?: string;
+            /** @enum {string} */
+            lifetime: "once" | "lasting" | "unknown";
+            /** @description What the service says its lasting choice covers, when known. Plain text; this is the service's memory, not kelso's. */
+            memory?: string;
+            available: boolean;
+            /** @description Why this person cannot take the choice. */
+            reason?: string;
+        };
+        ServiceQuestionForm: {
+            /** @description The service's words, display-escaped plain text. Never interpret links, images or formatting. */
+            message: string;
+            title?: string;
+            description?: string;
+            field_title?: string;
+            field_description?: string;
+            choices: components["schemas"]["ServiceQuestionChoice"][];
+            accept_available: boolean;
+            accept_reason?: string;
+        };
+        /** @description The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet. */
+        ServiceQuestionView: {
+            /** @description The broker's local question identifier, never the service's opaque continuation state. */
+            continuation: string;
+            /** @description The exact original request's digest, bound in the statement. */
+            question_digest: string;
+            /** @description Digest of the exact display-escaped service words, original choice positions and deadline, bound in the statement. */
+            display_digest: string;
+            questions: components["schemas"]["ServiceQuestionForm"][];
+            /**
+             * Format: int64
+             * @description The service's expiration, in Unix milliseconds; a marked local timeout only when none is provided.
+             */
+            deadline: number;
+            local_timeout: boolean;
+            /** @description Kelso's own approval that was already given, if its policy required one. */
+            original_approval?: string;
+            /** @description Fields where hidden or confusable characters were made visible. */
+            escapes?: string[];
+        };
         /** @enum {string} */
         ApprovalStatus: "pending" | "approved" | "denied" | "expired" | "cancelled" | "executing" | "executed" | "failed" | "unknown";
         Approval: {
+            /**
+             * @description The interrupted call's outcome, separate from the person's approval or denial. Unknown never means failed.
+             * @enum {string}
+             */
+            service_status?: "pending" | "executing" | "completed" | "refused" | "unknown";
+            /** @description The value-free reason a service response could not be sent or its result is unknown. */
+            service_code?: string;
+            /** @description A value-free explanation for the person and requester; never service text or a result. */
+            service_detail?: string;
+            /** @description This call has a durable service-question result, available only to its requesting principal. */
+            service_call?: boolean;
+            /** @description The service question holding this already-approved call. Its requester can follow this id without seeing the service's words. */
+            next_approval?: string;
+            /**
+             * @description A service's own question; absent for kelso's own approval.
+             * @enum {string}
+             */
+            kind?: "service";
+            service_question?: components["schemas"]["ServiceQuestionView"];
             id: string;
             call: string;
             requester: {
@@ -7167,7 +7238,7 @@ export interface components {
              * @description For an approval the caller may decide now that must be approved on its own, never in a group: another member's request, an internal op (a content release), a call held by the protection against steering or from a tainted session, or a risky action while the settings keep those to one touch each. Absent means it may be approved together with others. The statement build checks it again.
              * @enum {string}
              */
-            single_reason?: "not_own" | "internal" | "taint" | "high_risk";
+            single_reason?: "not_own" | "internal" | "taint" | "high_risk" | "service";
             created_at: components["schemas"]["Time"];
             expires_at: components["schemas"]["Time"];
             executed_at?: components["schemas"]["Time"];
@@ -11719,6 +11790,7 @@ export interface operations {
             content: {
                 "application/json": {
                     approvals: string[];
+                    service_answers?: components["schemas"]["ServiceQuestionAnswers"];
                     /** @description Confirm in this method rather than the caller's own, as in POST /v1/confirm. */
                     method?: components["schemas"]["ConfirmMethod"];
                 };
@@ -11800,7 +11872,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    service_answers: components["schemas"]["ServiceQuestionAnswers"];
+                };
+            };
+        };
         responses: {
             /** @description The statement. */
             200: {

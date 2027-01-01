@@ -232,6 +232,11 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 		if rec, err = decodeRecord(rows[0]); err != nil {
 			return internal("decode", err)
 		}
+		if rec.ctx.ServiceQuestion {
+			if _, ok := ctx.Value(serviceClaimHookKey{}).(serviceClaimHook); !ok {
+				return invalid("a service question uses its held-call executor")
+			}
+		}
 		switch rec.status() {
 		case core.ApprovalApproved:
 		case core.ApprovalExpired:
@@ -258,6 +263,11 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 		if n != 1 {
 			return kelso.New(problem.ApprovalClosed, string(rec.status()))
 		}
+		if hook, ok := ctx.Value(serviceClaimHookKey{}).(serviceClaimHook); ok && rec.ctx.ServiceQuestion {
+			if err := hook(ctx, q, rec, holder); err != nil {
+				return err
+			}
+		}
 		return s.cfg.Audit.Append(ctx, q, core.AuditEntry{
 			Workspace: wsp, Kind: core.AuditApproval, Event: EventExecuting, Time: now,
 			Fields: rec.logged(map[string]any{"approval": string(id), "op": rec.row.Op, "connection": string(rec.connection()),
@@ -273,11 +283,17 @@ func (s *Service) Claim(ctx context.Context, wsp core.WorkspaceID, id core.Appro
 	held, err := s.open(ctx, wsp, rec.aad(), ct, w)
 	clear(ct)
 	if err != nil {
+		if _, ok := ctx.Value(serviceClaimHookKey{}).(serviceClaimHook); ok && rec.ctx.ServiceQuestion {
+			return core.Claimed{}, kelso.Wrap(problem.Conflict, err, CodeSealedInput)
+		}
 		return core.Claimed{}, s.failClaim(ctx, rec, CodeSealedInput, finishedSummary+" does not open",
 			kelso.Wrap(problem.Conflict, err, CodeSealedInput))
 	}
 	d, dec, err := s.redecide(ctx, rec, held, now, nil)
 	if no := (*runRefusal)(nil); errors.As(err, &no) {
+		if _, ok := ctx.Value(serviceClaimHookKey{}).(serviceClaimHook); ok && rec.ctx.ServiceQuestion {
+			return core.Claimed{}, no.cause
+		}
 		return core.Claimed{}, s.failClaim(ctx, rec, no.code, no.summary, no.cause)
 	}
 	if err != nil {
@@ -417,9 +433,31 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		dec.Outcome = core.OutcomeAllow
 		return d, dec, nil
 	}
+	// A service requires a person's response even when kelso policy allows the call. Reuse the ordinary current
+	// approver check rather than letting an allow rule bypass the service's human decision after membership changes.
+	if rec.ctx.ServiceQuestion && (rec.status() == core.ApprovalApproved || rec.status() == core.ApprovalExecuting) {
+		spec := rec.spec
+		if rec.ctx.Rule != nil {
+			spec = *rec.ctx.Rule
+		}
+		if err := s.approvalsHold(ctx, rec, core.Decision{Approvers: spec}); err != nil {
+			return d, core.Decision{}, refuseRun(string(kelso.CodeOf(err)), "the person who answered is no longer eligible to decide this service question", err)
+		}
+		if err := s.serviceAuthority(ctx, rec); err != nil {
+			return d, core.Decision{}, refuseRun(string(kelso.CodeOf(err)), "the chosen service response no longer has the person's permission", err)
+		}
+	}
 	dec := s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Latest: true})
 	if dec.Outcome == core.OutcomeAsk {
-		if err := s.approvalsHold(ctx, rec, dec); err != nil {
+		approvedBy := rec
+		if rec.ctx.ServiceQuestion {
+			var err error
+			approvedBy, err = s.servicePolicyApproval(ctx, rec, now)
+			if err != nil {
+				return d, dec, refuseRun(string(kelso.CodeOf(err)), "kelso's own approval no longer permits the service response", err)
+			}
+		}
+		if err := s.approvalsHold(ctx, approvedBy, dec); err != nil {
 			if kelso.CodeOf(err) != problem.PolicyDenied {
 				return d, dec, refuseRun(string(kelso.CodeOf(err)), "re-decision: approvers unavailable", err)
 			}
@@ -739,7 +777,20 @@ func (s *Service) UseGrant(ctx context.Context, wsp core.WorkspaceID, id core.Ap
 			return kelso.New(problem.NotFound, "approval")
 		}
 		if rows[0].Status != string(core.ApprovalExecuting) {
-			return kelso.New(problem.ApprovalClosed, rows[0].Status)
+			rec, err := decodeRecord(rows[0])
+			if err != nil {
+				return internal("service grant", err)
+			}
+			if !rec.ctx.ServiceQuestion || rec.status() != core.ApprovalDenied {
+				return kelso.New(problem.ApprovalClosed, rows[0].Status)
+			}
+			active, err := q.ServiceQuestionMayCount(ctx, string(wsp), string(id))
+			if err != nil {
+				return internal("service grant", err)
+			}
+			if !active {
+				return kelso.New(problem.ApprovalClosed, "the service response is not executing")
+			}
 		}
 		live, err := q.ApprovalLiveStatement(ctx, string(wsp), string(id))
 		if err != nil {
@@ -808,7 +859,7 @@ func (s *Service) Recover(ctx context.Context, wsp core.WorkspaceID) (int, error
 	for {
 		var open []store.ApprovalExecutingRow
 		if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
-			open, err = q.ApprovalExecuting(ctx, string(wsp), after, sweepBatch)
+			open, err = q.ApprovalExecuting(ctx, string(wsp), after, s.now(), sweepBatch)
 			return err
 		}); err != nil || len(open) == 0 {
 			return total, cmp.Or(err, failed)
@@ -841,9 +892,16 @@ func (s *Service) Recover(ctx context.Context, wsp core.WorkspaceID) (int, error
 
 // LeftOver returns those of wsps with an approval for Recover.
 func (s *Service) LeftOver(ctx context.Context, wsps []core.WorkspaceID) (out []core.WorkspaceID, err error) {
+	s.mu.Lock()
+	for key := range s.serviceReleases {
+		if slices.Contains(wsps, key.workspace) && !slices.Contains(out, key.workspace) {
+			out = append(out, key.workspace)
+		}
+	}
+	s.mu.Unlock()
 	open, err := s.cfg.Store.OpenExecutions(ctx, wsps)
 	if err != nil || len(open) == 0 {
-		return nil, err
+		return out, err
 	}
 	live, err := s.cfg.Lease.Live(ctx) // after the executions were read (store.Lease)
 	if err != nil {

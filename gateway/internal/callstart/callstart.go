@@ -122,13 +122,14 @@ type Record struct {
 	call Call
 	id   string
 
-	mu      sync.Mutex
-	tried   bool // the row may be there
-	first   start
-	granted bool // the row was there: a request may have left
-	over    bool // the call has reached its end: no further grant
-	ended   bool // that end is recorded, by this gateway or by another
-	tell    func(context.Context)
+	mu        sync.Mutex
+	tried     bool // the row may be there
+	first     start
+	granted   bool // the row was there: a request may have left
+	over      bool // the call has reached its end: no further grant
+	ended     bool // that end is recorded, by this gateway or by another
+	suspended bool // a sealed service question owns recovery of the unfinished call
+	tell      func(context.Context)
 }
 
 // start is the first request of a call.
@@ -285,7 +286,7 @@ func (c *Record) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.over = true
-	if !c.tried || c.ended && (c.granted || !c.first.doubt) {
+	if c.suspended || !c.tried || c.ended && (c.granted || !c.first.doubt) {
 		return
 	}
 	c.r.mu.Lock()
@@ -334,7 +335,7 @@ func (r *Records) Recover(ctx context.Context, wsp core.WorkspaceID) (total int,
 	for {
 		var open []store.CallStartListRow
 		if lerr := r.cfg.Store.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
-			open, err = q.CallStartList(ctx, string(wsp), after, page)
+			open, err = q.CallStartList(ctx, string(wsp), after, r.cfg.Clock.Now(), page)
 			return err
 		}); lerr != nil {
 			return total, cmp.Or(err, lerr)
@@ -448,7 +449,7 @@ func (r *Records) recover(ctx context.Context, wsp core.WorkspaceID, id, executo
 		if own {
 			rows, err = q.CallStartTakeOwn(ctx, string(wsp), id)
 		} else {
-			rows, err = q.CallStartTake(ctx, string(wsp), id, executor)
+			rows, err = q.CallStartTake(ctx, string(wsp), r.cfg.Clock.Now(), id, executor)
 		}
 		if err != nil || len(rows) == 0 {
 			return err
@@ -550,4 +551,37 @@ func (r *Records) LeftOver(ctx context.Context, wsps []core.WorkspaceID) (out []
 		}
 	}
 	return out, nil
+}
+
+// Suspend leaves the call record with its durable service question instead of ordinary lost-call recovery. It is
+// called only after the question transaction commits; the operation has not ended and keeps the original audit id.
+func (c *Record) Suspend() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.suspended, c.over = true, true
+}
+
+// Resume adopts a held call's existing record only after the service response was claimed by this gateway. It never
+// recreates a missing record: somebody may have recorded the call's end already.
+func (r *Records) Resume(ctx context.Context, call Call, id string) (*Record, error) {
+	if id == "" {
+		return nil, errTaken
+	}
+	holder, err := r.cfg.Lease.Hold(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var n int64
+	err = r.cfg.Store.Once(ctx, call.Principal.Workspace, func(q *store.Queries) error {
+		var err error
+		n, err = q.CallStartResume(ctx, holder, string(call.Principal.Workspace), id, string(call.ID))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if n != 1 {
+		return nil, errTaken
+	}
+	return &Record{r: r, call: call, id: id, tried: true, granted: true}, nil
 }

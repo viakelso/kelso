@@ -68,6 +68,8 @@ func (e ApprovalSingleReason) Valid() bool {
 		return true
 	case ApprovalSingleReasonNotOwn:
 		return true
+	case ApprovalSingleReasonService:
+		return true
 	case ApprovalSingleReasonTaint:
 		return true
 	default:
@@ -739,7 +741,13 @@ type Approval struct {
 	// Group Where the inbox shows an approval (30 Approving in bulk): the account (connection), the service (the connector, or the MCP server of a tier-2 tool) and the action (the op without its version, or the tool). key is opaque and equal for approvals of one group; a hint for the UI, never an authorization.
 	Group *ApprovalGroup `json:"group,omitempty"`
 	Id    string         `json:"id"`
-	Op    string         `json:"op"`
+
+	// Kind A service's own question; absent for kelso's own approval.
+	Kind *ApprovalKind `json:"kind,omitempty"`
+
+	// NextApproval The service question holding this already-approved call. Its requester can follow this id without seeing the service's words.
+	NextApproval *string `json:"next_approval,omitempty"`
+	Op           string  `json:"op"`
 
 	// PendingReason Why a pending approval can't be decided yet. passkey_required: under per_person the person has no passkey and their identity provider can't take confirmations (neither acr_any nor amr_any set, password-only sign-ins not allowed).
 	PendingReason *PendingReason `json:"pending_reason,omitempty"`
@@ -778,7 +786,22 @@ type Approval struct {
 	// ResultSummary Once the approved call ran: a short, value-free reason (for broker_refused the refusal code first, as in "ceiling_denied: …").
 	ResultSummary *string   `json:"result_summary,omitempty"`
 	Rules         *[]string `json:"rules,omitempty"`
-	Session       *string   `json:"session,omitempty"`
+
+	// ServiceCall This call has a durable service-question result, available only to its requesting principal.
+	ServiceCall *bool `json:"service_call,omitempty"`
+
+	// ServiceCode The value-free reason a service response could not be sent or its result is unknown.
+	ServiceCode *string `json:"service_code,omitempty"`
+
+	// ServiceDetail A value-free explanation for the person and requester; never service text or a result.
+	ServiceDetail *string `json:"service_detail,omitempty"`
+
+	// ServiceQuestion The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+	ServiceQuestion *ServiceQuestionView `json:"service_question,omitempty"`
+
+	// ServiceStatus The interrupted call's outcome, separate from the person's approval or denial. Unknown never means failed.
+	ServiceStatus *ApprovalServiceStatus `json:"service_status,omitempty"`
+	Session       *string                `json:"session,omitempty"`
 
 	// SingleReason For an approval the caller may decide now that must be approved on its own, never in a group: another member's request, an internal op (a content release), a call held by the protection against steering or from a tainted session, or a risky action while the settings keep those to one touch each. Absent means it may be approved together with others. The statement build checks it again.
 	SingleReason *ApprovalSingleReason `json:"single_reason,omitempty"`
@@ -1356,6 +1379,20 @@ type ServicePermissionSettings struct {
 
 	// Write allow (Allowed), ask (Ask me) or deny (Forbidden).
 	Write *Permission `json:"write,omitempty"`
+}
+
+// ServiceQuestionForm defines model for ServiceQuestionForm.
+type ServiceQuestionForm struct {
+	AcceptAvailable  bool                    `json:"accept_available"`
+	AcceptReason     *string                 `json:"accept_reason,omitempty"`
+	Choices          []ServiceQuestionChoice `json:"choices"`
+	Description      *string                 `json:"description,omitempty"`
+	FieldDescription *string                 `json:"field_description,omitempty"`
+	FieldTitle       *string                 `json:"field_title,omitempty"`
+
+	// Message The service's words, display-escaped plain text. Never interpret links, images or formatting.
+	Message string  `json:"message"`
+	Title   *string `json:"title,omitempty"`
 }
 
 // SetupModeEndReason defines model for SetupMode.EndReason.

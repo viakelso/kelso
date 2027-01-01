@@ -73,6 +73,20 @@ var allWork = []work{
 			rules, grants, started_at) VALUES ('@w', '` + ids.New(ids.PrefixAuditEntry) + `', 'gone', 'call', 'call_a', 'con_live', 'x', 'brk_a', '{@u}', 'x.y@1',
 			'op', 'allow', '{}', '{"\\x00"}', now())`,
 		left: `SELECT count(*) FROM call_starts WHERE workspace_id = $1`},
+	{job: leftJob, seed: `INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, connection_id, op, tier, dh,
+			summary, policy_version, approvers, expires_at, status) VALUES ('@w', 'apr_service', 'call_service', '@u', '@u', '{@u}', '\x00', 'fam_a', 'con_live', 'x.y@1', 'op', '\x00',
+			's', '\x00', '{}', now() - interval '2 days', 'expired');
+		INSERT INTO service_question_calls (workspace_id, call_id, connection_id, requester_leaf, active_approval, status, payload_enc, payload_wdek, payload_kref, created_at, ended_at, drop_at)
+			VALUES ('@w', 'call_service', 'con_live', '@u', 'apr_service', 'unknown', '\x00', '\x00', 'k', now() - interval '3 days', now() - interval '2 days', now() - interval '1 day');
+		INSERT INTO service_questions (workspace_id, approval_id, call_id, broker_id, connection_id, continuation, question_digest, question_enc, question_wdek, question_kref, deadline, drop_at)
+			VALUES ('@w', 'apr_service', 'call_service', 'brk_a', 'con_live', 'closed', decode(repeat('00', 32), 'hex'), '\x00', '\x00', 'k', now() - interval '2 days', now() - interval '1 day');
+		INSERT INTO approval_statements (workspace_id, approval_id, nonce, statement, broker_id, iat, exp, n)
+			VALUES ('@w', 'apr_service', '\x01', '\x00', 'brk_a', now() - interval '3 days', now() - interval '2 days', 1);
+		INSERT INTO service_question_answers (workspace_id, approval_id, nonce, answer_digest, answer_enc, answer_wdek, answer_kref, created_at, drop_at)
+			VALUES ('@w', 'apr_service', '\x01', decode(repeat('00', 32), 'hex'), '\x00', '\x00', 'k', now() - interval '2 days', now() - interval '1 day')`,
+		left: `SELECT (SELECT count(*) FROM service_question_calls WHERE workspace_id = $1 AND call_id = 'call_service') +
+			(SELECT count(*) FROM service_questions WHERE workspace_id = $1 AND approval_id = 'apr_service') +
+			(SELECT count(*) FROM service_question_answers WHERE workspace_id = $1 AND approval_id = 'apr_service')`},
 	{job: eventsJob, seed: `INSERT INTO event_dead_letters (workspace_id, subscription_id, event_id, type, deliveries, expires_at)
 			VALUES ('@w', 'sub_a', 'evt_a', 't', 1, '@end')`,
 		left: `SELECT count(*) FROM event_dead_letters WHERE workspace_id = $1`, due: "event_dead_letters.expires_at"},

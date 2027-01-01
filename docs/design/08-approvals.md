@@ -96,6 +96,58 @@ Rules:
 5. **Expiry:** default 24 h, configurable per rule down to 5 min. A late decision is refused.
 6. **Deny deletes the sealed input** at once. Every terminal state deletes it. The summary stays in the audit log.
 
+## The service's own question
+
+A stateless MCP server can return a confirmation instead of a tool result. This creates `kind: service`, one
+approval for that exact round, without joining another call or entering a batch. It is separate from kelso's own
+policy: allow and Full Access create no kelso prompt; an asking policy is approved first, and the service page
+explains why this second question is necessary. A further question creates a new approval for the same held call.
+
+The existing connection eligibility resolver, current content and consent checks, confirmation method and outside-app
+signed-decision path all apply. No agent, policy rule or standing permission answers. The displayed words and choices
+belong to the service; kelso renders plain text, makes control and direction characters visible, and numbers choices
+by their original position. Nothing is selected automatically. Unsupported forms and oversized questions are refused
+with a named reason. Closing the page sends nothing. A person can always decline through the protocol's refusal action,
+without inventing a service choice or requiring an extra passkey.
+
+A lasting choice also requires the existing connection-settings permission. Unknown lifetimes count as lasting. Such
+choices remain visible with a reason when unavailable. The page shows documented coverage where known and explains
+that the service, rather than kelso, remembers the permission. Current settings permission is checked when preparing
+and confirming the exact response. Each statement nonce has its own sealed selection; another tab cannot replace it.
+Evidence binds the question digest, escaped display, original choice positions, call, requester and expiry.
+
+The service's deadline is retained; a documented duration may supply it. Otherwise a 24-hour local timeout is labelled
+as local. Every late response is refused before dispatch. Current access, policy and actual-sign-in consent are checked
+after the person's decision. The recorded human decision must still satisfy the current connection eligibility check.
+A lasting choice also rechecks the actual decider's current settings permission at claim and before each later dispatch, including decisions
+given through an outside app.
+If these checks no longer permit the call, neither an answer nor a fresh original call is sent,
+and both the person and requester receive a value-free reason. A service decision never satisfies a newly asking
+kelso policy.
+
+The broker's local sealed record binds the endpoint, protocol, tool, original arguments, definition, sign-in lineage,
+question and response. Its opaque state never leaves the broker. The gateway's workspace-owned sealed records keep
+question, nonce-bound answer, ordered operation journal and terminal result separately from ordinary approval previews.
+A journal reuses completed steps; a durable intent is written before each later dispatch. An uncertain held response
+can only retrieve a result; another uncertain step ends unknown. Restart never grants permission to repeat a request.
+A run whose closing transaction fails releases that call to durable recovery while its gateway remains alive; failed handoff writes are retried by the existing recovery job.
+Declared reads retain their separate audit ids and grants. The log records action, ordinal and digest, not service text.
+
+The default retention after termination is 24 hours, set by `--service-question-retention`
+(`KELSO_SERVICE_QUESTION_RETENTION`), in whole seconds from 1 second to 365 days. In-flight records are protected while
+their executor is live. Workspace removal deletes all three private tables before approval statements. Retained
+results are readable only by the requesting leaf and app, through the ordinary current content, policy and consent
+checks; a viewer's approval eligibility does not grant access to the agent's result. A lost or oversized retained
+result is unavailable, never evidence that the action failed. A fresh delivery applies its current grant, manifest
+and broker response bounds; refusing that delivery leaves the original retained result intact.
+
+Fixed bounds: exported question 64 KiB, eight questions per round, 32 choices per question, eight rounds, reply 8 KiB,
+broker private material 2 MiB (sealed envelope at most 3 MiB) and 64 continuations per connection,
+operation journal 8 MiB and 1000 steps, sealed gateway
+call 10 MiB, question record 1 MiB plus 128 KiB for the question and metadata, and terminal result 2 MiB. These protect
+parsers, storage and opened response memory; exceeding one names its limit. Ordinary calls discard an overflowing
+optional RAM trace and continue; if a question later arrives, they cannot be held without that prefix and are refused.
+
 ## Who may decide
 
 | Decider | May decide | Never |

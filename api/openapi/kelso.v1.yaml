@@ -2247,6 +2247,7 @@ paths:
                   minItems: 1
                   maxItems: 20
                   items: { type: string }
+                service_answers: { $ref: "#/components/schemas/ServiceQuestionAnswers" }
                 method:
                   $ref: "#/components/schemas/ConfirmMethod"
                   description: Confirm in this method rather than the caller's own, as in POST /v1/confirm.
@@ -2331,6 +2332,15 @@ paths:
       x-kelso-stability: beta
       parameters:
         - $ref: "#/components/parameters/ApprovalPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_answers]
+              properties:
+                service_answers: { $ref: "#/components/schemas/ServiceQuestionAnswers" }
       responses:
         "200":
           description: The statement.
@@ -10473,6 +10483,60 @@ components:
             expires_at: { $ref: "#/components/schemas/Time" }
             wait_url: { type: string }
 
+    ServiceQuestionAnswers:
+      type: array
+      minItems: 1
+      maxItems: 8
+      description: >-
+        One explicit response for every question, in original order. Only an eligible person or their authorized
+        approval app supplies this. Choices use their original zero-based indexes, never their displayed labels.
+        A service question is always prepared on its own. Closing its page sends no response.
+      items:
+        type: object
+        required: [action]
+        properties:
+          action: { type: string, enum: [accept, decline] }
+          choice: { type: integer, minimum: 0, maximum: 31, description: "Required for accept with choices; absent for decline and a question with no choices." }
+    ServiceQuestionChoice:
+      type: object
+      required: [index, label, lifetime, available]
+      properties:
+        index: { type: integer, minimum: 0, maximum: 31 }
+        label: { type: string, description: "The service's words, display-escaped. Render as plain text with the original choice number." }
+        description: { type: string, description: "Display-escaped plain text." }
+        lifetime: { type: string, enum: [once, lasting, unknown] }
+        memory: { type: string, description: "What the service says its lasting choice covers, when known. Plain text; this is the service's memory, not kelso's." }
+        available: { type: boolean }
+        reason: { type: string, description: "Why this person cannot take the choice." }
+    ServiceQuestionForm:
+      type: object
+      required: [message, choices, accept_available]
+      properties:
+        message: { type: string, description: "The service's words, display-escaped plain text. Never interpret links, images or formatting." }
+        title: { type: string }
+        description: { type: string }
+        field_title: { type: string }
+        field_description: { type: string }
+        choices: { type: array, maxItems: 32, items: { $ref: "#/components/schemas/ServiceQuestionChoice" } }
+        accept_available: { type: boolean }
+        accept_reason: { type: string }
+    ServiceQuestionView:
+      type: object
+      required: [questions, deadline, local_timeout, continuation, question_digest, display_digest]
+      description: >-
+        The exact service question, for an eligible person or their authorized approval app only. It is absent from
+        requester and agent views. Every text field is plain text with hidden and confusable characters made visible.
+        Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+      properties:
+        continuation: { type: string, pattern: "^[0-9a-f]{32}$", description: "The broker's local question identifier, never the service's opaque continuation state." }
+        question_digest: { type: string, pattern: "^[0-9a-f]{64}$", description: "The exact original request's digest, bound in the statement." }
+        display_digest: { type: string, pattern: "^[0-9a-f]{64}$", description: "Digest of the exact display-escaped service words, original choice positions and deadline, bound in the statement." }
+        questions: { type: array, minItems: 1, maxItems: 8, items: { $ref: "#/components/schemas/ServiceQuestionForm" } }
+        deadline: { type: integer, format: int64, description: "The service's expiration, in Unix milliseconds; a marked local timeout only when none is provided." }
+        local_timeout: { type: boolean }
+        original_approval: { type: string, description: "Kelso's own approval that was already given, if its policy required one." }
+        escapes: { type: array, items: { type: string }, description: "Fields where hidden or confusable characters were made visible." }
+
     ApprovalStatus:
       type: string
       enum: [pending, approved, denied, expired, cancelled, executing, executed, failed, unknown]
@@ -10480,6 +10544,13 @@ components:
       type: object
       required: [id, call, requester, connection, target, op, tier, effects, critical, summary, status, created_at, expires_at]
       properties:
+        service_status: { type: string, enum: [pending, executing, completed, refused, unknown], description: "The interrupted call's outcome, separate from the person's approval or denial. Unknown never means failed." }
+        service_code: { type: string, description: "The value-free reason a service response could not be sent or its result is unknown." }
+        service_detail: { type: string, description: "A value-free explanation for the person and requester; never service text or a result." }
+        service_call: { type: boolean, description: "This call has a durable service-question result, available only to its requesting principal." }
+        next_approval: { type: string, description: "The service question holding this already-approved call. Its requester can follow this id without seeing the service's words." }
+        kind: { type: string, enum: [service], description: "A service's own question; absent for kelso's own approval." }
+        service_question: { $ref: "#/components/schemas/ServiceQuestionView" }
         id: { type: string }
         call: { type: string }
         requester:
@@ -10571,7 +10642,7 @@ components:
         group: { $ref: "#/components/schemas/ApprovalGroup" }
         single_reason:
           type: string
-          enum: [not_own, internal, taint, high_risk]
+          enum: [not_own, internal, taint, high_risk, service]
           description: >-
             For an approval the caller may decide now that must be approved on its own, never in a group: another
             member's request, an internal op (a content release), a call held by the protection against steering or

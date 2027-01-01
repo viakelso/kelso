@@ -29,6 +29,7 @@ export const singleReasonText: Record<NonNullable<Approval["single_reason"]>, st
   internal: "a content release",
   taint: "asked after reading outside content",
   high_risk: "a risky action",
+  service: "the service asks for a person",
 };
 
 /** How many requests of each single_reason, as a phrase: "1 risky action", "2 asked after the agent read…". */
@@ -37,6 +38,7 @@ const reasonCount: Record<NonNullable<Approval["single_reason"]>, (n: number) =>
   internal: (n) => (n === 1 ? "1 content release" : `${n} content releases`),
   taint: (n) => `${n} asked after the agent read outside content`,
   high_risk: (n) => (n === 1 ? "1 risky action" : `${n} risky actions`),
+  service: (n) => n === 1 ? "1 service question" : `${n} service questions`,
 };
 
 /**
@@ -48,7 +50,7 @@ export function excludedText(single: Approval[]): string {
   if (!single.length) return "";
   const n = new Map<NonNullable<Approval["single_reason"]>, number>();
   for (const a of single) if (a.single_reason) n.set(a.single_reason, (n.get(a.single_reason) ?? 0) + 1);
-  const parts = (["high_risk", "taint", "not_own", "internal"] as const).filter((r) => n.has(r)).map((r) => reasonCount[r](n.get(r)!));
+  const parts = (["high_risk", "taint", "not_own", "internal", "service"] as const).filter((r) => n.has(r)).map((r) => reasonCount[r](n.get(r)!));
   const other = single.length - [...n.values()].reduce((x, y) => x + y, 0);
   if (other) parts.push(other === 1 ? "1 other request" : `${other} other requests`);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]!;

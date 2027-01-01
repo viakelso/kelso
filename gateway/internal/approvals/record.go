@@ -18,6 +18,8 @@ import (
 // eligibility needs about the connection. No values of the request.
 type recordContext struct {
 	ActingUser      *core.ActingUser `json:"acting_user,omitempty"`
+	ServiceChild    core.ApprovalID  `json:"service_child,omitempty"`
+	ServiceQuestion bool             `json:"service_question,omitempty"`
 	Taint           core.Taint       `json:"taint"`
 	ConfMax         string           `json:"conf_max,omitempty"`
 	Floor           bool             `json:"floor,omitempty"`
@@ -239,6 +241,16 @@ func (r record) view(decisions []store.ApprovalDecision, withPreview bool) core.
 		Bind: map[string]string{}, Rules: append([]string{}, r.row.Rules...), Approvers: r.spec,
 		Quorum: int(r.row.Quorum), Status: r.status(), Decisions: []core.ApprovalDecision{},
 		CreatedAt: r.row.CreatedAt, ExpiresAt: r.row.ExpiresAt,
+	}
+	if r.ctx.ServiceQuestion {
+		a.Kind = "service"
+		a.ServiceCall = true
+	}
+	if r.ctx.ServiceChild != "" {
+		a.ServiceCall = true
+		if r.status() == core.ApprovalExecuting {
+			a.NextApproval = r.ctx.ServiceChild
+		}
 	}
 	if len(r.row.Dh) == len(a.DH) {
 		a.DH = [32]byte(r.row.Dh)

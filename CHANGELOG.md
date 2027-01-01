@@ -12,6 +12,14 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   immediately; broker retries run concurrently after local deadlines, and an explicit same-browser retry can replace
   an unaccepted return code without extending its deadline. Unchanged polls do not rewrite stored data.
 
+- A person's response to a stateless MCP service confirmation can be given in approvals. The page shows the service's
+  exact ordered choices as plain text; lasting choices also require connection-settings permission. Interrupted calls
+  and requester-only results are sealed and retained for 24 hours by default, configurable with
+  `--service-question-retention`. Late or duplicate answers send nothing again; uncertain outcomes remain unknown.
+  Live-session questions and data-entry or URL forms remain unsupported. Google manifest 1.27.0 declares its documented
+  confirmation lifetimes and choice coverage. Upgrading requires stopping every gateway sharing the database before
+  migrations, then starting only the new version.
+
 - Watches of a managing app in its own managed workspace use its live authority instead of requiring an ordinary-app
   consent entry. Ordinary apps retain their existing consent checks.
   Event reads by agents of interactive apps raise the session they write under, so later writes may need approval.

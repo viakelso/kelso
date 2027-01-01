@@ -468,6 +468,10 @@ and which slots hold a credential.
   credential while there is none, and the broker says which it was. What a later call would use doesn't matter. If a
   broker doesn't say, each slot that it may have been counts. A reported slot the connection can have counts even if
   the gateway didn't predict it: their manifest versions may differ. An unknown slot leaves the predictions alone.
+- **A service question and its retained result keep that origin too.** The human question is visible only after the
+  existing kept-content check and the person's current content profile permit its exact words. Resuming the call checks
+  the original actual sign-in's consent before any response or later step. The result is workspace-sealed and readable
+  only by its requesting agent, through the same checks as other kept content; withdrawal withholds it without consuming it.
 - **A call to come needs everything that the broker asks for**, by the first of its slots that holds a credential. That is
   decided before anybody is asked, before signing, and once more in the transaction that records a yes: somebody may have
   withdrawn in between. A no is always recorded. Of an approval from before the gateway kept what its call needs, only the

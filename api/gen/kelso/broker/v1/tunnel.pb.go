@@ -1200,8 +1200,10 @@ type Hello struct {
 	StagingProtocol uint32 `protobuf:"varint,17,opt,name=staging_protocol,json=stagingProtocol,proto3" json:"staging_protocol,omitempty"`
 	// 1 = sealed inputs on the staged path; never ordinary credential.put.
 	SealedStagingProtocol uint32 `protobuf:"varint,18,opt,name=sealed_staging_protocol,json=sealedStagingProtocol,proto3" json:"sealed_staging_protocol,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// 1: stateless finite service questions, sealed continuations and result retrieval (pkg/mcpwire).
+	ServiceQuestions uint32 `protobuf:"varint,19,opt,name=service_questions,json=serviceQuestions,proto3" json:"service_questions,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -1360,6 +1362,13 @@ func (x *Hello) GetSealedStagingProtocol() uint32 {
 	return 0
 }
 
+func (x *Hello) GetServiceQuestions() uint32 {
+	if x != nil {
+		return x.ServiceQuestions
+	}
+	return 0
+}
+
 type ManifestRef struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`           // connector id, e.g. "github"
@@ -1464,8 +1473,12 @@ type Welcome struct {
 	// The newest receipt version this gateway reads. From 4 on the broker writes receipts without open hashes and sends the
 	// opening beside each (ReceiptOpening). 0: a gateway before this field, which reads up to 3.
 	ReceiptVersion uint32 `protobuf:"varint,12,opt,name=receipt_version,json=receiptVersion,proto3" json:"receipt_version,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// 1 only when the complete person-answering path is available; otherwise the broker advertises no answering capability.
+	ServiceQuestions uint32 `protobuf:"varint,13,opt,name=service_questions,json=serviceQuestions,proto3" json:"service_questions,omitempty"`
+	// Retention after a service question ends, in seconds; 0 means 24 hours, at most 365 days.
+	ServiceQuestionRetentionSeconds uint64 `protobuf:"varint,14,opt,name=service_question_retention_seconds,json=serviceQuestionRetentionSeconds,proto3" json:"service_question_retention_seconds,omitempty"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
 func (x *Welcome) Reset() {
@@ -1578,6 +1591,20 @@ func (x *Welcome) GetMaxRequestHeaders() uint64 {
 func (x *Welcome) GetReceiptVersion() uint32 {
 	if x != nil {
 		return x.ReceiptVersion
+	}
+	return 0
+}
+
+func (x *Welcome) GetServiceQuestions() uint32 {
+	if x != nil {
+		return x.ServiceQuestions
+	}
+	return 0
+}
+
+func (x *Welcome) GetServiceQuestionRetentionSeconds() uint64 {
+	if x != nil {
+		return x.ServiceQuestionRetentionSeconds
 	}
 	return 0
 }
@@ -2747,8 +2774,10 @@ type McpCall struct {
 	Arguments          []byte                 `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`                                               // JSON; SHA-256 of its JCS form equals the grant's ah
 	ToolDefinitionHash []byte                 `protobuf:"bytes,4,opt,name=tool_definition_hash,json=toolDefinitionHash,proto3" json:"tool_definition_hash,omitempty"` // equals the grant's tdh
 	Egress             string                 `protobuf:"bytes,5,opt,name=egress,proto3" json:"egress,omitempty"`                                                     // "read" | "write"
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Exact mcpwire.Reply JSON, bound by grant act.reply; empty on an ordinary call.
+	Reply         []byte `protobuf:"bytes,6,opt,name=reply,proto3" json:"reply,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *McpCall) Reset() {
@@ -2814,6 +2843,13 @@ func (x *McpCall) GetEgress() string {
 		return x.Egress
 	}
 	return ""
+}
+
+func (x *McpCall) GetReply() []byte {
+	if x != nil {
+		return x.Reply
+	}
+	return nil
 }
 
 type StreamControl struct {
@@ -6359,7 +6395,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0erecord_request\x18\x10 \x01(\v2\x1e.kelso.broker.v1.RecordRequestH\x00R\rrecordRequest\x12W\n" +
 	"\x14entry_number_request\x18\x11 \x01(\v2#.kelso.broker.v1.EntryNumberRequestH\x00R\x12entryNumberRequestB\a\n" +
 	"\x05frameJ\x04\b\t\x10\n" +
-	"J\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x0eapproval_offerR\bpoll_nowR\x0ewebhook_verify\"\xb7\x05\n" +
+	"J\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x0eapproval_offerR\bpoll_nowR\x0ewebhook_verify\"\xe4\x05\n" +
 	"\x05Hello\x12\x1b\n" +
 	"\tbroker_id\x18\x01 \x01(\tR\bbrokerId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12+\n" +
@@ -6381,11 +6417,12 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x11consumer_protocol\x18\x0f \x01(\rR\x10consumerProtocol\x12'\n" +
 	"\x0freceipt_version\x18\x10 \x01(\rR\x0ereceiptVersion\x12)\n" +
 	"\x10staging_protocol\x18\x11 \x01(\rR\x0fstagingProtocol\x126\n" +
-	"\x17sealed_staging_protocol\x18\x12 \x01(\rR\x15sealedStagingProtocol\"O\n" +
+	"\x17sealed_staging_protocol\x18\x12 \x01(\rR\x15sealedStagingProtocol\x12+\n" +
+	"\x11service_questions\x18\x13 \x01(\rR\x10serviceQuestions\"O\n" +
 	"\vManifestRef\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
-	"\x06digest\x18\x03 \x01(\fR\x06digest\"\xd9\x03\n" +
+	"\x06digest\x18\x03 \x01(\fR\x06digest\"\xd3\x04\n" +
 	"\aWelcome\x12\x1a\n" +
 	"\bselected\x18\x01 \x01(\rR\bselected\x12-\n" +
 	"\x13server_time_unix_ms\x18\x02 \x01(\x03R\x10serverTimeUnixMs\x12\x1f\n" +
@@ -6400,7 +6437,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x10max_request_body\x18\n" +
 	" \x01(\x04R\x0emaxRequestBody\x12.\n" +
 	"\x13max_request_headers\x18\v \x01(\x04R\x11maxRequestHeaders\x12'\n" +
-	"\x0freceipt_version\x18\f \x01(\rR\x0ereceiptVersion\"1\n" +
+	"\x0freceipt_version\x18\f \x01(\rR\x0ereceiptVersion\x12+\n" +
+	"\x11service_questions\x18\r \x01(\rR\x10serviceQuestions\x12K\n" +
+	"\"service_question_retention_seconds\x18\x0e \x01(\x04R\x1fserviceQuestionRetentionSeconds\"1\n" +
 	"\x10ApproversRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\"L\n" +
@@ -6483,13 +6522,14 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x1b\n" +
 	"\tsmtp_code\x18\x03 \x01(\rR\bsmtpCode\x12\x1b\n" +
-	"\tbody_size\x18\x04 \x01(\x04R\bbodySize\"\x9d\x01\n" +
+	"\tbody_size\x18\x04 \x01(\x04R\bbodySize\"\xb3\x01\n" +
 	"\aMcpCall\x12\x16\n" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x12\n" +
 	"\x04tool\x18\x02 \x01(\tR\x04tool\x12\x1c\n" +
 	"\targuments\x18\x03 \x01(\fR\targuments\x120\n" +
 	"\x14tool_definition_hash\x18\x04 \x01(\fR\x12toolDefinitionHash\x12\x16\n" +
-	"\x06egress\x18\x05 \x01(\tR\x06egress\"3\n" +
+	"\x06egress\x18\x05 \x01(\tR\x06egress\x12\x14\n" +
+	"\x05reply\x18\x06 \x01(\fR\x05reply\"3\n" +
 	"\rStreamControl\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xc7\x03\n" +

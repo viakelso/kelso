@@ -106,6 +106,8 @@ type Action struct {
 	TDH    []byte `cbor:"tdh,omitempty"` // 32 bytes
 	AH     []byte `cbor:"ah,omitempty"`  // 32 bytes
 	Egress string `cbor:"egress,omitempty"`
+	// Reply binds the exact service-confirmation answer or result lookup (mcpwire.Reply); absent on ordinary calls.
+	Reply []byte `cbor:"reply,omitempty"`
 
 	// credential.
 	Change      string `cbor:"change,omitempty"`
@@ -254,27 +256,33 @@ const (
 // For many of them the gateway also tells the caller that nothing was sent to the service (06 Which refusals sent nothing).
 // The broker may give such a code only before a call's first request.
 const (
-	RefusalGrantInvalid        = "grant_invalid"
-	RefusalUnknownKid          = "unknown_kid"
-	RefusalWrongAudience       = "wrong_audience"
-	RefusalGrantExpired        = "grant_expired"
-	RefusalGrantReplayed       = "grant_replayed"
-	RefusalConnectionUnknown   = "connection_unknown"
-	RefusalStoreUnavailable    = "store_unavailable"
-	RefusalCeilingDenied       = "ceiling_denied"
-	RefusalRateLimited         = "rate_limited"
-	RefusalRequestMismatch     = "request_mismatch"
-	RefusalBindingMismatch     = "binding_mismatch"
-	RefusalStagingUnsupported  = "staging_unsupported"
-	RefusalChangeRequired      = "change_required"
-	RefusalStateMismatch       = "state_mismatch"
-	RefusalRouteMismatch       = "route_mismatch"
-	RefusalEvidenceUnsupported = "evidence_unsupported"
-	RefusalFenceViolation      = "fence_violation"
-	RefusalSSRFBlocked         = "ssrf_blocked"
-	RefusalUpstreamError       = "upstream_error"
-	RefusalResponseTooLarge    = "response_too_large"
-	RefusalAccountMismatch     = "account_mismatch"
+	RefusalGrantInvalid                      = "grant_invalid"
+	RefusalUnknownKid                        = "unknown_kid"
+	RefusalWrongAudience                     = "wrong_audience"
+	RefusalGrantExpired                      = "grant_expired"
+	RefusalGrantReplayed                     = "grant_replayed"
+	RefusalConnectionUnknown                 = "connection_unknown"
+	RefusalStoreUnavailable                  = "store_unavailable"
+	RefusalCeilingDenied                     = "ceiling_denied"
+	RefusalRateLimited                       = "rate_limited"
+	RefusalRequestMismatch                   = "request_mismatch"
+	RefusalChangeRequired                    = "change_required"
+	RefusalStateMismatch                     = "state_mismatch"
+	RefusalRouteMismatch                     = "route_mismatch"
+	RefusalEvidenceUnsupported               = "evidence_unsupported"
+	RefusalFenceViolation                    = "fence_violation"
+	RefusalSSRFBlocked                       = "ssrf_blocked"
+	RefusalUpstreamError                     = "upstream_error"
+	RefusalResponseTooLarge                  = "response_too_large"
+	RefusalServiceQuestionUnsupported        = "service_question_unsupported"
+	RefusalServiceQuestionClosed             = "service_question_closed"
+	RefusalServiceQuestionExpired            = "service_question_expired"
+	RefusalServiceQuestionLimit              = "service_question_limit"
+	RefusalServiceQuestionResultUnavailable  = "service_question_result_unavailable"
+	RefusalServiceQuestionContainsCredential = "service_question_contains_credential"
+	RefusalAccountMismatch                   = "account_mismatch"
+	RefusalBindingMismatch                   = "binding_mismatch"
+	RefusalStagingUnsupported                = "staging_unsupported"
 	// RefusalAccountRenamed: the credential is the pinned account's, but the id the service's answers use for it, which
 	// rules may name (Google's address), is another one now. A new sign-in takes it.
 	RefusalAccountRenamed = "account_renamed"
@@ -343,7 +351,7 @@ const MaxRefusalDetail = 300
 func RefusalDetail(refusal, detail string) string {
 	switch refusal {
 	case RefusalEndpointUnreachable, RefusalCredentialMoved, RefusalCeilingDenied, RefusalUseNotPermitted, RefusalRateLimited,
-		RefusalDefinitionChanged, RefusalProviderRule:
+		RefusalDefinitionChanged, RefusalProviderRule, RefusalServiceQuestionLimit, RefusalServiceQuestionUnsupported:
 	default:
 		return ""
 	}

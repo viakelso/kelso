@@ -3061,6 +3061,48 @@
     "mcp_server": {
       "type": "object",
       "properties": {
+        "confirmations": {
+          "type": "object",
+          "description": "Publicly documented question lifetime and choice memory; never permission for kelso to answer.",
+          "properties": {
+            "expires_after": {
+              "type": "string",
+              "description": "Documented service duration, at most 720h; absent uses an explicitly local timeout."
+            },
+            "choices": {
+              "type": "object",
+              "maxProperties": 32,
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "lifetime": {
+                    "enum": [
+                      "once",
+                      "lasting"
+                    ]
+                  },
+                  "memory": {
+                    "type": "string",
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "lifetime"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https://",
+              "description": "The public service documentation for these declarations."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ]
+        },
         "id": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,31}$",
