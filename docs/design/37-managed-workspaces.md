@@ -1695,8 +1695,11 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
   connection ceiling never narrows the provider's bucket for other stores. Waiting stores take turns within
   each class: one pending turn per store, method group and class, with no request or content queued. An
   abandoned turn expires; closing a store removes its turns, but keeps shared bucket state. Poll reserves and
-  the background half still hold ([39](39-long-reads.md)). In pools a waiting call takes priority over polls,
-  including urgent ones; urgent polls take priority within the poll class. Watches that miss their caps report
+  the background half still hold ([39](39-long-reads.md)). While both classes wait in a pool, three served calls give the next turn to a poll,
+  urgent before ordinary; an abandoned turn expires and reserves nothing when no poll waits.
+  For ready requests costing at most k tokens, with prompt retries, rate r and N waiting stores in the
+  same priority, a call waits at most 4kN/r seconds and a poll at most 4kN/r seconds, plus retry delays and
+  expired heads' grace periods; provider cooldowns and each connection's own ceiling are additional. Watches that miss their caps report
   the existing late/gap state. Background reads can starve under sustained calls or polls. Ordinary brokers
   keep their existing urgent-poll behaviour. A service's `429` pauses all stores on that budget for its
   `Retry-After`, capped at ten minutes for seconds and dates alike. After the cap a request may try again;

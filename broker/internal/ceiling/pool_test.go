@@ -301,48 +301,69 @@ func TestPoolSmallBurstLeavesWaitingCall(t *testing.T) {
 }
 
 func TestPoolOverduePollsCannotStarveCalls(t *testing.T) {
-	root := ceiling.NewPoolGroups()
-	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: .83, Burst: 50}}}
-	bind := func(id string) *ceiling.Groups {
-		g := root.ForStore(id)
-		g.SharedApp("con", true)
-		g.Share("con", "service\x00app\x00team")
-		return g
-	}
-	caller := bind("caller")
-	polls := make([]*ceiling.Groups, 20)
-	pending := make([]bool, 20)
-	for i := range polls {
-		polls[i] = bind(fmt.Sprint(i))
-	}
-	for range 50 {
-		_ = caller.Call("con", m, "core", t0)
-	}
-	calls := 0
-	last := t0
-	for tick := 0; tick < 12000; tick++ {
-		now := t0.Add(time.Duration(tick) * 100 * time.Millisecond)
-		for i, g := range polls {
-			if tick%200 == i*10 {
-				pending[i] = true
+	for _, continuous := range []bool{false, true} {
+		t.Run(fmt.Sprint("continuous=", continuous), func(t *testing.T) {
+			root := ceiling.NewPoolGroups()
+			m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: .83, Burst: 50}}}
+			bind := func(id string) *ceiling.Groups {
+				g := root.ForStore(id)
+				g.SharedApp("con", true)
+				g.Share("con", "service\x00app\x00team")
+				return g
 			}
-			if pending[i] {
-				ok, _ := g.Poll("con", m, "core", 1, true, now)
-				if ok {
-					pending[i] = false
+			caller := bind("caller")
+			polls := make([]*ceiling.Groups, 20)
+			pending := make([]bool, 20)
+			waitingSince := make([]time.Time, 20)
+			served := make([]int, 20)
+			var longestPoll time.Duration
+			for i := range polls {
+				polls[i] = bind(fmt.Sprint(i))
+			}
+			for range 50 {
+				_ = caller.Call("con", m, "core", t0)
+			}
+			calls := 0
+			last := t0
+			for tick := 0; tick < 12000; tick++ {
+				now := t0.Add(time.Duration(tick) * 100 * time.Millisecond)
+				for i, g := range polls {
+					if !pending[i] && (continuous || tick%200 == i*10) {
+						pending[i] = true
+						waitingSince[i] = now
+					}
+					if pending[i] {
+						ok, _ := g.Poll("con", m, "core", 1, true, now)
+						if ok {
+							pending[i] = false
+							served[i]++
+							longestPoll = max(longestPoll, now.Sub(waitingSince[i]))
+						}
+					}
+				}
+				for i := range polls {
+					if pending[i] && now.Sub(waitingSince[i]) > 110*time.Second {
+						t.Fatalf("poll %d starved for %v", i, now.Sub(waitingSince[i]))
+					}
+				}
+				if caller.Call("con", m, "core", now) == nil {
+					calls++
+					last = now
+				}
+				if now.Sub(last) > 5*time.Second {
+					t.Fatalf("call starved for %v after %d calls", now.Sub(last), calls)
 				}
 			}
-		}
-		if caller.Call("con", m, "core", now) == nil {
-			calls++
-			last = now
-		}
-		if now.Sub(last) > 5*time.Second {
-			t.Fatalf("call starved for %v after %d calls", now.Sub(last), calls)
-		}
-	}
-	if calls == 0 {
-		t.Fatal("no calls admitted")
+			if calls == 0 {
+				t.Fatal("no calls admitted")
+			}
+			for i, n := range served {
+				if n < 5 {
+					t.Fatalf("poll %d served only %d times", i, n)
+				}
+			}
+			t.Logf("calls=%d longest poll wait=%v", calls, longestPoll)
+		})
 	}
 }
 
@@ -405,5 +426,30 @@ func TestPoolUrgentPollPrecedesOrdinaryPoll(t *testing.T) {
 	}
 	if ok, _ := c.Poll("con", m, "core", 1, true, now); !ok {
 		t.Fatal("urgent poll did not run")
+	}
+}
+
+func TestPoolAbandonedPollReleasesClassShare(t *testing.T) {
+	root := ceiling.NewPoolGroups()
+	a, b := root.ForStore("call"), root.ForStore("poll")
+	m := &manifest.Manifest{RateGroups: map[string]manifest.RateGroup{"core": {RPS: 1, Burst: 10}}}
+	for _, g := range []*ceiling.Groups{a, b} {
+		g.SharedApp("con", true)
+		g.Share("con", "app/team")
+	}
+	for range 10 {
+		_ = a.Call("con", m, "core", t0)
+	}
+	_, _ = b.Poll("con", m, "core", 1, true, t0)
+	for i := 1; i <= 3; i++ {
+		if err := a.Call("con", m, "core", t0.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.Call("con", m, "core", t0.Add(4*time.Second)); err == nil {
+		t.Fatal("fourth call passed waiting poll")
+	}
+	if err := a.Call("con", m, "core", t0.Add(10*time.Second)); err != nil {
+		t.Fatal("abandoned poll kept class share", err)
 	}
 }

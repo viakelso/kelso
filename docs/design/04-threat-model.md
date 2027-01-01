@@ -743,7 +743,7 @@ guarantee requires a separately trusted client/origin and broker identity. Publi
 
 Stores whose app can be learned and which use one app in one service workspace contend for the provider's method-group budget. The pool counts
 calls, polling and background reads together and gives waiting stores a turn within each class, keeping one pending
-turn per store and class rather than a request queue. Waiting calls precede urgent polls across stores;
+turn per store and class rather than a request queue. While both wait, three calls alternate with one poll (urgent before ordinary);
 background reads can starve behind sustained calls or polls. A service's 429 wait applies to that shared budget,
 capped at ten minutes before a retry; another refusal starts another wait. A store's
 narrower ceiling remains its own. Separate pool processes count independently; restarting resets the in-memory

@@ -15,6 +15,7 @@ func NewPoolGroups() *Groups {
 	g.providers = make(map[string]*manifest.Manifest)
 	g.appCon = make(map[string]bool)
 	g.turns = make(map[poolTurnKey][]poolTurn)
+	g.callRun = make(map[groupKey]int)
 	g.cooldown = make(map[groupKey]time.Time)
 	return g
 }
@@ -74,28 +75,51 @@ func (g *Groups) poolWait(con, group, class string, b *groupBucket, cost float64
 	if next[0].store != store {
 		return max(b.waitFor(cost), time.Duration(math.Ceil(cost/b.rate*1e3))*time.Millisecond)
 	}
-	// Pool-wide call priority prevents separately admitted overdue watches from renewing a claim forever.
+	polls := g.poolPending(key, "urgent", now) || g.poolPending(key, "poll", now)
+	calls := g.poolPending(key, "call", now)
+	if !polls {
+		delete(g.callRun, key)
+	}
+	wait := max(b.waitFor(cost), time.Duration(math.Ceil(cost/b.rate*1e3))*time.Millisecond)
 	if class == "call" {
+		if polls && g.callRun[key] >= 3 {
+			return wait
+		}
 		b.claim, b.want = 0, 0
 		return b.waitFor(cost)
 	}
-	for _, priority := range []string{"call", "urgent"} {
-		if priority == "urgent" && class != "poll" {
-			continue
-		}
-		for _, turn := range g.turns[poolTurnKey{key, priority}] {
-			if turn.until.After(now) {
-				return max(b.waitFor(cost), time.Duration(math.Ceil(cost/b.rate*1e3))*time.Millisecond)
-			}
-		}
+	if calls && (class == "background" || g.callRun[key] < 3) ||
+		class == "poll" && g.poolPending(key, "urgent", now) || class == "background" && polls {
+		return wait
 	}
 	return 0
 }
+
+// Expired heads must not reserve a class share after its callers have stopped retrying.
+func (g *Groups) poolPending(key groupKey, class string, now time.Time) bool {
+	tk := poolTurnKey{key, class}
+	q := g.turns[tk]
+	for len(q) > 0 && !q[0].until.After(now) {
+		q = q[1:]
+	}
+	if len(q) == 0 {
+		delete(g.turns, tk)
+		return false
+	}
+	g.turns[tk] = q
+	return true
+}
+
 func (g *Groups) poolServed(con, group, class string) {
-	if !g.pool {
+	if !g.pool || !g.appCon[con] || g.shared[con] == "" {
 		return
 	}
 	key := poolTurnKey{groupKey{sharedCon(g.shared[con]), group}, class}
+	if class == "call" && (len(g.turns[poolTurnKey{key.groupKey, "urgent"}]) > 0 || len(g.turns[poolTurnKey{key.groupKey, "poll"}]) > 0) {
+		g.callRun[key.groupKey] = min(g.callRun[key.groupKey]+1, 3)
+	} else if class != "background" {
+		delete(g.callRun, key.groupKey)
+	}
 	store, _, _ := strings.Cut(con, "\x00")
 	q := g.turns[key]
 	if len(q) > 0 && q[0].store == store {
@@ -202,6 +226,11 @@ func (g *Groups) poolYield(con, group, class string) {
 		return
 	}
 	key := poolTurnKey{groupKey{sharedCon(g.shared[con]), group}, class}
+	if class == "call" && (len(g.turns[poolTurnKey{key.groupKey, "urgent"}]) > 0 || len(g.turns[poolTurnKey{key.groupKey, "poll"}]) > 0) {
+		g.callRun[key.groupKey] = min(g.callRun[key.groupKey]+1, 3)
+	} else if class != "background" {
+		delete(g.callRun, key.groupKey)
+	}
 	store, _, _ := strings.Cut(con, "\x00")
 	q := g.turns[key]
 	keep := q[:0]
