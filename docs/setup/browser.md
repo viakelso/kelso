@@ -79,11 +79,16 @@ that worker's machine if sign-in waits. A historical connection number is not pr
 
 ## Update or remove
 
-Update the CLI and rerun setup from the checkout, or with `--source DIR`. It warns that active browsers end and waits for
+Update the CLI and the source checkout, then rerun setup from that checkout, or with `--source DIR`. It warns that active browsers end and waits for
 someone signing in to finish and for saving to complete. `--yes` does not bypass that wait. `--interrupt-sign-in` explicitly
 ends it instead. If the gateway cannot report sign-ins, update the gateway first or explicitly choose that override.
 A page opened during the update may need reopening. An unclean worker stop warns that some profiles may not have been
 saved; check their profile pages before relying on them.
+
+A rebuild installs the Chromium and Debian packages of the dates that the checkout names, not those of today. For newer
+security updates before kelso moves those dates, run `scripts/browser-image-snapshot.sh` in the checkout, on Linux or
+macOS, and then setup. If Debian's archive has not finished its newest import, give the script an earlier date
+([Building browser images](../../browser/image/README.md)).
 
 `kelso browser remove` stops and removes the local worker, keeping saved profiles and its state by default.
 `--delete-profiles` explicitly chooses destruction of that data and the worker's key. Local removal leaves the worker's

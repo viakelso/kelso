@@ -251,6 +251,7 @@ func newWorldPipeline(t *testing.T, ops []kit.AnyOp, alter func(*pipeline.Config
 		t.Fatal(err)
 	}
 	results := pipeline.NewResults(w.clock, 0, 0)
+	w.approvals.Recording = results.Recording
 	pcfg := pipeline.Config{Consents: fakes.NoConsents, Catalog: cat, Runtime: rt, Planner: rt, Policy: w.policy,
 		Approvals: w.approvals, Filter: &fakes.ContentFilter{}, FieldMaps: cat, Audit: w.audit, Results: results,
 		RawConnections: cat, RawClassifier: rt,

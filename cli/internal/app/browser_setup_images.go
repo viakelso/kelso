@@ -29,11 +29,10 @@ func (inv *invocation) browserImages() (browserSetupImages, error) {
 
 func (images browserSetupImages) prepare(ctx context.Context, inv *invocation, m machine) error {
 	inv.note("Building 2 images from %s; the first time takes some minutes.", images.source)
-	day := inv.env.Now().UTC().Format(time.DateOnly)
 	for i, target := range []struct{ stage, tag string }{{"browser", images.browser}, {"worker", images.worker}} {
 		err := inv.timed(fmt.Sprintf("Image %d of 2, %s", i+1, target.tag), termout.IsTerminal(inv.env.Stderr), func() error {
 			// The default builder loads into this Docker; another may build elsewhere and load nothing here.
-			_, err := m.docker(ctx, nil, "buildx", "build", "--builder", "default", "--load", "--quiet", "--build-arg", "DAY="+day,
+			_, err := m.docker(ctx, nil, "buildx", "build", "--builder", "default", "--load", "--quiet",
 				"-f", filepath.Join(images.source, "browser", "image", "Dockerfile"), "--target", target.stage, "-t", target.tag, images.source)
 			return err
 		})

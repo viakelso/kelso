@@ -199,7 +199,11 @@ request. Never weaken, skip or delete a check to get a pass.
   an isolated local page, without any real account or service. It needs Docker 28 or later and about 2 GB of memory. It starts and removes its test Postgres unless
   `KELSO_TEST_PG` names one already running. Record the command and result in the pull request; it is opt-in because it builds images and
   downloads their pinned dependencies. `browser/testkit` is a test-only dependency of the gateway so that this flow
-  exercises the actual worker core and transport rather than another implementation of them.
+  exercises the actual worker core and transport rather than another implementation of them. Image changes also run
+  `make browser-worker` for the worker container and shutdown path, and `make browser-container` for isolation, JPEG,
+  input revocation and Chromium saving policies. Export and review the
+  [package/source/license inventory](browser/image/README.md#inventory) before image publication; metadata tests and
+  cross-compilation alone do not prove native arm64 browser startup.
 - **Time** comes from a `testkit.Clock` in tests, never `time.Now()` in code under test (take a `core.Clock`).
 - **Golden files** live in `testdata/<name>.golden`; update with `KELSO_UPDATE_GOLDEN=1 go test ./...` and review
   the diff.
