@@ -634,6 +634,8 @@ This will be the first public release. **There is no upgrade path from an instal
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
   the connection (`account_mismatch`), though calls go on.
+- CLI help starts with where to get the first login line, before the command list; a first login missing its address
+  points there too. `kelso call --help` explains the markers around returned service text.
 - The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - Let logins follow access bundles only once every gateway is new. An older gateway adds a connection to a bundle without

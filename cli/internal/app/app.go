@@ -362,6 +362,7 @@ func writeAligned(b *strings.Builder, indent string, rows [][]string) {
 type command struct {
 	name     string // words, e.g. "approvals list"
 	summary  string
+	details  string // prose shown only in this command's help
 	examples []string
 	spec     argv.Spec
 	run      func(context.Context, *invocation) error
@@ -415,7 +416,9 @@ func (inv *invocation) printHelp(cmd *command) error {
 	w := inv.env.Stdout
 	if cmd == nil {
 		var b strings.Builder
-		b.WriteString("kelso: the kelso gateway from the command line\n\nUsage:\n  kelso <command> [flags]\n  kelso <connector> <noun> <verb> [flags]   (ops, from the catalog)\n\nCommands:\n")
+		b.WriteString("kelso: the kelso gateway from the command line\n\nUsage:\n  kelso <command> [flags]\n  kelso <connector> <noun> <verb> [flags]   (ops, from the catalog)\n\nStart:\n")
+		fmt.Fprintf(&b, "  %s\n", loginLineHint)
+		b.WriteString("  kelso connections list\n  kelso agent token --help\n\nCommands:\n")
 		sorted := append([]*command(nil), commands...)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i].name < sorted[j].name })
 		for _, c := range sorted {
@@ -430,6 +433,9 @@ func (inv *invocation) printHelp(cmd *command) error {
 		return err
 	}
 	help := commandHelp(cmd.name, cmd.summary, cmd.spec, cmd.examples)
+	if cmd.details != "" {
+		help += "\n" + cmd.details + "\n"
+	}
 	// A command that is also the first words of others (kelso mcp: the stdio server; kelso mcp tools, call, pin)
 	// names them, so its help isn't the only way to find them.
 	var subs []*command
