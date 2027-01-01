@@ -76,9 +76,13 @@ func (m *Manager) ExecStaging(ctx context.Context, g grant.Grant, a *brokerv1.Cr
 	case grant.OpStagingStage:
 		return m.stage(ctx, binding, fields.Generation, a)
 	case grant.OpStagingActivate:
-		_, err = m.c.State.ActivateStaging(ctx, binding, fields.Generation, func(rec brokerlocal.ConnectionRecord, c store.Credential) error {
+		outcome, activateErr := m.c.State.ActivateStaging(ctx, binding, fields.Generation, func(rec brokerlocal.ConnectionRecord, c store.Credential) error {
 			return m.checkStagingApp(ctx, rec, c)
 		})
+		err = activateErr
+		if err == nil && outcome.Status == "begun" {
+			return nil, refusal(grant.RefusalRequestMismatch, "")
+		}
 	case grant.OpStagingDrop:
 		_, err = m.c.State.DropStaging(ctx, binding, fields.Generation)
 		if err == nil {

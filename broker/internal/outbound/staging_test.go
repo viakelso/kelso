@@ -537,3 +537,22 @@ func TestStagingReportsLimitsAfterClippingANewConnection(t *testing.T) {
 		t.Fatal("activation retry erased the clipping indication")
 	}
 }
+
+func TestActivationBeforeStagingRefusesWithoutConsumingTheAttempt(t *testing.T) {
+	w := stagingWorld(t)
+	a := stageAction(w.personal(), "cse_early_activation")
+	begun := stagedResult(t, w.stagingCall(a), "begun")
+	a.Staging.Generation = begun.Generation
+	before := len(w.env.Requests(""))
+	early := w.stagingCall(nextStageAction(a, grant.OpStagingActivate))
+	if early.Status != brokerv1.ExecResult_REFUSED || early.Refusal != grant.RefusalRequestMismatch {
+		t.Fatalf("premature activation: %s", early)
+	}
+	if len(w.env.Requests("")) != before {
+		t.Fatal("premature activation sent something")
+	}
+	code, st := w.consent(begun.Oauth.AuthorizeUrl)
+	a.Op, a.OauthCode, a.OauthState = grant.OpStagingStage, code, st
+	stagedResult(t, w.stagingCall(a), "staged")
+	stagedResult(t, w.stagingCall(nextStageAction(a, grant.OpStagingActivate)), "activated")
+}
