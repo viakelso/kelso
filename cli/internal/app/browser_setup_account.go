@@ -54,7 +54,12 @@ func (inv *invocation) waitForSignIn(ctx context.Context, s *session, host *api.
 		if err := check(r, err, http.StatusOK); err != nil {
 			return err
 		}
-		if r.JSON200.PersonSignIns == 0 {
+		if r.JSON200.PersonSignIns == nil {
+			return clierr.New("sign_in_count_unknown", clierr.ExitOther,
+				"the gateway does not report current sign-ins; the worker keeps running: update the gateway first",
+				"or use --interrupt-sign-in to update while a person may be signing in")
+		}
+		if *r.JSON200.PersonSignIns == 0 {
 			return nil
 		}
 		if !said {

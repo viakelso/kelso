@@ -44,7 +44,8 @@ type fakeMachine struct {
 	containers  map[string][2]string // name: the worker it belongs to, and its setup label
 	args        map[string][]string  // a container's arguments after its image
 	memory      map[string]int64     // a container's memory
-	state       string               // of the worker's container: running, restarting, restarts
+	exitCode    string
+	state       string // of the worker's container: running, restarting, restarts
 	readFailure string
 	gateway     string // the state volume's gateway.json, "" for none
 	enrolHost   string
@@ -64,7 +65,7 @@ func newMachine() *fakeMachine {
 	return &fakeMachine{version: "28.3.1", endpoint: "unix:///var/run/docker.sock", arch: "x86_64", total: 32 << 30, free: 16 << 30, connects: true,
 		contexts: map[string]map[string]string{},
 		volumes:  map[string]string{}, inUse: map[string]bool{}, containers: map[string][2]string{}, args: map[string][]string{},
-		memory: map[string]int64{}, stdin: map[int]string{}, state: "true false 0", images: true,
+		memory: map[string]int64{}, stdin: map[int]string{}, state: "true false 0", exitCode: "0", images: true,
 		enrolHost: "brh_den",
 		enrolOut:  "worker key brk_den\nenrolled as brh_den in wsp_test\n",
 		said:      `{"time":"2026-12-31T00:00:00Z","level":"INFO","msg":"kelso-browserd runs","name":"den","sandbox":true}` + "\n"}
@@ -194,6 +195,8 @@ func (m *fakeMachine) docker(_ context.Context, stdin io.Reader, args ...string)
 				return c[1] + "\n", nil
 			case strings.Contains(f, browserHostLabel):
 				return c[0] + "\n", nil
+			case strings.Contains(f, ".State.ExitCode"):
+				return m.exitCode + "\n", nil
 			case strings.Contains(f, ".State"):
 				return m.state + "\n", nil
 			case strings.Contains(f, ".Args"):
@@ -334,6 +337,7 @@ func setupHarness(t *testing.T) (*harness, *fakeMachine, string) {
 	clock := h.fakeClock()
 	h.g.Now = clock.Now
 	h.g.Checker.Now = clock.Now
+	h.g.BrowserHostSignIns = func(string) int64 { return 0 }
 	h.loginAdmin()
 	m := newMachine()
 	h.machine = m

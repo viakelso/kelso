@@ -447,7 +447,10 @@ func TestBrowserHostCountsSignInsUntilTheirBrowserEnded(t *testing.T) {
 		if err != nil || strings.Contains(string(b), "private-shop") {
 			t.Fatalf("profile exposed: %s, %v", b, err)
 		}
-		return body.PersonSignIns
+		if body.PersonSignIns == nil {
+			t.Fatal("current gateway omitted its count")
+		}
+		return *body.PersonSignIns
 	}
 	if count(host) != 1 || count(other) != 0 {
 		t.Fatal("wrong worker sign-in count")

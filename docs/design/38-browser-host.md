@@ -135,8 +135,14 @@ state labels, when present. Remove is local maintenance and does not check the g
 Updating builds new images and starts the worker anew, which stops every browser cleanly first. Before confirmation it
 says that active browsers end; before stopping it waits for person sign-ins, including save confirmation, unless
 `--interrupt-sign-in` explicitly overrides that wait. It looks again directly before stopping, uses the ordinary graceful
-shutdown with time to save open profiles, and warns that a page opened during the update may need reopening. Profiles stay. Three words
-are kept apart in every text, each with one sentence about what stays:
+shutdown with time to save open profiles, and warns that a page opened during the update may need reopening. Profiles stay.
+
+Setup treats an absent worker sign-in count as unknown: it leaves the worker running and names updating the gateway or
+explicitly choosing `--interrupt-sign-in`. After Docker stop it checks the worker's exit status; an unclean or unknown
+exit prints that some profiles may not have been saved and points to their profile pages. A clean process exit is not
+proof of every profile's saved state.
+
+Three words are kept apart in every text, each with one sentence about what stays:
 
 - **Pause:** the worker is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay.
 - **Withdraw:** the worker is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records,

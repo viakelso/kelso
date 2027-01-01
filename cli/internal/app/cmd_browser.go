@@ -462,7 +462,12 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 			return err
 		}
 		if _, err := m.docker(ctx, nil, "stop", "--time", "60", o.names.container); err != nil {
+			inv.note("The worker's clean stop was not confirmed; some profiles may not have been saved, so check their profile pages.")
 			return err
+		}
+		ended, err := m.docker(ctx, nil, "container", "inspect", "--format", "{{.State.ExitCode}}", o.names.container)
+		if err != nil || strings.TrimSpace(ended) != "0" {
+			inv.note("The worker's clean stop was not confirmed; some profiles may not have been saved, so check their profile pages.")
 		}
 		if _, err := m.docker(ctx, nil, "rm", o.names.container); err != nil {
 			return err

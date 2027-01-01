@@ -11993,7 +11993,7 @@ components:
           description: A WebSocket address for the Chrome DevTools Protocol, with what opens it.
     BrowserHost:
       type: object
-      required: [id, name, status, scope, created_at, last_connection, person_sign_ins]
+      required: [id, name, status, scope, created_at, last_connection]
       properties:
         id: { type: string, description: '"brh_" and a random part.' }
         name: { type: string }
@@ -12009,7 +12009,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: The number of person sign-in sessions on this worker that have not ended, including those waiting for the worker to confirm saving. No profile or person is named.
+          description: The number of person sign-in sessions on this worker that have not ended, including those waiting for the worker to confirm saving. No profile or person is named. Absence means unknown, not zero.
         last_connection:
           type: integer
           format: int64

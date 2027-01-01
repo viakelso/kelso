@@ -56,6 +56,11 @@ observation, not a maintenance reservation against a new session starting after 
 directly before the ordinary graceful stop, which lets open profiles write before the worker exits. The command warns
 that a page opened during the update may need to be opened again.
 
+Setup treats an absent worker sign-in count as unknown: it leaves the worker running and names updating the gateway or
+explicitly choosing `--interrupt-sign-in`. After Docker stop it checks the worker's exit status; an unclean or unknown
+exit prints that some profiles may not have been saved and points to their profile pages. A clean process exit is not
+proof of every profile's saved state.
+
 ## Managing profiles now
 
 The Browser profiles page and `kelso browser profiles` have the same lifecycle: create, list, show, rename, pause,
