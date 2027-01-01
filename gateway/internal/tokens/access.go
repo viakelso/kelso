@@ -547,7 +547,7 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage,
 		UseDue:      leaf.UseDue,
 		AccessEnds:  l.accessEnd(),
 
-		ManagedEpoch: st.Epoch, ManagedNarrowings: st.Narrowings, Ceiling: st.Ceiling,
+		ManagedEpoch: st.Epoch, ManagedNarrowings: st.Narrowings, Ceiling: st.Ceiling, ManagedAutomation: st.Automation,
 		Derived: st.App != "" && len(l.fams) > 1, WithoutAgent: s.withoutAgent(l),
 	}
 	if l.asserted() {

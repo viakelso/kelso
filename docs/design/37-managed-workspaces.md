@@ -303,6 +303,11 @@ nobody reads it as an identity kelso checked. An agent's calls name the user at 
 
 ### Which work session a token has
 
+The managing app's live automation setting chooses the session raised by a read, for both operations and event
+queue or stream delivery. The next read with an already-issued token uses that setting too; the client mirror is
+not its authority. Only the interactive app's own token uses a separate reader session. Its agents always raise
+the session they write under.
+
 Taint, the confidentiality mark, pseudonyms, withheld items and approvals belong to a [work
 session](05-identity-and-tokens.md#work-sessions). A product gets a new token with a new assertion every few minutes.
 A clean session with each would wash off what the user's work has read, and an approval would lose its session. One

@@ -154,8 +154,9 @@ type QueueConfig struct {
 	// Taints, optional: delivery raises the reader session (RaiseTo) and records the delivered event ids (Record) for
 	// kelso_taint_from; creation asks it for an interactive app's reader session. Without it nothing is raised.
 	Taints core.TaintTracker
-	// Apps, optional: tells an interactive app from an automated one at creation (core.AppClient.Automation). Without
-	// it, or when the lookup fails, an app counts as automated (fails closed: its own session is the reader).
+	// Apps, optional: tells an ordinary interactive app from an automated one (core.AppClient.Automation). Without
+	// it, or when the lookup fails, an ordinary app counts as automated (fails closed: its own session is the reader).
+	// Managing apps use the setting from the live check.
 	Apps core.AppRegistry
 	// Sources, optional: deleting a subscription releases the sources of the watches it deletes (a *Sources, which
 	// also syncs them with the brokers after the commit). Without it the sources stay held until their next release.
@@ -528,16 +529,13 @@ func checkTTL(d time.Duration) (time.Duration, error) {
 // session, which no token writes under. Create stores the creator's (reader_session_id, shown on the subscription);
 // deliveries raise the reading principal's, resolved per read (deliverySession).
 func (s *Queue) readerSession(ctx context.Context, p core.Principal) (*string, error) {
-	if p.App != "" && p.Family != "" && s.cfg.Apps != nil && s.cfg.Taints != nil {
-		c, err := s.cfg.Apps.Client(ctx, p.Workspace, p.ClientID)
-		if err == nil && c.App == core.AppID(p.App) && c.Automation == core.AutomationInteractive {
-			rs, err := s.cfg.Taints.ReaderSession(ctx, p.Workspace, p.Family)
-			if err != nil {
-				return nil, queueInternal("reader session", err)
-			}
-			v := string(rs)
-			return &v, nil
+	if p.Family != "" && s.cfg.Taints != nil && core.InteractiveApp(ctx, p, s.cfg.Apps) {
+		rs, err := s.cfg.Taints.ReaderSession(ctx, p.Workspace, p.Family)
+		if err != nil {
+			return nil, queueInternal("reader session", err)
 		}
+		v := string(rs)
+		return &v, nil
 	}
 	if p.Session == "" {
 		return nil, nil

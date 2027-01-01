@@ -1249,6 +1249,9 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   refuses the exchange (`taint_source_unknown`), never silently starts clean. These taints are kept in `read_taints`
   for 7 days, for this lookup only. From then on the agent is tainted by its own reads, as in R1; its own children
   inherit its session as before.
+- **Managing apps.** Operations and event delivery use the live managing-app automation setting, including for a
+  token issued before it changed. Agents use their writing session in both interactive and automated apps; only an
+  interactive app's own token uses its separate reader session.
 - **Downloads.** What an `interactive` app downloads through a handle, or reads by MCP `resources/read`, raises its
   reader session, as its op results do. A file's text that comes inline has no handle: it is an op result and is treated
   as one. Some download ops declare no item identity, so their inline text has no reference that an app could name. An
