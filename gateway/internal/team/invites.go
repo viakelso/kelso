@@ -353,7 +353,7 @@ func (s *Service) accept(ctx context.Context, wsp core.WorkspaceID, open func(ct
 		if err := s.joinGated(ctx, q, core.Principal{Workspace: wsp}, []string{inv.role}); err != nil {
 			return err
 		}
-		id, err := s.insertUser(ctx, q, wsp, name, &acc, []string{inv.role})
+		id, err := s.insertUser(ctx, q, wsp, newUser{name: name, account: &acc, roles: []string{inv.role}})
 		if err != nil {
 			return err
 		}

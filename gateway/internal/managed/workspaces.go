@@ -75,12 +75,16 @@ type Workspaces struct {
 	provision store.Provision
 	policies  Policies
 	removals  Removals
+	people    People
 }
 
 // NewWorkspaces returns the workspaces of r's apps. provision gives a new one its keys.
 func NewWorkspaces(r *Registry, st *store.Store, provision store.Provision, policies Policies, removals Removals) *Workspaces {
 	return &Workspaces{r: r, st: st, provision: provision, policies: policies, removals: removals}
 }
+
+// UsePeople gives w what keeps its users (*team.Service), which is made after it. Without it no user is added or removed.
+func (w *Workspaces) UsePeople(p People) { w.people = p }
 
 // as runs fn for the calling app with the live check in the same transaction, and answers the history it was read from.
 func (w *Workspaces) as(ctx context.Context, by core.ManagingCaller,

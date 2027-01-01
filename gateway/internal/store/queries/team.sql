@@ -57,10 +57,16 @@ SELECT count(*) FROM users WHERE workspace_id = @workspace_id AND status IN ('ac
 SELECT EXISTS (SELECT 1 FROM users WHERE workspace_id = @workspace_id AND handle = @handle)::bool;
 
 -- name: TeamInsertUser :one
--- A membership's workspace side (29 Membership): account_id is NULL for a managed user (27).
-INSERT INTO users (workspace_id, id, handle, display_name, account_id)
-VALUES (@workspace_id, @id, @handle, @display_name, sqlc.narg(account_id))
+-- A membership's workspace side (29 Membership): account_id is NULL for a managed user (27), and external_id for everybody
+-- but a managing app's users (37).
+INSERT INTO users (workspace_id, id, handle, display_name, account_id, external_id)
+VALUES (@workspace_id, @id, @handle, @display_name, sqlc.narg(account_id), sqlc.narg(external_id))
 RETURNING *;
+
+-- name: TeamExternalUser :one
+-- A managing app's user: the one who is there, else the one removed last.
+SELECT * FROM users WHERE workspace_id = @workspace_id AND external_id = @external_id::text AND status IN ('active', 'disabled', 'left')
+ORDER BY status = 'left', left_at DESC LIMIT 1;
 
 -- name: TeamSetUserStatus :execrows
 -- Disable or enable a membership (never 'left': that is the leave procedure).

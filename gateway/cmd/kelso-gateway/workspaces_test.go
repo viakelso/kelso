@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -47,6 +48,25 @@ type side struct {
 	account string
 	db      *testkit.DB
 	missing string // a member the identity side doesn't know
+	logged  *logged
+}
+
+// logged is what both sides of a test wrote to the gateway's own log.
+type logged struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logged) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(b)
+}
+
+func (l *logged) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
 
 // newSides returns the instance's own workspace and a second one.
@@ -64,7 +84,8 @@ func newSides(t *testing.T, mod ...func(*serveFlags)) (home, other *side, op *fa
 	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
 	t.Setenv("KELSO_STATE_DIR", dir)
 	cli(t, "init", "--origin", gwOrigin, "--owner-handle", "alice")
-	ctx, log := t.Context(), slog.New(slog.DiscardHandler)
+	out := &logged{}
+	ctx, log := t.Context(), slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	f := serveFlags{dir: dir, listen: "127.0.0.1:0", unboundSessions: true, auditRetentionDays: 400}
 	for _, m := range mod {
 		m(&f)
@@ -75,7 +96,7 @@ func newSides(t *testing.T, mod ...func(*serveFlags)) (home, other *side, op *fa
 	}
 	t.Cleanup(g.close)
 	fix := team.New(t, db)
-	home = &side{gateway: g, t: t, owner: "alice", ownerID: g.cfg.Owner, db: db}
+	home = &side{gateway: g, t: t, owner: "alice", ownerID: g.cfg.Owner, db: db, logged: out}
 	home.account = fix.Scalar(`SELECT account_id FROM users WHERE id = $1`, string(home.ownerID)).(string)
 
 	w := storetest.NewWorkspace(t, db, g.st, "bob", func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
@@ -94,7 +115,7 @@ func newSides(t *testing.T, mod ...func(*serveFlags)) (home, other *side, op *fa
 	if err := g2.wire(ctx, sd, keys.Envelope(kr, g.st), f, core.SystemClock{}); err != nil {
 		t.Fatal(err)
 	}
-	return home, &side{gateway: g2, t: t, owner: w.Handle, ownerID: w.Owner, account: w.Account, db: db}, op
+	return home, &side{gateway: g2, t: t, owner: w.Handle, ownerID: w.Owner, account: w.Account, db: db, logged: out}, op
 }
 
 // cookie is a web session of the owner's account, with a grant for the side's workspace only.

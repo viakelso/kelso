@@ -52,7 +52,7 @@ func (s *Service) JoinAsNewAccount(ctx context.Context, wsp core.WorkspaceID, to
 func (s *Service) UndoJoin(ctx context.Context, wsp core.WorkspaceID, user core.UserID) error {
 	p := core.Principal{Workspace: wsp, ID: core.PrincipalID(user), Kind: ids.KindUser,
 		Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(user)}}}
-	_, err := s.leave(ctx, p, user, false, "join_failed")
+	_, err := s.leave(ctx, p, user, leaving{reason: "join_failed"})
 	return err
 }
 

@@ -35,6 +35,10 @@ type ManagedWorkspaces interface {
 	Resume(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (managed.Workspace, string, error)
 	Delete(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, noGrace bool) (managed.Workspace, string, error)
 	Restore(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (managed.Workspace, string, error)
+	AddUser(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, external string) (u core.ExternalUser, created bool, err error)
+	User(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, external string) (core.ExternalUser, error)
+	RemoveUser(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, external string) (core.ExternalUser, error)
+	MayReadOutcome(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (history string, err error)
 }
 
 // forManagingApps reports whether an operation with these scopes is a management route (37 API).

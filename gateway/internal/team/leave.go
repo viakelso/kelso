@@ -2,6 +2,7 @@ package team
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -45,7 +46,7 @@ func (s *Service) LeaveSelf(ctx context.Context, p core.Principal) (Left, error)
 	if root.Kind() != ids.KindUser {
 		return Left{}, kelso.New(problem.LevelRequired, "a person leaves a workspace")
 	}
-	return s.leave(ctx, p, core.UserID(root), false, "")
+	return s.leave(ctx, p, core.UserID(root), leaving{})
 }
 
 // Remove implements core.TeamService: an owner or admin removes another member (an admin never an owner).
@@ -59,7 +60,15 @@ func (s *Service) RemoveUser(ctx context.Context, p core.Principal, id core.User
 	if core.PrincipalID(id) == p.Root() {
 		return Left{}, kelso.New(problem.InvalidInput, "to leave the workspace yourself, use POST /v1/me/memberships/{workspace}/leave")
 	}
-	return s.leave(ctx, p, id, true, "")
+	return s.leave(ctx, p, id, leaving{removal: true})
+}
+
+// leaving is how a membership ends: removal by another member, or by the managing app, whose right its own caller has checked.
+// reason, when set, is user.left's (join_failed: UndoJoin).
+type leaving struct {
+	removal bool
+	app     *core.ManagingCaller
+	reason  string
 }
 
 // leave is the leave procedure of 14 Members leaving for one membership (29 Leaving, removal and the last-owner
@@ -71,8 +80,8 @@ func (s *Service) RemoveUser(ctx context.Context, p core.Principal, id core.User
 // row and the session grants end on the identity side (a web session already stops at the two-sided membership
 // check; Reconcile finishes both when this step fails), the brokers get the narrowing change, pending approvals are
 // reassigned, and the member's subscriptions and watches go. The account stays; a rejoin is a new membership, whose
-// old personal connections stay disabled. reason, when set, is user.left's (join_failed: UndoJoin).
-func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, removal bool, reason string) (Left, error) {
+// old personal connections stay disabled.
+func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, how leaving) (Left, error) {
 	out := Left{User: id}
 	var account *string
 	var conns []store.Connection
@@ -81,7 +90,7 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 	err := s.tx(ctx, p.Workspace, func(q *store.Queries) error {
 		var c caller
 		var err error
-		if removal {
+		if how.removal && how.app == nil {
 			if c, err = managerOf(ctx, q, p); err != nil {
 				return err
 			}
@@ -93,7 +102,7 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 		if t.status == core.UserLeft {
 			return kelso.New(problem.NotFound, "user")
 		}
-		if removal && t.owner() && !c.owner() {
+		if how.removal && t.owner() && !c.owner() {
 			return kelso.New(problem.LevelRequired, "only an owner removes an owner")
 		}
 		if err := ownerStepUp(ctx, t, ""); err != nil {
@@ -105,7 +114,7 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 			}
 		}
 		// Removing an owner or admin is held under the two-person rule (leaving yourself isn't).
-		if removal && t.manager() {
+		if how.removal && t.manager() {
 			if held, err = s.gated(ctx, q, p, MemberChange{Change: MemberRemove, User: id}); err != nil || held != nil {
 				return err
 			}
@@ -165,14 +174,16 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 			return err
 		}
 		slices.Sort(out.RevokeAt)
-		f := map[string]any{"user": user, "removed": removal, "families_revoked": out.Families,
+		f := map[string]any{"user": user, "removed": how.removal, "families_revoked": out.Families,
 			"owner_offers_dropped": offers,
 			"connections_disabled": out.Connections, "revoke_at": out.RevokeAt}
-		if !removal {
+		if how.app != nil {
+			maps.Copy(f, appFields(*how.app))
+		} else if !how.removal {
 			f["chain"] = map[string]any{"root": user, "leaf": string(p.ID)}
 		}
-		if reason != "" {
-			f["reason"] = reason
+		if how.reason != "" {
+			f["reason"] = how.reason
 		}
 		return s.audit(ctx, q, p, core.AuditAdmin, audit.EventUserLeft, f)
 	})

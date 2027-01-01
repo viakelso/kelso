@@ -3308,6 +3308,16 @@ type SuspendManagedWorkspaceResponse struct {
 	ApplicationproblemJSONDefault *Problem
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetManagedUserResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetManagedUserResponse) GetBody() []byte {
+	return r.Body
+}
+
 // Status returns HTTPResponse.Status
 func (r GetMeResponse) Status() string {
 	if r.HTTPResponse != nil {
@@ -4056,6 +4066,21 @@ func (c *ClientWithResponses) ResumeManagedWorkspaceWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseResumeManagedWorkspaceResponse(rsp)
+}
+
+// PutManagedUserWithResponse Add a user, or read the one with this id. No body.
+//
+// In creating, active and suspended. An id that belonged to a removed user makes a new one with a new kelso id.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/managed-workspaces/{ws}/users/{external_id} (the `PutManagedUser` operationId).
+func (c *ClientWithResponses) PutManagedUserWithResponse(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*PutManagedUserResponse, error) {
+	rsp, err := c.PutManagedUser(ctx, ws, externalId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutManagedUserResponse(rsp)
 }
 
 // RetireManagingAppKeyWithResponse Retire one of the app's keys for good; only the operator adds keys.

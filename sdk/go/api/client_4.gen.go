@@ -786,6 +786,51 @@ func (c *Client) UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspace
 	return c.Client.Do(req)
 }
 
+// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
+//
+// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
+// the manage key. It works in active, suspended and deleting, until the rows are removed, and for a user removed
+// since. Never content.
+//
+// not_found: never used, freed because nothing was sent, or past the retention; also for a `user` the workspace never
+// had. It carries `history` too. It is no proof that nothing was sent when a stop or a restore lies between.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/outcome (the `GetManagedOutcome` operationId).
+func (c *Client) GetManagedOutcome(ctx context.Context, ws ManagedWorkspacePath, params *GetManagedOutcomeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetManagedOutcomeRequest(c.Server, ws, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteManagedUser Remove a user and destroy the credentials of their connections.
+//
+// Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
+// is, the connections go through the states of ManagedConnection.state.
+//
+// When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
+// changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+// there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
+// in which you have already destroyed something within the hour takes no further place. A repeat takes none.
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws}/users/{external_id} (the `DeleteManagedUser` operationId).
+func (c *Client) DeleteManagedUser(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteManagedUserRequest(c.Server, ws, externalId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListManagingAppKeys The app's own keys, both sets.
 //
 // Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
@@ -3544,6 +3589,16 @@ func (r GetManagedWorkspaceResponse) StatusCode() int {
 	return 0
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetManagedOutcomeResponse) GetJSON200() *ManagedOutcome {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetManagedOutcomeResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RestoreManagedWorkspaceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
@@ -3559,6 +3614,25 @@ type ResumeManagedWorkspaceResponse struct {
 	JSON200 *ManagedWorkspaceAnswer
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+type DeleteManagedUserResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedUser
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutManagedUserResponse) GetJSON200() *ManagedUser {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PutManagedUserResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response

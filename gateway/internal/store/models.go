@@ -1569,6 +1569,7 @@ type User struct {
 	UpdatedAt   time.Time
 	LeftAt      *time.Time
 	AccountID   *string
+	ExternalID  *string
 }
 
 type Watch struct {

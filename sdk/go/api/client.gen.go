@@ -3490,6 +3490,35 @@ func (r SuspendManagedWorkspaceResponse) GetBody() []byte {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
+func (r DeleteManagedUserResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteManagedUserResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// Status returns HTTPResponse.Status
+func (r GetManagedUserResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r PutManagedUserResponse) GetJSON201() *ManagedUser {
+	return r.JSON201
+}
+
+// StatusCode returns HTTPResponse.StatusCode
 func (r RetireManagingAppKeyResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode

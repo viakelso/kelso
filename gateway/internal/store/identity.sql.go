@@ -75,7 +75,7 @@ func (q *Queries) CreateEnrolCode(ctx context.Context, arg CreateEnrolCodeParams
 }
 
 const getActiveUserByEmail = `-- name: GetActiveUserByEmail :many
-SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id FROM users WHERE workspace_id = $1 AND lower(email) = lower($2::text) AND status = 'active'
+SELECT workspace_id, id, handle, display_name, email, status, created_at, updated_at, left_at, account_id, external_id FROM users WHERE workspace_id = $1 AND lower(email) = lower($2::text) AND status = 'active'
 ORDER BY id
 `
 
@@ -100,6 +100,7 @@ func (q *Queries) GetActiveUserByEmail(ctx context.Context, workspaceID string, 
 			&i.UpdatedAt,
 			&i.LeftAt,
 			&i.AccountID,
+			&i.ExternalID,
 		); err != nil {
 			return nil, err
 		}

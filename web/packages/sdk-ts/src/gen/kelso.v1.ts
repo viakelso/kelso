@@ -4311,9 +4311,13 @@ export interface paths {
         post?: never;
         /**
          * Remove a user and destroy the credentials of their connections.
-         * @description Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
-         *     under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
-         *     user_unknown when there never was one. Counts for the hourly limit of destructions.
+         * @description Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
+         *     is, the connections go through the states of ManagedConnection.state.
+         *
+         *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
+         *     changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+         *     there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
+         *     in which you have already destroyed something within the hour takes no further place. A repeat takes none.
          */
         delete: operations["deleteManagedUser"];
         options?: never;

@@ -343,7 +343,7 @@ func (s *Service) CreateManaged(ctx context.Context, p core.Principal, displayNa
 		if err := s.joinGated(ctx, q, p, roles); err != nil {
 			return err
 		}
-		id, err := s.insertUser(ctx, q, p.Workspace, displayName, nil, roles)
+		id, err := s.insertUser(ctx, q, p.Workspace, newUser{name: displayName, roles: roles})
 		if err != nil {
 			return err
 		}
@@ -357,9 +357,15 @@ func (s *Service) CreateManaged(ctx context.Context, p core.Principal, displayNa
 	return out, internal(err)
 }
 
-// insertUser writes a users row with a free handle derived from displayName and the roles, within the workspace's
-// users_per_workspace setting.
-func (s *Service) insertUser(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, displayName string, account *string, roles []string) (core.UserID, error) {
+// newUser is what a users row is made of; external is a managing app's own name for its user.
+type newUser struct {
+	name              string
+	account, external *string
+	roles             []string
+}
+
+// insertUser writes a users row with a free handle and the roles, within the workspace's users_per_workspace setting.
+func (s *Service) insertUser(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, u newUser) (core.UserID, error) {
 	set, err := settings(ctx, q, wsp)
 	if err != nil {
 		return "", err
@@ -371,16 +377,18 @@ func (s *Service) insertUser(ctx context.Context, q *store.Queries, wsp core.Wor
 	if n >= int64(set.UsersPerWorkspace) {
 		return "", kelso.New(problem.LimitExceeded, fmt.Sprintf("users_per_workspace: the workspace holds %d users", n))
 	}
-	handle, err := freeHandle(ctx, q, wsp, displayName)
-	if err != nil {
-		return "", err
-	}
 	id := core.UserID(ids.New(ids.PrefixUser))
+	handle := string(id) // nobody sees an app's user by a handle, and looking for a free one takes longer with each of them
+	if u.external == nil {
+		if handle, err = freeHandle(ctx, q, wsp, u.name); err != nil {
+			return "", err
+		}
+	}
 	if _, err := q.TeamInsertUser(ctx, store.TeamInsertUserParams{WorkspaceID: string(wsp), ID: string(id), Handle: handle,
-		DisplayName: displayName, AccountID: account}); err != nil {
+		DisplayName: u.name, AccountID: u.account, ExternalID: u.external}); err != nil {
 		return "", err
 	}
-	for _, r := range roles {
+	for _, r := range u.roles {
 		if err := grant(ctx, q, wsp, id, r); err != nil {
 			return "", err
 		}

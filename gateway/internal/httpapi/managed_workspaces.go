@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/idempotency"
 	"viakelso.com/kelso/gateway/internal/managed"
 )
 
@@ -212,4 +214,90 @@ func managedAnswer(w managed.Workspace, history string) gen.ManagedWorkspaceAnsw
 	return gen.ManagedWorkspaceAnswer{Id: m.Id, ExternalId: m.ExternalId, State: m.State, CreatedAt: m.CreatedAt,
 		RestorableUntil: m.RestorableUntil, RowsRemovedAt: m.RowsRemovedAt, Policy: m.Policy, CreationDelayed: m.CreationDelayed, History: history,
 		SuspendedBy: (*gen.ManagedWorkspaceAnswerSuspendedBy)(m.SuspendedBy), DeletedBy: (*gen.ManagedWorkspaceAnswerDeletedBy)(m.DeletedBy)}
+}
+
+// PutManagedUser adds a user, or answers the one who is there.
+func (s *Server) PutManagedUser(ctx context.Context, req gen.PutManagedUserRequestObject) (gen.PutManagedUserResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	u, created, err := ws.AddUser(ctx, by, core.WorkspaceID(req.Ws), req.ExternalId)
+	if err != nil {
+		return nil, err
+	}
+	if created {
+		return gen.PutManagedUser201JSONResponse(managedUser(u)), nil
+	}
+	return gen.PutManagedUser200JSONResponse(managedUser(u)), nil
+}
+
+// GetManagedUser reads a user.
+func (s *Server) GetManagedUser(ctx context.Context, req gen.GetManagedUserRequestObject) (gen.GetManagedUserResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	u, err := ws.User(ctx, by, core.WorkspaceID(req.Ws), req.ExternalId)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetManagedUser200JSONResponse(managedUser(u)), nil
+}
+
+// DeleteManagedUser removes a user.
+func (s *Server) DeleteManagedUser(ctx context.Context, req gen.DeleteManagedUserRequestObject) (gen.DeleteManagedUserResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	u, err := ws.RemoveUser(ctx, by, core.WorkspaceID(req.Ws), req.ExternalId)
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeleteManagedUser200JSONResponse(managedUser(u)), nil
+}
+
+func managedUser(u core.ExternalUser) gen.ManagedUser {
+	out := gen.ManagedUser{Id: string(u.ID), ExternalId: u.ExternalID, CreatedAt: u.Created, RemovedAt: u.Removed}
+	if u.Disabled {
+		out.Disabled = &u.Disabled
+	}
+	return out
+}
+
+// GetManagedOutcome says what became of a request that the app sent with a user's own token.
+func (s *Server) GetManagedOutcome(ctx context.Context, req gen.GetManagedOutcomeRequestObject) (gen.GetManagedOutcomeResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.Idempotency == nil {
+		return nil, unavailable("idempotency keys")
+	}
+	wsp, user := core.WorkspaceID(req.Ws), core.UserID(req.Params.User)
+	if ids.Check(ids.PrefixUser, string(user)) != nil {
+		return nil, kelso.New(problem.InvalidInput, "user")
+	}
+	history, err := ws.MayReadOutcome(ctx, by, wsp)
+	if err != nil {
+		return nil, err
+	}
+	e, err := s.cfg.Idempotency.Lookup(ctx, wsp, idempotency.AppScope(user, by.App), req.Params.IdempotencyKey)
+	if err != nil {
+		var ke *kelso.Error
+		if errors.As(err, &ke) && ke.Code == problem.NotFound {
+			return nil, &kelso.Error{Code: problem.NotFound, Detail: ke.Detail, History: history}
+		}
+		return nil, err
+	}
+	o, err := s.outcomeNow(ctx, core.Principal{Workspace: wsp, ID: core.PrincipalID(user), App: string(by.App), ClientID: string(by.App),
+		Chain: core.Chain{IDs: []core.PrincipalID{core.PrincipalID(user)}}}, e)
+	if err != nil {
+		return nil, err
+	}
+	info(ctx).header.Set("Cache-Control", "no-store")
+	return gen.GetManagedOutcome200JSONResponse{State: gen.ManagedOutcomeState(o.State), Status: (*gen.ManagedOutcomeStatus)(o.Status),
+		ReachedService: (*gen.ManagedOutcomeReachedService)(o.ReachedService), Code: o.Code, Call: o.Call, Approval: o.Approval,
+		Watch: o.Watch, Subscription: o.Subscription, History: history}, nil
 }

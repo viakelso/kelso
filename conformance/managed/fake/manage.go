@@ -348,10 +348,10 @@ func (g *Gateway) deleteUser(c *call) (int, any, *refusal) {
 	if u == nil {
 		return 0, nil, no(problem.UserUnknown, "")
 	}
-	if bad := g.destroys(c); bad != nil {
-		return 0, nil, bad
-	}
 	if u.Removed.IsZero() {
+		if bad := g.destroys(c); bad != nil {
+			return 0, nil, bad
+		}
 		u.Removed = g.now()
 		g.endWork(c.w, u.ExternalID)
 	}

@@ -673,6 +673,21 @@ func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterO
 	return c.Client.Do(req)
 }
 
+// GetManagedUser A user of the workspace, a disabled one too; user_unknown when there is none under this id.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/users/{external_id} (the `GetManagedUser` operationId).
+func (c *Client) GetManagedUser(ctx context.Context, ws ManagedWorkspacePath, externalId ManagedUserPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetManagedUserRequest(c.Server, ws, externalId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetMe The calling principal, its workspace, roles, level and scopes.
 //
 // Corresponds with GET /v1/me (the `GetMe` operationId).
@@ -3986,6 +4001,11 @@ func (r SuspendManagedWorkspaceResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetManagedUserResponse) GetJSON200() *ManagedUser {
+	return r.JSON200
+}
+
 type GetMeResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5593,6 +5613,46 @@ func ParseResumeManagedWorkspaceResponse(rsp *http.Response) (*ResumeManagedWork
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutManagedUserResponse parses an HTTP response from a PutManagedUserWithResponse call
+func ParsePutManagedUserResponse(rsp *http.Response) (*PutManagedUserResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutManagedUserResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedUser
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ManagedUser
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
