@@ -96,7 +96,8 @@ SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id;
 -- name: BrowserHostConnected :many
 -- A new connection's number, for an active host only. A pause or a withdrawal raises the number under the same row
 -- lock, so a connection either gets its number before it, and counts for nothing after it, or gets none.
-UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
+UPDATE browser_hosts SET connection = connection + 1, last_connection = connection + 1
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
 RETURNING connection;
 
 -- name: BrowserHostLock :many

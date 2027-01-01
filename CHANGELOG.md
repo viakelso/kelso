@@ -595,6 +595,12 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- `kelso browser setup` and `kelso browser remove` manage a browser worker on Linux with Docker 28 or later. Setup
+  builds its images from a checkout, checks its gateway registration and keeps its limits when run again. Remove keeps
+  its profiles unless deletion is requested; the terminal's default for deletion is no. Both commands check each state
+  and sockets volume's worker label. Setup records unfinished setup context, names a replacement before confirmation,
+  and waits for the gateway to accept a connection from this start. `--enrol-again` renews an active worker's enrolment
+  with its key, memory and profiles kept. Profile creation on the worker is not available through kelso yet.
 - When the gateway signs no more checkpoints of an audit log, for example after a restore of the database alone,
   `kelso-gateway admin audit-pin` says why. With `--adopt --by NAME` you take the log as it is for the true one: kelso
   verifies it by itself first, and writes your decision into it.
