@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -128,5 +130,95 @@ func TestConnectPortActivationWaitsForPolicyAndDefaultLocks(t *testing.T) {
 	w.q(func(q *store.Queries) error { return a.ConnectPort().Activated(w.ctx, q, w.wsp, w.binding, result) })
 	if c := w.connection(string(w.binding.Connection)); c.Status != "active" || c.AccountID == nil {
 		t.Fatal("policy recovery did not make the account ready")
+	}
+}
+
+// A second attempt can reconnect to the first attempt's broker-canonical proposal before its policy write recovers.
+// Publication must initialize that target, and the first attempt must then preserve its existing settings.
+func TestConnectPortPendingCanonicalTargetNeedsPolicy(t *testing.T) {
+	w := newPortWorldFor(t, "google")
+	beginPortProposal(t, w)
+	first := w.binding
+	policy := &unavailableConnectPolicy{PolicyStore: w.policy, fail: true}
+	cfg := w.cfg
+	cfg.Hub, cfg.Grants, cfg.Policy = w.broker, w.signer, policy
+	a, err := admin.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := a.ConnectPort()
+	completing := func(b managed.StagingBinding, generation string) {
+		t.Helper()
+		if err := storetest.Exec(t, w.db, `UPDATE connect_sessions SET state='completing', action='activate', generation=$1, accepted_user='u1' WHERE workspace_id=$2 AND id=$3`, generation, string(w.wsp), b.Session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activated := func(b managed.StagingBinding, generation uint64, status string) managed.StagingAction {
+		w.broker.result = &brokerv1.StagingResult{Session: b.Session, Generation: generation, Status: status, Connection: string(first.Connection), Reconnected: b.Connection != first.Connection, Account: &brokerv1.StagingAccount{Id: "42", Label: "Account"}}
+		return managed.StagingAction{Op: grant.OpStagingActivate, Binding: b, Generation: generation}
+	}
+	completing(first, "1")
+	if _, err = port.Action(w.ctx, w.wsp, activated(first, 1, "activated")); err == nil {
+		t.Fatal("first activation ignored policy failure")
+	}
+	second := first
+	second.Session, second.Connection = ids.New(ids.PrefixConnectSession), core.ConnectionID(ids.New(ids.PrefixConnection))
+	w.q(func(q *store.Queries) error {
+		if err := port.Prepare(w.ctx, q, w.wsp, &second); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(second)
+		if err != nil {
+			return err
+		}
+		return q.ConnectSessionInsert(w.ctx, store.ConnectSessionInsertParams{WorkspaceID: string(w.wsp), ID: second.Session, AppID: "app_product", UserID: string(w.owner), ExternalUser: "u1", Connector: second.Connector, Binding: raw, Deadline: w.clock.Now().Add(10 * time.Minute), CreatedAt: w.clock.Now(), Epoch: 7, Narrowings: 3, LinkHash: []byte{1}, PrivateEnc: []byte{1}, PrivateWdek: []byte{1}, PrivateKref: "test"})
+	})
+	w.binding = second
+	beginPortProposal(t, w)
+	completing(second, "2")
+	if _, err = port.Action(w.ctx, w.wsp, activated(second, 2, "activated")); err == nil {
+		t.Fatal("canonical activation bypassed the failed policy write")
+	}
+	if c := w.connection(string(first.Connection)); c.Status != "pending" || c.AccountID != nil {
+		t.Fatal("canonical account published before policy")
+	}
+	policy.fail = false
+	result, err := port.Action(w.ctx, w.wsp, activated(second, 2, "already_activated"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	label := w.connection(string(first.Connection)).Label
+	locks := w.policy.DefaultLocks[label]
+	if len(locks) != 1 || locks[0].Scope["mailbox"] != "*" || len(locks[0].NeverPass) != 3 {
+		t.Fatal("canonical target has no default locks")
+	}
+	if _, ok := w.policy.DefaultLocks[w.connection(string(second.Connection)).Label]; ok {
+		t.Fatal("unused second proposal got a policy entry")
+	}
+	w.q(func(q *store.Queries) error { return port.Activated(w.ctx, q, w.wsp, second, result) })
+	if c := w.connection(string(first.Connection)); c.Status != "active" || c.AccountID == nil {
+		t.Fatal("initialized canonical target was not published")
+	}
+	before, err := w.policy.Active(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An already published target keeps the owner's settings, even if a fresh policy write would now fail.
+	policy.fail = true
+	a, err = admin.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = a.ConnectPort().Action(w.ctx, w.wsp, activated(first, 1, "already_activated"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.q(func(q *store.Queries) error { return a.ConnectPort().Activated(w.ctx, q, w.wsp, first, result) })
+	after, err := w.policy.Active(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Version != after.Version {
+		t.Fatal("first attempt rewrote the canonical account's policy")
 	}
 }

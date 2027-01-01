@@ -2099,9 +2099,10 @@ without making a standing order that would grow over a newer sign-in.
 
 An accepted activation may fetch the broker's durable decision after its completion deadline; it retains the original
 binding, positive generation and accepted person, and every live manager and user check. The broker still enforces the
-original deadline when it first commits. The gateway writes the proposal's policy entry and connector default locks
-only after a live activation chose that proposal, before publishing the account. A failed policy write leaves it
-pending and is retried against the durable broker outcome. Reconnecting to an existing account adds no proposal entry.
+original deadline when it first commits. The gateway writes a pending target's own policy entry and connector default locks
+after live activation chooses it, before publishing the account, even if a different attempt proposed that canonical
+target. A failed policy write leaves it pending and is retried against the durable broker outcome. Reconnecting to
+an already published account keeps its settings and adds no proposal entry.
 
 Once an attempt settles, its original still-pending proposal becomes an abandoned, removed row with its label freed
 and gateway account metadata cleared. Reports cannot restore that display metadata. A begin never claimed needs no

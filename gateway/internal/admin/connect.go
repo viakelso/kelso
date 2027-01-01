@@ -332,7 +332,7 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 		}
 	}
 
-	if !cleanup && !res.AccessEnded && (res.Status == "staged" || res.Status == "activated") && res.Connection != string(a.Binding.Connection) {
+	if !cleanup && !res.AccessEnded && (res.Status == "staged" || res.Status == "activated" || res.Status == "already_activated") && res.Connection != string(a.Binding.Connection) {
 		if err = p.numberCanonical(ctx, wsp, a.Binding, res.Connection, res.Generation); err != nil {
 			return out, err
 		}
@@ -342,8 +342,8 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 		deadline = time.UnixMilli(res.DeadlineMs)
 	}
 	if (res.Status == "activated" || res.Status == "already_activated") && !res.AccessEnded &&
-		res.Connection == string(a.Binding.Connection) && res.Account != nil {
-		if err = p.ensureActivatedPolicy(ctx, wsp, a.Binding); err != nil {
+		res.Account != nil {
+		if err = p.ensureActivatedPolicy(ctx, wsp, a.Binding, res.Connection); err != nil {
 			return out, err
 		}
 	}
@@ -355,9 +355,9 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 	return out, nil
 }
 
-// A pending proposal cannot run an operation. Its entry and default locks become necessary only when activation
-// chose it; a durable broker outcome lets a failed policy write be retried before the engine publishes the account.
-func (p connectPort) ensureActivatedPolicy(ctx context.Context, wsp core.WorkspaceID, b managed.StagingBinding) error {
+// A canonical target can still be pending after an earlier attempt lost its policy write. Every pending target
+// needs its own entry and default locks before publication; an already published target keeps its settings.
+func (p connectPort) ensureActivatedPolicy(ctx context.Context, wsp core.WorkspaceID, b managed.StagingBinding, target string) error {
 	var c store.Connection
 	var needed bool
 	err := p.a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
@@ -368,25 +368,31 @@ func (p connectPort) ensureActivatedPolicy(ctx context.Context, wsp core.Workspa
 		if r.EndedAt != nil {
 			return nil
 		}
-		rows, err := q.ConnectionGet(ctx, string(wsp), string(b.Connection))
+		rows, err := q.ConnectionGet(ctx, string(wsp), target)
 		if err != nil {
 			return err
 		}
-		if len(rows) != 1 || rows[0].Status != "pending" {
-			return nil
+		if len(rows) != 1 {
+			return kelso.New(problem.Conflict, "connect target is unknown")
 		}
-		c, needed = rows[0], true
+		c = rows[0]
+		if c.OwnerUserID == nil || *c.OwnerUserID != string(b.Owner) || c.BrokerID == nil || *c.BrokerID != string(b.Broker) ||
+			c.Scope != brokerlocal.ScopePersonal || c.Connector != b.Connector || int64(c.ConnectorMajor) != int64(b.Major) ||
+			c.Status == "removed" || c.Status == "disabled" || c.EndStop != nil {
+			return kelso.New(problem.Conflict, "connect target changed")
+		}
+		needed = c.Status == "pending"
 		return nil
 	})
 	if err != nil || !needed {
 		return err
 	}
-	s, err := p.spec(ctx, wsp, b, *c.BrokerGroupID)
-	if err != nil {
-		return err
+	m, ok := p.a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
+	if !ok {
+		return kelso.New(problem.Conflict, "connect target connector is unknown")
 	}
-	ref := core.ConnectionRef{ID: b.Connection, Label: c.Label, Connector: b.Connector, Scope: brokerlocal.ScopePersonal, Owner: b.Owner}
-	_, err = p.a.cfg.Policy.EnsureConnection(ctx, wsp, ref, "", defaultLocks(s.m), core.PrincipalID(b.Owner))
+	ref := core.ConnectionRef{ID: core.ConnectionID(c.ID), Label: c.Label, Connector: c.Connector, Scope: c.Scope, Owner: core.UserID(*c.OwnerUserID)}
+	_, err = p.a.cfg.Policy.EnsureConnection(ctx, wsp, ref, "", defaultLocks(m), core.PrincipalID(*c.OwnerUserID))
 	return err
 }
 
