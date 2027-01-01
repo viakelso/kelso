@@ -160,7 +160,7 @@ export function StepUpProvider({ deps, children }: { deps: StepUpDeps; children:
                 <ul className="mt-2 flex flex-col gap-2 text-sm" data-testid="step-up-details">
                   {pending.change.lines.map((l, i) => <li key={`page-${i}`}>
                     <span className="text-muted-foreground"><PlainText text={l.label} max={Number.MAX_SAFE_INTEGER} />: </span>
-                    <PlainText text={l.value} max={Number.MAX_SAFE_INTEGER} mono={l.code} className={l.code ? "whitespace-pre-wrap" : undefined} />
+                    <PlainText text={l.value} max={Number.MAX_SAFE_INTEGER} mono={l.code} className={l.code ? "block whitespace-pre-wrap" : undefined} />
                   </li>)}
                   {pending.details?.map((l, i) => <li key={`gateway-${i}`}><PlainText text={l} max={Number.MAX_SAFE_INTEGER} perWord /></li>)}
                 </ul>
