@@ -9,11 +9,10 @@
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
 > it can list and retire its keys, create, read, list, suspend, delete and restore its workspaces and set their policy, add and
 > remove their users, list and disconnect their connections, and ask what became of a request.
-> A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too. A deletion doesn't get past its grace period:
-> the gateway [holds it there](11-data-model-and-keys.md#deletion-and-crypto-shredding) until every part of it is built.
-> The workspace stays `deleting`, and no connection is stopped, no draft ended and no credential destroyed. While the grace
-> period runs, the deletion can be taken back as described. Afterwards it can't, although nothing has gone yet, and with
-> `grace=none` it can't at all. Of the hourly limits only the one for destructions is in use, for deleting a workspace, removing a user and disconnecting an account. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too.
+> While the grace period of a deletion runs, it can be taken back as described. Afterwards the gateway
+> [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding), except that it doesn't end the
+> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Of the hourly limits only the one for destructions is in use, for deleting a workspace, removing a user and disconnecting an account. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -1674,7 +1673,9 @@ allow is refused with that state's code:
   gateway's host with
   `kelso-gateway admin managed-workspaces`, also those of a stopped app. No route does that. What the operator ordered
   only the operator takes back; they can also take back the app's own deletion during its grace period. An operator's
-  deletion doesn't count for the app's hourly limit.
+  deletion doesn't count for the app's hourly limit. `list --state deleting` shows whether each can still be restored;
+  `no more` means its grace period has ended or was skipped. The gateway names expired pending deletions on startup before
+  continuing them, including those held by a previous build.
 - **Suspending** applies from the next [live check](#the-ceiling-and-the-stop). It releases watches, cancels open
   approvals and connect sessions, and keeps credentials.
 - **Deleting** is the product's right as long as it manages the workspace. This is when what goes:

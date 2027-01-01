@@ -548,9 +548,6 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
 			return g.keeper.EndAll(ctx, wsp, last)
 		},
-		// All parts of a deletion are there. The pull request that takes this out brings a test of a whole deletion, from the
-		// request to the removed rows (#138).
-		Hold: true,
 		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
 		Log:  log}); err != nil {
 		return err

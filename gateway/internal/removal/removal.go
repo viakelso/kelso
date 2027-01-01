@@ -60,7 +60,7 @@ const (
 	logAgain = time.Hour
 )
 
-// Config configures a Remover. All but Hold and Log are required.
+// Config configures a Remover. All but Log are required.
 type Config struct {
 	Home     core.WorkspaceID
 	Store    *store.Store
@@ -77,9 +77,6 @@ type Config struct {
 	DeleteProfiles func(ctx context.Context, wsp core.WorkspaceID, host string, deletion int64) (profiles int, err error)
 	// Withdraw cancels those of the approvals ids that still wait.
 	Withdraw func(ctx context.Context, wsp core.WorkspaceID, ids []string) error
-	// Hold keeps every deletion from becoming final, and so from stopping, ending or destroying anything that a restore gives back.
-	// What was final before goes on.
-	Hold bool
 	// Wake makes Round run soon. Begin and Restore call it, for what is left to do.
 	Wake func()
 	// Drafts ends what kelso keeps at services with the workspace's stopped connections, and returns how much is still to be
@@ -97,7 +94,7 @@ type Remover struct {
 	behind      map[core.WorkspaceID]int64 // the number of each one's last turn, or of the last turn of all when it was first seen
 	waiting     map[core.WorkspaceID]bool  // who was logged as waiting for a broker pool
 	unsigned    map[core.WorkspaceID]bool  // whose log was said to be impossible to sign
-	held        map[core.WorkspaceID]bool  // who was logged as held (Config.Hold)
+	started     bool
 
 	mu   sync.Mutex
 	seen map[string]mark // what the last round knew of, by workspace
@@ -123,13 +120,13 @@ type failure struct {
 func New(cfg Config) (*Remover, error) {
 	if cfg.Home == "" || cfg.Store == nil || cfg.Identity == nil || cfg.Audit == nil || cfg.Pins == nil || cfg.Keys == nil ||
 		cfg.EndStore == nil || cfg.DeleteProfiles == nil || cfg.Withdraw == nil || cfg.Drafts == nil || cfg.Wake == nil {
-		return nil, errors.New("removal: all of the configuration but Hold and Log is required")
+		return nil, errors.New("removal: all of the configuration but Log is required")
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 	return &Remover{cfg: cfg, round: roundTime, turn: turnTime, failed: map[core.WorkspaceID]*failure{}, behind: map[core.WorkspaceID]int64{}, waiting: map[core.WorkspaceID]bool{},
-		unsigned: map[core.WorkspaceID]bool{}, held: map[core.WorkspaceID]bool{}}, nil
+		unsigned: map[core.WorkspaceID]bool{}}, nil
 }
 
 // waits is how a deletion that can't go on by itself says when to look again; 0 is with the pauses of something overdue.
@@ -147,6 +144,15 @@ func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
 	list, err := r.cfg.Identity.Removals(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("removal: %w", err)
+	}
+	if !r.started {
+		r.started = true
+		for _, d := range list {
+			if d.State == "closed" && d.FinalAt == nil && !d.RowsAfter.After(d.Now) {
+				r.cfg.Log.WarnContext(ctx, "a pending workspace deletion is past its grace period and will continue; it cannot be restored",
+					"workspace", d.WorkspaceID, "grace_ended", d.RowsAfter)
+			}
+		}
 	}
 	r.sees(list)
 	r.order(list)
@@ -233,7 +239,6 @@ func (r *Remover) sees(list []store.Removal) {
 	}
 	maps.DeleteFunc(r.failed, func(wsp core.WorkspaceID, _ *failure) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	maps.DeleteFunc(r.unsigned, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })
-	maps.DeleteFunc(r.held, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	r.seen = now
 }
 
@@ -298,14 +303,6 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 	}
 	if grace > 0 {
 		return waits{min(grace, logAgain)}
-	}
-	if r.cfg.Hold && d.FinalAt == nil {
-		if !r.held[wsp] {
-			r.held[wsp] = true
-			r.cfg.Log.WarnContext(ctx, "a workspace's grace period is over, but kelso can't finish deletions yet: the workspace stays in deletion, and nothing of it is removed",
-				"workspace", d.WorkspaceID)
-		}
-		return waits{logAgain}
 	}
 	if d.OutsideAt == nil {
 		if err := r.outside(ctx, wsp, d); err != nil {
