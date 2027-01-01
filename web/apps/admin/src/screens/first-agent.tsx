@@ -44,7 +44,7 @@ export function FirstAgent({ connection, requested = false }: { connection: Sche
           <Code className="block min-w-0 grow break-all p-2" data-testid="first-agent-command">{command}</Code>
           <Button size="sm" variant="outline" aria-label="Copy the pairing command" onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</Button>
         </div> : null}
-        {!install && gateway.data?.identity ? <Alert>Install details have not loaded. With a local or private certificate authority, add <Code>--tls-binding-only</Code> after checking this identity against the installer's Gateway identity line.</Alert> : null}
+        {!install && gateway.data?.identity ? <Alert>Install details have not loaded. With a local or private certificate authority, insert <Code>--tls-binding-only</Code> before <Code>--</Code> after checking this identity against the installer's Gateway identity line.</Alert> : null}
         <p>In the pairing page, compare the agent and machine names and the whole fingerprint with your terminal. If you did not run the command, choose <q>This wasn’t me</q>.</p>
         {connection.scope === "shared" ? <Alert>This is a workspace account. The personal-account default does not include it; choose <q>Only this account</q> or include workspace accounts when pairing.</Alert> : null}
         <p>The default reaches all of your own accounts, later ones too; <q>Only this account</q> is one click away. Workspace accounts and other people's accounts need their own choice. Permission settings and broker limits still apply.</p>
