@@ -25,7 +25,9 @@ type profile struct {
 	row store.BrowserProfile
 	con store.Connection
 	// holderOK: its browser host or provider is on. providerOwner is whose the provider is, "" for a shared one.
-	holderOK      bool
+	holderOK bool
+	// hostGone: somebody said that its browser host doesn't come back. That is final.
+	hostGone      bool
 	providerOwner string
 	// hostConnection is the number of the host's newest connection, to whichever gateway.
 	hostConnection int64
@@ -59,12 +61,14 @@ func (s *Service) changeIn(ctx context.Context, q *store.Queries, con string, fn
 		return notFound("browser profile")
 	}
 	p.con, p.holderOK = cons[0].Connection, cons[0].HolderStatus == "active"
+	p.hostGone = p.con.BrowserHostID != nil && cons[0].HolderStatus == "gone"
 	p.hostConnection, p.providerOwner, p.closed = cons[0].HostConnection, deref(cons[0].ProviderOwner), cons[0].Closed
 	if id := deref(p.row.SessionID); id != "" {
 		if p.cur, err = p.session(id); err != nil {
 			return err
 		}
 	}
+	leased := p.row.LeaseEnd != nil
 	if err := fn(p); err != nil {
 		return err
 	}
@@ -73,6 +77,9 @@ func (s *Service) changeIn(ctx context.Context, q *store.Queries, con string, fn
 			LeaseEnd: p.row.LeaseEnd, UncertainSince: p.row.UncertainSince, WorkspaceID: string(s.cfg.Workspace), ConnectionID: con}); err != nil {
 			return err
 		}
+	}
+	if !leased && p.row.LeaseEnd != nil && s.cfg.Leased != nil {
+		store.AfterCommit(p.ctx, func(context.Context) { s.cfg.Leased() })
 	}
 	if p.tell {
 		host := deref(p.con.BrowserHostID)
