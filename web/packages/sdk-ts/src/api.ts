@@ -80,6 +80,13 @@ export const routes = {
   waitApproval: ["GET", "/v1/approvals/{approval}/wait"],
   cancelApproval: ["POST", "/v1/approvals/{approval}/cancel"],
   checkApprovalReturn: ["GET", "/v1/approvals/{approval}/return"],
+  listBrowserProfiles: ["GET", "/v1/browser-profiles"],
+  createBrowserProfile: ["POST", "/v1/browser-profiles"],
+  getBrowserProfile: ["GET", "/v1/browser-profiles/{profile}"],
+  updateBrowserProfile: ["POST", "/v1/browser-profiles/{profile}/settings"],
+  deleteBrowserProfile: ["DELETE", "/v1/browser-profiles/{profile}"],
+  getBrowserProfileUncertain: ["GET", "/v1/browser-profiles/{profile}/uncertain"],
+  releaseBrowserProfile: ["POST", "/v1/browser-profiles/{profile}/release"],
   listConnections: ["GET", "/v1/connections"],
   getConnection: ["GET", "/v1/connections/{connection}"],
   getCatalog: ["GET", "/v1/catalog"],
@@ -430,6 +437,14 @@ export class Api {
   checkApprovalReturn = (approval: string, to: string) => this.data<Schemas["ApprovalReturn"]>("checkApprovalReturn", { params: { approval }, query: { to } });
 
   // Connections
+  listBrowserProfiles = () => this.data<Schemas["BrowserProfilePage"]>("listBrowserProfiles");
+  getBrowserProfile = (profile: string) => this.data<Schemas["BrowserProfile"]>("getBrowserProfile", { params: { profile } });
+  createBrowserProfile = (body: Schemas["BrowserProfileCreate"], stepUp: StepUpSigner) => this.data<Schemas["BrowserProfile"]>("createBrowserProfile", { body: j(body), stepUp });
+  updateBrowserProfile = (profile: string, body: { label?: string; hosts?: string[]; paused?: boolean }, stepUp?: StepUpSigner) =>
+    this.data<Schemas["BrowserProfile"]>("updateBrowserProfile", { params: { profile }, body: j(body), ...(stepUp ? { stepUp } : {}) });
+  deleteBrowserProfile = (profile: string, stepUp: StepUpSigner) => this.data<Schemas["BrowserProfile"]>("deleteBrowserProfile", { params: { profile }, stepUp });
+  getBrowserProfileUncertain = (profile: string) => this.data<Schemas["BrowserProfileReleaseReview"]>("getBrowserProfileUncertain", { params: { profile } });
+  releaseBrowserProfile = (profile: string, run: string, stepUp: StepUpSigner) => this.data<Schemas["BrowserProfileReleaseReview"]>("releaseBrowserProfile", { params: { profile }, body: { run, accept_risk: true }, stepUp });
   listConnections = (q: { status?: Schemas["ConnectionStatus"]; cursor?: string } = {}) =>
     this.data<Schemas["ConnectionPage"]>("listConnections", { query: { status: q.status, cursor: q.cursor } });
   getConnection = (connection: string) => this.op<Schemas["Connection"]>("getConnection", { params: { connection } });

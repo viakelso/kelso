@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -53,3 +54,6 @@ func ReadApproval(input json.RawMessage) core.ApprovalID {
 	}
 	return core.ApprovalID(head[5:])
 }
+
+// ReadEnd keeps a fixed history inside the end that its approver saw, even when execution starts later.
+func (c *runCtx) ReadEnd() time.Time { return c.call.ReadUntil }

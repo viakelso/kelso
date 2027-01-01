@@ -4,8 +4,8 @@
 > [provider](38-browser-sessions.md#providers-and-what-they-can-do). The draft contract `kelso.browserhost.v1` follows this
 > text. The code in `browser/` and the cases in `conformance/browserhost` cover the control part (wanted state, leases,
 > events), the container, the worker's own process in its container, and the agent's CDP as a stream on the worker's side.
-> Pictures and input, the lease from the gateway's settings, the profile and sign-in part of setup, and
-> presence are planned or in review, and so are the tests this text names for them. A worker enrols itself
+> Pictures and input streams, worker setup, the agent socket and profile management exist. Person sign-in,
+> the live viewer and their integration into setup remain to be built. A worker enrols itself
 > (`kelso-browserd -enrol`), `kelso browser setup` sets one up as far as its enrolment and `kelso browser remove` takes it
 > away, and no image is published.
 
@@ -85,7 +85,7 @@ worker, any member for a personal one ([Enrolment](#enrolment)):
   that the free memory fits the number of browsers chosen: for each, its memory, the transfer folder and the egress proxy,
   and 1 GB for the machine;
 - **asks** for a name, the number of browsers at once, and which sites a first profile may open, with "all public sites" as
-  one choice. That choice carries one sentence: an agent with this profile can then take what its signed-in accounts show to
+  the default choice. That choice carries one sentence: an agent with this profile can then take what its signed-in accounts show to
   any site. It isn't confirmed a second time;
 - **builds** the images on the machine, starts the worker's container with a restart policy, enrols it, makes the profile
   and opens the live view for signing in;
@@ -334,6 +334,13 @@ session. It sends the **wanted state** of a profile, with a number that only eve
 > profile, number, session, who has control (nobody, this agent session, this viewer), limits, allowed hosts
 
 The worker brings the profile there and answers with the number it has reached.
+
+`Want.deleted` is a terminal data-removal request at that number. The worker first confirms the old browser has stopped,
+then calls its per-profile deletion backend and answers `Reached.data_deleted=true` only on success. A deletion failure
+answers `FAILURE_DELETE` without that flag. Repeating the request retries safely; the saved wanted-state marker survives
+restart and makes earlier running states obsolete. It does not erase the worker's event journal or the gateway's audit.
+An ordinary stopped answer, or a worker that does not understand this state, never confirms data deletion. The gateway
+keeps the profile's deletion marker and reserved labels and offers retry until confirmation.
 
 - **The number goes up with every change of what is wanted.** The gateway keeps it with the profile, the worker too, both
   together with the content.

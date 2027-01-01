@@ -936,6 +936,19 @@ type BrokerGroupPage struct {
 	Next *string `json:"next,omitempty"`
 }
 
+// BrowserProfileCreate defines model for BrowserProfileCreate.
+type BrowserProfileCreate struct {
+	// Hosts Default ["*"]: all public sites on ports 80 and 443. Explicit hosts choose named sites; reaching private addresses also requires the worker operator to allow them.
+	Hosts *[]string `json:"hosts,omitempty"`
+	Label string    `json:"label"`
+
+	// Shared An owner or admin may make a shared profile.
+	Shared *bool `json:"shared,omitempty"`
+
+	// Worker An active worker id or name. Chosen automatically when only one is available.
+	Worker *string `json:"worker,omitempty"`
+}
+
 // Bytes base64url without padding.
 type Bytes = string
 
@@ -1633,6 +1646,9 @@ type ExtendSetupModeJSONRequestBody = SetupModeExtend
 
 // DescribeAuthorizationJSONRequestBody defines body for DescribeAuthorization for application/json ContentType.
 type DescribeAuthorizationJSONRequestBody = AuthorizeParams
+
+// UpdateBrowserProfileJSONRequestBody defines body for UpdateBrowserProfile for application/json ContentType.
+type UpdateBrowserProfileJSONRequestBody UpdateBrowserProfileJSONBody
 
 // ConfirmWithPasskeyJSONRequestBody defines body for ConfirmWithPasskey for application/json ContentType.
 type ConfirmWithPasskeyJSONRequestBody = WebAuthnAssertion
@@ -2784,6 +2800,20 @@ func (siw *ServerInterfaceWrapper) SignIn(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SignIn(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBrowserProfiles operation middleware
+func (siw *ServerInterfaceWrapper) ListBrowserProfiles(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBrowserProfiles(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4208,6 +4238,33 @@ type BeginUpstreamdefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+type CreateBrowserProfileResponseObject interface {
+	VisitCreateBrowserProfileResponse(w http.ResponseWriter) error
+}
+
+type CreateBrowserProfile201JSONResponse BrowserProfile
+
+type DeleteBrowserProfiledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type UpdateBrowserProfile200JSONResponse BrowserProfile
+
+func (response UpdateBrowserProfiledefaultApplicationProblemPlusJSONResponse) VisitUpdateBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBrowserProfileUncertain200JSONResponse BrowserProfileReleaseReview
+
 func (response OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse) VisitOpenBrowserSessionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -5625,6 +5682,30 @@ func (sh *strictHandler) SignIn(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SignInResponseObject); ok {
 		if err := validResponse.VisitSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListBrowserProfiles operation middleware
+func (sh *strictHandler) ListBrowserProfiles(w http.ResponseWriter, r *http.Request) {
+	var request ListBrowserProfilesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListBrowserProfiles(ctx, request.(ListBrowserProfilesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBrowserProfiles")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListBrowserProfilesResponseObject); ok {
+		if err := validResponse.VisitListBrowserProfilesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -1095,6 +1095,7 @@ kelso that changes how ids are made (the changelog names it).
 | `notion.page` | result | `notion.page.get` | `/last_edited_time` | `time` | Notion keeps it to the minute, so two edits in one minute share a version |
 | `slack.dm.message` | event | `slack.dm.message.created` | `/ts` | `fixed` | the message's `ts`, which an edit keeps |
 | `slack.file` | result | `slack.file.info` | `/updated` | `number` | Unix seconds |
+| `slack.message` | result | `slack.channel.activity.list` | `/version` | `equality` | message timestamp, or edit timestamp when present; not an RFC 3339 time |
 | `slack.message` | event | `slack.message.created`, `slack.message.mentioned`, `slack.message.mention_created` | `/ts` | `fixed` | the message's `ts`, which an edit keeps |
 | `slack.message` | event | `slack.message.changed`, `slack.message.reacted`, `slack.message.account_changed`, `slack.message.account_reacted` | `/event_ts` | `number` | the `ts` of the change itself, not of the message; compare as a decimal, not a float |
 | `slack.thread` | event | `slack.thread.changed` | `/ts` | `number` | the `ts` of the reply the event is about; compare as a decimal, not a float |

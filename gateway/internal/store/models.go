@@ -484,21 +484,25 @@ type BrowserHost struct {
 }
 
 type BrowserProfile struct {
-	WorkspaceID     string
-	ConnectionID    string
-	Hosts           []string
-	MaxFileBytes    int64
-	Number          int64
-	Want            json.RawMessage
-	SessionID       *string
-	LeaseEnd        *time.Time
-	Provider        *string
-	ProviderAccount *string
-	ProviderProfile *string
-	EverySite       bool
-	UnclearStart    *string
-	ReleasedAt      *time.Time
-	UncertainSince  *time.Time
+	WorkspaceID         string
+	ConnectionID        string
+	Hosts               []string
+	MaxFileBytes        int64
+	Number              int64
+	Want                json.RawMessage
+	SessionID           *string
+	LeaseEnd            *time.Time
+	Provider            *string
+	ProviderAccount     *string
+	ProviderProfile     *string
+	EverySite           bool
+	UnclearStart        *string
+	ReleasedAt          *time.Time
+	UncertainSince      *time.Time
+	DeletionRequestedAt *time.Time
+	DeletedAt           *time.Time
+	DeletionFailed      bool
+	DismissedAt         *time.Time
 }
 
 type BrowserRun struct {

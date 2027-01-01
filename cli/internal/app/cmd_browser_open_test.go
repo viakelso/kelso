@@ -251,8 +251,8 @@ func TestBrowserOpenExplainsUnavailableProfiles(t *testing.T) {
 		status       int
 		detail, hint string
 	}{
-		{"not_found", 404, "browser profile", "profile creation is not available in this version"},
-		{"conflict", 409, "the browser profile is off", "this version has no profile-management command"},
+		{"not_found", 404, "browser profile", "kelso browser profiles create"},
+		{"conflict", 409, "the browser profile is off", "kelso browser profiles resume"},
 		{"invalid_input", 400, "name one of the browser profiles: bank, shop", "bank, shop"},
 	} {
 		t.Run(c.code, func(t *testing.T) {
