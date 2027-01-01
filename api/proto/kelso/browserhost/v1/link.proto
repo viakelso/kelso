@@ -60,7 +60,6 @@ message HostFrame {
     Hello hello = 1; // the first frame, and only the first
     Reached reached = 2;
     Renew renew = 3;
-    TokenResult token = 4;
     ViewResult view = 5;
     Events events = 6;
     Refused refused = 7;
@@ -72,7 +71,6 @@ message GatewayFrame {
   oneof frame {
     Want want = 1;
     RenewResult renewed = 2;
-    TokenRequest token = 3;
     ViewRequest view = 4;
     EndView end_view = 5;
     EventsStored events_stored = 6;
@@ -92,7 +90,7 @@ message Want {
   string profile_id = 1;
   // Rises with every change of the content, and never falls. The host keeps the highest one it has seen on disk, with
   // its content. It ignores a lower one and answers the same one again with the same result. The same one with another
-  // content it refuses (FAILURE_CONFLICT) and stops the profile's browser at once. What was given out for a number ends when it rises: the agent's token, its connection
+  // content it refuses (FAILURE_CONFLICT) and stops the profile's browser at once. What was given out for a number ends when it rises: the agent's streams
   // and its file transfers. Answers to renewals for an earlier number no longer count. The deadline they had set stays
   // until the first answer for the new one.
   uint64 number = 2;
@@ -229,33 +227,15 @@ message RenewResult {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Tokens and viewers
+// Viewers
 // ---------------------------------------------------------------------------------------------------------------
-
-// TokenRequest asks for a new token for the agent in control. It replaces the one before.
-// Nothing new uses it: the worker no longer listens, so it hands out no token, and the gateway checks its own and sends
-// Open. It goes when the present code no longer needs it.
-message TokenRequest {
-  // Rises with every TokenRequest and ViewRequest on a connection. The host ignores one that doesn't, because a repeated
-  // request would replace the token the agent was just given.
-  uint64 request_id = 1;
-  Held profile = 2;
-}
-
-message TokenResult {
-  uint64 request_id = 1;
-  oneof result {
-    // Made by the host, which keeps only its hash. The gateway hands it to the agent and doesn't store it.
-    string token = 2;
-    Failure failure = 3;
-  }
-}
 
 // ViewRequest asks for a link for a new viewer. The gateway has checked who that is; whoever opens the link is that
 // viewer.
-// Nothing new uses it either: a viewer's picture is a VIEW stream.
+// Nothing new uses it: a viewer's picture is a VIEW stream. It goes when the present code no longer needs it.
 message ViewRequest {
-  uint64 request_id = 1; // see TokenRequest
+  // Rises with every request on a connection. The host ignores one that doesn't.
+  uint64 request_id = 1;
   string viewer_id = 2;
   string profile_id = 3;
 }

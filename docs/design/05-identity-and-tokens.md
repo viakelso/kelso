@@ -351,6 +351,7 @@ opens only the management routes ([37](37-managed-workspaces.md#acting-for-a-use
 | Refresh token | `kelso_rt_<id>_<secret>` | SHA-256 of secret; family record | as long as its [access](#the-refresh-tokens-end), without a key binding 24 h; rotated on each use, DPoP-bound for public clients |
 | Personal access token (opt-in, for scripts and MCP clients without OAuth) | `kelso_pat_<id>_<secret>` | SHA-256 | ≤ 90 days; level `standard` max; optional source-IP allow-list |
 | Broker join token | `kelso_join_<id>_<secret>` | SHA-256 | ≤ 1 h, single-use |
+| [Agent's browser token](38-browser-host.md#session-tokens) | `kelso_cdp_<secret>` | SHA-256, with its session | until control of the browser changes, its session ends or a new one is fetched |
 | Enrol code | 8 × base32 characters | SHA-256 | 10 min, single-use |
 | Webhook endpoint secret | `whsec_…` (Standard Webhooks) | encrypted (workspace key) | until rotated |
 

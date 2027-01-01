@@ -24,6 +24,7 @@ func TestSecretCheck(t *testing.T) {
 		`{"a":{"x kelso_pat_1":1}}`:                          "input.a.<member>",
 		`{"body":"\u006belso_rt_abc"}`:                       "input.body",
 		`{"body":"kelso_pat_abc"}`:                           "input.body",
+		`{"url":"wss://x?token=kelso_cdp_abc"}`:              "input.url",
 		`{"a":"kelso_rt_","b":"kelso_rt_<id>","c":"x"}`:      "",
 		`{"secret":"whsec_abc","pem":"-----BEGIN KEY-----"}`: "",
 		`{"n":12}`: "",

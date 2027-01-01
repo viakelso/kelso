@@ -67,7 +67,7 @@ func TestWrongFakes(t *testing.T) {
 		{takesLateYes, "a yes comes after the lease"},
 		{takesEarlierAnswer, "a lease answer crosses two hand-overs"},
 		{renewsEarlierNumber, "a question for an earlier number"},
-		{givesEarlierToken, "a token from before a person had control"},
+		{takesEarlierToken, "a token ends with control"},
 		{confirmsRefused, "a refused event isn't confirmed"},
 		{refusesGap, "a restored gateway has lost events"},
 		{refusesLostSession, "a restored gateway has lost a session with an event"},

@@ -20,7 +20,7 @@ import (
 // An old connection that ends while a new one replaces it leaves the new one alone.
 func TestCleaningUpLeavesTheReplacement(t *testing.T) {
 	const rounds = 300_000
-	l := &line{pending: map[uint64]*question{}}
+	l := &line{}
 	old := &conn{end: func() {}}
 	// Both sides spin on the round, so that they reach the lock in the same moment.
 	var round, cleaned atomic.Int64
@@ -131,35 +131,6 @@ func TestAConnectionIsReplacedOnAnotherGateway(t *testing.T) {
 				t.Errorf("the newer connection ended: %v, %v", f, err)
 			}
 		})
-	}
-}
-
-// The token of a connection that was replaced on another gateway isn't handed out: that host may be another process.
-func TestTokenOfAReplacedConnection(t *testing.T) {
-	w := testWorld(t)
-	con := w.profile("shop")
-	p := w.agent(w.owner.ID)
-	id := w.ran(p, con)
-	second, err := New(w.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(w.ctx, 20*time.Second)
-	defer cancel()
-	old := w.dial(ctx, w.s(), con)
-	got := make(chan error, 1)
-	go func() { _, err := w.s().Token(w.ctx, p, id); got <- err }()
-	f, err := old.Receive()
-	if err != nil || f.GetToken() == nil {
-		t.Fatalf("%v, %v", f, err)
-	}
-	w.dial(ctx, second, con)
-	if err := old.Send(&v1.HostFrame{Frame: &v1.HostFrame_Token{Token: &v1.TokenResult{RequestId: f.GetToken().GetRequestId(),
-		Result: &v1.TokenResult_Token{Token: "old"}}}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-got; err == nil {
-		t.Error("handed out")
 	}
 }
 

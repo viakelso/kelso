@@ -15,9 +15,9 @@ import (
 	"viakelso.com/kelso/screen/detectors"
 )
 
-// KelsoSecretPrefixes are the prefixes of kelso's own bearer secrets: refresh tokens, personal access tokens and
-// broker join tokens. Its access tokens are JWTs and have none (detectors.HasKelsoJWT).
-var KelsoSecretPrefixes = []string{"kelso_rt_", "kelso_pat_", "kelso_join_"}
+// KelsoSecretPrefixes are the prefixes of kelso's own bearer secrets: refresh tokens, personal access tokens, broker
+// join tokens and the tokens that open an agent's browser. Its access tokens are JWTs and have none (detectors.HasKelsoJWT).
+var KelsoSecretPrefixes = []string{"kelso_rt_", "kelso_pat_", "kelso_join_", "kelso_cdp_"}
 
 // SecretCheck is an outbound check (step 4; 24 What is and isn't a boundary): it refuses a call whose input carries one
 // of kelso's own secrets, whatever the op and wherever the value came from, so kelso is never the one-command path for

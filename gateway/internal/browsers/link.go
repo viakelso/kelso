@@ -14,8 +14,6 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/gen/kelso/browserhost/v1/browserhostv1connect"
-	"viakelso.com/kelso/api/problem"
-	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/reqbody"
 	"viakelso.com/kelso/gateway/internal/store"
 )
@@ -34,12 +32,11 @@ type line struct {
 	// counts any more once the newer one's Hello does.
 	turn sync.Mutex
 
-	mu      sync.Mutex // never held for longer than a few lines
-	conn    *conn      // the newest
-	below   int64      // a cut ended every connection numbered below it, also those that get their number after it
-	asked   uint64     // rises for as long as the gateway runs
-	pending map[uint64]*question
-	ends    map[uint64]*order // the orders of the end of the workspace that wait for an answer, by request
+	mu    sync.Mutex        // never held for longer than a few lines
+	conn  *conn             // the newest
+	below int64             // a cut ended every connection numbered below it, also those that get their number after it
+	asked uint64            // rises for as long as the gateway runs
+	ends  map[uint64]*order // the orders of the end of the workspace that wait for an answer, by request
 }
 
 type conn struct {
@@ -57,17 +54,12 @@ type conn struct {
 	streams  map[*Stream]struct{}
 }
 
-type question struct {
-	number int64
-	answer chan string // closed: none
-}
-
 func (s *Service) line(host string) *line {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l := s.lines[host]
 	if l == nil {
-		l = &line{pending: map[uint64]*question{}, ends: map[uint64]*order{}}
+		l = &line{ends: map[uint64]*order{}}
 		s.lines[host] = l
 	}
 	return l
@@ -101,10 +93,6 @@ func (l *line) replaceLocked(c *conn) {
 		clear(l.conn.openings)
 	}
 	l.conn = c
-	for _, q := range l.pending {
-		close(q.answer)
-	}
-	clear(l.pending)
 	for _, o := range l.ends {
 		close(o.answer)
 	}
@@ -133,52 +121,6 @@ func (l *line) sendLocked(f *v1.GatewayFrame) {
 	default:
 		l.conn.end()
 	}
-}
-
-// token asks the host for a token for the agent that has control at this number. It says on which of the host's connections.
-func (l *line) token(ctx context.Context, con string, number int64) (tok string, connection int64, err error) {
-	q := &question{number: number, answer: make(chan string, 1)}
-	l.mu.Lock()
-	if l.conn == nil {
-		l.mu.Unlock()
-		return "", 0, kelso.New(problem.Transient, "the browser host isn't connected")
-	}
-	connection = l.conn.from.number
-	l.asked++
-	id := l.asked
-	l.pending[id] = q
-	l.sendLocked(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Token{Token: &v1.TokenRequest{RequestId: id,
-		Profile: &v1.Held{ProfileId: con, Number: uint64(number)}}}}) //nolint:gosec // never negative: a CHECK
-	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		delete(l.pending, id)
-	}()
-	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
-	defer cancel()
-	select {
-	case t, ok := <-q.answer:
-		if ok {
-			return t, connection, nil
-		}
-	case <-ctx.Done():
-	}
-	return "", 0, kelso.New(problem.Transient, "the browser host gave no token")
-}
-
-func (l *line) answered(r *v1.TokenResult) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	q := l.pending[r.GetRequestId()]
-	if q == nil {
-		return
-	}
-	delete(l.pending, r.GetRequestId())
-	if t := r.GetToken(); t != "" {
-		q.answer <- t
-	}
-	close(q.answer)
 }
 
 // push sends the host what is wanted of a profile now. It reads it again, so that of two that overtake each other the
@@ -535,8 +477,6 @@ func (s *Service) handle(ctx context.Context, l *line, c *conn, f *v1.HostFrame)
 			}
 			l.send(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: r}})
 		}
-	case *v1.HostFrame_Token:
-		l.answered(f.Token)
 	case *v1.HostFrame_ProfilesDeleted:
 		l.ended(c, f.ProfilesDeleted)
 	case *v1.HostFrame_Refused:

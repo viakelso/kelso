@@ -40,7 +40,6 @@ type FakeHost struct {
 	// Lost in a crash.
 	browsers map[string]*lease // by profile
 	viewers  map[string]*lease // by viewer; an ended one stays, as nil
-	tokens   map[string]string // by profile
 	asked    map[uint64]question
 	question uint64
 	// confirmed: the gateway has said to this process how many events it has. held waits for that.
@@ -88,7 +87,7 @@ func newFakeHost(t *testing.T, c *clock.Fake, url string, client *http.Client, w
 }
 
 func (h *FakeHost) forget() {
-	h.browsers, h.viewers, h.tokens = map[string]*lease{}, map[string]*lease{}, map[string]string{}
+	h.browsers, h.viewers = map[string]*lease{}, map[string]*lease{}
 	h.asked = map[uint64]question{}
 	h.confirmed, h.held = false, nil
 }
@@ -149,18 +148,8 @@ func (h *FakeHost) handle(f *v1.GatewayFrame) {
 		h.want(f.Want)
 	case *v1.GatewayFrame_Renewed:
 		h.renewed(f.Renewed)
-	case *v1.GatewayFrame_Token:
-		if !h.first(f.Token.GetRequestId()) {
-			return
-		}
-		r := &v1.TokenResult{RequestId: f.Token.GetRequestId(), Result: &v1.TokenResult_Failure{Failure: v1.Failure_FAILURE_NUMBER}}
-		id := f.Token.GetProfile().GetProfileId()
-		if p := h.profiles[id]; p != nil && p.want.GetNumber() == f.Token.GetProfile().GetNumber() &&
-			p.want.GetRunning().GetAgent() != nil && h.browsers[id] != nil {
-			h.tokens[id] = rand.Text()
-			r.Result = &v1.TokenResult_Token{Token: h.tokens[id]}
-		}
-		h.say(&v1.HostFrame{Frame: &v1.HostFrame_Token{Token: r}})
+	case *v1.GatewayFrame_Open: // it has no streams
+		h.say(&v1.HostFrame{Frame: &v1.HostFrame_Refused{Refused: &v1.Refused{StreamId: f.Open.GetStreamId(), Reason: v1.Closed_REASON_LIMIT}}})
 	case *v1.GatewayFrame_View:
 		if !h.first(f.View.GetRequestId()) {
 			return
@@ -189,7 +178,7 @@ func (h *FakeHost) handle(f *v1.GatewayFrame) {
 	}
 }
 
-// first reports whether a request is new. A repeated one would replace the token that was just handed out.
+// first reports whether a request is new.
 func (h *FakeHost) first(request uint64) bool {
 	if request <= h.seen {
 		return false
@@ -225,7 +214,6 @@ func (h *FakeHost) want(w *v1.Want) {
 	}
 	h.profiles[id] = p
 	p.want, p.failure = w, 0
-	delete(h.tokens, id)
 	h.prune()
 	if b := h.browsers[id]; b != nil && (b.session != run.GetSessionId() || other) {
 		h.stop(id)
@@ -260,7 +248,6 @@ func (h *FakeHost) reached(id string, number uint64, failure v1.Failure) {
 // stop ends a profile's browser, and everything that needs it.
 func (h *FakeHost) stop(id string) {
 	delete(h.browsers, id)
-	delete(h.tokens, id)
 	h.prune()
 	for v, l := range h.viewers {
 		if l != nil && l.profile == id {
@@ -404,13 +391,6 @@ func (h *FakeHost) Asked() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.asked)
-}
-
-// Accepts implements Host.
-func (h *FakeHost) Accepts(profile, token string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return token != "" && h.tokens[profile] == token
 }
 
 // Watching implements Host.

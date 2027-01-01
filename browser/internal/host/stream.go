@@ -71,6 +71,8 @@ func (h *Host) open(c *conn, o *v1.Open) {
 	case p == nil || p.want.GetNumber() != o.GetProfile().GetNumber() || r == nil || r.over || r.browser == nil ||
 		r.session != p.want.GetRunning().GetSessionId():
 		why = v1.Closed_REASON_NUMBER
+	case h.cfg.Now() >= r.until: // its lease is over or hasn't come, and no Tick has noticed yet
+		why = v1.Closed_REASON_ENDED
 	case o.GetKind() == v1.Open_KIND_VIEW:
 		why = h.openView(c, o, p, r)
 	case p.want.GetRunning().GetAgent() == nil:
@@ -85,7 +87,11 @@ func (h *Host) open(c *conn, o *v1.Open) {
 		c.streams++
 		b, j, link := r.browser, h.journalOf(r.lines), o.GetLink()
 		h.work.Go(func() {
-			h.carry(ctx, c.carry, st, link, b, j)
+			h.carry(ctx, c.carry, st, link, b, j, func() {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				r.used = h.cfg.Now()
+			})
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			delete(r.streams, st)
@@ -142,14 +148,15 @@ func (h *Host) journalOf(s *journal.Session) cdp.Journal {
 	return s
 }
 
-// carry is one CDP stream: it attaches, connects to the browser and relays until either side or ctx ends it.
-func (h *Host) carry(ctx context.Context, open carrier, st *stream, link []byte, b backend.Browser, j cdp.Journal) {
+// carry is one CDP stream: it attaches, connects to the browser and relays until either side or ctx ends it. It calls used
+// with every message of the agent.
+func (h *Host) carry(ctx context.Context, open carrier, st *stream, link []byte, b backend.Browser, j cdp.Journal, used func()) {
 	// It outlives ctx for a moment, to say why: cancelling it at once would reset the stream before Closed goes out.
 	rpc, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, func() { time.AfterFunc(closing, cancel) })
 	defer stop()
 	s := open(rpc)
-	a := &carried{s: s}
+	a := &carried{s: s, used: used}
 	why := v1.Closed_REASON_FAULT
 	defer func() {
 		var c closed
@@ -209,8 +216,9 @@ var errTooLarge = errors.New("host: a message on a stream is too large")
 
 // carried is the agent's side of a CDP stream: its messages, cut into pieces.
 type carried struct {
-	s  *connect.BidiStreamForClient[v1.CarryUp, v1.CarryDown]
-	mu sync.Mutex // one message at a time towards the gateway
+	s    *connect.BidiStreamForClient[v1.CarryUp, v1.CarryDown]
+	used func()
+	mu   sync.Mutex // one message at a time towards the gateway
 }
 
 var _ cdp.Agent = (*carried)(nil)
@@ -230,6 +238,7 @@ func (a *carried) Read(context.Context) (websocket.MessageType, []byte, error) {
 			}
 			msg = append(msg, data...)
 			if !f.Cdp.GetMore() {
+				a.used()
 				return websocket.MessageText, msg, nil
 			}
 		case *v1.CarryDown_Closed:

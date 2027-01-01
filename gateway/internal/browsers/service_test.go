@@ -1,7 +1,9 @@
 package browsers
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -844,7 +847,7 @@ func TestOnlyTheOpener(t *testing.T) {
 	}
 }
 
-// A token isn't asked for once access is gone, also before the next renewal.
+// No token is made once access is gone, also before the next renewal, and the one there is opens nothing.
 func TestNoTokenWithoutAccess(t *testing.T) {
 	w := testWorld(t)
 	con := w.profile("shop")
@@ -854,6 +857,64 @@ func TestNoTokenWithoutAccess(t *testing.T) {
 	_, err := w.s().Token(w.ctx, p, id)
 	w.refused(err, problem.PolicyDenied)
 	w.isOver(id, stateEnding, "access_ended")
+
+	p = w.agent(w.owner.ID)
+	con = w.profile("other")
+	id = w.ran(p, con)
+	tok, err := w.s().Token(w.ctx, p, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.revoke(p)
+	_, err = w.s().byToken(w.ctx, id, tok)
+	w.refused(err, problem.Unauthenticated)
+	w.isOver(id, stateEnding, "access_ended")
+}
+
+// Whoever can read the database can't connect with what is there, and every wrong token is refused alike.
+func TestAgentsToken(t *testing.T) {
+	w := testWorld(t)
+	con, other := w.profile("shop"), w.profile("other")
+	p, q := w.agent(w.owner.ID), w.agent(w.owner.ID)
+	id, second := w.ran(p, con), w.ran(q, other)
+	token := func(p core.Principal, id string) string {
+		t.Helper()
+		tok, err := w.s().Token(w.ctx, p, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	tok := token(p, id)
+	if a, err := w.s().byToken(w.ctx, id, tok); err != nil || a != (access{w.host, con, w.wanted(con).Number}) {
+		t.Errorf("%+v, %v", a, err)
+	}
+	if sum := sha256.Sum256([]byte(tok)); !bytes.Equal(w.row(id).AgentToken, sum[:]) || !strings.HasPrefix(tok, TokenPrefix) {
+		t.Error("stored is something else than the hash of a token with kelso's prefix")
+	}
+	want := problem.Unauthenticated
+	for name, c := range map[string][2]string{
+		"none": {id, ""}, "a guess": {id, TokenPrefix + "x"}, "another session's": {id, token(q, second)}, "of no session": {ids.New(ids.PrefixBrowserSession), tok},
+		"the stored hash": {id, string(w.row(id).AgentToken)}, "no session": {"", tok},
+	} {
+		if _, err := w.s().byToken(w.ctx, c[0], c[1]); kelso.CodeOf(err) != want {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, viewer := range []string{"viewer", ""} { // a person takes over and hands back
+		if err := w.s().control(w.ctx, p, id, viewer); err != nil {
+			t.Fatal(err)
+		}
+		w.reach(con, 0)
+		_, err := w.s().byToken(w.ctx, id, tok)
+		w.refused(err, want)
+	}
+	tok = token(p, id)
+	if err := w.s().Close(w.ctx, p, id); err != nil {
+		t.Fatal(err)
+	}
+	_, err := w.s().byToken(w.ctx, id, tok)
+	w.refused(err, want)
 }
 
 // The limits of time. A step is a renewal after that long.
@@ -1003,32 +1064,6 @@ func TestQuestionFromBeforeAHandOver(t *testing.T) {
 	if !w.renew(con, 0) {
 		t.Error("the new number isn't renewed")
 	}
-}
-
-// A token that was on its way while a person had control isn't handed out, although the agent has control again: the host
-// has ended it.
-func TestTokenFromBeforeAPerson(t *testing.T) {
-	w := testWorld(t)
-	con := w.profile("shop")
-	p := w.agent(w.owner.ID)
-	id := w.ran(p, con)
-	l, c := w.s().line(w.host), &conn{from: w.from(), out: make(chan *v1.GatewayFrame, maxOutgoing), end: func() {}}
-	l.replace(c)
-	got := make(chan error, 1)
-	go func() {
-		_, err := w.s().Token(w.ctx, p, id)
-		got <- err
-	}()
-	asked := (<-c.out).GetToken()
-	for _, viewer := range []string{"viewer", ""} {
-		if err := w.s().control(w.ctx, p, id, viewer); err != nil {
-			t.Fatal(err)
-		}
-		w.reach(con, 0)
-	}
-	w.isOver(id, stateReady, "")
-	l.answered(&v1.TokenResult{RequestId: asked.GetRequestId(), Result: &v1.TokenResult_Token{Token: "old"}})
-	w.refused(<-got, problem.Conflict)
 }
 
 // A frame that was read from a connection before a newer one replaced it changes nothing.
