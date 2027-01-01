@@ -104,6 +104,12 @@ host-list = {
   ? hosted: true,                             ; it serves other people's workspaces; absent = standalone
   products: [* product],
   ? own_apps: [+ own-app-use],                ; what a hosted install opens to the organisations' own apps; absent = nothing
+  ? sign_in_servers: [1*3 sign-in-servers],   ; pool only; absent service = closed for staged typed sign-in
+}
+sign-in-servers = {                           ; at most 1000 origins per service, whole host-list at most 1 MiB
+  service: "mail" / "mattermost" / "gitlab", ; a service stands in the list once
+  mode: "public" / "list",                  ; public plus listed trusted origins, or only listed origins
+  ? servers: [1*1000 tstr],                  ; exact protocol://host:port, private allowed; list mode needs one
 }
 own-app-use = {                               ; a service and a use stand in it once
   service: tstr .regexp "[a-z0-9][a-z0-9_-]{0,63}", ; the connector's id

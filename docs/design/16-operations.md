@@ -193,6 +193,15 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   `"hosted": true` in it says that the broker [serves other people's
   workspaces](40-oauth-app-use.md#standalone-or-hosted). A list without it makes the broker standalone, and the
   command says so.
+- **Pool server admission:** `kelso-broker pool sign-in-servers show` explains what is open for mail,
+  Mattermost and self-run GitLab; `show --json` prints the policy for `apply [--file FILE]` (stdin by default).
+  For example, `{"sign_in_servers":[{"service":"mail","mode":"public","servers":["imap://mail.internal.example:993"]}]}`
+  opens mail to public servers and this additional trusted origin, including its private addresses; `list` admits
+  only the listed origins. Leaving a service out closes it. This is one policy for every managed product in the pool.
+  When a person's or a product's attempt says `destination_not_admitted`, run `kelso-broker pool sign-in-servers show`
+  in the pool's folder to see whether the service is closed or the server is absent from its list. A listed private
+  exception is exact in protocol, host and port; forbidden address ranges and the connector's TLS/fence checks stay.
+  Admission alone does not enable a sign-in method that the broker has not implemented.
 - **[For whom people agreed to a credential's use](40-oauth-app-use.md#what-an-entry-cant-do):** `kelso-broker consent
   list` shows it, `consent withdraw` ends it for one product or for the workspace. The service isn't told. A broker
   restored from a copy made before a withdrawal doesn't know of it: run the command that the withdrawal printed again.

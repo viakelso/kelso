@@ -374,22 +374,24 @@ type poolHandler struct {
 }
 
 var poolHandlers = map[string]poolHandler{
-	"pool.status":            {run: poolStatus},
-	"pool.managing-app":      {run: poolManagingApp},
-	"pool.ordinary":          {run: poolOrdinary},
-	"pool.limits":            {run: poolLimits},
-	"pool.host-list.show":    {run: poolHostListShow},
-	"pool.host-list.apply":   {run: poolHostListApply},
-	"pool.oauth-app.set":     {run: poolOAuthAppSet},
-	"pool.oauth-app.allow":   {run: poolOAuthAppAllow},
-	"pool.oauth-app.forget":  {run: poolOAuthAppForget},
-	"pool.oauth-app.remove":  {run: poolOAuthAppRemove},
-	"pool.oauth-app.list":    {run: poolOAuthAppList},
-	"pool.accept":            {run: poolAccept, daemon: true},
-	"pool.adopt":             {run: poolAdopt, daemon: true},
-	"pool.reset":             {run: poolReset, daemon: true},
-	"pool.remove-credential": {run: poolRemoveCredential, daemon: true},
-	"pool.repin":             {run: poolRepin},
+	"pool.status":                {run: poolStatus},
+	"pool.managing-app":          {run: poolManagingApp},
+	"pool.ordinary":              {run: poolOrdinary},
+	"pool.limits":                {run: poolLimits},
+	"pool.host-list.show":        {run: poolHostListShow},
+	"pool.host-list.apply":       {run: poolHostListApply},
+	"pool.sign-in-servers.show":  {run: poolSignInServersShow},
+	"pool.sign-in-servers.apply": {run: poolSignInServersApply},
+	"pool.oauth-app.set":         {run: poolOAuthAppSet},
+	"pool.oauth-app.allow":       {run: poolOAuthAppAllow},
+	"pool.oauth-app.forget":      {run: poolOAuthAppForget},
+	"pool.oauth-app.remove":      {run: poolOAuthAppRemove},
+	"pool.oauth-app.list":        {run: poolOAuthAppList},
+	"pool.accept":                {run: poolAccept, daemon: true},
+	"pool.adopt":                 {run: poolAdopt, daemon: true},
+	"pool.reset":                 {run: poolReset, daemon: true},
+	"pool.remove-credential":     {run: poolRemoveCredential, daemon: true},
+	"pool.repin":                 {run: poolRepin},
 }
 
 func (h *poolHost) dispatch(ctx context.Context, req controlRequest) controlResponse {
@@ -656,6 +658,8 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
   managing-app allow APP | refuse APP        let the workspaces of a managing app have stores here, or no new ones
   ordinary allow | refuse                    the same for workspaces that no app manages
   host-list show | apply [--file FILE]       which apps belong to which product, for all stores (JSON on stdin by default)
+  sign-in-servers show [--json] | apply [--file FILE]
+                                             allow public servers and/or listed trusted origins for mail, Mattermost and GitLab
   oauth-app set CONNECTOR --client-id ID [--owner APP]     enter an OAuth app that people sign in with, or its new secret (on
                                              stdin): a managing app's own one, or without --owner the host's
   oauth-app allow | refuse CONNECTOR --client-id ID --managing-app APP
@@ -688,7 +692,7 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 		_, err := fmt.Fprint(e.stdout, poolUsage)
 		return err
 	}
-	if slices.Contains([]string{"managing-app", "ordinary", "host-list", "oauth-app", "limits", "store"}, name) {
+	if slices.Contains([]string{"managing-app", "ordinary", "host-list", "sign-in-servers", "oauth-app", "limits", "store"}, name) {
 		if len(rest) == 0 {
 			return usagef("pool %s: missing subcommand\n\n%s", name, poolUsage)
 		}
@@ -753,6 +757,23 @@ func poolCommand(ctx context.Context, dir string, args []string, e *env) error {
 			return err
 		}
 		return call("pool.host-list.show", struct{}{})
+	case "sign-in-servers show":
+		in := signInServersShowArgs{}
+		fs.BoolVar(&in.JSON, "json", false, "print the policy as JSON for apply")
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		return call("pool.sign-in-servers.show", in)
+	case "sign-in-servers apply":
+		var in signInServersArgs
+		file := fs.String("file", "", "an object with sign_in_servers as JSON (default stdin); [] closes all three services")
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		if err := readJSONInput(*file, e, &in); err != nil {
+			return err
+		}
+		return call("pool.sign-in-servers.apply", in)
 	case "host-list apply":
 		var in hostListJSON
 		file := fs.String("file", "", "the whole list as JSON, as pool host-list show prints it (default stdin)")
