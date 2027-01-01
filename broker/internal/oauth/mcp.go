@@ -135,6 +135,8 @@ func (m *Manager) beginMCP(ctx context.Context, rec brokerlocal.ConnectionRecord
 		var ok bool
 		if appID, ok, err = m.appClientID(rec, slot); err != nil {
 			return Begun{}, err
+		} else if !ok && m.c.Apps != nil {
+			return Begun{}, m.noApp(rec, slot)
 		} else if !ok {
 			return Begun{}, refusal(grant.RefusalChangeRequired, "the MCP server's sign-in uses the connection's OAuth app, and the app slot holds none")
 		}
@@ -224,6 +226,9 @@ func (m *Manager) completeMCP(ctx context.Context, p pendingAuth, code string) (
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {p.redirect},
 		"code_verifier": {p.verifier}, "resource": {p.client.Resource}}
 	is, err := m.clientRequest(ctx, rec, p.slot, *p.client, form, who)
+	if _, refused := errors.AsType[*grant.Error](err); refused { // nothing was sent
+		return state.Committed{}, err
+	}
 	if err != nil {
 		if errors.Is(err, ErrFence) {
 			return state.Committed{}, refusal(grant.RefusalFenceViolation, "token endpoint")
@@ -276,19 +281,20 @@ func (m *Manager) clientRequest(ctx context.Context, rec brokerlocal.ConnectionR
 	if err != nil || !inAny(mcpFences(rec, slot), t) {
 		return issued{}, ErrFence
 	}
-	a := app{id: cl.ID, cred: store.Credential{Kind: store.KindOAuth2, Secret: store.NewSecret(cl.Secret)}} // the server's own client
-	if cl.App {
-		if a, err = m.app(ctx, rec, slot); err != nil {
-			return issued{}, err
+	post := func(a app) (issued, error) {
+		o := &manifest.OAuth{TokenURL: cl.TokenURL, ClientAuth: cl.Auth}
+		if cl.Auth == "none" || cl.Auth == "" {
+			form.Set("client_id", a.id)
+			o.ClientAuth = "none"
 		}
-		defer a.cred.Secret.Clear()
+		return m.postToken(ctx, t, o, nil, a, form, who)
 	}
-	o := &manifest.OAuth{TokenURL: cl.TokenURL, ClientAuth: cl.Auth}
-	if cl.Auth == "none" || cl.Auth == "" {
-		form.Set("client_id", a.id)
-		o.ClientAuth = "none"
+	var is issued
+	if cl.App {
+		is, err = m.withApp(ctx, rec, slot, cl.ID, post)
+	} else {
+		is, err = post(app{id: cl.ID, cred: store.Credential{Kind: store.KindOAuth2, Secret: store.NewSecret(cl.Secret)}}) // the server's own client
 	}
-	is, err := m.postToken(ctx, t, o, nil, a, form, who)
 	is.app.ID = serviceApp(rec, is.app.ID)
 	return is, err
 }

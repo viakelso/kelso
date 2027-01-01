@@ -1353,8 +1353,8 @@ the other way round:
 | In the pool's folder | What it is |
 |---|---|
 | `broker.json`, `identity.json`, `certificate.der`, `trust-bundle` | the pool's registration at the gateway |
-| `pool.db` | the register: the apps and limits the host set, [its list of products](40-oauth-app-use.md#the-hosts-list), and every enrolment |
-| `keyring` | the keys of all stores |
+| `pool.db` | the register: the apps and limits the host set, [its list of products](40-oauth-app-use.md#the-hosts-list), its [OAuth apps](#oauth-apps), and every enrolment |
+| `keyring` | the keys of all stores, and one for each secret of an OAuth app |
 | `limits.db` | the [limits of accounts](#the-account-keeps-its-limit) |
 | `stores/<workspace>/` | a store with its own identity, certificate and settings |
 
@@ -1471,13 +1471,28 @@ that a product can explain it before. Choosing between reading and writing per s
 connector whose service has a narrower form; GitHub's OAuth apps have none for private repositories.
 
 - The secret is set on the pool host and stays in the pool. Setting it through the API, sealed to the pool, comes later.
+  The commands are `kelso-broker pool oauth-app set`, `allow`, `refuse`, `forget-previous`, `remove` and `list`. An app set
+  with `--owner` is that managing app's own. Any other is the host's, and nobody may use it until `allow` names them.
+  `list` says whose each app is.
+- **A managed store has no slot for an app.** It asks the pool for the app at each sign-in and each renewal, so a change on the
+  host holds for every store at once. A put into a slot for an app is refused there (`app_secret_local_only`).
 - **An app is its provider, client id and owner, and these never change.** A connection records the app and keeps it.
   Another client id is another app, and connections move to it by reconnecting.
 - **The secret belongs to the app, not to the connection.** Every exchange and refresh uses the app's current secret, so
   a rotation changes one place. During a rotation the pool keeps the previous secret too, and tries it once when the
-  provider refuses the current one as a client. The operator ends the overlap. If the provider refuses both, the
-  connection reports `oauth_client_rejected` and keeps its credential until the secret is corrected.
-- The gateway can name only an app the pool allows for the workspace's managing app.
+  provider refuses the current one as a client. The operator ends the overlap; entering the current secret again doesn't. If the
+  provider refuses both, the connection reports `oauth_client_rejected` and keeps its credential until the secret is corrected.
+- **A use opens the secrets of exactly the app that it was allowed to use.** An app that is removed and entered again
+  for another owner serves nobody else, also where the client id is the same: neither a sign-in that is open nor an old
+  connection. A previous secret whose key is gone, [after a restore](16-operations.md#backup-and-restore), is left out.
+- **The gateway can't name an app at all.** The pool takes the one it allows for the workspace's managing app, which the store's
+  enrolment names.
+- **An app that is taken away ends at the next renewal.** A connection made with it isn't moved to another app. The access
+  token it has works until it expires, and where a service's tokens don't expire, until the connection is
+  destroyed or its access is taken back at the service.
+- An app's secret goes only to the servers that the connector names for its sign-ins. An answer that holds the secret is
+  kept back, as with the connection's own.
+- A connector whose MCP servers want an app of their own (slot `mcp_app`) has no sign-in for them in a managed workspace yet.
 - The provider's own page shows the name of the OAuth app. Only the product's own app makes that page show the product.
 - **Limits a service sets per app** hold for all workspaces that use it. The pool keeps such a budget, per OAuth app and
   per tenant of the service, for calls and polls of all workspaces. Today a budget is keyed by the app alone, and the

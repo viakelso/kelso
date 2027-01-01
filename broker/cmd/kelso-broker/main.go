@@ -30,7 +30,7 @@
 //	receipts export --out FILE|- [--from N] [--since 24h|TIME]
 //	trust repin [--gateway-identity kelso-gw:…] [--bundle FILE --bundle-hash HASH]
 //	trust revoke-key <kid>
-//	pool setup|run|status|managing-app|ordinary|host-list|limits|store|repin
+//	pool setup|run|status|managing-app|ordinary|host-list|oauth-app|limits|store|repin
 //	resolve HOST
 //	version
 //
@@ -146,7 +146,7 @@ commands:
   manage           show | set MODE | reset   (how much the gateway may manage: remote, confirmed, local; set only here)
   lock             set CONNECTION | clear CONNECTION   (a maximum ceiling the gateway can't exceed; set only here)
   limit            reset ACCOUNT | reset --all   (replace an account's limits that can't be read; in a broker pool)
-  pool             setup | run | status | managing-app | ordinary | host-list | limits | store | repin   (the stores of many workspaces in one process)
+  pool             setup | run | status | managing-app | ordinary | host-list | oauth-app | limits | store | repin   (the stores of many workspaces in one process)
   resolve HOST     print the addresses HOST resolves to, as the broker's own dial does (no state needed)
   version          print the release, the source commit and the protocols it speaks (no state needed)
 
