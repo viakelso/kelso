@@ -219,10 +219,21 @@ type held struct {
 // the removal (its last PollSummary, sent after the removal, and the audit of its rejected batches); a source
 // removed before any broker accepted it has no polls to account for.
 func holder(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, srcID string, removedOK bool, now time.Time) (held, bool, error) {
+	return holderOf(ctx, q, q.SourceGet, wsp, brk, srcID, removedOK, now)
+}
+
+// holderLocked is holder with the source's row locked first, for a report that changes the row: the source can't go to
+// another broker between the check and the change. A removed source is foreign.
+func holderLocked(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, srcID string) (held, bool, error) {
+	return holderOf(ctx, q, q.SourceGetForUpdate, wsp, brk, srcID, false, time.Time{})
+}
+
+func holderOf(ctx context.Context, q *store.Queries, get func(ctx context.Context, wsp, id string) ([]store.Source, error),
+	wsp core.WorkspaceID, brk core.BrokerID, srcID string, removedOK bool, now time.Time) (held, bool, error) {
 	if ids.Check(ids.PrefixSource, srcID) != nil {
 		return held{}, false, nil
 	}
-	rows, err := q.SourceGet(ctx, string(wsp), srcID)
+	rows, err := get(ctx, string(wsp), srcID)
 	if err != nil || len(rows) == 0 {
 		return held{}, false, err
 	}
@@ -832,18 +843,18 @@ func (in *Intake) Status(ctx context.Context, wsp core.WorkspaceID, brk core.Bro
 		reason = ""
 	}
 	lat := min(st.ExpectedLatencyS, 7*24*3600)
-	now := in.cfg.Clock.Now()
 	return in.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		h, ok, err := holder(ctx, q, wsp, brk, st.SourceID, false, time.Time{})
+		h, ok, err := holderLocked(ctx, q, wsp, brk, st.SourceID)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return fmt.Errorf("events: source state for a source the broker doesn't hold (%s)", logID(st.SourceID))
 		}
+		now := in.cfg.Clock.Now() // with the row locked: a gap stored while this waited is not after it
 		prev := core.SourceStatus(h.src.Status)
 		if st.Covering != nil && st.State != StateLapsed {
-			if err := q.SourceSetCovering(ctx, *st.Covering, now, string(wsp), h.src.ID); err != nil {
+			if err := setCovering(ctx, q, wsp, brk, h.src, *st.Covering, now); err != nil {
 				return err
 			}
 			if prev == core.SourcePending && status == core.SourceActive && h.src.BrokerID == nil {
@@ -885,6 +896,21 @@ func (in *Intake) Status(ctx context.Context, wsp core.WorkspaceID, brk core.Bro
 				"broker": string(brk), "state": st.State, "reason": reason, "expected_latency_s": lat,
 				"cap_s": h.src.CapS}})
 	})
+}
+
+// setCovering stores brk's word on whether src, whose row is locked, finds every change. The first yes since the last no
+// counts; one that another broker said doesn't.
+func setCovering(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, src store.Source, covering bool, now time.Time) error {
+	if covering {
+		if src.CoveringSince != nil && src.CoveringBy != nil && *src.CoveringBy == string(brk) {
+			return nil
+		}
+		return q.SourceSetCovering(ctx, &now, new(string(brk)), string(wsp), src.ID)
+	}
+	if src.CoveringSince == nil {
+		return nil
+	}
+	return q.SourceSetCovering(ctx, nil, nil, string(wsp), src.ID)
 }
 
 // SourceStatus implements core.WatchIntake: the SourceStatus frame, as Status takes it.

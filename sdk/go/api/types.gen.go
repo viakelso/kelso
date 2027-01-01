@@ -9713,7 +9713,7 @@ type Watch struct {
 	CapS       *int   `json:"cap_s,omitempty"`
 	Connection string `json:"connection"`
 
-	// CoveringSince Since when each change of the watch's kind reaches it as an event, or shows as a gap (subscription.gap). A read of what was written before is complete with the watch once its covered_until is later. A gap moves it forward. Absent while the watch is paused, until its source has polled once or its stream is up, and with a broker of an earlier release. A client can't join a read of the past to the watch then: it waits, or reads again later. That the field is absent never says that nothing is missing.
+	// CoveringSince Since when each change of the watch's kind reaches it as an event, or shows as a gap (subscription.gap). To join a read of the past to the watch, note the first covering_since you see and read until covered_until is later than that noted time; don't compare with a newer covering_since. A gap moves the field forward, and what the gap left out is found only by reading again from resume, after every gap and at intervals. The full procedure is "From reading to watching" in docs/design/39-long-reads.md. Absent while the watch is paused, until its source has polled once or its stream is up, and with a broker of an earlier release. A client can't join a read of the past to the watch then: it waits, or reads again later. That the field is absent never says that nothing is missing.
 	CoveringSince *Time    `json:"covering_since,omitempty"`
 	CreatedAt     Time     `json:"created_at"`
 	Events        []string `json:"events"`

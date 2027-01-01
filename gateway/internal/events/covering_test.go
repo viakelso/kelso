@@ -128,17 +128,7 @@ func TestCoveringIsOneBrokers(t *testing.T) {
 // The first poll can be over before the broker's answer to the proposal is stored. Its report counts, and leaves the source
 // as the answer expects it: a source that changed meanwhile would be proposed again.
 func TestCoveringBeforeTheProposalIsStored(t *testing.T) {
-	w := newWorld(t)
-	if err := testkit.Seed(w.ctx, w.db.Admin, fstest.MapFS{"broker.sql": {Data: []byte(`-- +goose Up
-INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
-SELECT workspace_id, 'brk_test', broker_group_id, '\x01', '\x02', '\x03', 'active', 'sas', 'bjt_test' FROM connections;
-UPDATE connections SET broker_id = 'brk_test';
-`)}}); err != nil {
-		t.Fatal(err)
-	}
-	w.tunnel.Unavailable = true
-	p := w.user(w.owner, "")
-	f := fed{world: w, p: p, wt: w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")}
+	f := newUnanswered(t)
 	before := f.source(f.wt.Source)
 	since := f.later()
 	f.reports(StateOK, new(true))
@@ -146,17 +136,148 @@ UPDATE connections SET broker_id = 'brk_test';
 	if s := f.source(f.wt.Source); s.Status != "pending" || s.Sync != "propose" || !s.UpdatedAt.Equal(before.UpdatedAt) {
 		t.Fatalf("the source changed: %s, %s, %v, was changed at %v", s.Status, s.Sync, s.UpdatedAt, before.UpdatedAt)
 	}
-	w.tunnel.Unavailable = false
+	f.tunnel.Unavailable = false
 	f.later()
 	f.sync()
 	f.sync()
-	if n := len(w.tunnel.proposals()); n != 1 {
+	if n := len(f.tunnel.proposals()); n != 1 {
 		t.Errorf("%d proposals, want 1", n)
 	}
 	if s := f.source(f.wt.Source); s.Status != "active" {
 		t.Errorf("the source is %s", s.Status)
 	}
 	f.wants("once the answer is stored", f.wt.ID, since)
+}
+
+// Before any broker is stored for a source, the one that has the connection reports on it. If the connection goes to another
+// one then, what the first said doesn't count for it: neither in its own first report nor once its answer is stored.
+func TestCoveringBeforeAnotherBrokerIsStored(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		reports bool // the second broker, before its answer is stored
+	}{{"silent", false}, {"reports", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUnanswered(t)
+			f.later()
+			f.reports(StateOK, new(true))
+			f.brokerOfConnection("brk_two")
+			since := f.later()
+			if tc.reports {
+				if err := f.reportsAs("brk_two", new(true)); err != nil {
+					t.Fatal(err)
+				}
+				f.wants("its own report", f.wt.ID, since)
+			} else {
+				since = time.Time{}
+			}
+			f.tunnel.Broker, f.tunnel.Unavailable = "brk_two", false
+			f.later()
+			f.sync()
+			if s := f.source(f.wt.Source); s.BrokerID == nil || *s.BrokerID != "brk_two" {
+				t.Fatalf("the source is with %v", s.BrokerID)
+			}
+			f.wants("once its answer is stored", f.wt.ID, since)
+		})
+	}
+}
+
+func (f fed) reportsAs(brk core.BrokerID, covering *bool) error {
+	return f.intake.Status(f.ctx, f.wsp, brk, SourceState{SourceID: string(f.wt.Source), State: StateOK, Covering: covering})
+}
+
+// brokerOfConnection makes brk the broker of the one connection.
+func (w *world) brokerOfConnection(brk string) {
+	w.t.Helper()
+	if err := testkit.Seed(w.ctx, w.db.Admin, fstest.MapFS{"broker.sql": {Data: []byte(`-- +goose Up
+INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+SELECT workspace_id, '` + brk + `', broker_group_id, '` + brk + `', '\x02', '\x03', 'active', 'sas', 'bjt_` + brk + `' FROM connections;
+UPDATE connections SET broker_id = '` + brk + `';
+`)}}); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// newUnanswered is a watch whose source was proposed to brk_test, with no answer stored yet.
+func newUnanswered(t *testing.T) fed {
+	w := newWorld(t)
+	w.brokerOfConnection("brk_test")
+	w.tunnel.Unavailable = true
+	p := w.user(w.owner, "")
+	return fed{world: w, p: p, wt: w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")}
+}
+
+// reportDuring has brk_test report that the source covers while change, which has the source's row, isn't committed, and
+// returns the report's error. meanwhile runs when the report waits for the row.
+func (f fed) reportDuring(change func(q *store.Queries) error, meanwhile func()) error {
+	f.t.Helper()
+	tx, err := f.db.Admin.Begin(f.ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if err := change(store.New(tx)); err != nil {
+		f.t.Fatal(err)
+	}
+	reported := make(chan error, 1)
+	go func() { reported <- f.reportsAs("brk_test", new(true)) }()
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if len(reported) > 0 {
+			f.t.Fatalf("the report didn't wait for the source: %v", <-reported)
+		}
+		if err := f.db.Admin.QueryRow(f.ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE $1::int = ANY (pg_blocking_pids(pid)))`, int32(tx.Conn().PgConn().PID())).Scan(&waiting); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	meanwhile()
+	if err := tx.Commit(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+	return <-reported
+}
+
+// A report of the broker before that is on its way while another one takes the source changes nothing of it: not since when
+// it covers, nor its status, its reason or whether it is proposed.
+func TestCoveringReportOfTheBrokerBefore(t *testing.T) {
+	f := newFed(t)
+	f.later()
+	f.reports(StateFailing, new(true))
+	r := f.source(f.wt.Source)
+	two := "brk_two"
+	now := f.later()
+	err := f.reportDuring(func(q *store.Queries) error {
+		return q.SourceSynced(f.ctx, store.SourceSyncedParams{BrokerID: &two, Exp: r.Exp, Status: r.Status, Now: now,
+			WorkspaceID: string(f.wsp), ID: r.ID, Was: r.UpdatedAt, WasSync: r.Sync, WasStatus: r.Status})
+	}, func() { f.later() })
+	if err == nil {
+		t.Error("the report of the broker before was taken")
+	}
+	s := f.source(f.wt.Source)
+	if s.BrokerID == nil || *s.BrokerID != two {
+		t.Fatalf("the source is with %v", s.BrokerID)
+	}
+	if s.Status != r.Status || s.StateReason != r.StateReason || s.Sync != "none" || !s.UpdatedAt.Equal(now) {
+		t.Errorf("the source changed: %s, %q, %s, at %v", s.Status, s.StateReason, s.Sync, s.UpdatedAt)
+	}
+	f.wants("before the other broker reports", f.wt.ID, time.Time{})
+	since := f.later()
+	if err := f.reportsAs("brk_two", new(true)); err != nil {
+		t.Fatal(err)
+	}
+	f.wants("once it does", f.wt.ID, since)
+}
+
+// A report that waited for a gap to be stored doesn't cover from before that gap.
+func TestCoveringReportThatWaitedForAGap(t *testing.T) {
+	f := newFed(t)
+	var gap time.Time
+	if err := f.reportDuring(func(q *store.Queries) error {
+		return q.SourceSetEpoch(f.ctx, store.SourceSetEpochParams{Epoch: 1, Now: f.clock.Now(), Gap: true,
+			WorkspaceID: string(f.wsp), ID: string(f.wt.Source)})
+	}, func() { gap = f.later() }); err != nil {
+		t.Fatal(err)
+	}
+	f.wants("after the gap", f.wt.ID, gap)
 }
 
 // A watch on a source that others had before it covers since it was made itself, not since they do. So does one that is
@@ -301,7 +422,12 @@ func TestCoveringOfAWatchCommittedMeanwhile(t *testing.T) {
 	}
 	anew(f.wt.ID)
 	since := f.later()
-	f.watches.cfg.Clock = &hookClock{Clock: f.clock, hook: func() { f.later(); anew(second.ID) }}
+	f.watches.cfg.Clock = &hookClock{Clock: f.clock, hook: func() {
+		f.later()
+		committed := make(chan struct{})
+		go func() { defer close(committed); anew(second.ID) }() // another request, with a transaction of its own
+		<-committed
+	}}
 	if err := f.watches.takeUpNow(f.ctx, f.wsp); err != nil {
 		t.Fatal(err)
 	}

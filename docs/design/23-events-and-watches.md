@@ -815,6 +815,8 @@ earlier than the poll or the stream behind it.
 - **It ends** when the source lapses or another broker takes it over, and for a kind read by a stream only while the
   stream is down, fails or doesn't bring the source everything (`stream_shared`). A polled kind keeps it: its polls go
   on, and after a restart of the broker they go on from the stored cursor.
+- **Only the broker that has the source can say it.** A report is checked and stored with the source's row locked, so one
+  of the broker before that arrives late changes nothing.
 - **A watch that joins a source** others had before it, is resumed, or gets other events or another subscription covers
   from then on at the earliest. That time is set after the watch's own commit, because a batch taken in before the
   commit passes the watch by. If that step is lost, the next round sets it.

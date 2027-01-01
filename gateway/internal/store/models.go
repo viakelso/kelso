@@ -1377,6 +1377,7 @@ type Source struct {
 	LastGapAt        *time.Time
 	Consumer         string
 	CoveringSince    *time.Time
+	CoveringBy       *string
 }
 
 type StoreStanding struct {

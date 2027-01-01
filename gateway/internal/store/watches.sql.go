@@ -175,7 +175,7 @@ func (q *Queries) SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGro
 }
 
 const sourceByKey = `-- name: SourceByKey :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since FROM sources
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources
 WHERE workspace_id = $1 AND connection_id = $2 AND kind = $3 AND args_hash = $4
   AND root_principal_id = $5 AND consumer = $6 AND status <> 'removed'
 FOR UPDATE
@@ -235,6 +235,7 @@ func (q *Queries) SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Sou
 			&i.LastGapAt,
 			&i.Consumer,
 			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -258,7 +259,7 @@ func (q *Queries) SourceCountConnection(ctx context.Context, workspaceID string,
 }
 
 const sourceGet = `-- name: SourceGet :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since FROM sources WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error) {
@@ -298,6 +299,7 @@ func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) 
 			&i.LastGapAt,
 			&i.Consumer,
 			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -310,7 +312,7 @@ func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) 
 }
 
 const sourceGetForUpdate = `-- name: SourceGetForUpdate :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since FROM sources WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Source, error) {
@@ -350,6 +352,7 @@ func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD
 			&i.LastGapAt,
 			&i.Consumer,
 			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -512,16 +515,16 @@ func (q *Queries) SourceSetCadence(ctx context.Context, arg SourceSetCadencePara
 }
 
 const sourceSetCovering = `-- name: SourceSetCovering :exec
-UPDATE sources SET covering_since = CASE WHEN $1::boolean THEN coalesce(covering_since, $2::timestamptz) END
+UPDATE sources SET covering_since = $1, covering_by = $2
 WHERE workspace_id = $3 AND id = $4 AND status <> 'removed'
 `
 
-// A broker's word on whether the source finds every change (SourceStatus.covering): the first yes since the last no counts.
+// Since when the source finds every change, and the broker that said so (SourceStatus.covering); NULL both: it doesn't.
 // updated_at stays, or a proposal on its way would be made again.
-func (q *Queries) SourceSetCovering(ctx context.Context, covering bool, now time.Time, workspaceID string, iD string) error {
+func (q *Queries) SourceSetCovering(ctx context.Context, since *time.Time, brokerID *string, workspaceID string, iD string) error {
 	_, err := q.db.Exec(ctx, sourceSetCovering,
-		covering,
-		now,
+		since,
+		brokerID,
 		workspaceID,
 		iD,
 	)
@@ -560,7 +563,8 @@ const sourceSetState = `-- name: SourceSetState :exec
 UPDATE sources SET status = $1, state_reason = $2, expected_latency_s = $3,
                    failing_since = CASE WHEN $1 = 'failing' THEN coalesce(failing_since, $4) END,
                    sync = CASE WHEN $5::boolean THEN 'propose' ELSE sync END, updated_at = $4,
-                   covering_since = CASE WHEN $1 <> 'pending' THEN covering_since END
+                   covering_since = CASE WHEN $1 <> 'pending' THEN covering_since END,
+                   covering_by = CASE WHEN $1 <> 'pending' THEN covering_by END
 WHERE workspace_id = $6 AND id = $7 AND status <> 'removed'
 `
 
@@ -594,7 +598,8 @@ UPDATE sources SET sync = 'none', broker_id = $1, exp = $2, status = $3,
                    state_reason = CASE WHEN state_reason = 'broker_outdated' THEN '' ELSE state_reason END,
                    failing_since = CASE WHEN $3 = 'failing' THEN failing_since END,
                    renewed_at = $4::timestamptz, updated_at = $4,
-                   covering_since = CASE WHEN broker_id IS NULL OR broker_id = $1 THEN covering_since END
+                   covering_since = CASE WHEN covering_by = $1 THEN covering_since END,
+                   covering_by = CASE WHEN covering_by = $1 THEN covering_by END
 WHERE workspace_id = $5 AND id = $6 AND updated_at = $7 AND sync = $8 AND status = $9
 `
 
@@ -611,8 +616,8 @@ type SourceSyncedParams struct {
 }
 
 // A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
-// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. Another broker than the one
-// before starts the source over, so what that one said of covering goes.
+// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. The broker starts the
+// source over unless it had it, so what another one said of covering goes.
 func (q *Queries) SourceSynced(ctx context.Context, arg SourceSyncedParams) error {
 	_, err := q.db.Exec(ctx, sourceSynced,
 		arg.BrokerID,
@@ -680,7 +685,7 @@ func (q *Queries) SourcesRetryFailing(ctx context.Context, now time.Time, worksp
 }
 
 const sourcesToRenew = `-- name: SourcesToRenew :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since FROM sources s
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources s
 WHERE s.workspace_id = $1 AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '')
   AND s.broker_id IS NOT NULL
   AND ($2::text = '' OR s.broker_id = $2::text) AND s.exp <= $3::timestamptz
@@ -733,6 +738,7 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 			&i.LastGapAt,
 			&i.Consumer,
 			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -745,7 +751,7 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 }
 
 const sourcesToSync = `-- name: SourcesToSync :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync = 'propose'
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync = 'propose'
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = $3))
 ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT $4
@@ -795,6 +801,7 @@ func (q *Queries) SourcesToSync(ctx context.Context, workspaceID string, propose
 			&i.LastGapAt,
 			&i.Consumer,
 			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}

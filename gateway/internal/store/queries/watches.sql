@@ -320,13 +320,14 @@ ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT @lim;
 
 -- name: SourceSynced :exec
 -- A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
--- read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. Another broker than the one
--- before starts the source over, so what that one said of covering goes.
+-- read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. The broker starts the
+-- source over unless it had it, so what another one said of covering goes.
 UPDATE sources SET sync = 'none', broker_id = sqlc.narg(broker_id), exp = @exp, status = @status,
                    state_reason = CASE WHEN state_reason = 'broker_outdated' THEN '' ELSE state_reason END,
                    failing_since = CASE WHEN @status = 'failing' THEN failing_since END,
                    renewed_at = @now::timestamptz, updated_at = @now,
-                   covering_since = CASE WHEN broker_id IS NULL OR broker_id = sqlc.narg(broker_id) THEN covering_since END
+                   covering_since = CASE WHEN covering_by = sqlc.narg(broker_id) THEN covering_since END,
+                   covering_by = CASE WHEN covering_by = sqlc.narg(broker_id) THEN covering_by END
 WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = @was_sync AND status = @was_status;
 
 -- name: SourceAwaits :exec
@@ -399,13 +400,14 @@ WHERE workspace_id = @workspace_id AND id = @id;
 UPDATE sources SET status = @status, state_reason = @reason, expected_latency_s = @expected_latency_s,
                    failing_since = CASE WHEN @status = 'failing' THEN coalesce(failing_since, @now) END,
                    sync = CASE WHEN @repropose::boolean THEN 'propose' ELSE sync END, updated_at = @now,
-                   covering_since = CASE WHEN @status <> 'pending' THEN covering_since END
+                   covering_since = CASE WHEN @status <> 'pending' THEN covering_since END,
+                   covering_by = CASE WHEN @status <> 'pending' THEN covering_by END
 WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed';
 
 -- name: SourceSetCovering :exec
--- A broker's word on whether the source finds every change (SourceStatus.covering): the first yes since the last no counts.
+-- Since when the source finds every change, and the broker that said so (SourceStatus.covering); NULL both: it doesn't.
 -- updated_at stays, or a proposal on its way would be made again.
-UPDATE sources SET covering_since = CASE WHEN @covering::boolean THEN coalesce(covering_since, @now::timestamptz) END
+UPDATE sources SET covering_since = sqlc.narg(since), covering_by = sqlc.narg(broker_id)
 WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed';
 
 -- name: WatchBatchGet :many

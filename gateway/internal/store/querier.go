@@ -1465,9 +1465,9 @@ type Querier interface {
 	SourceRenewed(ctx context.Context, exp time.Time, now time.Time, workspaceID string, iD string) error
 	// A source's cap and cadence after its watches changed; the brokers are told again.
 	SourceSetCadence(ctx context.Context, arg SourceSetCadenceParams) error
-	// A broker's word on whether the source finds every change (SourceStatus.covering): the first yes since the last no counts.
+	// Since when the source finds every change, and the broker that said so (SourceStatus.covering); NULL both: it doesn't.
 	// updated_at stays, or a proposal on its way would be made again.
-	SourceSetCovering(ctx context.Context, covering bool, now time.Time, workspaceID string, iD string) error
+	SourceSetCovering(ctx context.Context, since *time.Time, brokerID *string, workspaceID string, iD string) error
 	// The broker epoch of the newest batch accepted (never moves back), and when the newest batch and, for a gap batch, the
 	// newest gap were accepted. A gap moves the time since when the source covers.
 	SourceSetEpoch(ctx context.Context, arg SourceSetEpochParams) error
@@ -1475,8 +1475,8 @@ type Querier interface {
 	// (pending) covers nothing.
 	SourceSetState(ctx context.Context, arg SourceSetStateParams) error
 	// A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
-	// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. Another broker than the one
-	// before starts the source over, so what that one said of covering goes.
+	// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. The broker starts the
+	// source over unless it had it, so what another one said of covering goes.
 	SourceSynced(ctx context.Context, arg SourceSyncedParams) error
 	// Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
 	SourceUnnamedAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error)
