@@ -1868,11 +1868,34 @@ This API may still change until it is built and released. `features` in `/.well-
 serves in full: `managed_workspaces`, `connect_sessions` and `user_assertion_v1`. Clients ignore unknown fields and
 treat an unknown state as "not usable".
 
+### Session engine implementation
+
+The durable session engine and host settings are built behind the closed Connect routes. Links and completion codes
+are kept only as hashes; private return state and repeatable callback inputs are sealed under workspace data keys,
+including re-wrapping on key rotation. A row keeps the original begin bindings while its broker action can be repeated.
+The gateway records deadlines and pending cleanup in its transactions and contacts no broker while a transaction is
+held. A failed action is retried by a round and remains visible as a round failure. One failed session does not hold
+back the other sessions' deadlines or cleanup. Terminal sessions are readable for seven days; cleanup continues even
+once their public record can no longer be read.
+
+User removal and the first disconnect record session endings and drops with the end of access. Restore calls
+`managed.EndConnectSessionsForRestore(ctx, st, idn)` to end every open session without broker contact. A late activation
+answer cannot change such a final cancellation: destruction through its generation is recorded, leaving newer
+credentials alone. An ordinary cancellation racing activation still lets the broker decide which committed first.
+The runtime round, browser HTTP adapter and real pool port are not wired yet; the five Connect operations still
+answer 501. Their wiring must include deadline and retry scheduling before those routes open.
+
 ## Branding
 
 Per managing app, set by the operator: name, logo, one accent colour, links to privacy and support. No custom HTML, CSS
 or scripts, and the logo is an image kelso re-encodes and serves itself. The page always shows a small "Secured by
-kelso" and runs on the gateway's own address. The person's address and browser are used against abuse while the page is
+kelso" and runs on the gateway's own address. The host sets this with
+`kelso-gateway admin managing-apps connect-settings --app <app> --file <settings.json>`; without `--file` it reads
+current settings. The JSON fields are `name`, `return_urls`, `connectors`, optional `accent` (`#rrggbb`), `privacy`,
+`support` and `logo` (base64 PNG or JPEG). Empty return-address or connector lists allow none. These settings contain
+no OAuth secret and give no permission to use a host's OAuth app; the pool's host list still decides that. No custom
+page markup is accepted. Logo input is at most 1 MiB and 1024 by 1024 pixels before it is re-encoded as PNG, bounding
+image decoding rather than customer or workspace counts. The person's address and browser are used against abuse while the page is
 open and aren't stored.
 
 ## Several workspaces: what must hold first

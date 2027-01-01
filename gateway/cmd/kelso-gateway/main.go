@@ -73,7 +73,7 @@ commands:
                     admin's Account page is the usual way
   admin apps        register, list, show or disable third-party app clients (add --automation …; see admin apps -h)
   admin managing-apps  the apps that may run workspaces of their own: add, list, show, change, stop, start, add-key,
-                    retire-key
+                    retire-key, connect-settings
   admin managed-workspaces  the workspaces those apps run: list, show, suspend, resume, delete, restore
   admin broker-pools  the processes that hold the stores of many workspaces: token, list, approve, revoke,
                     stores, settle
@@ -279,7 +279,7 @@ func becomeStateOwner(args []string, stderr io.Writer) error {
 
 // opensFilesFirst lists the commands that take files the operator names (tls bind --cert, keys export --out, keys
 // restore --from and KELSO_RECOVERY_KEY_FILE, admin apps add --jwks-file, admin managing-apps add and
-// add-key): they open those as the caller, then call dropToOwner themselves. Root keeps reaching what root can
+// add-key/connect-settings): they open those as the caller, then call dropToOwner themselves. Root keeps reaching what root can
 // (certbot's 0700 live/, a file in /root) and the service user never opens them.
 func opensFilesFirst(args []string) bool {
 	if len(args) < 2 {

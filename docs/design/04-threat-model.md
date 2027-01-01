@@ -326,8 +326,19 @@ The pool store separates staged ciphertext from live credentials. Calls, checks,
 the live bucket. Stage and activation check ownership and account limits in their committing transactions; cancellation,
 expiry and numbered destruction retire an attempt, and key cleanup covers staged ciphertext too. Durable retry outcomes
 hold no account metadata. A committed activation remains the decision after replacement or destruction, with current
-access reported separately. These are storage primitives: their staged OAuth/tunnel integration and the public Connect
-routes are not exposed yet.
+access reported separately. The staged OAuth/tunnel handler is built for managed pool stores; the public Connect
+routes remain closed.
+
+The gateway's durable session engine is built behind the closed Connect routes. It binds a one-use link to one
+browser cookie, checks the broker's exact OAuth state, and accepts a completion code only with the named person.
+Links, cookies and completion codes are stored as hashes; private callback inputs and account metadata are encrypted
+under workspace data keys. Product reads expose account data only after activation and the final session commit.
+A lost answer repeats the original staging binding, without another exchange or a new deadline. User removal and
+disconnect record cancellation and cleanup with the end of access. Restore can cancel every open session without
+broker contact; a late activation is retired through its generation rather than reviving a cancelled session.
+Host-only settings register exact HTTPS return addresses and permitted connectors, and re-encode bounded logo images.
+They grant no permission to use an OAuth app: the pool host still controls that choice. Browser HTTP protections and
+the live pool adapter must be in place before the Connect routes open.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the

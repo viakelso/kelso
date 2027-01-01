@@ -337,3 +337,42 @@ func TestDisconnectingIsRefused(t *testing.T) {
 		t.Errorf("one that isn't there: %v", err)
 	}
 }
+
+// The first disconnect ends named and already staged attempts in its transaction; a repeat leaves newer tabs alone.
+func TestDisconnectRecordsConnectSessionDrops(t *testing.T) {
+	w := newWorld(t)
+	id, other := w.ofUser("a", "u-1"), w.ofUser("b", "u-2")
+	c, otherConn := w.connection(string(id)), w.connection(string(other))
+	fix := team.New(t, w.db)
+	insert := func(session, owner, external, reconnect string, hash []byte) {
+		t.Helper()
+		fix.Exec(`INSERT INTO connect_sessions (workspace_id, id, app_id, user_id, external_user, connector, binding, state,
+   deadline, created_at, epoch, narrowings, generation, link_hash, account_hash, private_enc, private_wdek, private_kref)
+   VALUES ($1,$2,'app_desk',$3,$4,'github',jsonb_build_object('connection','con_proposed_' || $2,'reconnect',$5::text),
+    'awaiting_completion',now()+interval '5 minutes',now(),0,0,1,'\x00',$6,'\x00','\x00','test')`,
+			string(w.wsp), session, owner, external, reconnect, hash)
+	}
+	host, _ := w.admin.Account(c)
+	hash := store.ConnectAccountHash(c.Connector, host, *c.AccountID)
+	insert("cse_staged", *c.OwnerUserID, "u-1", "", hash)
+	insert("cse_named", *c.OwnerUserID, "u-1", string(id), nil)
+	insert("cse_other", *otherConn.OwnerUserID, "u-2", "", hash)
+	if _, err := w.admin.EndManaged(w.ctx, w.wsp, byDesk, id, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []string{"cse_staged", "cse_named"} {
+		if n := fix.Count(`SELECT count(*) FROM connect_sessions WHERE workspace_id=$1 AND id=$2 AND state='cancelled' AND reason='access_ended' AND action='drop'`, string(w.wsp), session); n != 1 {
+			t.Fatal("disconnect did not record its session drop")
+		}
+	}
+	if state := fix.Scalar(`SELECT state FROM connect_sessions WHERE workspace_id=$1 AND id='cse_other'`, string(w.wsp)); state != "awaiting_completion" {
+		t.Fatal("disconnect ended another person's attempt")
+	}
+	insert("cse_new", *c.OwnerUserID, "u-1", string(id), nil)
+	if _, err := w.admin.EndManaged(w.ctx, w.wsp, byDesk, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if state := fix.Scalar(`SELECT state FROM connect_sessions WHERE workspace_id=$1 AND id='cse_new'`, string(w.wsp)); state != "awaiting_completion" {
+		t.Fatal("a repeated disconnect ended a newer attempt")
+	}
+}

@@ -1,0 +1,250 @@
+package managed
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/store"
+)
+
+// Round enforces deadlines and access, then retries each session's one durable order. A failure doesn't hold back the rest.
+// Returning the failure makes persistent cleanup visible through the ordinary job failure counter and operator log.
+func (s *ConnectSessions) Round(ctx context.Context, wsp core.WorkspaceID) error {
+	var all []error
+	for after := ""; ; {
+		var rows []store.ConnectSession
+		err := s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (e error) {
+			rows, e = q.ConnectSessionPage(ctx, string(wsp), after, 100)
+			return
+		})
+		if err != nil {
+			return errors.Join(append(all, err)...)
+		}
+		for _, r := range rows {
+			if err = s.Run(ctx, wsp, r.ID); err != nil {
+				all = append(all, fmt.Errorf("managed: connect session %s: %w", r.ID, err))
+			}
+		}
+		if len(rows) < 100 {
+			break
+		}
+		after = rows[len(rows)-1].ID
+	}
+	err := s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		before := s.now().Add(-connectRetention)
+		_, err := q.ConnectSessionPrune(ctx, string(wsp), &before, s.now())
+		return err
+	})
+	return errors.Join(append(all, err)...)
+}
+
+// Run attempts at most one broker action, with a durable lease. Repeats use fresh grants over identical binding inputs.
+// No database transaction is held while the broker answers, so a cancellation or restore needn't wait for it.
+func (s *ConnectSessions) Run(ctx context.Context, wsp core.WorkspaceID, id string) error {
+	var a StagingAction
+	var attempt int64
+	var waitingFailure bool
+	err := s.change(ctx, wsp, id, true, "", func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+		now := s.now()
+		if r.Action == "" {
+			return nil
+		}
+		if now.Before(r.RetryAt) || now.Before(r.LeaseUntil) {
+			waitingFailure = r.Failures > 0
+			return nil
+		}
+		b, err := connectBinding(*r)
+		if err != nil {
+			return err
+		}
+		generation, err := strconv.ParseUint(r.Generation, 10, 64)
+		if err != nil {
+			return errors.New("managed: invalid stored connect generation")
+		}
+		a = StagingAction{Op: "staging." + r.Action, Binding: b, Generation: generation}
+		if r.Action == "stage" {
+			a.State, a.Code, a.Issuer = p.OAuthState, p.CallbackCode, p.CallbackIssuer
+		}
+		r.Attempt++
+		attempt = r.Attempt
+		r.LeaseUntil = now.Add(connectLease)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if attempt == 0 {
+		if waitingFailure {
+			return errors.New("managed: connect broker action still failing")
+		}
+		return nil
+	}
+	call, cancel := context.WithTimeout(ctx, connectTryTime)
+	result, callErr := s.cfg.Port.Action(call, wsp, a)
+	cancel()
+	// Broker/provider errors may contain protocol input. Only the bounded failure class or this static diagnostic escapes.
+	failed := callErr != nil
+	if !failed {
+		failed = !connectResultMatches(a, result)
+	}
+	err = s.change(ctx, wsp, id, true, string(result.Connection), func(q *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+		if r.Attempt != attempt {
+			return nil
+		}
+		r.LeaseUntil = time.Unix(0, 0).UTC()
+		if failed {
+			r.Failures++
+			r.RetryAt = s.now().Add(min(time.Minute, 5*time.Second*time.Duration(1<<min(r.Failures-1, 4))))
+			return nil
+		}
+		r.Failures = 0
+		r.RetryAt = s.now()
+		return s.result(ctx, q, wsp, a, result, r, p)
+	})
+	if failed {
+		return errors.Join(err, errors.New("managed: connect broker action unavailable or invalid"))
+	}
+	return err
+}
+
+func connectResultMatches(a StagingAction, r StagingResult) bool {
+	if r.Session != a.Binding.Session || r.Generation <= 0 {
+		return false
+	}
+	if a.Generation > 0 && a.Generation != r.Generation {
+		return false
+	}
+	switch r.Status {
+	case "begun":
+		return a.Op == "staging.begin" && r.AuthorizeURL != "" && r.OAuthState != ""
+	case "staged":
+		return a.Op == "staging.stage" && (r.AccessEnded && r.Account == nil || !r.AccessEnded && r.Account != nil && r.Account.ID != "" && !r.Deadline.IsZero())
+	case "activated", "already_activated":
+		live := !r.AccessEnded && r.Connection != "" && r.Account != nil && r.Account.ID != ""
+		ended := r.AccessEnded && r.Account == nil
+		return (live || ended) && (r.Status == "activated" && a.Op == "staging.activate" || r.Status == "already_activated" && a.Op == "staging.drop")
+	case "dropped":
+		return a.Op == "staging.drop" || r.Code != ""
+	case "expired":
+		return true
+	}
+	return false
+}
+
+func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, a StagingAction, v StagingResult, r *store.ConnectSession, p *connectPrivate) error {
+	if a.Op == "staging.begin" {
+		r.Generation = strconv.FormatUint(v.Generation, 10)
+	}
+	// The request may have ended while its signed action was in flight. Its final state is immutable.
+	if connectFinal(r) {
+		switch v.Status {
+		case "activated", "already_activated":
+			if err := s.cfg.Port.RetireActivated(ctx, q, wsp, a.Binding, v); err != nil {
+				return err
+			}
+			r.Action = ""
+		case "dropped", "expired":
+			r.Action = ""
+		default:
+			r.Action = "drop"
+		}
+		p.Account = nil
+		p.AuthorizeURL = ""
+		p.OAuthState = ""
+		p.CallbackCode = ""
+		p.CallbackIssuer = ""
+		return nil
+	}
+	// A cancelling completion stays open until drop reports which transaction won at the broker.
+	if a.Op == "staging.activate" && r.Action == "drop" && v.Status != "activated" {
+		return nil
+	}
+	if v.Code != "" && v.Code != "cancelled" && v.Code != "expired" {
+		state, reason := connectFailure(v)
+		connectEnd(r, state, reason, s.now())
+		r.Action = ""
+		p.Account = nil
+		return nil
+	}
+	switch v.Status {
+	case "begun":
+		p.AuthorizeURL, p.OAuthState = v.AuthorizeURL, v.OAuthState
+		r.Action = ""
+		r.Deadline = earlierConnectDeadline(r.Deadline, v.Deadline, s.now().Add(connectSignInTime))
+	case "staged":
+		if v.AccessEnded {
+			connectEnd(r, "cancelled", "access_ended", s.now())
+			p.Account = nil
+			return nil
+		}
+		p.CallbackCode, p.CallbackIssuer, p.AuthorizeURL = "", "", ""
+		p.Account = v.Account
+		r.State, r.Action = "awaiting_completion", ""
+		r.Canonical = string(v.Connection)
+		if v.Account != nil {
+			r.AccountHash = store.ConnectAccountHash(r.Connector, v.Account.Host, v.Account.ID)
+		}
+		r.Deadline = earlierConnectDeadline(time.Time{}, v.Deadline, s.now().Add(connectCodeTime))
+	case "activated", "already_activated":
+		if v.AccessEnded || v.Account == nil {
+			connectEnd(r, "cancelled", "access_ended", s.now())
+			r.Action = ""
+			return nil
+		}
+		if v.Connection == "" {
+			return errors.New("managed: activation has no connection")
+		}
+		if err := s.cfg.Port.Activated(ctx, q, wsp, a.Binding, v); err != nil {
+			return err
+		}
+		p.Account, p.Reconnected, p.Limited = v.Account, v.Reconnected, v.Limited
+		p.CallbackCode, p.CallbackIssuer, p.OAuthState, p.AuthorizeURL = "", "", "", ""
+		r.Canonical = string(v.Connection)
+		connectEnd(r, "completed", "", s.now())
+		r.Action = ""
+	case "dropped":
+		reason := p.CancelReason
+		if reason == "" {
+			reason = "by_app"
+		}
+		connectEnd(r, "cancelled", reason, s.now())
+		r.Action = ""
+		p.Account = nil
+	case "expired":
+		connectEnd(r, "expired", "", s.now())
+		r.Action = ""
+		p.Account = nil
+	}
+	return nil
+}
+func earlierConnectDeadline(current, reported, bound time.Time) time.Time {
+	if !current.IsZero() && current.Before(bound) {
+		bound = current
+	}
+	if !reported.IsZero() && reported.Before(bound) {
+		bound = reported
+	}
+	return bound
+}
+func connectFailure(v StagingResult) (state, reason string) {
+	switch v.Code {
+	case "superseded", "access_ended":
+		return "cancelled", v.Code
+	case "other_account", "already_connected", "account_busy", "account_limited":
+		return "failed", v.Code
+	case "oauth_failed", "probe_failed":
+		switch v.FailureClass {
+		case "configuration":
+			return "failed", "setup_error"
+		case "rejected":
+			return "failed", "service_refused"
+		default:
+			return "failed", "service_unavailable"
+		}
+	}
+	return "failed", "kelso_error"
+}

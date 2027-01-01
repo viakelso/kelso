@@ -111,6 +111,22 @@ func TestManagingAppCommands(t *testing.T) {
 	if n := fix.Scalar(`SELECT count(*) FROM audit_entries WHERE entry->>'event' LIKE 'managing_app.%'`).(int64); n != 10 {
 		t.Fatalf("%d entries in the log, want 10", n)
 	}
+	settings := filepath.Join(dir, "connect.json")
+	if err := os.WriteFile(settings, []byte(`{"name":"Board","return_urls":["https://product.test/connected"],"connectors":["github"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	do("connect-settings", "--file", settings)
+	var got struct {
+		Name       string
+		ReturnURLs []string `json:"return_urls"`
+		Connectors []string
+	}
+	if err := json.Unmarshal([]byte(do("connect-settings")), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "Board" || len(got.ReturnURLs) != 1 || got.ReturnURLs[0] != "https://product.test/connected" || len(got.Connectors) != 1 || got.Connectors[0] != "github" {
+		t.Fatal("host settings did not round-trip")
+	}
 }
 
 // Root's key files are read before the command becomes the state's owner, who may not see them.
@@ -119,5 +135,20 @@ func TestManagingAppsOpensKeyFilesFirst(t *testing.T) {
 		if got := opensFilesFirst([]string{"admin", "managing-apps", cmd}); got != want {
 			t.Errorf("%s: %t", cmd, got)
 		}
+	}
+}
+
+// Host settings reject unknown or appended JSON before opening the state, and their file is read as the operator.
+func TestManagingAppConnectSettingsFile(t *testing.T) {
+	app := "app_" + strings.Repeat("a", 26)
+	for _, raw := range []string{`{"name":"Board","html":"<script>"}`, `{"name":"Board"} {"name":"Other"}`, `null`} {
+		var stderr bytes.Buffer
+		_, err := parseManagingApps([]string{"connect-settings", "--app", app, "--file", "settings.json"}, func(string) ([]byte, error) { return []byte(raw), nil }, &stderr)
+		if err == nil {
+			t.Errorf("accepted invalid settings JSON")
+		}
+	}
+	if !opensFilesFirst([]string{"admin", "managing-apps", "connect-settings"}) {
+		t.Fatal("settings read after dropping operator privileges")
 	}
 }

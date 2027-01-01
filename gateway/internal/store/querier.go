@@ -510,6 +510,15 @@ type Querier interface {
 	ConfirmSpendUnconfirmed(ctx context.Context, arg ConfirmSpendUnconfirmedParams) (ConfirmChallenge, error)
 	// Forgets consumed tokens past their exp plus the skew (@before): such a token is refused as expired anyway.
 	ConfirmSweepTokens(ctx context.Context, workspaceID string, before time.Time) (int64, error)
+	ConnectSessionGet(ctx context.Context, workspaceID string, iD string) (ConnectSession, error)
+	ConnectSessionInsert(ctx context.Context, arg ConnectSessionInsertParams) error
+	ConnectSessionLock(ctx context.Context, workspaceID string, iD string) (ConnectSession, error)
+	ConnectSessionPage(ctx context.Context, workspaceID string, after string, lim int32) ([]ConnectSession, error)
+	ConnectSessionPrune(ctx context.Context, workspaceID string, before *time.Time, now time.Time) (int64, error)
+	ConnectSessionSave(ctx context.Context, arg ConnectSessionSaveParams) error
+	ConnectSessionSetBinding(ctx context.Context, binding json.RawMessage, workspaceID string, iD string) error
+	// Durable cleanup belongs to the transaction that ends access. No network is needed.
+	ConnectSessionsEnd(ctx context.Context, arg ConnectSessionsEndParams) (int64, error)
 	// A creation the broker refused: the pending row never became a connection (no policy entry, never callable), so
 	// its label is free again.
 	ConnectionAbandon(ctx context.Context, now time.Time, workspaceID string, iD string) error
@@ -1548,6 +1557,9 @@ type Querier interface {
 	RewrapBrokerCASwap(ctx context.Context, arg RewrapBrokerCASwapParams) (int64, error)
 	RewrapBrokerCAs(ctx context.Context, workspaceID string, keep string) ([]RewrapBrokerCAsRow, error)
 	RewrapBrokerCAsLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	RewrapConnectSessionSwap(ctx context.Context, arg RewrapConnectSessionSwapParams) (int64, error)
+	RewrapConnectSessions(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]RewrapConnectSessionsRow, error)
+	RewrapConnectSessionsLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
 	RewrapFileHandleSwap(ctx context.Context, sealed []byte, workspaceID string, iD string, oldSealed []byte) (int64, error)
 	// Live handles only: an expired one opens nothing and the sweeper deletes it. The sealed input is JSON whose "k" is
 	// the key reference (files.Handles.Seal).
