@@ -3,3 +3,4 @@
 package httpapi
 
 //go:generate ../../../.bin/oapi-codegen -config oapi-codegen.yaml ../../../api/openapi/kelso.v1.yaml
+//go:generate go -C ../../../api run ./internal/cmd/splitgen ../gateway/internal/httpapi/gen/api.gen.go

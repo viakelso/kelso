@@ -9,7 +9,7 @@ import (
 )
 
 // Request bodies the generated code would decode leniently but whose schema is closed and must be read exactly. This
-// file is written by hand; oapi-codegen writes only api.gen.go.
+// file is written by hand; make generate writes only the .gen.go files.
 
 // ClientDecisionBodyError is a client decision body that isn't the one the schema takes. It is its own type so the
 // API can tell it from other bodies' errors: the refusal is the app's decision refused, and audited as one.

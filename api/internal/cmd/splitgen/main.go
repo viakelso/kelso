@@ -82,7 +82,7 @@ func run(file string, count, limit int) error {
 	return nil
 }
 
-// split returns the count files that src becomes, each with the imports it uses. The package comment stays in the first one.
+// split returns the count files that src becomes, each with the imports it uses and the build constraint. The package comment stays in the first one.
 func split(src []byte, count int) ([][]byte, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", src, parser.ParseComments)
@@ -94,6 +94,9 @@ func split(src []byte, count int) ([][]byte, error) {
 	mark := regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.$`).FindString(head)
 	if mark == "" {
 		return nil, errors.New("the file isn't marked as generated")
+	}
+	if build := regexp.MustCompile(`(?m)^//go:build .*$`).FindString(head); build != "" {
+		mark = build + "\n\n" + mark
 	}
 
 	type part struct {
