@@ -63,6 +63,8 @@ This will be the first public release. **There is no upgrade path from an instal
   limited to certain operations needs those reads for them as well.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
+- A new connection's tools panel asks you to connect the account before listing its tools, instead of treating its
+  missing credential as a failed change. The list reloads when the account appears and can be retried in place.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
   asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
   and kelso sends no answer.
@@ -397,6 +399,10 @@ This will be the first public release. **There is no upgrade path from an instal
   about an agent of the workspace.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
+- A new member's Home points to Connect and Team until they connect a CLI or agent. Approval lists say View request when the person cannot decide it;
+  held CLI calls say an eligible person decides. The Approver role and permission settings explain that a policy rule
+  must name approvers, while the person in the settings is the owner. Device requests describe an address as what
+  reached the gateway, which may be a container or proxy, rather than identifying a computer or person.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where
   somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
   held before keeps it: after the update, a workspace that already has two owners or admins shows the rule as turned on,

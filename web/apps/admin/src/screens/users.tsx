@@ -30,7 +30,7 @@ export const roles = ["owner", "admin", "approver", "member", "auditor"] as cons
 export const roleWords: Record<string, string> = {
   owner: "Everything, other owners included. The workspace always keeps one.",
   admin: "Members, invites, connections, policy and settings; never an owner.",
-  approver: "Decides the approvals the rules send to approvers.",
+  approver: "Decides only approvals that a policy rule sends to approvers. The person asked by permission settings is the owner.",
   member: "Uses the shared connections open to them and their own personal ones.",
   auditor: "Reads the whole audit log; personal connections' entries as metadata only.",
 };

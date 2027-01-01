@@ -31,6 +31,8 @@ const text: Record<Lang, {
   missing: (servers: string[]) => string;
   missingWhy: Record<"timeout" | "too_large", string>;
   saidByServer: string;
+  needAccount: string;
+  retry: string;
 }> = {
   en: {
     title: "The service's own MCP tools",
@@ -55,6 +57,8 @@ const text: Record<Lang, {
     missing: (s) => `This list isn't complete. Tools are missing from ${s.join(", ")}. Pinning all covers only the tools shown.`,
     missingWhy: { timeout: "no answer in time", too_large: "too large beside the others" },
     saidByServer: "Said by the server",
+    needAccount: "Connect this account above, or complete its separate MCP sign-in if one is offered. Then load the tools again.",
+    retry: "Load tools again",
   },
 };
 
@@ -99,6 +103,10 @@ function hints(t: Tool): string {
   return ["readOnlyHint", "destructiveHint", "openWorldHint"].filter((h) => a[h] === true).map((h) => h.replace(/Hint$/, "")).join(", ");
 }
 
+/** An empty credential before the first account is setup; a known account's failure remains an error. */
+export const toolsNeedCredential = (c: Pick<Connection, "account_id">, error: unknown): boolean =>
+  !c.account_id && error instanceof ApiError && error.code === "broker_refused" && error.problem?.refusal === "credential_missing";
+
 /**
  * VendorTools is a connection's vendor MCP tools (31 Custom MCP servers): the list the broker reads from the service's
  * MCP server, screened, with kelso's pin state and class. The owner pins all of them in one confirmation right after
@@ -110,7 +118,8 @@ export function VendorTools({ c, lang }: { c: Connection; lang: Lang }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const tx = text[lang];
-  const list = useLoad(() => api.listMCPTools(c.id), [api, c.id]);
+  const list = useLoad(() => api.listMCPTools(c.id), [api, c.id, c.account_id]);
+  const needsAccount = toolsNeedCredential(c, list.error);
   const tools = list.data?.tools ?? [];
   const missing = missingServers(list.data, tx.missingWhy);
   const [picked, setPicked] = useState<Set<string> | undefined>();
@@ -162,7 +171,13 @@ export function VendorTools({ c, lang }: { c: Connection; lang: Lang }) {
         <CardDescription>{tx.description}</CardDescription>
       </CardHeader>
       <CardContent>
-        <ErrorAlert error={list.error ?? save.error} />
+        <ErrorAlert error={needsAccount ? save.error : list.error ?? save.error} />
+        {needsAccount ? (
+          <div className="flex flex-col items-start gap-3" data-testid="tools-need-account">
+            <p className="text-sm text-muted-foreground">{tx.needAccount}</p>
+            <Button size="sm" variant="outline" onClick={() => list.reload()} disabled={list.loading}>{tx.retry}</Button>
+          </div>
+        ) : null}
         {missing.length ? <Alert variant="warning" data-testid="vendor-tools-missing">{tx.missing(missing)}</Alert> : null}
         {tools.length === 0 && !missing.length && !list.error ? <p className="text-sm text-muted-foreground">{tx.none}</p> : null}
         <ul className="flex flex-col divide-y rounded-md border text-sm">

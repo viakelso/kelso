@@ -128,6 +128,10 @@ download.
 | Tier-2 MCP servers | import, classify, accept tools by `tool@hash`, stop | tool descriptions shown as plain text |
 | Settings and health | instance info, build digest, release verification status, plugin endpoints, backups status | read-mostly |
 
+Until they connect their first device or agent, a new member's Home links directly to Connect a CLI or agent and to Team. An approval list offers **View request**
+when the person cannot decide it, and **Review and approve** when they can. A device's address is labelled as what
+reached the gateway; it may belong to a container or proxy and does not identify a computer or person.
+
 ### Agent permissions
 
 Built in the web admin ([30](30-agent-permissions.md#permission-settings),
@@ -411,6 +415,8 @@ These are tested and release-blocking:
   callback URL and address, the scopes, where the client id and secret are, which token to paste, the broker host's
   commands, each with a copy button, and what the person sees once it worked. Links come from the admin bundle's
   copy of the guides, never from the gateway's string.
+  Before a new connection has an account, its tools panel explains a missing credential as setup still to do. It
+  reloads when the account appears and offers a retry; failures of an existing account and unrelated failures stay errors.
 - **Write-only secret fields:** they are never filled from a read. Their value is kept out of component state, URLs,
   drafts and storage. It is sealed with HPKE to the target broker's key in the browser, for the servers the form shows
   ([06](06-broker-protocol-and-grants.md#a-credential-is-for-one-destination)), cleared on submit, on unmount and when

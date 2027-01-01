@@ -500,7 +500,7 @@ export const text = {
     off: "Off",
     ask: "Ask",
     whoConfirms: "Who confirms changes and messages",
-    whoConfirmsHint: "Risky actions are always decided by a person.",
+    whoConfirmsHint: "The person here is the owner. A reviewer agent can also confirm when selected; Approvers decide only when a policy rule names them. Risky actions always need a person.",
     onlyMe: "Only me",
     meOrReviewer: "Me or a reviewer agent",
     touch: "Risky actions in a group",
