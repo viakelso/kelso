@@ -342,6 +342,18 @@ func workspaceDeletedToTheEnd(t *testing.T, unsigned, settled, restart bool) {
 		t.Helper()
 		return fix.Count(`SELECT count(*) FROM `+fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND `+what, wsp) == 1
 	}
+	// A durable step or an interruption met is progress; one that stalls still gets only the usual bounded wait.
+	progress := func() any {
+		return fix.Scalar(`SELECT ROW(stopped_in, final_at, settled_in, drafts_in, outside_at, sealed_at,
+			log_kept_at, keys_destroyed_at, rows_removed_at, log_removed_at)::text FROM `+fix.Ident("workspace_removals")+` WHERE workspace_id = $1`, wsp)
+	}
+	finish := func(what string, done func() bool) {
+		t.Helper()
+		for !done() {
+			before, mark := stopped, progress()
+			until(t, what, func() bool { rounds(); return stopped != before || progress() != mark || done() })
+		}
+	}
 	untouched := func(when string) {
 		t.Helper()
 		if !record(`final_at IS NOT NULL AND num_nonnulls(outside_at, sealed_at, log_kept_at, keys_destroyed_at, rows_removed_at, log_removed_at) = 0`) {
@@ -411,7 +423,7 @@ func workspaceDeletedToTheEnd(t *testing.T, unsigned, settled, restart bool) {
 		t.Error("a pool that is off has lost the credential")
 	}
 	pool.Start(t)
-	until(t, "the rows to go", func() bool { rounds(); return record("rows_removed_at IS NOT NULL") })
+	finish("the rows to go", func() bool { return record("rows_removed_at IS NOT NULL") })
 	if !pool.Gone(t, wsp) || pool.Holds(t, wsp, con, "default") {
 		t.Error("the pool still has something of the workspace")
 	}
@@ -438,7 +450,7 @@ func workspaceDeletedToTheEnd(t *testing.T, unsigned, settled, restart bool) {
 	for _, table := range []string{"workspace_fences", fix.Ident("workspace_removals")} { // a week later
 		fix.Exec(`UPDATE `+table+` SET log_after = now() WHERE workspace_id = $1`, wsp)
 	}
-	until(t, "the log to go", func() bool { rounds(); return record("log_removed_at IS NOT NULL") })
+	finish("the log to go", func() bool { return record("log_removed_at IS NOT NULL") })
 	if last != nil {
 		t.Errorf("the last round of the deletion: %v", last)
 	}

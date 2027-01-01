@@ -13,7 +13,6 @@ import (
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/brokerpools"
-	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/grant"
@@ -91,7 +90,8 @@ func TestBrokerPoolCommands(t *testing.T) {
 	if out := cli(t, "admin", "broker-pools", "stores"); !strings.Contains(out, "No store waits") {
 		t.Fatalf("stores:\n%s", out)
 	}
-	wsp := string(ids.New(ids.PrefixWorkspace))
+	// Settlement is audited in its workspace, which needs its rows and keys as well as an identity-side store.
+	wsp := fix.Scalar(`SELECT workspace_id FROM workspaces`).(string)
 	fix.Exec(`INSERT INTO `+db.IdentitySchema+`.pool_stores (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at)
 		VALUES ($1, $2, 'app_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'removing', 'enr_aaaaaaaaaaaaaaaaaaaaaaaaaa', 'brk_aaaaaaaaaaaaaaaaaaaaaaaaaa', '\x00', now(), now())`, wsp, id)
 	refused("hasn't said", "settle", "--workspace", wsp, "--yes")
@@ -112,7 +112,10 @@ func TestBrokerPoolCommands(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 	refused("revoked", "approve", "--pool", id, "--sas", code)
-	for event, want := range map[string]int{brokerpools.EventToken: 2, brokerpools.EventWithdrawn: 1, brokerpools.EventApproved: 1, brokerpools.EventRevoked: 1} {
+	if n := fix.Count(`SELECT count(*) FROM ` + fix.Ident("audit_outbox")); n != 0 {
+		t.Errorf("%d audit entries left undelivered", n)
+	}
+	for event, want := range map[string]int{brokerpools.EventToken: 2, brokerpools.EventWithdrawn: 1, brokerpools.EventApproved: 1, brokerpools.EventRevoked: 1, brokerpools.EventSettled: 1} {
 		if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE entry->>'event' = $1 AND convert_from(content, 'UTF8')::jsonb->>'via' = 'host'`, event); n != want {
 			t.Errorf("%d entries of %s, want %d", n, event, want)
 		}
