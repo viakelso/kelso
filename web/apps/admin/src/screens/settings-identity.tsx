@@ -22,7 +22,7 @@ import { type ReactNode, useId, useState } from "react";
 
 import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
-import { BackLink, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
+import { BackLink, Command, ErrorAlert, HostCode, Loading, Page, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 
 type Settings = Schemas["ConfirmationSettings"];
@@ -478,7 +478,7 @@ function ProviderForm({ p, etag, method, onDone, onCancel }: { p: Provider | und
       </div>
       {locked ? (
         <p className="text-xs text-muted-foreground" data-testid="host-only-client">
-          While confirmations use the provider, its issuer and client change only on the gateway host: <Code>kelso-gateway admin upstream set</Code>.
+          While confirmations use the provider, its issuer and client change only on the gateway host: <HostCode command="kelso-gateway admin upstream set" />.
         </p>
       ) : null}
       {f.client_auth === "client_secret_basic" && !held

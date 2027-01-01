@@ -1,6 +1,6 @@
 // The approvals inbox and the approval page (22 Screens: Approvals inbox). The page decodes and checks the statement
 // itself before the passkey signs it; the mock verifies the assertion against the recomputed challenge.
-import { axe, expect, go, slow, test } from "./fixtures";
+import { axe, expect, go, origin, slow, test } from "./fixtures";
 
 // Most of these tests run axe on two or three views; at phone width under a loaded CPU one run takes up to 8 s, which
 // is what timed out the phone runs of these tests before (the flow itself was done).
@@ -105,6 +105,28 @@ test("deceptive text is revealed, not rendered", async ({ signedIn: page }) => {
   await axe(page, "deceptive approval");
 });
 
+test("requester names and ids remain other people's text in both approval views", async ({ signedIn: page }) => {
+  const id = "apr_requesternamesrequesterna";
+  const r = await page.request.post(`${origin()}/__mock/approval`, { data: {
+    id, op: "github.issue.comment@1", summary: "Comment on an issue", requester: {
+      root: "usr_namechosenbytheuser", leaf: "dev_namechosenbytheuser\u202e", chain: ["usr_namechosenbytheuser", "dev_namechosenbytheuser\u202e"],
+      root_name: "<em>Ann</em>", leaf_name: "laptop\u202e", app: "app_namedbyitsowner", app_name: "<b>Example</b>",
+    },
+  } });
+  expect(r.ok()).toBe(true);
+  for (const path of ["/approvals", `/approvals/${id}`]) {
+    await go(page, path);
+    const facts = page.getByTestId(path === "/approvals" ? `approval-${id}` : "approval").getByTestId("approval-facts");
+    await expect(facts.locator("q")).toHaveCount(3);
+    await expect(facts.locator("q").nth(1)).toHaveText("<em>Ann</em>");
+    await expect(facts.locator("q").nth(2)).toHaveText("<b>Example</b>");
+    await expect(facts.locator("em, b")).toHaveCount(0);
+    await expect(facts.getByTestId("requester-ids")).toContainText("dev_namechosenbytheuser");
+    await expect(facts.getByTestId("requester-ids").locator("[data-escape]")).toBeVisible();
+    expect(await facts.textContent()).not.toContain("\u202e");
+  }
+});
+
 test("history lists decided approvals with their reasons, filtered from the URL", async ({ signedIn: page, mockLog }) => {
   await go(page, "/approvals");
   await page.getByRole("tab", { name: "History" }).click();
@@ -141,7 +163,8 @@ test("each waiting request says who asks, where, for what, what it writes and wh
   await go(page, "/approvals");
   const merge = page.getByTestId("approval-apr_mergemergemergemergemerge");
   const facts = merge.getByTestId("approval-facts");
-  await expect(facts).toContainText("agent agt_codingagentcodingagentco");
+  await expect(facts).toContainText("agent coding agent for Owner through Example app");
+  await expect(facts.getByTestId("requester-ids")).toContainText("agt_codingagentcodingagentco · usr_");
   await expect(facts).toContainText("through Example app");
   await expect(facts).toContainText("work-github");
   await expect(facts).toContainText("github.pull.merge@1");

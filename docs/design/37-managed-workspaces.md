@@ -1080,6 +1080,10 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   said it again. If the pool's operator keeps backups that hold keys, those have to age out, and only the operator can say for how
   long they are kept. The order's entry in the audit log says how many connections were ended at their service, and how many were not
   or aren't known to be: none is yet, as the next point says. Connections that were removed in kelso before count too.
+  A store that the workspace had before its present one counts as gone by its pool's word alone, and no longer once the pool names it
+  again, for instance after a backup, until the pool has said anew that it removed it.
+  On replacement, a confirmation counts only if it belongs to the pool's current connection.
+  Former stores recorded before confirmation and settlement were distinguished count as unconfirmed until their pool confirms anew.
   `credentials_destroyed_at` is given only when everybody who held a credential of the workspace has said that it is gone: its
   pools, and its browser hosts for the sign-ins in their profiles. It stays absent for good when the operator settled a store
   without its pool or revoked the pool, when people ran a broker themselves, or when a browser host is gone with its profiles.

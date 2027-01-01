@@ -121,24 +121,28 @@ function useOpTitles(): Map<string, string> {
   return useMemo(() => titlesOf(cat.data?.items), [cat.data]);
 }
 
-/** Who asked: the leaf, for whom (the chain's root) and through which app. */
-function Requester({ a, apps }: { a: Approval; apps: Map<string, string> }) {
+/**
+ * Who asked: the leaf, for whom (the chain's root) and through which app. The names come first, because a person approves
+ * only what they understand; the ids stand beneath, because whoever registers a device or an agent names it as they like.
+ */
+export function Requester({ a, apps }: { a: Pick<Approval, "requester">; apps: Map<string, string> }) {
   const r = a.requester;
-  const app = r.app ? apps.get(r.app) : undefined;
+  const app = r.app_name ?? (r.app ? apps.get(r.app) : undefined);
+  const ids = [r.leaf_name ? r.leaf : undefined, r.root !== r.leaf && r.root_name ? r.root : undefined, app ? r.app : undefined].filter((id) => id !== undefined);
   return (
     <span className="min-w-0">
-      {principalKind(r.leaf)} <PlainText text={r.leaf} mono max={40} />
-      {r.root !== r.leaf ? (
-        <>
-          {" "}
-          for <PlainText text={r.root} mono max={40} />
-        </>
-      ) : null}
-      {r.app ? (
-        <>
-          {" "}
-          through {app ? <PlainText text={app} max={60} /> : "the app"} (<PlainText text={r.app} mono max={40} />)
-        </>
+      {principalKind(r.leaf)} {r.leaf_name ? <q><PlainText escaped={r.leaf_name} max={60} className="font-medium" /></q> : <PlainText text={r.leaf} mono max={40} />}
+      {r.root !== r.leaf ? <> for {r.root_name ? <q><PlainText escaped={r.root_name} max={60} className="font-medium" /></q> : <PlainText text={r.root} mono max={40} />}</> : null}
+      {r.app ? <> through {app ? <q><PlainText escaped={app} max={60} className="font-medium" /></q> : <PlainText text={r.app} mono max={40} />}</> : null}
+      {ids.length > 0 ? (
+        <span className="block text-xs text-muted-foreground" data-testid="requester-ids">
+          {ids.map((id, i) => (
+            <span key={id}>
+              {i > 0 ? " · " : null}
+              <PlainText text={id} mono max={40} />
+            </span>
+          ))}
+        </span>
       ) : null}
     </span>
   );

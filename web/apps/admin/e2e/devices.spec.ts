@@ -1,6 +1,6 @@
 // Devices and Connect a CLI or agent (22 Screens): the signed-in CLIs and agents with revoke, the code entry, the
 // login command with the gateway identity, the CLI downloads with checksums, and an agent login shown once.
-import { axe, confirmStepUp, expect, go, origin, test } from "./fixtures";
+import { axe, confirmStepUp, enrol, expect, go, origin, test } from "./fixtures";
 
 test("devices lists CLIs and agents; signing out a CLI removes its agents", async ({ signedIn: page }) => {
   await go(page, "/devices");
@@ -239,6 +239,62 @@ test("connect shows the login command with the gateway identity and the download
   await expect(page.getByTestId("checksum-scope")).toContainText("they catch a broken download, not a gateway that serves something else");
   await axe(page, "connect");
 });
+
+test("with Compose a fresh enrolment and sign-in give working host commands without a reload", async ({ page, violations, authenticator }) => {
+  void violations;
+  void authenticator;
+  await page.route("**/v1/me", async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: { ...((await r.json()) as object), install: { compose: true, private_ca: true } } });
+  });
+  await page.goto("/connect");
+  await enrol(page);
+  for (const freshSignIn of [false, true]) {
+    if (freshSignIn) {
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+      await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    }
+    await go(page, "/connect");
+    await expect(page.locator("[data-command]").first()).toContainText(/^kelso login /);
+    await go(page, "/brokers");
+    await page.getByRole("link", { name: /^brk_/ }).first().click();
+    await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Run it in kelso's install folder/).first()).toBeVisible();
+  }
+});
+
+for (const signingIn of [false, true]) {
+  test(`a failed session read after ${signingIn ? "sign-in" : "enrolment"} continues without another ceremony`, async ({ page, violations, authenticator }) => {
+    void violations;
+    void authenticator;
+    let unavailable = !signingIn;
+    await page.route("**/v1/me", async (route) => {
+      if (unavailable) {
+        await route.fulfill({ status: 503, contentType: "application/problem+json", json: { code: "internal", status: 503, title: "Unavailable", type: "about:blank" } });
+        return;
+      }
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: { ...((await r.json()) as object), install: { compose: true, private_ca: true } } });
+    });
+    await page.goto("/connect");
+    await enrol(page);
+    if (signingIn) {
+      await page.getByRole("button", { name: "Sign out" }).click();
+      unavailable = true;
+      await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+    }
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    await go(page, "/brokers");
+    await page.getByRole("link", { name: /^brk_/ }).first().click();
+    await expect(page.getByText("kelso-broker manage show", { exact: true })).toBeVisible();
+    await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
+    unavailable = false;
+    await expect(page.getByText("kelso-broker manage show", { exact: true })).toBeHidden({ timeout: 15_000 });
+    await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
+    expect(new Set(violations.splice(0))).toEqual(new Set(["console: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"]));
+  });
+}
 
 test("devices shows when this browser's session ends and what a copied profile could do until then", async ({ signedIn: page }) => {
   await go(page, "/devices");
