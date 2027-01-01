@@ -239,7 +239,7 @@ func newMailRuntime(t *testing.T, msg heldMessage, filters pipeline.FilterConfig
 		Major: 1, Status: catalog.StatusActive, AccountID: "me@example.com",
 		Config: map[string]string{"login": "me@example.com", "imap_host": "imap.example.com", "smtp_host": "smtp.example.com"}}}
 	cat := catalog.New(reg, cs, nil)
-	screens, err := pipeline.New(pipeline.Config{Catalog: cat, Runtime: pipelineRuntime{}, Policy: &fakes.PolicyEngine{},
+	screens, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: cat, Runtime: pipelineRuntime{}, Policy: &fakes.PolicyEngine{},
 		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), FieldMaps: mailFieldMaps{&m}, Filters: filters,
 		Audit: &fakes.AuditLog{},
 		Tx:    func(_ context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})

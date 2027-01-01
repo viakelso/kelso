@@ -127,7 +127,7 @@ func (e *env) told() (appuse.Slot, bool) {
 		if s.GetConnectionId() != conA || s.GetSlot() != "default" {
 			continue
 		}
-		out = appuse.Slot{Mode: appuse.Hosted, Pasted: s.GetPasted(), Caller: appuse.Caller(s.GetCaller()), Scopes: brokerlocal.ScopesOf(s.GetScopes(), s.GetNoScopes())}
+		out = appuse.Slot{Mode: appuse.Hosted, Occupied: s.GetOccupied(), Pasted: s.GetPasted(), Caller: appuse.Caller(s.GetCaller()), Scopes: brokerlocal.ScopesOf(s.GetScopes(), s.GetNoScopes())}
 		if s.GetStandalone() {
 			out.Mode = appuse.Standalone
 		}
@@ -137,6 +137,27 @@ func (e *env) told() (appuse.Slot, bool) {
 		}
 	}
 	return out, true
+}
+
+// The gateway is told which slots hold a credential, also of one that nobody is refused: an MCP session goes no further than the
+// first of them. An emptied one is told only for its withdrawals.
+func TestTheReportSaysWhichSlotsAreOccupied(t *testing.T) {
+	consentStores(t, func(t *testing.T, e *env, st *store.Store) {
+		if got, _ := e.told(); got.Occupied {
+			t.Error("an empty slot is told as occupied")
+		}
+		e.paste(tokenA)
+		if got, _ := e.told(); !e.noList && (!got.Occupied || len(got.Entries) != 0) {
+			t.Errorf("a pasted token: %+v", got)
+		}
+		withdrawAll(t, st, store.Workspace)
+		if err := e.st.LocalDeleteCredential(context.Background(), conA, "default"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := e.told(); !e.noList && (got.Occupied || got.Kept(grant.ConsumerKelso) == appuse.Permitted) {
+			t.Errorf("emptied after a withdrawal: %+v", got)
+		}
+	})
 }
 
 var everybody = map[string]bool{"": true, grant.ConsumerKelso: true, grant.ConsumerPrograms: true, "app_1": true, "app_unlisted": true}

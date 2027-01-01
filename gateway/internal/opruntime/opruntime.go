@@ -186,6 +186,15 @@ func New(cfg Config) (*Runtime, error) {
 		cfg.Timeout = DefaultTimeout
 	}
 	cfg.Signer = usingSigner{of: cfg.Signer}
+	cfg.Router = slotRouter{cfg.Router}
+	if cfg.Uploads != nil {
+		u := *cfg.Uploads
+		u.Router, cfg.Uploads = slotUploads{u.Router}, &u
+	}
+	if cfg.Files != nil {
+		f := *cfg.Files
+		f.Streams, cfg.Files = slotStreams{f.Streams}, &f
+	}
 	return &Runtime{cfg: cfg, limits: newLimiter(cfg.ReadRate)}, nil
 }
 
@@ -233,7 +242,7 @@ func (r *Runtime) entry(ctx context.Context, wsp core.WorkspaceID, def core.OpDe
 	return conn, e, nil
 }
 
-// toolSlots are the credential slots that op's tool can use (core.Origin.Slots).
+// toolSlots are the credential slots that op's tool can use (core.Descriptor.Slots).
 func toolSlots(m *manifest.Manifest, op manifest.Op) []string {
 	for _, rt := range op.Routes {
 		if rt.Tool == nil {

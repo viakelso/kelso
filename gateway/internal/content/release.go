@@ -225,14 +225,14 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 func originOf(w store.WithheldItem, asks string) core.Origin {
 	var o core.Origin
 	if json.Unmarshal(w.Origin, &o) != nil || o.Connection == "" {
-		return core.Origin{Connection: core.ConnectionID(w.ConnectionID), Consumer: asks}
+		return core.CameBy(core.ConnectionID(w.ConnectionID), asks)
 	}
 	return o
 }
 
-// permitted refuses a value whose consumer may no longer use the connection's credential (40 Where it is decided).
+// permitted refuses a value whose consumer withdrew from the credential it came by (40 Where it is decided).
 func (s *Service) permitted(ctx context.Context, wsp core.WorkspaceID, w store.WithheldItem, asks string) error {
-	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error { return consents.Check(ctx, q, wsp, originOf(w, asks)) })
+	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error { return consents.Kept(ctx, q, wsp, originOf(w, asks)) })
 }
 
 // humanOnly makes a release decidable by a person only, whatever the asking rules allow: no reviewer agent (the
@@ -287,7 +287,7 @@ func (s *Service) Execute(ctx context.Context, q *store.Queries, a core.Approval
 	if string(a.Connection) != w.ConnectionID {
 		return nil, kelso.New(problem.Conflict, "the release does not match its approval")
 	}
-	if err := consents.Check(ctx, q, wsp, a.Origin); err != nil {
+	if err := consents.Kept(ctx, q, wsp, a.Origin); err != nil {
 		return nil, err
 	}
 	now := s.cfg.Clock.Now()
@@ -344,7 +344,7 @@ func (s *Service) Release(ctx context.Context, q *store.Queries, wsp core.Worksp
 	if w.ShreddedAt != nil || !s.cfg.Clock.Now().Before(w.ExpiresAt) {
 		return nil, expired()
 	}
-	if err := consents.Check(ctx, q, wsp, originOf(w, "")); err != nil {
+	if err := consents.Kept(ctx, q, wsp, originOf(w, "")); err != nil {
 		return nil, err
 	}
 	// No request recorded who asks or the connection's rules: the connection's current rules screen the value, for

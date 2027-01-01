@@ -24,7 +24,7 @@ func TestAWithheldValueFollowsItsConsent(t *testing.T) {
 		vals := w.filtered("mail " + secret)
 		w.tx(func(q *store.Queries) error {
 			return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
-				Connection: w.con.Ref.ID, Origin: core.Origin{Connection: w.con.Ref.ID, Consumer: consumer}}, vals)
+				Connection: w.con.Ref.ID}, core.CameBy(w.con.Ref.ID, consumer), vals)
 		})
 		return core.WithheldID(vals[0].ID)
 	}
@@ -49,7 +49,8 @@ func TestAWithheldValueFollowsItsConsent(t *testing.T) {
 		}
 	}
 	// One from before who it was for was kept counts as for whoever asks.
-	mine, others, before := put(grant.ConsumerPrograms), put(app), w.withhold(w.agent, "mail "+secret)
+	mine, others, before := put(grant.ConsumerPrograms), put(app), put(app)
+	w.exec("UPDATE withheld_items SET origin = NULL WHERE id = '" + string(before) + "'")
 
 	consents(false)
 	a, err := w.svc.Request(w.ctx, w.agent, mine)
@@ -90,5 +91,16 @@ func TestAWithheldValueFollowsItsConsent(t *testing.T) {
 	if err != nil || resp.Internal == nil || !strings.Contains(string(resp.Internal.Result), secret) {
 		t.Errorf("after they agreed again: %v", err)
 	}
+	// The released value waits for its requester, and can be withdrawn there too.
+	consents(true)
+	done, err := w.apr.Get(w.ctx, w.wsp, again.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := w.results.Look(w.ctx, w.wsp, w.agent, done)
+	if !ok || got.Response.Internal != nil {
+		t.Errorf("a released value after the withdrawal: %v %+v", ok, got)
+	}
+	refused("the released value", got.Err)
 	assertNoCanary(t, w, secret, nil)
 }

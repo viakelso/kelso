@@ -760,7 +760,8 @@ var ErrNoFilterRules = errors.New("core: no filter rules for the connection")
 // WithheldStore seals withheld values for later release (08 Withheld-content release and detokenisation). Put runs in
 // the caller's transaction; Release returns a value to the owner it was withheld for and records content.released.
 type WithheldStore interface {
-	Put(ctx context.Context, q *store.Queries, wsp WorkspaceID, owner WithheldOwner, values []screen.WithheldValue) error
+	// Put keeps values that came by origin, which is of the owner's connection.
+	Put(ctx context.Context, q *store.Queries, wsp WorkspaceID, owner WithheldOwner, origin Origin, values []screen.WithheldValue) error
 	// Release checks that owner matches the value's (the same session for a call; the same subscription, read by
 	// its owner, for an event).
 	Release(ctx context.Context, q *store.Queries, wsp WorkspaceID, owner WithheldOwner, id WithheldID) (json.RawMessage, error)
@@ -776,7 +777,6 @@ type WithheldOwner struct {
 	// Connection is the connection the value was read from: the seal binds it, and the data rule that withheld the
 	// value (its ttl) is looked up on it. Put refuses an owner without it.
 	Connection ConnectionID
-	Origin     Origin // what the value came by
 }
 
 // TaintTracker tracks taint by provenance (23 Taint). Without it only the stored work session taint counts.

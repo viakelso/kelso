@@ -273,7 +273,7 @@ func TestRulesApplyToCallsAndEventsAlike(t *testing.T) {
 	def := core.OpDef{Connection: mail, Op: core.OpRef{ID: "google.message.list", Version: 1, Kind: "read", Risk: 1,
 		Effects: []string{}, Wire: "multi"}, Title: "List messages"}
 	withheld := &fakes.Withheld{}
-	pl, err := pipeline.New(pipeline.Config{
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents,
 		Catalog: &fakes.Catalog{Defs: []core.OpDef{def}, Impl: map[string]kit.AnyOp{def.Op.ID: googleOp(t, def.Op.ID)}}, Runtime: &fakes.OpRuntime{Output: json.RawMessage(mailOutput)},
 		Policy: &fakes.PolicyEngine{}, Approvals: &fakes.ApprovalService{}, Audit: &fakes.AuditLog{},
 		Filter: filter.New(), FieldMaps: fieldMaps{gmailListMap(t)}, Withheld: withheld,
@@ -327,7 +327,7 @@ func TestRenameDuringACallKeepsTheRules(t *testing.T) {
 	def := core.OpDef{Connection: mail, Op: core.OpRef{ID: "google.message.list", Version: 1, Kind: "read", Risk: 1,
 		Effects: []string{}, Wire: "multi"}, Title: "List messages"}
 	held := &renamed{conns: &conns{}}
-	pl, err := pipeline.New(pipeline.Config{
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents,
 		Catalog: &fakes.Catalog{Defs: []core.OpDef{def}, Impl: map[string]kit.AnyOp{def.Op.ID: googleOp(t, def.Op.ID)}},
 		Runtime: duringCall{&fakes.OpRuntime{Output: json.RawMessage(mailOutput)}, func() { held.now.Store(true) }},
 		Policy:  &fakes.PolicyEngine{}, Approvals: &fakes.ApprovalService{}, Audit: &fakes.AuditLog{},

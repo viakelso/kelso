@@ -186,7 +186,7 @@ func (s *State) MayUse(c store.Credential, signed string, scopes []string) (appu
 // slotOf is what decides who may use c's slot. The gateway is told the same (Report).
 func (s *State) slotOf(c store.Credential) (appuse.Slot, error) {
 	list, lerr := s.HostList()
-	out := appuse.Slot{Mode: appuse.Hosted, NoList: lerr != nil, Pasted: c.Kind == store.KindToken, Caller: appuse.CallerNamed, Scopes: c.Scopes}
+	out := appuse.Slot{Mode: appuse.Hosted, NoList: lerr != nil, Occupied: c.Kind != "", Pasted: c.Kind == store.KindToken, Caller: appuse.CallerNamed, Scopes: c.Scopes}
 	if lerr == nil && !list.Hosted && !s.st.Managed() {
 		out.Mode = appuse.Standalone
 	}

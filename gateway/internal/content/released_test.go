@@ -39,7 +39,7 @@ func (w *world) put(p core.Principal, reason string, doc any, path string, span 
 	v := screen.WithheldValue{ID: id, Path: path, Reason: reason, Value: val, Span: span, Context: wc}
 	w.tx(func(q *store.Queries) error {
 		return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: p.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
-			Connection: w.con.Ref.ID}, []screen.WithheldValue{v})
+			Connection: w.con.Ref.ID}, core.CameBy(w.con.Ref.ID, ""), []screen.WithheldValue{v})
 	})
 	w.made = append(w.made, core.WithheldID(id))
 	return core.WithheldID(id)
@@ -341,7 +341,7 @@ func TestDetectorRuleTTL(t *testing.T) {
 	}
 	w.tx(func(q *store.Queries) error {
 		return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
-			Connection: w.con.Ref.ID}, f.Withheld)
+			Connection: w.con.Ref.ID}, core.CameBy(w.con.Ref.ID, ""), f.Withheld)
 	})
 	it, ok := w.item(core.WithheldID(f.Withheld[0].ID))
 	if !ok || it.Reason != screen.KindEmail || !it.ExpiresAt.Equal(w.clock.Now().Add(time.Hour)) {

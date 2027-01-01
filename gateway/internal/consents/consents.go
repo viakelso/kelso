@@ -49,30 +49,60 @@ func Load(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, cons ...c
 	return out, nil
 }
 
-// Check refuses content of o whose consumer may no longer use the credential (Withheld tells that from a failure).
-func (k Known) Check(o core.Origin) error {
-	slots := o.Slots
-	if len(slots) == 0 {
-		slots = []string{brokerlocal.SlotDefault}
+// Kept refuses content that came by o if whoever it was fetched for withdrew from a slot that brought some of it, or people agreed
+// to that slot for others only (Withheld tells that from a failure). Nothing else withholds it: it was fetched while that was
+// permitted.
+func (k Known) Kept(o core.Origin) error {
+	switch {
+	case !o.Stated():
+		return errNoOrigin
+	case o.NoService:
+		return nil
 	}
-	for _, name := range slots {
+	for _, name := range orDefault(o.Slots) {
 		if s, ok := k[o.Connection][name]; ok {
-			if why := s.Decide(o.Consumer, o.Scopes); why != appuse.Permitted {
+			if why := s.Kept(o.Consumer); why != appuse.Permitted {
 				return Refusal(why)
 			}
-			return nil
 		}
 	}
 	return nil
 }
 
-// Check is Known.Check for one origin.
-func Check(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, o core.Origin) error {
+var errNoOrigin = kelso.New(problem.Internal, "content is kept without what it came by")
+
+// ToCome refuses a call that the broker would refuse. slot is the one that the call will use, "" while that isn't known.
+func (k Known) ToCome(u core.SlotUse) (slot string, err error) {
+	for _, name := range orDefault(u.Slots) {
+		s, ok := k[u.Connection][name]
+		if !ok || slot != "" && !s.Occupied {
+			continue
+		}
+		slot, err = name, nil
+		if why := s.Decide(u.Consumer, u.Scopes); why != appuse.Permitted {
+			err = Refusal(why)
+		}
+		if s.Occupied {
+			break
+		}
+	}
+	return slot, err
+}
+
+func orDefault(slots []string) []string {
+	if len(slots) == 0 {
+		return []string{brokerlocal.SlotDefault}
+	}
+	return slots
+}
+
+// Kept is Known.Kept in q's transaction.
+func Kept(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, o core.Origin) error {
 	k, err := Load(ctx, q, wsp, o.Connection)
 	if err != nil {
 		return err
 	}
-	return k.Check(o)
+	return k.Kept(o)
 }
 
 // whoChanges says for each reason who can change it. No sentence names another product or its app.
@@ -113,15 +143,37 @@ func Withheld(err error) *core.Withheld {
 // Tx runs fn in a transaction scoped to a workspace (store.Store.WithWorkspace).
 type Tx func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error
 
-// Checker is Check in a transaction of its own.
-type Checker func(ctx context.Context, wsp core.WorkspaceID, o core.Origin) error
+// Loader is Load in a transaction of its own.
+type Loader func(ctx context.Context, wsp core.WorkspaceID, cons ...core.ConnectionID) (Known, error)
 
-// New returns the Checker of a store.
-func New(tx Tx) Checker {
-	return func(ctx context.Context, wsp core.WorkspaceID, o core.Origin) error {
-		if o.Connection == "" {
-			return nil
-		}
-		return tx(ctx, wsp, func(q *store.Queries) error { return Check(ctx, q, wsp, o) })
+// New returns the Loader of a store.
+func New(tx Tx) Loader {
+	return func(ctx context.Context, wsp core.WorkspaceID, cons ...core.ConnectionID) (k Known, err error) {
+		err = tx(ctx, wsp, func(q *store.Queries) error {
+			k, err = Load(ctx, q, wsp, cons...)
+			return err
+		})
+		return k, err
 	}
+}
+
+// Kept is Known.Kept for one origin.
+func (l Loader) Kept(ctx context.Context, wsp core.WorkspaceID, o core.Origin) error {
+	if o.NoService || !o.Stated() {
+		return Known{}.Kept(o)
+	}
+	k, err := l(ctx, wsp, o.Connection)
+	if err != nil {
+		return err
+	}
+	return k.Kept(o)
+}
+
+// ToCome is Known.ToCome for one call.
+func (l Loader) ToCome(ctx context.Context, wsp core.WorkspaceID, u core.SlotUse) (string, error) {
+	k, err := l(ctx, wsp, u.Connection)
+	if err != nil {
+		return "", err
+	}
+	return k.ToCome(u)
 }

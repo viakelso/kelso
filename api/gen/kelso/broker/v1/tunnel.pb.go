@@ -3218,9 +3218,12 @@ type ExecResult struct {
 	// Of an MCP action: how many times the broker sent the tool's own request (tools/call), so not the session's others. 2
 	// when it was repeated after a renewed sign-in. Unset when the broker doesn't say. The gateway only counts with it (09 A
 	// daily limit).
-	CallsSent     *uint32 `protobuf:"varint,13,opt,name=calls_sent,json=callsSent,proto3,oneof" json:"calls_sent,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CallsSent *uint32 `protobuf:"varint,13,opt,name=calls_sent,json=callsSent,proto3,oneof" json:"calls_sent,omitempty"`
+	// Of an MCP action: the slot of the connection whose credential the session used. Empty when the broker doesn't say, or when
+	// no request went out. The gateway keeps the answer by it (docs/design/40 Where it is decided).
+	CredentialSlot string `protobuf:"bytes,14,opt,name=credential_slot,json=credentialSlot,proto3" json:"credential_slot,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ExecResult) Reset() {
@@ -3342,6 +3345,13 @@ func (x *ExecResult) GetCallsSent() uint32 {
 		return *x.CallsSent
 	}
 	return 0
+}
+
+func (x *ExecResult) GetCredentialSlot() string {
+	if x != nil {
+		return x.CredentialSlot
+	}
+	return ""
 }
 
 // ReceiptOpening is what the commitment of a receipt v4 stands for (api/cddl/receipt.cddl, receipt-content). The broker
@@ -4207,7 +4217,7 @@ type ConsentReport struct {
 	// Orders the reports of one run of the broker (Hello.run), whichever tunnel brings them: a later one has a higher number.
 	// Never 0.
 	Number uint64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
-	// The slots in which somebody agreed or withdrew, with or without a credential. In every other one nobody is refused.
+	// The slots with a credential, and those in which somebody withdrew. In every other one nobody is refused.
 	Slots         []*SlotConsents `protobuf:"bytes,2,rep,name=slots,proto3" json:"slots,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4270,6 +4280,7 @@ type SlotConsents struct {
 	NoScopes      bool           `protobuf:"varint,7,opt,name=no_scopes,json=noScopes,proto3" json:"no_scopes,omitempty"` // tells none from not known
 	Consents      []*SlotConsent `protobuf:"bytes,8,rep,name=consents,proto3" json:"consents,omitempty"`
 	Standalone    bool           `protobuf:"varint,9,opt,name=standalone,proto3" json:"standalone,omitempty"` // StateReport.install_mode as it was for this
+	Occupied      bool           `protobuf:"varint,10,opt,name=occupied,proto3" json:"occupied,omitempty"`    // the slot holds a credential, so an MCP action that can use several goes no further
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4363,6 +4374,13 @@ func (x *SlotConsents) GetConsents() []*SlotConsent {
 func (x *SlotConsents) GetStandalone() bool {
 	if x != nil {
 		return x.Standalone
+	}
+	return false
+}
+
+func (x *SlotConsents) GetOccupied() bool {
+	if x != nil {
+		return x.Occupied
 	}
 	return false
 }
@@ -5643,7 +5661,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x11account_id_steady\x18\x11 \x01(\bH\x00R\x0faccountIdSteady\x88\x01\x01\x12\x18\n" +
 	"\avariant\x18\x12 \x01(\tR\avariant\x12\x14\n" +
 	"\x05newer\x18\x13 \x01(\x04R\x05newerB\x14\n" +
-	"\x12_account_id_steady\"\x8e\x05\n" +
+	"\x12_account_id_steady\"\xb7\x05\n" +
 	"\n" +
 	"ExecResult\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12:\n" +
@@ -5662,7 +5680,8 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x0erefusal_detail\x18\v \x01(\tR\rrefusalDetail\x12H\n" +
 	"\x0freceipt_opening\x18\f \x01(\v2\x1f.kelso.broker.v1.ReceiptOpeningR\x0ereceiptOpening\x12\"\n" +
 	"\n" +
-	"calls_sent\x18\r \x01(\rH\x00R\tcallsSent\x88\x01\x01\">\n" +
+	"calls_sent\x18\r \x01(\rH\x00R\tcallsSent\x88\x01\x01\x12'\n" +
+	"\x0fcredential_slot\x18\x0e \x01(\tR\x0ecredentialSlot\">\n" +
 	"\x06Status\x12\x06\n" +
 	"\x02OK\x10\x00\x12\v\n" +
 	"\aREFUSED\x10\x01\x12\n" +
@@ -5757,7 +5776,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	" \x01(\v2\x1e.kelso.broker.v1.ConsentReportR\bconsents\"\\\n" +
 	"\rConsentReport\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x123\n" +
-	"\x05slots\x18\x02 \x03(\v2\x1d.kelso.broker.v1.SlotConsentsR\x05slots\"\xa6\x02\n" +
+	"\x05slots\x18\x02 \x03(\v2\x1d.kelso.broker.v1.SlotConsentsR\x05slots\"\xc2\x02\n" +
 	"\fSlotConsents\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x1e\n" +
@@ -5771,7 +5790,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\bconsents\x18\b \x03(\v2\x1c.kelso.broker.v1.SlotConsentR\bconsents\x12\x1e\n" +
 	"\n" +
 	"standalone\x18\t \x01(\bR\n" +
-	"standalone\"\xc0\x01\n" +
+	"standalone\x12\x1a\n" +
+	"\boccupied\x18\n" +
+	" \x01(\bR\boccupied\"\xc0\x01\n" +
 	"\vSlotConsent\x12\x1c\n" +
 	"\tworkspace\x18\x01 \x01(\bR\tworkspace\x12\x12\n" +
 	"\x04sole\x18\x02 \x01(\bR\x04sole\x12\x12\n" +

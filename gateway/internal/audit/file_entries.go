@@ -97,7 +97,7 @@ func WithCaller(e core.AuditEntry, p core.Principal, con core.ConnectionID, op s
 	idsOut := chainIDs(p.Chain)
 	e.Fields["chain"] = map[string]any{"root": string(p.Chain.Root()), "leaf": string(p.Chain.Leaf()), "ids": idsOut}
 	AddAccess(e.Fields, p.Access)
-	AddOrigin(e.Fields, core.Origin{Consumer: p.Consumer()})
+	AddOrigin(e.Fields, core.CameBy(con, p.Consumer()))
 	if p.Session != "" {
 		e.Fields["session"] = string(p.Session)
 	}

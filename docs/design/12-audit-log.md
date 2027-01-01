@@ -280,8 +280,8 @@ included, a decision's entry and its evidence leave out the `statement` and what
 `client_decision`), whole, whatever the entry's age; a batch's statement when one of its items is such an approval.
 The personal-connection rule holds for the approval's evidence too: for anyone but the connection's owner a decision
 about it has a metadata-only entry, no statement, evidence or credential, and no passkey or app-key entries.
-An entry whose content came for somebody who may [no longer use the connection's
-credential](40-oauth-app-use.md#where-it-is-decided) is shown to nobody with that content, and a decision about such a
+An entry whose content came for somebody who [withdrew from the connection's credential that brought
+it](40-oauth-app-use.md#where-it-is-decided) is shown to nobody with that content, and a decision about such a
 call without its statement and evidence. The entry keeps [what stays](#what-stays) and has `withheld` with the `reason`
 and, in `detail`, who can change it; it is shown whole again once they agree again.
 In each of these cases `verify-approval` reports `audit_withheld` (exit 4), not `audit_invalid`, and points to an export. When the

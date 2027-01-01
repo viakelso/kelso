@@ -748,8 +748,10 @@ type HoldRequest struct {
 	Locks []string
 	// LongRead: the approval holds for the pages that follow too (ApprovalService.CoversPage).
 	LongRead bool
-	// Origin is what the preview's content came by; without one it isn't of a connection.
+	// Origin is what the preview's content came by. Hold refuses a request that doesn't state it.
 	Origin Origin
+	// Scopes are the op's (manifest.Op.Scopes), none for a raw request or an MCP tool: what the call will need.
+	Scopes []string
 }
 
 // LongReadLasts is how long after its decision the approval of a long read covers further pages (39).
@@ -1217,6 +1219,7 @@ type ExecRequest struct {
 	Broker    BrokerID
 	Exec      *brokerv1.ExecRequest // exec_id, grant, action
 	Body      []byte
+	Slots     []string // of an MCP action: the credential slots that the broker can use for it
 }
 
 // ExecResult is the broker's answer.

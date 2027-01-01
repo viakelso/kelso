@@ -29,11 +29,13 @@ func TestEveryPlaceThatOpensContentIsDecided(t *testing.T) {
 		"events.Queue.deliverRows":       "Withhold",
 	}
 	undecided := map[string]string{
-		"approvals.Service.Claim": "runs the call, whose requests the broker decides",
-		"approvals.Service.open":  "the call's input, which is the caller's own, for Claim",
-		"content.Service.open":    "for Execute and Release, which decide, and ViewPreview, which approvals asks only after it has",
-		"events.openGapEvent":     "kelso's own event, without content",
-		"files.Handles.Open":      "what a link fetches; the broker decides each request of it",
+		"approvals.Service.Claim":     "runs the call, whose requests the broker decides",
+		"approvals.Service.open":      "for its callers, which are here",
+		"content.Service.open":        "the same",
+		"content.Service.release":     "for Execute and Release, which decide",
+		"content.Service.ViewPreview": "approvals.Service.shown asks for it only after it has decided",
+		"events.openGapEvent":         "kelso's own event, without content",
+		"files.Handles.Open":          "what a link fetches; the broker decides each request of it",
 
 		"files.Stages.Facts":     "the caller's own upload",
 		"files.stageReader.next": "the same",
@@ -47,51 +49,11 @@ func TestEveryPlaceThatOpensContentIsDecided(t *testing.T) {
 		"upstream.Service.open":  "the identity provider's secret",
 	}
 	found := map[string]map[string]bool{}
-	fset := token.NewFileSet()
-	const root = ".."
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() && d.Name() == "fakes" {
-			return fs.SkipDir // for tests
+	eachFunction(t, func(fn string, mentions map[string]bool, body ast.Node) {
+		if opens(fn, body) {
+			found[fn] = mentions
 		}
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		f, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return err
-		}
-		pkg, err := filepath.Rel(root, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok {
-				continue
-			}
-			name := fn.Name.Name
-			if fn.Recv != nil {
-				name = strings.TrimPrefix(types.ExprString(fn.Recv.List[0].Type), "*") + "." + name
-			}
-			mentions, opens := map[string]bool{}, false
-			ast.Inspect(fn, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.Ident:
-					mentions[n.Name] = true
-				case *ast.CallExpr:
-					opens = opens || opensContent(n)
-				}
-				return true
-			})
-			if opens {
-				found[filepath.ToSlash(pkg)+"."+name] = mentions
-			}
-		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, fn := range slices.Sorted(maps.Keys(found)) {
 		by, ok := decided[fn]
 		switch {
@@ -110,19 +72,175 @@ func TestEveryPlaceThatOpensContentIsDecided(t *testing.T) {
 	}
 }
 
-// opensContent reports a call that opens something sealed, or makes an approval's view with its preview.
-func opensContent(c *ast.CallExpr) bool {
-	sel, ok := c.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return false
+// Every function of the gateway that seals something to keep it, or holds a call with its preview, says what that came by, by the
+// name given here, or has a reason why no service holds it. Without that nobody could ask later whether somebody withdrew. The
+// kept results and the withheld values take it as an argument.
+func TestEveryPlaceThatKeepsContentSaysWhatItCameBy(t *testing.T) {
+	says := map[string]string{
+		"approvals.Service.Hold":   "Origin",
+		"browsers.Service.hold":    "Origin",
+		"content.Service.Put":      "origin",
+		"content.Service.Request":  "originOf",
+		"events.Queue.insertEvent": "Source",
+		"pipeline.run.hold":        "origin",
+		"pipeline.run.mcp1to6":     "origin",
+		"pipeline.run.raw1to6":     "origin",
+		"twoperson.Service.hold":   "Origin",
 	}
-	switch sel.Sel.Name {
-	case "OpenWithKey":
-		return types.ExprString(sel.X) == "aead"
-	case "view": // record.view(decisions, withPreview)
-		return len(c.Args) == 2 && types.ExprString(c.Args[1]) != "false"
+	nothing := map[string]string{
+		"audit.FilePins.Save":         "the checkpoint that the log was last seen at",
+		"files.Handles.Seal":          "what a link fetches; the broker decides each request of it",
+		"files.Stages.Create":         "the caller's own upload",
+		"files.Stages.fill":           "the same",
+		"notify.Service.seal":         "a person's own destination",
+		"opruntime.runCtx.SealCursor": "the service's cursor, for its next request",
+		"opruntime.reader.sealValue":  "a value for the operation itself",
+		"tunnelhub.trust.createCA":    "kelso's own keys",
+		"upstream.Service.seal":       "the identity provider's secret",
 	}
-	return false
+	found := map[string]bool{}
+	eachFunction(t, func(fn string, mentions map[string]bool, body ast.Node) {
+		keeps := false
+		ast.Inspect(body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				switch name := types.ExprString(n.Fun); {
+				case name == "aead.SealWithKey", name == "s.seal" && !strings.HasPrefix(fn, "notify.") && !strings.HasPrefix(fn, "upstream."):
+					keeps = true
+				}
+			case *ast.CompositeLit:
+				keeps = keeps || n.Type != nil && types.ExprString(n.Type) == "core.HoldRequest"
+			}
+			return true
+		})
+		if fn == "approvals.Service.seal" || fn == "content.Service.seal" {
+			keeps = false // their callers are here instead
+		}
+		if !keeps {
+			return
+		}
+		found[fn] = true
+		by, ok := says[fn]
+		switch {
+		case ok && !mentions[by]:
+			t.Errorf("%s doesn't say what it came by: it no longer mentions %s", fn, by)
+		case !ok && nothing[fn] == "":
+			t.Errorf("%s keeps something and has no row", fn)
+		}
+	})
+	for _, rows := range []map[string]string{says, nothing} {
+		for _, fn := range slices.Sorted(maps.Keys(rows)) {
+			if !found[fn] {
+				t.Errorf("%s has a row and keeps nothing", fn)
+			}
+		}
+	}
+}
+
+// An opener in a variable of a package, and a caller of an opener that has its row, need a row too.
+func TestTheTableSeesEveryOpener(t *testing.T) {
+	for src, want := range map[string]string{
+		"var peek = func() { aead.OpenWithKey(k, ct, aad) }":                          "content.peek",
+		"var all = map[string]any{`a`: func() { aead.OpenWithKey(k, ct, aad) }}":      "content.all",
+		"func (s *Service) Peek() { s.open(ctx, q, wsp, w) }":                         "content.Service.Peek",
+		"func (s *Service) Close() { s.seal(ctx, q, wsp, w) }\nvar open = `s.open()`": "",
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "x.go", "package content\n"+src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		functionsOf(file, "content", func(fn string, _ map[string]bool, body ast.Node) {
+			if opens(fn, body) {
+				got += fn
+			}
+		})
+		if got != want {
+			t.Errorf("%s: found %q, want %q", src, got, want)
+		}
+	}
+}
+
+// eachFunction calls f with every function of the gateway's packages, as package.Receiver.name, and the names it mentions. A
+// package's variable with its value counts as one.
+func eachFunction(t *testing.T, f func(fn string, mentions map[string]bool, body ast.Node)) {
+	t.Helper()
+	fset := token.NewFileSet()
+	const root = ".."
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Name() == "fakes" {
+			return fs.SkipDir // for tests
+		}
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		pkg, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		functionsOf(file, filepath.ToSlash(pkg), f)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func functionsOf(file *ast.File, pkg string, f func(fn string, mentions map[string]bool, body ast.Node)) {
+	call := func(name string, body ast.Node) {
+		mentions := map[string]bool{}
+		ast.Inspect(body, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				mentions[id.Name] = true
+			}
+			return true
+		})
+		f(pkg+"."+name, mentions, body)
+	}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			name := d.Name.Name
+			if d.Recv != nil {
+				name = strings.TrimPrefix(types.ExprString(d.Recv.List[0].Type), "*") + "." + name
+			}
+			call(name, d)
+		case *ast.GenDecl:
+			for _, s := range d.Specs {
+				if v, ok := s.(*ast.ValueSpec); ok && len(v.Values) > 0 {
+					call(v.Names[0].Name, v)
+				}
+			}
+		}
+	}
+}
+
+// opens reports whether fn opens something sealed, by a helper of its package too, or makes an approval's view with its preview.
+func opens(fn string, body ast.Node) (found bool) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := c.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "OpenWithKey":
+			found = found || types.ExprString(sel.X) == "aead"
+		case "open":
+			found = found || strings.HasPrefix(fn, "content.") || strings.HasPrefix(fn, "approvals.")
+		case "view": // record.view(decisions, withPreview)
+			found = found || len(c.Args) == 2 && types.ExprString(c.Args[1]) != "false"
+		}
+		return true
+	})
+	return found
 }
 
 // What each operation of the API and each MCP tool can hand out of what the gateway keeps. An operation that isn't here fails.
@@ -162,7 +280,7 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 			"previewPermissions listChangeSets proposeChangeSet getChangeSet confirmChangeSet denyChangeSet narrowChangeSet undoChangeSet getSetupMode " +
 			"openSetupMode extendSetupMode endSetupMode getWorkspaceSettings updateWorkspaceSettings getConfirmationSettings putConfirmationSettings " +
 			"getAccessLimits putAccessLimits previewAccessLimits getTeamSettings putTeamSettings explainPolicy testPolicy"},
-		{"brokers and browser hosts", "getBrowserHost listBrowserHosts pauseBrowserHost resumeBrowserHost withdrawBrowserHost giveUpBrowserHost listBrokerGroups createBrokerGroup updateBrokerGroup createJoinToken listBrokers getBroker approveBroker revokeBroker renameBroker " +
+		{"brokers and browser hosts", "createBrowserHostToken approveBrowserHost getBrowserHost listBrowserHosts pauseBrowserHost resumeBrowserHost withdrawBrowserHost giveUpBrowserHost listBrokerGroups createBrokerGroup updateBrokerGroup createJoinToken listBrokers getBroker approveBroker revokeBroker renameBroker " +
 			"moveBroker narrowBrokerSettings getRecoveryKey setRecoveryKey"},
 		{"apps, people, accesses and sign-in", "listApps registerApp getApp updateApp disableApp listIdentityProviders createIdentityProvider " +
 			"getIdentityProvider updateIdentityProvider deleteIdentityProvider listUsers createUser getUser getUserLeaving updateUser removeUser grantUserRole " +

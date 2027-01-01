@@ -124,7 +124,7 @@ type mcpInput struct {
 // id; a held one returns StatusApprovalRequired.
 func (p *Pipeline) CallMCP(ctx context.Context, req MCPCallRequest) (CallResponse, error) {
 	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal}
-	ctx = core.WithCall(ctx, r.call)
+	ctx = r.with(ctx)
 	resp, err := r.mcp1to6(ctx, req)
 	if err != nil {
 		return CallResponse{}, r.refuse(ctx, err)
@@ -236,7 +236,7 @@ func (r *run) mcp1to6(ctx context.Context, req MCPCallRequest) (*CallResponse, e
 	r.enter(StepApprove)
 	h := core.HoldRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, DH: r.dh, Summary: r.summary,
 		Input: r.input, N: 1, RH: r.mcp.AH, Preview: r.maskPreview(ctx, kit.Preview{Text: mcpPreview(r.desc, args, def)})}
-	h.Origin = r.origin()
+	h.Origin, h.Scopes = r.origin(), r.def.Scopes
 	a, err := p.cfg.Approvals.Hold(ctx, h)
 	if err != nil {
 		return nil, err
@@ -559,7 +559,7 @@ const (
 // wrote: injection in it is marked, filtered content removed); its hash, pin state and class are kelso's.
 func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToolList, error) {
 	r := p.listing(req, false)
-	conn, m, err := r.listed(core.WithCall(ctx, r.call), req)
+	conn, m, err := r.listed(r.with(ctx), req)
 	if err != nil {
 		return MCPToolList{}, err
 	}
@@ -648,7 +648,7 @@ func (p *Pipeline) listing(req MCPListRequest, forCall bool) *run {
 func (p *Pipeline) listTools(ctx context.Context, req MCPListRequest, server string, forCall bool, by time.Time) (MCPToolList, error) {
 	r := p.listing(req, forCall)
 	r.answerBy = by
-	return r.listMCP(core.WithCall(ctx, r.call), req, server)
+	return r.listMCP(r.with(ctx), req, server)
 }
 
 // listed is the connection of a listing and its connector's manifest, for a caller who may list its tools. A refusal is

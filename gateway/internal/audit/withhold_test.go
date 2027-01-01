@@ -25,14 +25,20 @@ func (k kept) List(context.Context, core.WorkspaceID, core.AuditQuery) (core.Aud
 	return core.AuditPage{Items: append([]core.AuditRecord(nil), k.records...)}, nil
 }
 
-// refusing refuses the consumer on con_one, whatever its slots and scopes are.
-func refusing(consumer string, asked *[]core.Origin) consents.Checker {
-	return func(_ context.Context, _ core.WorkspaceID, o core.Origin) error {
-		*asked = append(*asked, o)
-		if o.Connection == "con_one" && o.Consumer == consumer {
-			return consents.Refusal(appuse.NotAuthorizedForConsumer)
+// withdrawn says that the consumer withdrew from a slot of con_one, and that programs or app_planner, whichever it isn't, agreed.
+// It notes each time it is asked for which connections.
+func withdrawn(slot, consumer string, asked *[][]core.ConnectionID) consents.Loader {
+	return func(_ context.Context, _ core.WorkspaceID, cons ...core.ConnectionID) (consents.Known, error) {
+		*asked = append(*asked, cons)
+		e := appuse.SlotEntry{Workspace: consumer == "programs", Withdrawn: true}
+		if !e.Workspace {
+			e.Apps = []string{consumer}
 		}
-		return nil
+		other := appuse.SlotEntry{Workspace: !e.Workspace}
+		if !other.Workspace {
+			other.Apps = []string{"app_planner"}
+		}
+		return consents.Known{"con_one": {slot: {Mode: appuse.Hosted, Caller: appuse.CallerNamed, Entries: []appuse.SlotEntry{e, other}}}}, nil
 	}
 }
 
@@ -44,7 +50,7 @@ func TestTheLogSaysWhatItWithholds(t *testing.T) {
 	entry := func(con, consumer string) core.AuditEntry {
 		x := e.entry(1)
 		x.Fields["connection"], x.Fields["summary"] = con, said
-		audit.AddOrigin(x.Fields, core.Origin{Consumer: consumer, Slots: []string{"mcp", "default"}})
+		audit.AddOrigin(x.Fields, core.CameBy(core.ConnectionID(con), consumer, "mcp", "default"))
 		return x
 	}
 	records := e.logged(t, entry("con_one", "programs"), entry("con_one", "app_planner"), entry("con_two", "programs"), entry("con_one", ""))
@@ -60,8 +66,8 @@ func TestTheLogSaysWhatItWithholds(t *testing.T) {
 	old.Entry, _ = json.Marshal(both)
 	old.Content, old.ContentSalt = nil, nil
 
-	var asked []core.Origin
-	view := audit.Withholding(kept{records: append(records, old)}, refusing("programs", &asked))
+	var asked [][]core.ConnectionID
+	view := audit.Withholding(kept{records: append(records, old)}, withdrawn("mcp", "programs", &asked))
 	pg, err := view.List(t.Context(), e.wsp, core.AuditQuery{})
 	if err != nil || len(pg.Items) != 5 {
 		t.Fatalf("%d entries, %v", len(pg.Items), err)
@@ -84,12 +90,39 @@ func TestTheLogSaysWhatItWithholds(t *testing.T) {
 			t.Errorf("entry %d doesn't say what was called: %s", i, body)
 		}
 	}
-	if len(asked) != 3 { // once for each consumer and connection of a page, and not for none
-		t.Errorf("asked %d times", len(asked))
+	if want := [][]core.ConnectionID{{"con_one", "con_two"}}; !reflect.DeepEqual(asked, want) { // once for a page
+		t.Errorf("asked for %v, want %v", asked, want)
 	}
-	for _, o := range asked {
-		if !reflect.DeepEqual(o.Slots, []string{"mcp", "default"}) || o.Scopes == nil || len(o.Scopes) != 0 {
-			t.Errorf("asked for %+v", o)
+	// By another slot of the connection none of it came.
+	pg, err = audit.Withholding(kept{records: records}, withdrawn("stream", "programs", &asked)).List(t.Context(), e.wsp, core.AuditQuery{})
+	if err != nil || !reflect.DeepEqual(pg.Items, records) {
+		t.Errorf("withdrawn from another slot: %+v %v", pg.Items, err)
+	}
+}
+
+// A service can give a product more than its people agreed to. A call within what they agreed to is permitted, so its entry is
+// shown as logged. It is withheld once they withdraw, or the credential is only for others.
+func TestTheLogShowsWhatWasPermitted(t *testing.T) {
+	e := setup(t)
+	x := e.entry(1)
+	x.Fields["connection"] = "con_one"
+	audit.AddOrigin(x.Fields, core.CameBy("con_one", "app_planner"))
+	records := e.logged(t, x)
+	for name, c := range map[string]struct {
+		app                 string
+		withdrawn, withheld bool
+	}{"permitted": {"app_planner", false, false}, "withdrawn": {"app_planner", true, true}, "for others only": {"app_other", false, true}} {
+		known := consents.Known{"con_one": {"default": {Mode: appuse.Hosted, Occupied: true, Caller: appuse.CallerNamed, Scopes: []string{"read", "write"},
+			Entries: []appuse.SlotEntry{{Apps: []string{c.app}, Scopes: []string{"read"}, Withdrawn: c.withdrawn}}}}}
+		if _, err := known.ToCome(core.SlotUse{Connection: "con_one", Consumer: "app_planner", Scopes: []string{"read"}}); (err != nil) != c.withheld {
+			t.Errorf("%s: a call: %v", name, err)
+		}
+		load := func(context.Context, core.WorkspaceID, ...core.ConnectionID) (consents.Known, error) {
+			return known, nil
+		}
+		pg, err := audit.Withholding(kept{records: records}, load).List(t.Context(), e.wsp, core.AuditQuery{})
+		if err != nil || len(pg.Items) != 1 || (pg.Items[0].Withheld != nil) != c.withheld || !c.withheld && !reflect.DeepEqual(pg.Items, records) {
+			t.Errorf("%s: %+v, %v", name, pg.Items, err)
 		}
 	}
 }
@@ -101,14 +134,14 @@ func TestEvidenceOfAWithheldCall(t *testing.T) {
 		apr := ids.ApprovalID(ids.New(ids.PrefixApproval))
 		st := statement(t, "github.issue.comment.create@1", apr, nil)
 		f := map[string]any{"connection": "con_one", "op": "github.issue.comment.create@1"}
-		audit.AddOrigin(f, core.Origin{Consumer: consumer})
+		audit.AddOrigin(f, core.CameBy("con_one", consumer))
 		e.append(t, audit.ApprovalDecided(e.wsp, apr, "usr_alice", "approve", st, passkeyEvidence(t, st, []byte{7, 7}), []byte{7, 7}, e.clock.Now(), f))
 		return apr
 	}
 	mine, others := decided("programs"), decided("app_planner")
 	e.settle(t)
-	var asked []core.Origin
-	view := audit.Withholding(e.log, refusing("programs", &asked))
+	var asked [][]core.ConnectionID
+	view := audit.Withholding(e.log, withdrawn("default", "programs", &asked))
 	for apr, withheld := range map[core.ApprovalID]bool{mine: true, others: false} {
 		ev, err := view.ApprovalEvidence(t.Context(), e.wsp, apr)
 		if err != nil || len(ev.Decisions) != 1 {
@@ -125,9 +158,11 @@ func TestEvidenceOfAWithheldCall(t *testing.T) {
 func TestTheLogFailsWithoutTheConsents(t *testing.T) {
 	e := setup(t)
 	x := e.entry(1)
-	audit.AddOrigin(x.Fields, core.Origin{Consumer: "programs"})
+	audit.AddOrigin(x.Fields, core.CameBy("con_one", "programs"))
 	e.logged(t, x)
-	view := audit.Withholding(e.log, func(context.Context, core.WorkspaceID, core.Origin) error { return errors.New("the database is away") })
+	view := audit.Withholding(e.log, func(context.Context, core.WorkspaceID, ...core.ConnectionID) (consents.Known, error) {
+		return nil, errors.New("the database is away")
+	})
 	if pg, err := view.List(t.Context(), e.wsp, core.AuditQuery{}); err == nil || len(pg.Items) != 0 {
 		t.Errorf("%+v %v", pg, err)
 	}

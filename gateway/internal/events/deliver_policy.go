@@ -11,7 +11,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
-	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Deliverable implements DeliveryPolicy (23 Who sees what): an event of src goes to p only when p may run the
@@ -68,36 +67,25 @@ func (s *Watches) Deliverable(ctx context.Context, p core.Principal, sub core.Su
 	return Allow, nil
 }
 
-// permitted refuses a source's events whose consumer may no longer use the connection's credentials: the connection's own and
-// that of the kind's stream, as the broker does for the source (40 Where it is decided).
+// permitted refuses a source's events whose consumer withdrew from the credentials that they came by (40 Where it is decided).
 func (s *Watches) permitted(ctx context.Context, wsp core.WorkspaceID, k *Kind, r store.WatchArgsOfSourceRow) error {
-	o := core.Origin{Connection: core.ConnectionID(r.ConnectionID), Consumer: cmp.Or(r.Consumer, grant.ConsumerPrograms)}
+	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		return consents.Kept(ctx, q, wsp, originOf(r.ConnectionID, r.Consumer, k))
+	})
+}
+
+// originOf is what the events of a source of kind k came by: the connection's own credential or that of the kind's stream.
+// Either can have brought any of them.
+func originOf(con, consumer string, k *Kind) core.Origin {
 	slots := []string{brokerlocal.SlotDefault}
 	if k.Manifest != nil {
-		for _, op := range k.Manifest.Ops {
-			if manifest.OpRef(op) == k.Spec.Op {
-				o.Scopes = op.Scopes
-			}
-		}
 		for _, st := range k.Manifest.Streams {
 			if st.Kind == k.Spec.Stream && st.Slot != "" {
 				slots = append(slots, st.Slot)
 			}
 		}
 	}
-	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		known, err := consents.Load(ctx, q, wsp, o.Connection)
-		if err != nil {
-			return err
-		}
-		for _, slot := range slots {
-			o.Slots = []string{slot}
-			if err := known.Check(o); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return core.CameBy(core.ConnectionID(con), cmp.Or(consumer, grant.ConsumerPrograms), slots...)
 }
 
 var _ DeliveryPolicy = (*Watches)(nil)

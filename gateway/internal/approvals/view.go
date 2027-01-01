@@ -179,18 +179,30 @@ func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID
 		view: core.ApprovalView{Approval: v, CanDecide: decider && open, ByPasskey: open && byPasskey(p, rec)}}, nil
 }
 
-// shown is a without the service's content if whoever it came for may no longer use the connection's credential (40 Where it is
+// shown is a without the service's content if whoever it came for withdrew from the connection's credential (40 Where it is
 // decided): then a says so, and why.
 func (s *Service) shown(ctx context.Context, a core.Approval) (core.Approval, error) {
-	return withhold(a, s.usable(ctx, a.Workspace, a.Origin))
+	if a.Origin.NoService {
+		return a, nil
+	}
+	return withhold(a, s.tx(ctx, a.Workspace, func(q *store.Queries) error { return consents.Kept(ctx, q, a.Workspace, a.Origin) }))
 }
 
-// usable refuses what came, or would come, for somebody who may not use the connection's credential (consents.Withheld).
-func (s *Service) usable(ctx context.Context, wsp core.WorkspaceID, o core.Origin) error {
-	if o.Connection == "" {
-		return nil
+// approvable refuses, in q's transaction, a yes to rec whose content is withheld or whose call the broker would refuse. It can
+// only be denied then.
+func approvable(ctx context.Context, q *store.Queries, rec record) error {
+	o := rec.origin()
+	known, err := consents.Load(ctx, q, rec.workspace(), rec.connection())
+	if err != nil {
+		return err
 	}
-	return s.tx(ctx, wsp, func(q *store.Queries) error { return consents.Check(ctx, q, wsp, o) })
+	if err := known.Kept(o); err != nil {
+		return err
+	}
+	if u, ok := rec.use(); ok {
+		_, err = known.ToCome(u)
+	}
+	return err
 }
 
 func withhold(a core.Approval, err error) (core.Approval, error) {
@@ -392,7 +404,7 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 			}
 			pending := x.rec.status() == core.ApprovalPending
 			a := x.rec.view(decs, x.decider)
-			if a, err = withhold(a, known.Check(a.Origin)); err != nil {
+			if a, err = withhold(a, known.Kept(a.Origin)); err != nil {
 				return err
 			}
 			out = append(out, core.ApprovalView{Approval: a,

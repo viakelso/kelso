@@ -170,8 +170,8 @@ type Config struct {
 	Team          *team.Service   // users, roles, invites, connection members, leaving (team.go); optional
 	Invites       InviteWays      // joining by invite with a passkey (team.go); optional (internal without it)
 	AuditMembers  core.Membership // the member-scoped audit views (audit.Scoped) over Audit
-	// Consents says whether content may still be handed out to whoever it came for (audit.Withholding over Audit).
-	Consents consents.Checker
+	// Consents are those by which the log's content is withheld (audit.Withholding over Audit).
+	Consents consents.Loader
 	// PersonalPolicies is the owner's entry of a personal connection (connection_policy.go); optional.
 	PersonalPolicies PersonalPolicies
 	TwoPerson        *twoperson.Service    // the team settings (settings_team.go); optional (unavailable)

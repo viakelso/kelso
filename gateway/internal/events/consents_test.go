@@ -90,44 +90,41 @@ func TestEventsOfAWithdrawnConsentAreAGap(t *testing.T) {
 	}
 }
 
-// Events come by the connection's credential or, where the service sends them, by that of the stream, for the scopes that
-// reading them needs, as the broker decides it for the source.
+// Events come by the connection's credential or, where the service sends them, by that of the stream. They go when whoever they
+// came for withdrew from one of these, and not because of what only a new read needs.
 func TestEventsAreDecidedByTheSlotsOfTheirSource(t *testing.T) {
 	w := newWorld(t)
 	k := &Kind{Manifest: &manifest.Manifest{Ops: []manifest.Op{{ID: testOp, Version: 1, Scopes: []string{"history"}}},
 		Streams: []manifest.Stream{{Kind: "socket", Slot: "app_token"}, {Kind: "other", Slot: "other_token"}}}}
 	k.Spec.Op, k.Spec.Stream = testOp+"@1", "socket"
-	slot := func(e appuse.SlotEntry) appuse.Slot {
-		return appuse.Slot{Mode: appuse.Hosted, Caller: appuse.CallerNamed, Scopes: []string{"history", "read"}, Entries: []appuse.SlotEntry{e}}
+	slot := func(e ...appuse.SlotEntry) appuse.Slot {
+		return appuse.Slot{Mode: appuse.Hosted, Occupied: true, Caller: appuse.CallerNamed, Scopes: []string{"history", "read"}, Entries: e}
 	}
 	const app = "app_planner"
 	all, withdrawn := slot(appuse.SlotEntry{Workspace: true}), slot(appuse.SlotEntry{Workspace: true, Withdrawn: true})
-	product := func(scopes ...string) map[string]appuse.Slot {
-		return map[string]appuse.Slot{"default": slot(appuse.SlotEntry{Apps: []string{app}, Scopes: scopes})}
-	}
 	for name, c := range map[string]struct {
 		slots    map[string]appuse.Slot
 		consumer string
-		want     appuse.Reason
+		withheld bool
 	}{
-		"nothing is known":                 {nil, "", ""},
-		"agreed":                           {map[string]appuse.Slot{"default": all, "app_token": all}, "", ""},
-		"withdrawn":                        {map[string]appuse.Slot{"default": withdrawn}, "", appuse.NotAuthorizedForConsumer},
-		"withdrawn for the stream":         {map[string]appuse.Slot{"default": all, "app_token": withdrawn}, "", appuse.NotAuthorizedForConsumer},
-		"withdrawn for another stream":     {map[string]appuse.Slot{"default": all, "other_token": withdrawn}, "", ""},
-		"with the scope of its reads":      {product("history"), app, ""},
-		"without the scope of its reads":   {product("read"), app, appuse.ScopesNotAgreed},
-		"a product's, for the programs":    {product("history"), "", appuse.NotAuthorizedForConsumer},
-		"for the programs, as it was said": {map[string]appuse.Slot{"default": all}, grant.ConsumerPrograms, ""},
+		"nothing is known":                 {nil, "", false},
+		"agreed":                           {map[string]appuse.Slot{"default": all, "app_token": all}, "", false},
+		"withdrawn":                        {map[string]appuse.Slot{"default": withdrawn}, "", true},
+		"withdrawn for the stream":         {map[string]appuse.Slot{"default": all, "app_token": withdrawn}, "", true},
+		"withdrawn for another stream":     {map[string]appuse.Slot{"default": all, "other_token": withdrawn}, "", false},
+		"a product withdrew":               {map[string]appuse.Slot{"default": slot(appuse.SlotEntry{Apps: []string{app}, Withdrawn: true})}, app, true},
+		"which isn't the programs":         {map[string]appuse.Slot{"default": slot(appuse.SlotEntry{Workspace: true}, appuse.SlotEntry{Apps: []string{app}, Withdrawn: true})}, "", false},
+		"agreed for a product only":        {map[string]appuse.Slot{"default": slot(appuse.SlotEntry{Apps: []string{app}})}, "", true},
+		"it has fewer scopes by now":       {map[string]appuse.Slot{"default": slot(appuse.SlotEntry{Apps: []string{app}, Scopes: []string{"read"}})}, app, false},
+		"for the programs, as it was said": {map[string]appuse.Slot{"default": withdrawn}, grant.ConsumerPrograms, true},
 	} {
 		storetest.DropConsents(t, w.db, string(w.con))
 		for slot, s := range c.slots {
 			storetest.SetConsents(t, w.db, string(w.wsp), string(w.con), slot, s)
 		}
 		err := w.watches.permitted(w.ctx, w.wsp, k, store.WatchArgsOfSourceRow{ConnectionID: string(w.con), Consumer: c.consumer})
-		got := consents.Withheld(err)
-		if c.want == "" && err != nil || c.want != "" && (got == nil || got.Reason != string(c.want)) {
-			t.Errorf("%s: %v, want %q", name, err, c.want)
+		if got := consents.Withheld(err); (got != nil) != c.withheld || !c.withheld && err != nil {
+			t.Errorf("%s: %v, want withheld %v", name, err, c.withheld)
 		}
 	}
 }

@@ -31,6 +31,6 @@ func DropConsents(t testing.TB, db *testkit.DB, connection string) {
 
 // Consents is a slot for the workspace's own programs, withdrawn or not, and for the product with the app.
 func Consents(withdrawn bool, app string) appuse.Slot {
-	return appuse.Slot{Mode: appuse.Hosted, Caller: appuse.CallerNamed, Entries: []appuse.SlotEntry{
+	return appuse.Slot{Mode: appuse.Hosted, Occupied: true, Caller: appuse.CallerNamed, Entries: []appuse.SlotEntry{
 		{Workspace: true, Withdrawn: withdrawn}, {Apps: []string{app}}}}
 }

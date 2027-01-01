@@ -383,7 +383,8 @@ consumer, the use, the host's entries and the mode, and answers *allowed* or a r
 - **The places are a table in the code.** Every operation and every internal reader has a row, and a test fails for one
   without. So a new way out is thought about when it is made. *Built:* in the broker each function that opens a stored
   credential, builds a request, dials or hands events on either asks or has a reason why it doesn't. In the gateway each
-  function that opens something sealed has, and each operation of the API and each MCP tool.
+  function that opens something sealed has, each that seals something or holds a call says what it came by, and each
+  operation of the API and each MCP tool has its place.
 - **A source is never refused as such.** It says that it fails with `use_not_permitted`, and goes on by itself once
   somebody agrees again. An event for a consumer that may not have it is dropped, and the source's next batch reports a
   gap. The others on the same stream go on. A batch is decided when it is made: one that waits for the gateway's
@@ -395,14 +396,29 @@ consumer, the use, the host's entries and the mode, and answers *allowed* or a r
   broker that doesn't know it, and a broker refuses a bound use without the fields. It has no fallback.
 
 **What the gateway has already** (*built*). It goes by what the connection's broker reported last: for each slot for whom
-people agreed, for which scopes, and who withdrew, with the gateway's own app ids and without a name from the host's list.
+people agreed, for which scopes, and who withdrew, with the gateway's own app ids and without a name from the host's list,
+and which slots hold a credential.
 
 - **The last report holds** also while the broker is offline. A report that comes late changes nothing, and neither does
   a broker from before this, or one that can't read its list or a credential. A slot of which no broker said
   anything refuses nobody, so an own app or a pasted token that nobody withdrew costs no question and no step.
+- **Two things withhold it: a withdrawal, and a credential for others only.** It was fetched while that was permitted, and
+  stays until whoever it was fetched for takes the consent back, or until the slot holds a credential to which people
+  agreed for others and not for them. The second counts only where consents are needed, so not in standalone mode. What else
+  refuses them a new call, such as more scopes than were agreed to or a change of the host's list, takes nothing away.
+  Where the list no longer says whose an app or a consent is, they may belong together. The function has a mode of its own
+  for this, so that a call that was made isn't taken for one that doesn't say what it needs.
+- **A withdrawal outlives its connection.** With the connection's record the broker forgets who withdrew. The gateway keeps
+  what was reported of a connection that its broker no longer has, or that is removed: deleting it is nobody's consent.
 - **The consent of the consumer for whom the content was fetched counts**, not that of whoever reads it. So kelso keeps
-  with a held call, a result, a withheld value and a log entry which consumer, and which slot of the credentials, it came
-  by. What a service's MCP server gave follows the sign-in for that server where there is one.
+  with a held call, a result, a withheld value, an event and a log entry which consumer, and which slots of the
+  credentials, it came by, and refuses to keep or to hand out content without that.
+- **The slot is the one that brought it.** An MCP session uses the sign-in for its server, or the connection's own
+  credential while there is none, and the broker says which it was. What a later call would use doesn't matter. If a
+  broker doesn't say, each slot that it may have been counts.
+- **A call to come needs everything that the broker asks for**, by the first of its slots that holds a credential. That is
+  decided before anybody is asked, before signing, and once more in the transaction that records a yes: somebody may have
+  withdrawn in between. A no is always recorded.
 - **Withheld, not erased.** Once somebody agrees again, it is there again. Only events are dropped, as at the broker.
 - **It is seen.** Nothing looks empty instead. A call and its answer are refused with the reason and who can change it. An
   approval and a log entry have `withheld` with both, in place of the content, and a queue gives a

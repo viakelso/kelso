@@ -17,8 +17,10 @@ import (
 const maxConsentSlot = 128
 
 // consents stores for whom people agreed to the broker's credentials, in place of what it said before (40 Where it is decided).
-// A broker that reports none, and a slot that it can't read, change nothing: what is known goes on holding.
-func consents(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, run int64, r *brokerv1.ConsentReport) error {
+// A broker that reports none, a slot that it can't read and a connection that it no longer has change nothing: what is known goes
+// on holding.
+func consents(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, run int64, rep *brokerv1.StateReport) error {
+	r := rep.GetConsents()
 	n := int64(r.GetNumber()) //nolint:gosec // a count of reports
 	if r == nil || n <= 0 {
 		return nil
@@ -44,12 +46,18 @@ func consents(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 		errs = append(errs, q.ConsentsPut(ctx, store.ConsentsPutParams{Slot: s.GetSlot(), Consents: b, WorkspaceID: string(wsp),
 			ConnectionID: s.GetConnectionId(), BrokerID: string(brk)}))
 	}
-	return errors.Join(append(errs, q.ConsentsDropOthers(ctx, string(wsp), string(brk), named))...)
+	var held []string
+	for _, o := range rep.GetObjects() {
+		if o.GetKind() == "connection" {
+			held = append(held, o.GetId())
+		}
+	}
+	return errors.Join(append(errs, q.ConsentsDropOthers(ctx, string(wsp), string(brk), held, named))...)
 }
 
 // slotOf reads a slot of the report. What this gateway doesn't know of it counts as the stricter.
 func slotOf(r *brokerv1.SlotConsents) appuse.Slot {
-	out := appuse.Slot{Mode: appuse.Hosted, Pasted: r.GetPasted(), Caller: appuse.Caller(r.GetCaller()),
+	out := appuse.Slot{Mode: appuse.Hosted, Occupied: r.GetOccupied(), Pasted: r.GetPasted(), Caller: appuse.Caller(r.GetCaller()),
 		Scopes: brokerlocal.ScopesOf(r.GetScopes(), r.GetNoScopes())}
 	if r.GetStandalone() {
 		out.Mode = appuse.Standalone

@@ -59,6 +59,8 @@ type recordContext struct {
 	ReadAccount string `json:"read_account,omitempty"`
 	// Origin is what the preview's content came by (HoldRequest.Origin).
 	Origin *core.Origin `json:"origin,omitempty"`
+	// Use is what the call will use; none for an op of kelso's own.
+	Use *core.SlotUse `json:"use,omitempty"`
 }
 
 // record is a decoded approvals row.
@@ -119,12 +121,31 @@ func (r record) workspace() core.WorkspaceID   { return core.WorkspaceID(r.row.W
 func (r record) status() core.ApprovalStatus   { return core.ApprovalStatus(r.row.Status) }
 func (r record) connection() core.ConnectionID { return core.ConnectionID(deref(r.row.ConnectionID)) }
 
-// origin is what the approval's content came by, zero if nothing in it is of a service.
+// origin is what the approval's content came by. One from before that was kept says by its connection and its requester.
 func (r record) origin() core.Origin {
-	if r.ctx.Origin == nil {
-		return core.Origin{}
+	switch {
+	case r.ctx.Origin != nil:
+		return *r.ctx.Origin
+	case r.connection() == "": // a change held for the workspace
+		return core.OfNoService()
 	}
-	return *r.ctx.Origin
+	return core.CameBy(r.connection(), r.consumer())
+}
+
+// use is what the approval's call will use, false for an op of kelso's own.
+func (r record) use() (core.SlotUse, bool) {
+	switch {
+	case r.ctx.Use != nil:
+		return *r.ctx.Use, true
+	case r.connection() == "" || strings.HasPrefix(r.row.Op, core.InternalOpPrefix):
+		return core.SlotUse{}, false
+	}
+	return core.SlotUse{Connection: r.connection(), Consumer: r.consumer()}, true
+}
+
+// consumer is the requester's Principal.Consumer. What only the keeper's principal has isn't held.
+func (r record) consumer() string {
+	return core.Principal{App: string(r.ctx.App), WebSession: r.ctx.WebSession, Family: core.FamilyID(r.row.FamilyID)}.Consumer()
 }
 
 func (r record) target() string { return core.ApprovalTarget(r.workspace(), r.connection()) }

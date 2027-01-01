@@ -1306,7 +1306,7 @@ empty poll is not reported as `poll_unlogged`.
   refused) reaches every subscription the source feeds, whether or not `system_types` names the type, and the other
   subscriptions of the same owner that do name it. A subscription's own losses (below) always reach it. So every client
   must expect this type, and must ignore a system type it doesn't know.
-- **Events for somebody who may no longer use the connection's credential**
+- **Events for somebody who withdrew from the connection's credential**
   ([40](40-oauth-app-use.md#where-it-is-decided)) are dropped when they are read, those held back before included. The
   reader gets a `subscription.gap` with the reason `use_not_permitted`, whose sources each have `withheld`: the `reason`,
   and in `detail` who can change it.

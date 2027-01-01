@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/connectors/github"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -157,7 +158,7 @@ type world struct {
 	pins      *toolPins                // 2r: the owner's pinned vendor tools (mcp_test.go)
 	outbound  pipeline.OutboundChecker // step 4; nil checks nothing (outbound_test.go)
 	app       string                   // for whom the principal calls, "" for the person
-	permits   func(core.Origin) error  // may they use the credential (consents_test.go); nil permits
+	consents  consents.Known           // what the brokers reported of them (consents_test.go)
 
 	mu    sync.Mutex
 	steps map[core.CallID][]pipeline.Step
@@ -268,11 +269,8 @@ func newWorldReg(t *testing.T, connector string, conn func(*catalog.Connection),
 		Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy, Approvals: w.approvals, Filter: w.filter,
 		FieldMaps: w.cat, Audit: w.audit, Results: w.results, Activity: w.activity,
 		RawConnections: w.cat, RawClassifier: w.rt, Patterns: w.patterns, MCPServers: w.rt, Pins: w.pins, Outbound: worldOutbound{w},
-		Consents: func(_ context.Context, _ core.WorkspaceID, o core.Origin) error {
-			if w.permits == nil {
-				return nil
-			}
-			return w.permits(o)
+		Consents: func(context.Context, core.WorkspaceID, ...core.ConnectionID) (consents.Known, error) {
+			return w.consents, nil
 		},
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error {
 			if err := ctx.Err(); err != nil {

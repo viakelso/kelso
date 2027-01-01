@@ -14,7 +14,7 @@ import (
 const con, app = core.ConnectionID("con_a"), "app_planner"
 
 func slot(mode appuse.Mode, pasted bool, entries ...appuse.SlotEntry) appuse.Slot {
-	return appuse.Slot{Mode: mode, Pasted: pasted, Caller: appuse.CallerNamed, Scopes: []string{"read", "write"}, Entries: entries}
+	return appuse.Slot{Mode: mode, Occupied: true, Pasted: pasted, Caller: appuse.CallerNamed, Scopes: []string{"read", "write"}, Entries: entries}
 }
 
 // Somebody with an OAuth app of their own or a pasted token, whose agents may do everything, notices nothing of the consents:
@@ -30,36 +30,96 @@ func TestAnOwnAppNeedsNobodysConsent(t *testing.T) {
 		} {
 			for _, who := range []string{grant.ConsumerPrograms, grant.ConsumerKelso, app} {
 				for _, scopes := range [][]string{nil, {"write"}} {
-					if err := known.Check(core.Origin{Connection: con, Consumer: who, Scopes: scopes}); err != nil {
+					if _, err := known.ToCome(core.SlotUse{Connection: con, Consumer: who, Scopes: scopes}); err != nil {
 						t.Errorf("%s, %s, for %s with %v: %v", mode, name, who, scopes, err)
 					}
+				}
+				if err := known.Kept(core.CameBy(con, who)); err != nil {
+					t.Errorf("%s, %s, kept for %s: %v", mode, name, who, err)
 				}
 			}
 		}
 	}
 }
 
-// What a call brought by one of several slots follows the first that its broker knows, which is the one the broker used.
-func TestContentFollowsTheSlotItCameBy(t *testing.T) {
+// Content goes when whoever it came for withdrew from a slot that brought some of it. What the connection's other slots say, and
+// which of them a call would use now, doesn't matter.
+func TestContentFollowsTheSlotsItCameBy(t *testing.T) {
 	agreed, withdrawn := slot(appuse.Hosted, false, appuse.SlotEntry{Workspace: true}), slot(appuse.Hosted, false, appuse.SlotEntry{Workspace: true, Withdrawn: true})
+	emptied := withdrawn
+	emptied.Occupied = false
 	for name, c := range map[string]struct {
 		slots    map[string]appuse.Slot
 		of       []string
 		withheld bool
 	}{
-		"its own slot":                      {map[string]appuse.Slot{"default": withdrawn}, nil, true},
-		"the first":                         {map[string]appuse.Slot{"mcp": withdrawn, "default": agreed}, []string{"mcp", "default"}, true},
-		"the second isn't asked":            {map[string]appuse.Slot{"mcp": agreed, "default": withdrawn}, []string{"mcp", "default"}, false},
-		"the second, if nothing is in one":  {map[string]appuse.Slot{"default": withdrawn}, []string{"mcp", "default"}, true},
-		"another slot of the connection":    {map[string]appuse.Slot{"mcp": withdrawn}, nil, false},
-		"another connection has withdrawn":  {nil, nil, false},
-		"a caller that nobody knows by now": {map[string]appuse.Slot{"default": {Mode: appuse.Hosted, Entries: withdrawn.Entries}}, nil, true},
+		"its own slot":                       {map[string]appuse.Slot{"default": withdrawn}, nil, true},
+		"another slot of the connection":     {map[string]appuse.Slot{"mcp": withdrawn, "default": agreed}, nil, false},
+		"the sign-in for the tools":          {map[string]appuse.Slot{"mcp": withdrawn, "default": agreed}, []string{"mcp"}, true},
+		"which was removed since":            {map[string]appuse.Slot{"mcp": emptied, "default": agreed}, []string{"mcp"}, true},
+		"it was empty then, and is used now": {map[string]appuse.Slot{"mcp": agreed, "default": withdrawn}, []string{"default"}, true},
+		"one of both":                        {map[string]appuse.Slot{"mcp": agreed, "default": withdrawn}, []string{"mcp", "default"}, true},
+		"another connection has withdrawn":   {nil, nil, false},
+		"a caller that nobody knows by now":  {map[string]appuse.Slot{"default": {Mode: appuse.Hosted, Entries: withdrawn.Entries}}, nil, true},
 	} {
 		k := consents.Known{con: c.slots, "con_b": {"default": withdrawn}}
-		err := k.Check(core.Origin{Connection: con, Slots: c.of, Consumer: grant.ConsumerPrograms})
+		err := k.Kept(core.CameBy(con, grant.ConsumerPrograms, c.of...))
 		if got := consents.Withheld(err) != nil; got != c.withheld || !got && err != nil {
 			t.Errorf("%s: %v, want withheld %v", name, err, c.withheld)
 		}
+	}
+}
+
+// Who was permitted keeps what they fetched, until they withdraw or people agree for others only: that the credential holds more
+// than they agreed to refuses them a new call, and is nobody's withdrawal.
+func TestOnlyAWithdrawalWithholds(t *testing.T) {
+	for name, s := range map[string]appuse.Slot{
+		"the sign-in gave more than they use": slot(appuse.Hosted, false, appuse.SlotEntry{Apps: []string{app}, Scopes: []string{"read"}}),
+	} {
+		k := consents.Known{con: {"default": s}}
+		if _, err := k.ToCome(core.SlotUse{Connection: con, Consumer: app}); consents.Withheld(err) == nil {
+			t.Errorf("%s: a new call: %v", name, err)
+		}
+		if err := k.Kept(core.CameBy(con, app)); err != nil {
+			t.Errorf("%s: what they have: %v", name, err)
+		}
+	}
+}
+
+// A call uses the first of its slots that holds a credential, whoever may use that one.
+func TestACallToComeUsesTheFirstOccupiedSlot(t *testing.T) {
+	free := slot(appuse.Hosted, false)
+	agreed, withdrawn := slot(appuse.Hosted, false, appuse.SlotEntry{Workspace: true}), slot(appuse.Hosted, false, appuse.SlotEntry{Workspace: true, Withdrawn: true})
+	emptied := withdrawn
+	emptied.Occupied = false
+	for name, c := range map[string]struct {
+		slots   map[string]appuse.Slot
+		used    string
+		refused bool
+	}{
+		"nothing is known":               {nil, "", false},
+		"the first":                      {map[string]appuse.Slot{"mcp": withdrawn, "default": agreed}, "mcp", true},
+		"the first, which refuses none":  {map[string]appuse.Slot{"mcp": free, "default": withdrawn}, "mcp", false},
+		"only the second is there":       {map[string]appuse.Slot{"default": withdrawn}, "default", true},
+		"the first was emptied":          {map[string]appuse.Slot{"mcp": emptied, "default": agreed}, "default", false},
+		"nothing is left but the record": {map[string]appuse.Slot{"mcp": emptied}, "mcp", true},
+	} {
+		used, err := consents.Known{con: c.slots}.ToCome(core.SlotUse{Connection: con, Slots: []string{"mcp", "default"}, Consumer: grant.ConsumerPrograms})
+		if used != c.used || (consents.Withheld(err) != nil) != c.refused {
+			t.Errorf("%s: by %q, %v, want %q, refused %v", name, used, err, c.used, c.refused)
+		}
+	}
+}
+
+// Content that was kept without what it came by isn't handed out, and isn't called withdrawn either.
+func TestWithoutAnOriginNothingIsHandedOut(t *testing.T) {
+	for _, o := range []core.Origin{{}, {Consumer: app}, {Connection: con, NoService: true}} {
+		if err := (consents.Known{}).Kept(o); err == nil || consents.Withheld(err) != nil {
+			t.Errorf("%+v: %v", o, err)
+		}
+	}
+	if err := (consents.Known{}).Kept(core.OfNoService()); err != nil {
+		t.Errorf("kelso's own: %v", err)
 	}
 }
 

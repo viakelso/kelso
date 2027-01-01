@@ -430,6 +430,11 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 	if cd.StatementHash == nil && verdict != VerdictDeny {
 		return kelso.New(problem.Conflict, "statement")
 	}
+	if verdict != VerdictDeny {
+		if err := approvable(ctx, q, rec); err != nil { // as in approveOne
+			return err
+		}
+	}
 	var (
 		row  store.ApprovalStatement // empty for a reject that names no statement
 		item evidence.Statement

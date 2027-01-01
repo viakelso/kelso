@@ -182,6 +182,9 @@ func (s *State) Report() (*brokerv1.StateReport, error) {
 	}
 	s.outcomes = held
 	s.mu.Unlock()
+	// Before the objects: a connection that is deleted in between is then named here and not there. The other way round it would
+	// look as if it were there and nobody had withdrawn.
+	consents := s.ConsentReport(context.Background())
 	d, objs, revision, err := s.digest()
 	if err != nil {
 		s.Requeue(changes)
@@ -203,7 +206,7 @@ func (s *State) Report() (*brokerv1.StateReport, error) {
 		rep.Objects = append(rep.Objects, &brokerv1.ObjectDigest{Kind: o.Kind, Id: o.ID, Sha256: slices.Clone(o.SHA256[:])})
 	}
 	rep.Credentials = s.CredentialStates()
-	rep.Consents = s.ConsentReport(context.Background())
+	rep.Consents = consents
 	return rep, nil
 }
 
@@ -236,7 +239,7 @@ func (s *State) ConsentReport(ctx context.Context) *brokerv1.ConsentReport {
 			case err != nil:
 			case slot.NoList:
 				return nil
-			case len(slot.Entries) == 0:
+			case !slot.Occupied && len(slot.Entries) == 0:
 				continue
 			default:
 				out = slotReport(x.con, x.slot, slot)
@@ -250,7 +253,7 @@ func (s *State) ConsentReport(ctx context.Context) *brokerv1.ConsentReport {
 }
 
 func slotReport(con, name string, s appuse.Slot) *brokerv1.SlotConsents {
-	out := &brokerv1.SlotConsents{ConnectionId: con, Slot: name, Pasted: s.Pasted, Caller: string(s.Caller),
+	out := &brokerv1.SlotConsents{ConnectionId: con, Slot: name, Occupied: s.Occupied, Pasted: s.Pasted, Caller: string(s.Caller),
 		Scopes: s.Scopes, NoScopes: brokerlocal.NoScopes(s.Scopes), Standalone: s.Mode == appuse.Standalone}
 	for _, e := range s.Entries {
 		out.Consents = append(out.Consents, &brokerv1.SlotConsent{Workspace: e.Workspace, Sole: e.Sole, Apps: e.Apps,

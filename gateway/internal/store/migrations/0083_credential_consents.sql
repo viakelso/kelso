@@ -1,10 +1,11 @@
 -- +goose Up
 -- For whom people agreed to a connection's credentials, and who withdrew, as the broker last said (40 Where it is decided). The
 -- gateway decides by it before it hands out content that it has already, also while the broker isn't connected. A slot without
--- a row refuses nobody.
+-- a row refuses nobody and isn't known to hold a credential.
 --
 --   credential_consents.consents  an appuse.Slot
---   withheld_items.origin         what the value came by, a core.Origin, NULL for a value from before this
+--   withheld_items.origin         what the value came by, a core.Origin. NULL for a value from before this: it counts as for
+--                                 whoever asks, by the connection's own credential
 --   broker_consents.run, number    the place of the report they are from: the broker's run and ConsentReport.number. An earlier
 --                                 one that comes late changes nothing.
 -- broker_consents doesn't refer to brokers, and isn't two columns there: either would lock brokers after connections, which an

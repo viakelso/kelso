@@ -302,6 +302,37 @@ func TestRemoteMCPCallsSent(t *testing.T) {
 	}
 }
 
+// The result says by which credential the session ran: the sign-in for the tools, or the connection's own while that one is
+// empty. When nothing went out it says none.
+func TestRemoteMCPSaysItsSlot(t *testing.T) {
+	const args = `{"owner":"kelso","repo":"api","issue_number":7}`
+	for name, tc := range map[string]struct {
+		signIn, own bool
+		want        string
+	}{
+		"the sign-in":          {true, true, manifest.MCPSignIn},
+		"the connection's own": {false, true, "default"},
+		"neither":              {false, false, ""},
+	} {
+		w := newMCPWorld(t, func(m *manifest.Manifest) { m.Fence[manifest.MCPSignIn] = []string{mcpURL} })
+		if tc.signIn {
+			if _, err := w.state.LocalSetCredential(w.ctx, state.Commit{Connection: w.cons["read"], Slot: manifest.MCPSignIn, Kind: store.KindToken,
+				Secret: []byte(w.secret)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !tc.own {
+			if err := w.state.LocalDeleteCredential(w.ctx, w.cons["read"], "default"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := w.exec(w.cons["read"], fakes.MCPToolRead, manifest.KindRead, w.toolHash(fakes.MCPToolRead), args).Frame
+		if f.GetCredentialSlot() != tc.want {
+			t.Errorf("%s: says %q, want %q (%s %s)", name, f.GetCredentialSlot(), tc.want, f.GetStatus(), f.GetRefusal())
+		}
+	}
+}
+
 // A server that answers 429 has reached its limit: the result says so by the time to wait, whichever request of the session it
 // was. A write that got the answer stays an unknown outcome.
 func TestRemoteMCPLimit(t *testing.T) {

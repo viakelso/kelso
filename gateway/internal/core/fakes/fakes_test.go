@@ -50,11 +50,11 @@ func TestApprovalExactlyOnce(t *testing.T) {
 	owner := core.Principal{Workspace: "wsp_a", ID: "usr_owner", Chain: core.Chain{IDs: []core.PrincipalID{"usr_owner"}}}
 	agent := core.Principal{Workspace: "wsp_a", ID: "agt_x", Chain: core.Chain{IDs: []core.PrincipalID{"usr_owner", "agt_x"}}}
 	d := core.Descriptor{Workspace: "wsp_a", Principal: agent, Op: &core.OpRef{ID: "github.pull.merge", Kind: "write"}}
-	a, err := s.Hold(ctx, core.HoldRequest{Descriptor: d, DH: [32]byte{1}})
+	a, err := s.Hold(ctx, core.HoldRequest{Origin: core.OfNoService(), Descriptor: d, DH: [32]byte{1}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := s.Hold(ctx, core.HoldRequest{Descriptor: d, DH: [32]byte{1}}); again.ID != a.ID {
+	if again, _ := s.Hold(ctx, core.HoldRequest{Origin: core.OfNoService(), Descriptor: d, DH: [32]byte{1}}); again.ID != a.ID {
 		t.Fatal("identical pending request did not join")
 	}
 	if _, err := s.Decide(ctx, owner, core.DecisionInput{IDs: []core.ApprovalID{a.ID}, Verdict: "approve", Evidence: []byte{1}}); err != nil {

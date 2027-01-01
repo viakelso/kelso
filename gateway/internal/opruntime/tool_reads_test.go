@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,7 +103,7 @@ func (e *capEnv) ways(t *testing.T) string {
 }
 
 // The reads of an operation take its way, whichever that is: its preview's, screened like any, and its check before the write.
-// Each is a read of the read op under a grant and an entry of its own, which names the slots of a tool's sign-in, and counts towards the service's limit as often as the
+// Each is a read of the read op under a grant and an entry of its own, and counts towards the service's limit as often as the
 // broker sent it.
 func TestReadsTakeTheOpsWay(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -154,13 +155,56 @@ func TestReadsTakeTheOpsWay(t *testing.T) {
 		for _, a := range sink.all() {
 			if a.Event == opruntime.EventRead && a.Fields["op"] == "demo.page.get@1" && a.Fields["grant"] != nil {
 				reads++
-				if slots, _ := a.Fields["slots"].([]string); (len(slots) > 0) == c.early {
-					t.Errorf("%s: logged as by the slots %v", name, slots)
-				}
 			}
 		}
 		if reads != 2 {
 			t.Errorf("%s: %d reads audited", name, reads)
+		}
+	}
+}
+
+// What a call brought is bound to the credential that its broker used for it, and not to all that it could have used. A broker
+// that doesn't say, or says what can't be, leaves all of them. What the API answered came by the connection's own.
+func TestACallTellsBySlot(t *testing.T) {
+	both := []string{"default", manifest.MCPSignIn}
+	for name, c := range map[string]struct {
+		early bool
+		says  string
+		want  []string
+	}{
+		"by the API":                 {true, "", []string{"default"}},
+		"the sign-in for the tools":  {false, manifest.MCPSignIn, []string{manifest.MCPSignIn}},
+		"the connection's own":       {false, "default", []string{"default"}},
+		"a broker from before":       {false, "", both},
+		"a slot that it can't be by": {false, "stream", both},
+	} {
+		at := ruleStart
+		if c.early {
+			at = at.Add(-1)
+		}
+		sink := &auditSink{}
+		e := toolReadEnv(t, testkit.NewClock(at), &usageLog{}, sink, func(m *manifest.Manifest) {
+			m.Fence[manifest.MCPSignIn] = []string{"https://mcp.demo.example/docs"}
+		})
+		next := e.router.Func
+		e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+			res, err := next(req)
+			if req.Exec.GetMcp() != nil {
+				res.Result.CredentialSlot = c.says
+			}
+			return res, err
+		}
+		var used core.UsedSlots
+		if _, err := e.runIn(core.WithUsedSlots(t.Context(), &used), t, "demo.page.set", `{"title":"a"}`, core.OutcomeAllow); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := used.List(); !slices.Equal(got, c.want) {
+			t.Errorf("%s: came by %v, want %v", name, got, c.want)
+		}
+		for _, a := range sink.all() {
+			if got, _ := a.Fields["slots"].([]string); a.Event == opruntime.EventRead && !slices.Equal(got, core.CameBy("", "", c.want...).Slots) {
+				t.Errorf("%s: the read is logged as by %v", name, got)
+			}
 		}
 	}
 }

@@ -157,7 +157,7 @@ func fitsAlone(st []byte, floor bool) error {
 func (s *Service) openForTouch(ctx context.Context, rec record, now time.Time) error {
 	switch rec.status() {
 	case core.ApprovalPending:
-		return s.usable(ctx, rec.workspace(), rec.origin())
+		return s.tx(ctx, rec.workspace(), func(q *store.Queries) error { return approvable(ctx, q, rec) })
 	case core.ApprovalApproved:
 		live, err := s.liveStatement(ctx, rec.workspace(), rec.id())
 		if err != nil {
@@ -166,7 +166,7 @@ func (s *Service) openForTouch(ctx context.Context, rec record, now time.Time) e
 		if live != nil && live.Exp.After(now) {
 			return kelso.New(problem.ApprovalClosed, "already approved")
 		}
-		return s.usable(ctx, rec.workspace(), rec.origin())
+		return s.tx(ctx, rec.workspace(), func(q *store.Queries) error { return approvable(ctx, q, rec) })
 	case core.ApprovalExpired:
 		return kelso.New(problem.ApprovalExpired, "approval")
 	}

@@ -25,7 +25,7 @@ func TestTheLastReportOfConsentsHolds(t *testing.T) {
 	}
 	const app = "app_planner"
 	slot := func(change func(*brokerv1.SlotConsents)) *brokerv1.SlotConsents {
-		s := &brokerv1.SlotConsents{ConnectionId: con, Slot: "default", Caller: string(appuse.CallerNamed), Scopes: []string{"read"},
+		s := &brokerv1.SlotConsents{ConnectionId: con, Slot: "default", Occupied: true, Caller: string(appuse.CallerNamed), Scopes: []string{"read"},
 			Consents: []*brokerv1.SlotConsent{{Workspace: true, Scopes: []string{"read"}, Withdrawn: true}, {Apps: []string{app}, Scopes: []string{"read"}}}}
 		if change != nil {
 			change(s)
@@ -58,6 +58,9 @@ func TestTheLastReportOfConsentsHolds(t *testing.T) {
 		{"one from before the restart", brk, 1, 7, nil, appuse.NotAuthorizedForConsumer, appuse.Permitted},
 	} {
 		r := &brokerv1.StateReport{}
+		if step.brk == brk {
+			r = holds(con, record(t, con))
+		}
 		if step.number > 0 {
 			r.Consents = &brokerv1.ConsentReport{Number: step.number, Slots: step.slots}
 		}
@@ -66,7 +69,14 @@ func TestTheLastReportOfConsentsHolds(t *testing.T) {
 		}
 		for consumer, want := range map[string]appuse.Reason{grant.ConsumerPrograms: step.programs, app: step.app} {
 			w.q(func(q *store.Queries) error {
-				err := consents.Check(w.ctx, q, w.wsp, core.Origin{Connection: core.ConnectionID(con), Consumer: consumer, Scopes: []string{"read"}})
+				known, err := consents.Load(w.ctx, q, w.wsp, core.ConnectionID(con))
+				if err != nil {
+					return err
+				}
+				if s, ok := known[core.ConnectionID(con)]["default"]; ok && !s.Occupied {
+					t.Errorf("%s: the slot counts as empty", step.name)
+				}
+				_, err = known.ToCome(core.SlotUse{Connection: core.ConnectionID(con), Consumer: consumer, Scopes: []string{"read"}})
 				got := consents.Withheld(err)
 				if want == appuse.Permitted && err != nil || want != appuse.Permitted && (got == nil || got.Reason != string(want) || got.Detail == "") {
 					t.Errorf("%s: for %s: %+v (%v), want %q", step.name, consumer, got, err, want)
@@ -74,5 +84,39 @@ func TestTheLastReportOfConsentsHolds(t *testing.T) {
 				return nil
 			})
 		}
+	}
+}
+
+// With a connection's record its broker forgets who withdrew, and the gateway may hear from it again after a removal here. Neither
+// is a new consent, so what was withheld stays so, also through the loader that the log uses.
+func TestAWithdrawalOutlivesItsConnection(t *testing.T) {
+	for name, c := range map[string]struct{ removed, deleted bool }{
+		"deleted at the broker": {deleted: true}, "removed here": {removed: true}, "both": {true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRecordWorld(t)
+			kept := func() error {
+				return consents.New(w.world.st.WithWorkspace).Kept(w.ctx, w.wsp, core.CameBy(core.ConnectionID(w.con), grant.ConsumerPrograms))
+			}
+			r := holds(w.con, w.original)
+			r.Consents = &brokerv1.ConsentReport{Number: 1, Slots: []*brokerv1.SlotConsents{{ConnectionId: w.con, Slot: "default", Occupied: true,
+				Standalone: true, Caller: string(appuse.CallerNamed), Consents: []*brokerv1.SlotConsent{{Workspace: true, Withdrawn: true}}}}}
+			w.report(r)
+			if consents.Withheld(kept()) == nil {
+				t.Fatal("the withdrawal isn't known")
+			}
+			if c.removed {
+				w.setStatus("removed")
+			}
+			r = &brokerv1.StateReport{}
+			if !c.deleted {
+				r = holds(w.con, w.original)
+			}
+			r.Consents = &brokerv1.ConsentReport{Number: 2}
+			w.report(r)
+			if err := kept(); consents.Withheld(err) == nil {
+				t.Errorf("what was withheld is handed out: %v", err)
+			}
+		})
 	}
 }

@@ -9,12 +9,13 @@ import (
 // withdrew. The broker decides by it and reports it, so that the gateway decides the same about what came by the credential.
 // It names kelso's own apps and no product of the host's list.
 type Slot struct {
-	Mode    Mode        `json:"mode"`
-	NoList  bool        `json:"no_list,omitempty"` // the host's list couldn't be read, so nobody knows whose an app is
-	Pasted  bool        `json:"pasted,omitempty"`  // as in Credential
-	Caller  Caller      `json:"caller"`
-	Scopes  []string    `json:"scopes"` // as in Credential
-	Entries []SlotEntry `json:"entries"`
+	Mode     Mode        `json:"mode"`
+	Occupied bool        `json:"occupied,omitempty"` // it holds a credential. One without can still say who withdrew
+	NoList   bool        `json:"no_list,omitempty"`  // the host's list couldn't be read, so nobody knows whose an app is
+	Pasted   bool        `json:"pasted,omitempty"`   // as in Credential
+	Caller   Caller      `json:"caller"`
+	Scopes   []string    `json:"scopes"` // as in Credential
+	Entries  []SlotEntry `json:"entries"`
 }
 
 // Caller is how a slot tells who uses it.
@@ -40,6 +41,27 @@ type SlotEntry struct {
 // Decide says whether whoever signed names (grant.Action.Consumer, "" when it isn't known) may use the slot for an operation
 // with these scopes (Use.Scopes).
 func (s Slot) Decide(signed string, scopes []string) Reason {
+	c, who := s.credential(signed)
+	// No service's uses are bound to its app yet (40 Turning a service on), so the app is left out: nothing asks for it.
+	return Decide(c, who, Use{Free: true, Scopes: scopes}, Host{Read: !s.NoList}, s.Mode)
+}
+
+// Kept says whether whoever signed names may still have what came by the slot while it was permitted (Use.Made).
+func (s Slot) Kept(signed string) Reason {
+	c, who := s.credential(signed)
+	if who == (Consumer{Kind: Product}) && !s.NoList {
+		// The list no longer says whose this app is, or whose an entry is. They may be the same, so a withdrawal counts first.
+		for i, e := range s.Entries {
+			if !e.Workspace && !e.Sole && len(e.Apps) == 0 && (who.ID == "" || e.Withdrawn) {
+				who.ID = strconv.Itoa(i)
+			}
+		}
+	}
+	return Decide(c, who, Use{Made: true}, Host{Read: !s.NoList}, s.Mode)
+}
+
+// credential is what the slot says, and who signed names there.
+func (s Slot) credential(signed string) (Credential, Consumer) {
 	c := Credential{Scopes: s.Scopes, Pasted: s.Pasted}
 	who := Consumer{}
 	switch {
@@ -64,6 +86,5 @@ func (s Slot) Decide(signed string, scopes []string) Reason {
 		}
 		c.Entries = append(c.Entries, Entry{Consumer: of, Scopes: e.Scopes, Withdrawn: e.Withdrawn, Earlier: e.Earlier})
 	}
-	// No service's uses are bound to its app yet (40 Turning a service on), so the app is left out: nothing asks for it.
-	return Decide(c, who, Use{Free: true, Scopes: scopes}, Host{Read: !s.NoList}, s.Mode)
+	return c, who
 }

@@ -10,10 +10,12 @@ WHERE (broker_consents.run, broker_consents.number) < (excluded.run, excluded.nu
 RETURNING broker_id;
 
 -- name: ConsentsDropOthers :exec
--- What the report no longer names: @slots are "<connection> <slot>".
+-- What the report no longer names: @slots are "<connection> <slot>". Only of connections that the broker still has (@held) and that
+-- aren't removed: with the record a broker forgets who withdrew, and that is nobody's new consent.
 DELETE FROM credential_consents cc USING connections c
 WHERE cc.workspace_id = @workspace_id AND c.workspace_id = cc.workspace_id AND c.id = cc.connection_id
-  AND c.broker_id = @broker_id::text AND NOT (cc.connection_id || ' ' || cc.slot = ANY (@slots::text[]));
+  AND c.broker_id = @broker_id::text AND c.status <> 'removed' AND c.id = ANY (@held::text[])
+  AND NOT (cc.connection_id || ' ' || cc.slot = ANY (@slots::text[]));
 
 -- name: ConsentsPut :exec
 -- Only for a connection of the broker that says so.

@@ -1,13 +1,13 @@
 package pipeline_test
 
 import (
-	"reflect"
-	"slices"
+	"context"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/reach"
@@ -30,17 +30,10 @@ func TestACallNobodyAgreedToIsntHeld(t *testing.T) {
 			w := newWorld(t)
 			w.app = "app_planner"
 			sent := w.mcpServer(`{"result":{"content":[]}}`)
-			var asked []core.Origin
-			w.permits = func(o core.Origin) error {
-				asked = append(asked, o)
-				return consents.Refusal(appuse.NotAuthorizedForConsumer)
-			}
+			w.agreed(appuse.SlotEntry{Apps: []string{"app_other"}}) // for that product only
 			_, err := call(w)
 			if got := consents.Withheld(err); got == nil || got.Reason != string(appuse.NotAuthorizedForConsumer) || got.Detail == "" {
 				t.Fatalf("answered %v", err)
-			}
-			if len(asked) != 1 || asked[0].Connection != w.conn.Ref.ID || asked[0].Consumer != "app_planner" {
-				t.Errorf("asked for %+v", asked)
 			}
 			if list, _, err := w.approvals.List(t.Context(), w.principal(), core.ApprovalFilter{}); err != nil || len(list) != 0 {
 				t.Errorf("held %d, %v", len(list), err)
@@ -59,32 +52,29 @@ func TestACallNobodyAgreedToIsntHeld(t *testing.T) {
 				}
 				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"no"}}
 			}
-			if _, err := call(w); kelso.CodeOf(err) != problem.PolicyDenied || len(asked) != 1 {
-				t.Errorf("denied: %v, asked %d times", err, len(asked))
+			if _, err := call(w); kelso.CodeOf(err) != problem.PolicyDenied {
+				t.Errorf("denied: %v", err)
 			}
 		})
 	}
 }
 
-// What a call brought is handed out only while whoever it came for may use the connection's credential: a result waits at the
-// gateway, and a person may have withdrawn in between. Once they agree again it is there again.
+// agreed says for whom people agreed to the connection's own credential, in place of what was said before.
+func (w *world) agreed(entries ...appuse.SlotEntry) {
+	w.consents = consents.Known{w.conn.Ref.ID: {"default": {Mode: appuse.Hosted, Occupied: true, Caller: appuse.CallerNamed, Entries: entries}}}
+}
+
+// What a call brought is withheld while whoever it came for has withdrawn: a result waits at the gateway, and a person may have
+// withdrawn in between. Once they agree again it is there again. Nothing else that refuses them a new call withholds it.
 func TestAKeptResultFollowsItsConsent(t *testing.T) {
+	const app = "app_planner"
 	w := newWorld(t)
-	w.app, w.router.Func = "app_planner", okRepo
+	w.app, w.router.Func = app, okRepo
 	w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
 		if !dc.Approved {
 			return core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"ask"}}
 		}
 		return allowAll(d, dc)
-	}
-	var asked []core.Origin
-	withdrawn := false
-	w.permits = func(o core.Origin) error {
-		asked = append(asked, o)
-		if withdrawn {
-			return consents.Refusal(appuse.NotAuthorizedForConsumer)
-		}
-		return nil
 	}
 	resp, err := w.call("github.repo.get", repoIn)
 	if err != nil || resp.Approval == nil {
@@ -98,39 +88,60 @@ func TestAKeptResultFollowsItsConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, withdrawn = range []bool{false, true, false} {
+	workspace := appuse.SlotEntry{Workspace: true}
+	for _, c := range []struct {
+		name     string
+		entries  []appuse.SlotEntry
+		withheld bool
+	}{
+		{"agreed", []appuse.SlotEntry{{Apps: []string{app}}}, false},
+		{"withdrawn", []appuse.SlotEntry{workspace, {Apps: []string{app}, Withdrawn: true}}, true},
+		{"agreed again", []appuse.SlotEntry{{Apps: []string{app}}}, false},
+		{"another withdrew", []appuse.SlotEntry{{Workspace: true, Withdrawn: true}, {Apps: []string{app}}}, false},
+		{"a later sign-in is the workspace's", []appuse.SlotEntry{workspace}, false},
+	} {
+		w.agreed(c.entries...)
 		got, ok := w.results.Look(t.Context(), w.wsp, w.principal(), a)
-		if withdrawn {
+		if c.withheld {
 			if why := consents.Withheld(got.Err); !ok || why == nil || why.Detail == "" || got.Response.Output != nil {
-				t.Errorf("withdrawn: %v %+v", ok, got)
+				t.Errorf("%s: %v %+v", c.name, ok, got)
 			}
 		} else if !ok || got.Err != nil || string(got.Response.Output) != string(done.Output) {
-			t.Errorf("agreed: %v %+v", ok, got)
-		}
-	}
-	for _, o := range asked {
-		if !reflect.DeepEqual(o, asked[0]) || o.Connection != w.conn.Ref.ID || o.Consumer != "app_planner" {
-			t.Errorf("asked for %+v, first for %+v", o, asked[0])
+			t.Errorf("%s: %v %+v", c.name, ok, got)
 		}
 	}
 }
 
-// A service's own tools are called with the sign-in for them, if there is one, and consent counts for that one.
-func TestAToolCallIsDecidedByItsSlots(t *testing.T) {
-	w := newWorld(t)
-	w.mcpServer(`{"result":{"content":[{"type":"text","text":"done"}]}}`)
-	w.policy.Func = allowAll
-	var asked []string
-	w.permits = func(o core.Origin) error { asked = o.Slots; return nil }
-	if _, err := w.callTool("get_me", `{}`); err != nil {
+// A released value waits for its requester like any answer, and is the service's like the answer that it was withheld from.
+func TestAReleasedValueFollowsItsConsent(t *testing.T) {
+	results, known := pipeline.NewResults(nil, 0, 0), consents.Known(nil)
+	w, p, _ := screenWorld(t, func(c *pipeline.Config) {
+		c.Results = results
+		c.Consents = func(context.Context, core.WorkspaceID, ...core.ConnectionID) (consents.Known, error) {
+			return known, nil
+		}
+		c.InternalOps = core.InternalOps{"kelso.content.release@1": fakes.InternalOp(func(core.Approval) ([]byte, error) {
+			return []byte(`{"released":1}`), nil
+		})}
+	})
+	id := holdInternal(t, w, "kelso.content.release", core.CameBy(w.conn.Ref.ID, "app_planner", "mcp"))
+	if _, err := p.ExecuteApproved(t.Context(), w.wsp, id); err != nil {
 		t.Fatal(err)
 	}
-	m, ok := w.cat.Registry().Manifest("github", 1)
-	if !ok {
-		t.Fatal("no manifest")
+	a, err := w.approvals.Get(t.Context(), w.wsp, id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	want := m.SlotsOf(&m.MCP[0])
-	if got := lastCallEntry(t, w)["slots"]; !slices.Equal(asked, want) || !reflect.DeepEqual(got, want) {
-		t.Errorf("asked for %v, the log has %v, want %v", asked, got, want)
+	for _, withdrawn := range []bool{false, true, false} {
+		known = consents.Known{w.conn.Ref.ID: {"mcp": {Mode: appuse.Standalone, Caller: appuse.CallerNamed,
+			Entries: []appuse.SlotEntry{{Apps: []string{"app_planner"}, Withdrawn: withdrawn}}}}}
+		got, ok := results.Look(t.Context(), w.wsp, w.principal(), a)
+		if withdrawn {
+			if !ok || consents.Withheld(got.Err) == nil || got.Response.Internal != nil || got.Once {
+				t.Errorf("withdrawn: %v %+v", ok, got)
+			}
+		} else if !ok || got.Err != nil || got.Response.Internal == nil || !got.Once {
+			t.Errorf("agreed: %v %+v", ok, got)
+		}
 	}
 }

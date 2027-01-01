@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -116,6 +117,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		return core.Approval{}, invalid("summary")
 	}
 	op := opName(d)
+	if !h.Origin.Stated() || !h.Origin.NoService && h.Origin.Connection != d.Connection.ID {
+		return core.Approval{}, internal("hold", errors.New("what the preview came by isn't stated"))
+	}
 	// For op calls the descriptor hash is a function of the input: a dh that doesn't match the sealed input would
 	// let the approver sign one request and the gateway run another.
 	if d.Op != nil {
@@ -163,10 +167,10 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		NoBatch: h.Decision.NoBatch, Locks: h.Locks, Categories: slices.Clone(h.Decision.Categories),
 		DecidedAs: slices.Clone(h.Decision.DecidedAs),
 		Service:   d.Connection.Connector, Rule: rule, TwoPerson: s.ruleOp(op),
-		LongRead: h.LongRead,
+		LongRead: h.LongRead, Origin: &h.Origin,
 	}
-	if h.Origin.Connection != "" {
-		rc.Origin = &h.Origin
+	if !strings.HasPrefix(op, core.InternalOpPrefix) {
+		rc.Use = &core.SlotUse{Connection: d.Connection.ID, Consumer: d.Principal.Consumer(), Slots: d.Slots, Scopes: h.Scopes}
 	}
 	if h.LongRead {
 		rc.ReadAccount = d.Connection.AccountKey
@@ -332,7 +336,7 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 // weaker rule of the one it would join.
 func joinable(rec record, rc recordContext, spec core.ApproverSpec, quorum int) bool {
 	return rec.ctx.Taint == rc.Taint && rec.ctx.WebSession == rc.WebSession && rec.ctx.App == rc.App &&
-		rec.origin().Consumer == (record{ctx: rc}).origin().Consumer &&
+		rec.origin().Consumer == rc.Origin.Consumer &&
 		rec.ctx.Floor == rc.Floor && rec.ctx.NoBatch == rc.NoBatch && int(rec.row.Quorum) == quorum && sameSpec(rec.spec, spec)
 }
 

@@ -13,12 +13,19 @@ import (
 const consentsDropOthers = `-- name: ConsentsDropOthers :exec
 DELETE FROM credential_consents cc USING connections c
 WHERE cc.workspace_id = $1 AND c.workspace_id = cc.workspace_id AND c.id = cc.connection_id
-  AND c.broker_id = $2::text AND NOT (cc.connection_id || ' ' || cc.slot = ANY ($3::text[]))
+  AND c.broker_id = $2::text AND c.status <> 'removed' AND c.id = ANY ($3::text[])
+  AND NOT (cc.connection_id || ' ' || cc.slot = ANY ($4::text[]))
 `
 
-// What the report no longer names: @slots are "<connection> <slot>".
-func (q *Queries) ConsentsDropOthers(ctx context.Context, workspaceID string, brokerID string, slots []string) error {
-	_, err := q.db.Exec(ctx, consentsDropOthers, workspaceID, brokerID, slots)
+// What the report no longer names: @slots are "<connection> <slot>". Only of connections that the broker still has (@held) and that
+// aren't removed: with the record a broker forgets who withdrew, and that is nobody's new consent.
+func (q *Queries) ConsentsDropOthers(ctx context.Context, workspaceID string, brokerID string, held []string, slots []string) error {
+	_, err := q.db.Exec(ctx, consentsDropOthers,
+		workspaceID,
+		brokerID,
+		held,
+		slots,
+	)
 	return err
 }
 

@@ -271,6 +271,9 @@ func (s *ApprovalService) Hold(_ context.Context, h core.HoldRequest) (core.Appr
 		h.RH == nil {
 		return core.Approval{}, kelso.New(problem.InvalidInput, "rh is required for wire:single ops")
 	}
+	if !h.Origin.Stated() || !h.Origin.NoService && h.Origin.Connection != h.Descriptor.Connection.ID {
+		return core.Approval{}, kelso.New(problem.Internal, "hold: what the preview came by isn't stated")
+	}
 	exp := h.Decision.ExpiresIn
 	if exp == 0 {
 		exp = 24 * time.Hour
@@ -289,7 +292,7 @@ func (s *ApprovalService) Hold(_ context.Context, h core.HoldRequest) (core.Appr
 		Op:         op, Tier: h.Descriptor.Tier, Summary: h.Summary, Preview: h.Preview, Bind: h.Bind, Rules: h.Decision.Rules,
 		Approvers: h.Decision.Approvers, Quorum: 1, Status: core.ApprovalPending, CreatedAt: s.now(), ExpiresAt: s.now().Add(exp),
 		Taint: h.Descriptor.Session.Taint, ConfMax: h.Descriptor.Session.ConfMax,
-		Categories: slices.Clone(h.Decision.Categories), DecidedAs: slices.Clone(h.Decision.DecidedAs), DH: h.DH,
+		Categories: slices.Clone(h.Decision.Categories), DecidedAs: slices.Clone(h.Decision.DecidedAs), DH: h.DH, Origin: h.Origin,
 	}
 	if h.Descriptor.Op != nil {
 		a.Effects, a.Critical = h.Descriptor.Op.Effects, h.Descriptor.Op.Critical()

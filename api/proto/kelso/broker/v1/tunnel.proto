@@ -535,6 +535,9 @@ message ExecResult {
   // when it was repeated after a renewed sign-in. Unset when the broker doesn't say. The gateway only counts with it (09 A
   // daily limit).
   optional uint32 calls_sent = 13;
+  // Of an MCP action: the slot of the connection whose credential the session used. Empty when the broker doesn't say, or when
+  // no request went out. The gateway keeps the answer by it (docs/design/40 Where it is decided).
+  string credential_slot = 14;
 }
 
 // ReceiptOpening is what the commitment of a receipt v4 stands for (api/cddl/receipt.cddl, receipt-content). The broker
@@ -716,7 +719,7 @@ message ConsentReport {
   // Orders the reports of one run of the broker (Hello.run), whichever tunnel brings them: a later one has a higher number.
   // Never 0.
   uint64 number = 1;
-  // The slots in which somebody agreed or withdrew, with or without a credential. In every other one nobody is refused.
+  // The slots with a credential, and those in which somebody withdrew. In every other one nobody is refused.
   repeated SlotConsents slots = 2;
 }
 
@@ -732,6 +735,7 @@ message SlotConsents {
   bool no_scopes = 7; // tells none from not known
   repeated SlotConsent consents = 8;
   bool standalone = 9; // StateReport.install_mode as it was for this
+  bool occupied = 10; // the slot holds a credential, so an MCP action that can use several goes no further
 }
 
 message SlotConsent {
