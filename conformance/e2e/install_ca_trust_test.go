@@ -41,7 +41,8 @@ while [ $# -gt 0 ]; do
 done
 case $mode in
 -N) printf 'NSS init\n' >> "$CA_CALLS"; mkdir -p "$db"; : > "$db/cert9.db"; : > "$db/key4.db" ;;
--A) printf 'NSS add\n' >> "$CA_CALLS"; cp "$input" "$db/added.pem"; printf '%s' "$name" > "$db/added.name" ;;
+-A) printf 'NSS add\n' >> "$CA_CALLS"; cp "$input" "$db/added.pem"; printf '%s' "$name" > "$db/added.name"
+ if [ -n "${CA_REPLACEMENT:-}" ]; then cp "$CA_REPLACEMENT" "$CA_CERT"; fi ;;
 -L)
  if [ -n "$name" ]; then
   if [ -f "$db/preexisting.pem" ] && [ "$name" = "old nickname" ]; then cat "$db/preexisting.pem"
@@ -88,8 +89,9 @@ case $1 in
 find-certificate)
  if [ -f "$CA_STORE/mac/cert.pem" ]; then printf 'SHA-256 hash: %s\n' "$CA_FP"; else exit 44; fi ;;
 add-trusted-cert)
- [ "$*" = "add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain $CA_CERT" ] || exit 98
- cp "$CA_CERT" "$CA_STORE/mac/cert.pem" ;;
+ [ "$#" = 9 ] && [ "$1 $2 $3 $4 $5 $6 $7 $8" = "add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain" ] || exit 98
+ cmp "$9" "$CA_CERT" || exit 98
+ cp "$9" "$CA_STORE/mac/cert.pem" ;;
 remove-trusted-cert) [ "${CA_FAIL_MAC_DELETE:-0}" != 2 ] || exit 44 ;;
 
 delete-certificate)
@@ -256,7 +258,9 @@ ca_prepare add "$CA_CERT"; CT_EXEC=0; ca_plan_reset; ca_nss; ca_public_clear`)
 		if err := os.Symlink(t.TempDir(), filepath.Join(f.home, ".pki")); err != nil {
 			t.Fatal(err)
 		}
-		out, err := f.run(t, "ROOT=1 SUDO_USER=", `ca_prepare add "$CA_CERT"; CT_EXEC=0; ca_plan_reset; ca_nss`)
+		out, err := f.run(t, `ROOT=1 SUDO_USER=
+stat() { printf '0\n'; }
+`, `ca_prepare add "$CA_CERT"; CT_EXEC=0; ca_plan_reset; ca_nss`)
 		if err == nil || !strings.Contains(out, "run its import as that user") || f.log() != "" {
 			t.Fatalf("redirected NSS changed: %v\n%s\n%s", err, out, f.log())
 		}
@@ -353,7 +357,7 @@ func TestInstallerCANSSPackageNeedsConsent(t *testing.T) {
 			if err := os.Rename(filepath.Join(f.bins, "certutil"), filepath.Join(f.home, "certutil-available")); err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{"openssl", "sed", "grep", "awk", "mkdir", "rm", "cat", "cp", "install"} {
+			for _, name := range []string{"openssl", "sed", "grep", "awk", "mkdir", "mktemp", "rm", "cat", "cp", "install"} {
 				path, err := exec.LookPath(name)
 				if err != nil {
 					t.Fatal(err)
@@ -462,5 +466,67 @@ CT_EXEC=1; ca_cmd mkdir -p "$HOME/changed"`)
 		if _, err := os.Stat(filepath.Join(f.home, name)); !os.IsNotExist(err) {
 			t.Fatalf("unapproved path %s written: %v", name, err)
 		}
+	}
+}
+
+// TestInstallerCAWithoutHomeCanPreview: systemd-run may omit HOME. Trust assistance resolves the effective user's
+// home and still leaves trust unchanged without a terminal, instead of ending setup before the enrol code.
+func TestInstallerCAWithoutHomeCanPreview(t *testing.T) {
+	for _, setup := range []string{"unset HOME", "HOME="} {
+		t.Run(setup, func(t *testing.T) {
+			f := newCAFixture(t)
+			out, err := f.run(t, setup+`
+id() { printf '1234\n'; }
+getent() { printf 'owner:x:1234:1234:Owner:%s:/bin/sh\n' "${CA_STORE%/stores}"; }
+`, `ca_operation add "$CA_CERT"`)
+			if err != nil || !strings.Contains(out, filepath.Join(f.home, ".pki", "nssdb")) || !strings.Contains(out, "No certificate trust changed") || f.log() != "" {
+				t.Fatalf("missing HOME interrupted setup or changed trust: %v\n%s\n%s", err, out, f.log())
+			}
+		})
+	}
+}
+
+// TestInstallerCAImportUsesTheReviewedCopy: renewing the original CA between NSS and system-store imports must
+// not change the certificate that a person confirmed, or the certificate retained for removal.
+func TestInstallerCAImportUsesTheReviewedCopy(t *testing.T) {
+	f := newCAFixture(t)
+	before, _ := os.ReadFile(f.cert)
+	writeExpiringCert(t, filepath.Join(f.home, "replacement.pem"), time.Hour)
+	out, err := f.run(t, `TRUST_CA=1 CA_REPLACEMENT=$HOME/replacement.pem; export CA_REPLACEMENT`, `ca_operation add "$CA_CERT"`)
+	if err != nil {
+		t.Fatalf("import: %v\n%s", err, out)
+	}
+	changed, _ := os.ReadFile(f.cert)
+	if string(changed) == string(before) {
+		t.Fatal("the fixture did not renew the original between imports")
+	}
+	for _, path := range []string{filepath.Join(f.home, ".pki", "nssdb", "added.pem"), filepath.Join(f.store, "debian", "kelso-"+f.fp+".crt"), f.receipt("cert.pem")} {
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != string(before) {
+			t.Fatalf("reviewed certificate differs at %s: %v", path, err)
+		}
+	}
+}
+
+// TestInstallerCAManualCommandsKeepTheirCopy: refusing assistance must leave the reviewed certificate available
+// after installer temporary files are removed, since the printed commands still name it.
+func TestInstallerCAManualCommandsKeepTheirCopy(t *testing.T) {
+	f := newCAFixture(t)
+	out, err := f.run(t, "", `ca_operation add "$CA_CERT"; rm -rf "$TMP"`)
+	if err != nil {
+		t.Fatalf("manual preview: %v\n%s", err, out)
+	}
+	copies, err := filepath.Glob(filepath.Join(f.dir, "ca", "review.*", "cert.*"))
+	if err != nil || len(copies) != 1 {
+		t.Fatalf("manual commands lost their copy: %v, %d copies", err, len(copies))
+	}
+	public, _ := os.ReadFile(f.cert)
+	retained, err := os.ReadFile(copies[0])
+	if err != nil || string(retained) != string(public) {
+		t.Fatalf("manual certificate changed: %v", err)
+	}
+	info, err := os.Stat(copies[0])
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("reviewed copy is not private: %v", err)
 	}
 }

@@ -748,7 +748,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 		// The broker registered, the installer waited for the owner's enrolment (the first check fails), approved that
 		// broker with its own SAS, and only then the join went on.
 		if order := regexp.MustCompile(`(?s)broker join [^\n]* --register-only\n.*enrol-code --check\n.*enrol-code --check\n` +
-			`.*admin approve-broker --broker brk_fake --sas AAAAA-BBBBB-CCCCC-DDDDD\n.*broker join [^\n]* /run/secrets/kelso_ca\n.*up -d broker\n`); !order.MatchString(calls) {
+			`.*admin approve-broker --broker brk_fake --sas AAAAA-BBBBB-CCCCC-DDDDD\n.*broker join [^\n]* /run/secrets/kelso_ca --allow-changes\n.*broker manage set confirmed\n.*up -d broker\n`); !order.MatchString(calls) {
 			t.Fatalf("the installer didn't register, wait, approve its broker and join, in this order:\n%s", calls)
 		}
 		// The token init minted reached the broker as a file mounted for each run of the join, removed afterwards.
@@ -1337,7 +1337,8 @@ func TestInstallBinaryMode(t *testing.T) {
 		"chown root:kelso-gateway " + filepath.Join(dir, "etc", "gateway", "tls_cert.pem"),
 		"runuser -u kelso-gateway -- " + filepath.Join(prefix, "kelso-gateway") + " init --json --origin " + w.origin + "\n",
 		"runuser -u kelso-broker -- " + filepath.Join(prefix, "kelso-broker") + " join --gateway " + w.origin,
-		" --binding-only\n",
+		" --binding-only --allow-changes\n",
+		"runuser -u kelso-broker -- " + filepath.Join(prefix, "kelso-broker") + " manage set confirmed\n",
 	} {
 		if !bytes.Contains(rl, []byte(want)) {
 			t.Errorf("as root, the installer didn't %q:\n%s", want, rl)

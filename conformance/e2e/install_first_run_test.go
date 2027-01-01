@@ -112,12 +112,13 @@ complete_local_defaults
 // exact record, so this installer mode keeps the host's read-only creation limit.
 func TestInstallerLocalConfirmationRequiresPasskeys(t *testing.T) {
 	fns := installerFunc(t, "choose_changes")
-	cmd := exec.Command("sh", "-c", fns+`
+	script := fns + `
 at_terminal() { return 1; }; section() { :; }; note() { :; }
 HOST=localhost INTERACTIVE=0 CONFIRM=upstream
 choose_changes
 [ -z "$ALLOW_CHANGES" ] && [ "$CONFIRM_NEW_CONNECTIONS" = 0 ]
-`) //nolint:gosec // G204: this repository's installer function
+`
+	cmd := exec.Command("sh", "-c", script) //nolint:gosec // G204: this repository's installer function
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("upstream-only mode widened connection creation: %v\n%s", err, out)
 	}

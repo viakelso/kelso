@@ -67,7 +67,8 @@ The script is short and readable, and is published with its own signature. It:
    attempted trust additions; a failed refresh stays retryable and removable. NSS is read and changed as its user,
    including under sudo, and the macOS keychain trust is restricted to TLS. The root fingerprint and all mutation
    commands are shown before consent; a store change needing commands absent from that preview requires another
-   review. `--untrust-ca` previews removal of
+   review. One private certificate copy supplies all reviewed imports and receipts. It stays for manual commands
+   when assistance is declined or incomplete, and is removed after completed assistance. `--untrust-ca` previews removal of
    those additions and asks once, without downloading a release or removing application state.
 5. Prints the URL to finish setup in the browser: enrol a passkey. **Account, Recovery key** is available immediately;
    Home and the inbox offer an owner-dismissible reminder after a connection works. The page generates the recovery key (X25519) in the browser with WebCrypto, shows it

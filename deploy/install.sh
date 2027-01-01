@@ -1908,32 +1908,33 @@ ca_mark() {
 	mkdir -p "$ct_receipt" || return 1
 	if [ -e "$ct_receipt/cert.pem" ]; then
 		[ "$(ca_hash "$ct_receipt/cert.pem")" = "$ct_fp" ] || return 1
-	else
-		cp "$ct_cert" "$ct_receipt/cert.pem" || return 1
 	fi
+	cp "$ct_cert" "$ct_receipt/cert.pem" || return 1
 	printf '%s\n' "${2:-}" >"$ct_receipt/$1"
 }
 ca_clear() { [ "$CT_EXEC" != 1 ] || rm -f "$ct_receipt/$1"; }
 
 # NSS is read and changed as its user, including when sudo started the installer.
 ca_nss_context() {
-	ct_nss_home=$HOME
+	ct_nss_home=${HOME:-}
 	ct_nss_user=
-	if [ "$ROOT" = 1 ]; then
-		if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
-			ct_nss_uid=$(id -u "$SUDO_USER") || return 1
-			matches '^[0-9]+$' "$ct_nss_uid" && [ "$ct_nss_uid" != 0 ] || return 1
-			ct_nss_home=$(getent passwd "$ct_nss_uid" | cut -d: -f6)
-			case $ct_nss_home in /*) ;; *) return 1 ;; esac
-			ct_nss_user=$SUDO_USER
-		else
-			for ct_nss_path in "$HOME" "$HOME/.pki" "$HOME/.pki/nssdb" "$HOME/.pki/nssdb/"*.db; do
-				if [ -L "$ct_nss_path" ] || { [ -e "$ct_nss_path" ] && [ "$(stat -c %u "$ct_nss_path")" != 0 ]; }; then
-					warn "NSS belongs to another user; run its import as that user."
-					return 1
-				fi
-			done
-		fi
+	if [ "$ROOT" = 1 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+		ct_nss_uid=$(id -u "$SUDO_USER") || return 1
+		matches '^[0-9]+$' "$ct_nss_uid" && [ "$ct_nss_uid" != 0 ] || return 1
+		ct_nss_home=$(getent passwd "$ct_nss_uid" | cut -d: -f6)
+		ct_nss_user=$SUDO_USER
+	elif [ -z "$ct_nss_home" ]; then
+		# A systemd-run install may have no HOME; use its user's home without changing the environment.
+		ct_nss_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+	fi
+	case $ct_nss_home in /*) ;; *) return 1 ;; esac
+	if [ "$ROOT" = 1 ] && [ -z "$ct_nss_user" ]; then
+		for ct_nss_path in "$ct_nss_home" "$ct_nss_home/.pki" "$ct_nss_home/.pki/nssdb" "$ct_nss_home/.pki/nssdb/"*.db; do
+			if [ -L "$ct_nss_path" ] || { [ -e "$ct_nss_path" ] && [ "$(stat -c %u "$ct_nss_path")" != 0 ]; }; then
+				warn "NSS belongs to another user; run its import as that user."
+				return 1
+			fi
+		done
 	fi
 	ct_nss_db=$ct_nss_home/.pki/nssdb
 	if [ "$ct_action" = add ] && [ -n "$ct_nss_user" ]; then
@@ -2145,8 +2146,22 @@ ca_apply() {
 	return "$ct_failed"
 }
 
+# Keep one private certificate copy for the whole review. Retain it when manual commands may still need it.
 ca_prepare() {
-	ct_action=$1 ct_cert=$2
+	ct_action=$1
+	if [ "${3:-}" = frozen ]; then
+		case $2 in
+		"$ct_review_dir"/cert.*) ct_cert=$2 ;;
+		*) die "invalid reviewed certificate path" ;;
+		esac
+	else
+		if [ -z "${ct_review_dir:-}" ]; then
+			mkdir -p "$DIR/ca"
+			ct_review_dir=$(mktemp -d "$DIR/ca/review.XXXXXXXX")
+		fi
+		ct_cert=$(mktemp "$ct_review_dir/cert.XXXXXXXX")
+		cat <"$2" >"$ct_cert" || die "cannot copy the public CA certificate"
+	fi
 	ct_fp=$(ca_hash "$ct_cert")
 	matches '^[A-F0-9]{64}$' "$ct_fp" || die "cannot identify the public CA certificate"
 	ct_receipt=$DIR/ca/trusted/$ct_fp
@@ -2169,6 +2184,7 @@ ca_consent() {
 }
 
 ca_operation() {
+	ct_review_dir=
 	ca_prepare "$1" "$2"
 	say "Review the commands for this user's NSS database and the system trust store:"
 	CT_EXEC=0
@@ -2180,12 +2196,17 @@ ca_operation() {
 	fi
 	if ca_consent; then
 		CT_EXEC=1
-		if ! ca_apply; then warn "Certificate trust did not finish. Use the commands above manually; completed changes are recorded for removal."; fi
+		if ca_apply; then
+			rm -rf "$ct_review_dir"
+		else
+			warn "Certificate trust did not finish. Use the commands above manually; completed changes are recorded for removal."
+		fi
 	fi
 	ca_public_clear
 }
 
 untrust_ca() {
+	ct_review_dir=
 	ct_any=0
 	ct_preview_failed=0
 	CT_EXEC=0
@@ -2194,11 +2215,9 @@ untrust_ca() {
 		ct_has_receipt=0
 		for ct_kind in nss debian fedora mac; do [ ! -f "${ct_saved%/cert.pem}/$ct_kind" ] || ct_has_receipt=1; done
 		[ "$ct_has_receipt" = 1 ] || continue
-		ct_saved_fp=$(ca_hash "$ct_saved")
-		matches '^[A-F0-9]{64}$' "$ct_saved_fp" || die "cannot identify a recorded CA"
-		[ "$ct_saved" = "$DIR/ca/trusted/$ct_saved_fp/cert.pem" ] || die "recorded CA fingerprint differs; nothing removed"
-		ct_any=1
 		ca_prepare remove "$ct_saved"
+		[ "$ct_saved" = "$DIR/ca/trusted/$ct_fp/cert.pem" ] || die "recorded CA fingerprint differs; nothing removed"
+		ct_any=1
 		ca_plan_reset
 		ca_apply || ct_preview_failed=1
 	done
@@ -2213,15 +2232,15 @@ untrust_ca() {
 	ca_consent || return 0
 	CT_EXEC=1
 	ct_remove_failed=0
-	for ct_saved in "$DIR"/ca/trusted/*/cert.pem; do
+	for ct_saved in "$ct_review_dir"/cert.*; do
 		[ -f "$ct_saved" ] || continue
-		ca_prepare remove "$ct_saved"
-		[ "$ct_saved" = "$DIR/ca/trusted/$ct_fp/cert.pem" ] || die "recorded CA changed after preview; nothing further removed"
+		ca_prepare remove "$ct_saved" frozen
 		if ! ca_apply; then
 			warn "CA removal did not finish; its receipt is kept. Use the commands above, or retry."
 			ct_remove_failed=1
 		fi
 	done
+	[ "$ct_remove_failed" != 0 ] || rm -rf "$ct_review_dir"
 	return "$ct_remove_failed"
 }
 

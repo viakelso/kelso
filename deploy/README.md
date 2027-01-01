@@ -241,8 +241,11 @@ not change the machine's system trust store or macOS keychain.
 the installing user's NSS database and the system store. If needed, the preview includes installing `libnss3-tools`
 with apt or `nss-tools` with dnf. A database is initialized only when no current or legacy database files exist;
 an existing or password-protected database is never reset. With sudo, NSS is read and changed as the invoking user.
-Only system tools ask for administrator or database passwords. Refuse the question to use the printed commands
-manually. Firefox, other users and other computers may still need the manual import above.
+Only system tools ask for administrator or database passwords. One private copy under `$DIR/ca/review.*/` supplies
+all commands and receipts for a review. Completed assistance removes that copy; when assistance is declined or
+incomplete it stays so the printed manual commands still work, even after the original CA is renewed. These copies
+contain only public certificates and can be removed after the manual work is finished. Refuse the question to use
+the printed commands manually. Firefox, other users and other computers may still need the manual import above.
 
 **Removing assisted trust.** Before deleting the install folder, use the same installer, mode and folder, for example:
 
