@@ -26,7 +26,7 @@ func TestBrowserSetupOpensItsProfilePage(t *testing.T) {
 			if r.code != 0 {
 				t.Fatalf("%d %s", r.code, r.err)
 			}
-			next := h.g.URL() + "/browser-profiles?worker=brh_den"
+			next := h.g.URL() + "/connections/website?worker=brh_den"
 			if !strings.Contains(r.err, next) {
 				t.Fatalf("no next page: %s", r.err)
 			}
@@ -53,7 +53,7 @@ func TestBrowserSetupCarriesTheFirstLogin(t *testing.T) {
 	h.tty = true
 	followLogin := follow(t, h)
 	h.browse = func(u string) {
-		if !strings.Contains(u, "/browser-profiles?") {
+		if !strings.Contains(u, "/connections/website?") {
 			followLogin(u)
 		}
 	}

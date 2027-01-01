@@ -11,7 +11,7 @@ import { scopeTitle } from "../lib/scopes";
 import { useSession } from "../lib/session";
 import { ErrorAlert, Loading, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
-import { identityOf } from "./connect";
+import { identityOf } from "../lib/install";
 import { type Given, givenCode, KeyCode } from "./new-key";
 import { isManager } from "./users";
 import { bodyOf, type Choice, ChoiceFields, complete, HeldRoleRules, HandoverWarnings, type People, queryOf, reachOf, scopeChoices, wordsOf } from "./workspace-agents";

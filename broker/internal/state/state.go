@@ -200,6 +200,8 @@ type Config struct {
 	Limits *store.Limits
 	// HostList reads the list of the pool's host, which counts instead of the store's own. Only for a broker pool's store.
 	HostList func() (brokerlocal.HostList, error)
+	// CheckInputServers preflights a staged form without holding a state/store write lock. Only pool mail uses it.
+	CheckInputServers func(context.Context, brokerlocal.ConnectionRecord) error
 	// OAuthApp says whether the pool's host has an OAuth app with that client id, and which managing app's own it is, "" for one of
 	// the host's. Only for a broker pool's store.
 	OAuthApp func(connector, client string) (owner string, known bool, err error)
@@ -211,21 +213,22 @@ type Config struct {
 
 // State is the broker-local state. It is safe for concurrent use; changes are serialised.
 type State struct {
-	st        *store.Store
-	ms        *Manifests
-	workspace string
-	broker    string
-	sealing   hpke.Opener
-	prober    Prober
-	now       func() time.Time
-	chain     *store.Chain
-	sources   SourceStore
-	run       string                               // Run
-	limits    *store.Limits                        // nil: an ordinary store
-	poolList  func() (brokerlocal.HostList, error) // Config.HostList
-	oauthApp  func(connector, client string) (owner string, known bool, err error)
-	signIns   func() (*brokerv1.SignInOffers, error)
-	poolLists func() ([]store.ListChange, error) // Config.HostListChanges
+	st                *store.Store
+	ms                *Manifests
+	workspace         string
+	broker            string
+	sealing           hpke.Opener
+	prober            Prober
+	now               func() time.Time
+	chain             *store.Chain
+	sources           SourceStore
+	run               string                               // Run
+	limits            *store.Limits                        // nil: an ordinary store
+	poolList          func() (brokerlocal.HostList, error) // Config.HostList
+	checkInputServers func(context.Context, brokerlocal.ConnectionRecord) error
+	oauthApp          func(connector, client string) (owner string, known bool, err error)
+	signIns           func() (*brokerv1.SignInOffers, error)
+	poolLists         func() ([]store.ListChange, error) // Config.HostListChanges
 
 	mu            sync.Mutex // serialises changes (but no network call) and guards the fields below
 	pending       map[string]pendingCredential
@@ -309,7 +312,8 @@ func New(_ context.Context, c Config) (*State, error) {
 		return nil, err
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
-		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, poolList: c.HostList, oauthApp: c.OAuthApp, signIns: c.SignIns, poolLists: c.HostListChanges, run: rand.Text(), pending: map[string]pendingCredential{},
+		checkInputServers: c.CheckInputServers,
+		prober:            c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, poolList: c.HostList, oauthApp: c.OAuthApp, signIns: c.SignIns, poolLists: c.HostListChanges, run: rand.Text(), pending: map[string]pendingCredential{},
 		numbers: map[string]entryNumber{}, numbersMax: numbersInAll,
 		uses:    map[string]store.Credential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}

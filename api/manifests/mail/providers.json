@@ -1,0 +1,128 @@
+{
+  "checked_on": "2027-01-01",
+  "providers": [
+    {
+      "id": "gmail",
+      "domains": [
+        "gmail.com",
+        "googlemail.com"
+      ],
+      "config": {
+        "imap_host": "imap.gmail.com",
+        "imap_port": "993",
+        "imap_tls": "implicit",
+        "smtp_host": "smtp.gmail.com",
+        "smtp_port": "465",
+        "smtp_tls": "implicit"
+      },
+      "source": "https://developers.google.com/workspace/gmail/imap/imap-smtp",
+      "password_help_url": "https://support.google.com/accounts/answer/185833?hl=en",
+      "app_password": true
+    },
+    {
+      "id": "fastmail",
+      "domains": [
+        "fastmail.com",
+        "fastmail.fm"
+      ],
+      "config": {
+        "imap_host": "imap.fastmail.com",
+        "imap_port": "993",
+        "imap_tls": "implicit",
+        "smtp_host": "smtp.fastmail.com",
+        "smtp_port": "465",
+        "smtp_tls": "implicit"
+      },
+      "source": "https://www.fastmail.com/help/articles/1500000278342/",
+      "password_help_url": "https://www.fastmail.com/help/articles/360058752854/app-passwords/",
+      "app_password": true
+    },
+    {
+      "id": "icloud",
+      "domains": [
+        "icloud.com",
+        "me.com",
+        "mac.com"
+      ],
+      "config": {
+        "imap_host": "imap.mail.me.com",
+        "imap_port": "993",
+        "imap_tls": "implicit",
+        "smtp_host": "smtp.mail.me.com",
+        "smtp_port": "587",
+        "smtp_tls": "starttls"
+      },
+      "source": "https://support.apple.com/en-us/102525",
+      "password_help_url": "https://support.apple.com/en-us/102654",
+      "app_password": true
+    },
+    {
+      "id": "yahoo",
+      "domains": [
+        "yahoo.com",
+        "yahoo.co.uk",
+        "yahoo.de",
+        "ymail.com",
+        "rocketmail.com"
+      ],
+      "config": {
+        "imap_host": "imap.mail.yahoo.com",
+        "imap_port": "993",
+        "imap_tls": "implicit",
+        "smtp_host": "smtp.mail.yahoo.com",
+        "smtp_port": "465",
+        "smtp_tls": "implicit"
+      },
+      "source": "https://help.yahoo.com/kb/imap-settings-sln4075.html",
+      "password_help_url": "https://help.yahoo.com/kb/imap-settings-sln4075.html",
+      "app_password": true
+    },
+    {
+      "id": "gmx",
+      "domains": [
+        "gmx.de",
+        "gmx.net"
+      ],
+      "config": {
+        "imap_host": "imap.gmx.net",
+        "imap_port": "993",
+        "imap_tls": "implicit",
+        "smtp_host": "mail.gmx.net",
+        "smtp_port": "587",
+        "smtp_tls": "starttls"
+      },
+      "source": "https://hilfe.gmx.net/pop-imap/imap/imap-serverdaten.html",
+      "setup_help_url": "https://hilfe.gmx.net/pop-imap/einschalten.html",
+      "imap_must_be_enabled": true
+    },
+    {
+      "id": "web-de",
+      "domains": [
+        "web.de"
+      ],
+      "config": {
+        "imap_host": "imap.web.de",
+        "imap_port": "993",
+        "imap_tls": "implicit",
+        "smtp_host": "smtp.web.de",
+        "smtp_port": "587",
+        "smtp_tls": "starttls"
+      },
+      "source": "https://hilfe.web.de/pop-imap/imap/imap-serverdaten.html",
+      "setup_help_url": "https://hilfe.web.de/pop-imap/einschalten.html",
+      "imap_must_be_enabled": true
+    },
+    {
+      "id": "microsoft-personal",
+      "domains": [
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "msn.com"
+      ],
+      "config": {},
+      "source": "https://support.microsoft.com/en-us/outlook/settings-for-imap4-access-to-microsoft-personal-email-accounts",
+      "password_unavailable": true
+    }
+  ]
+}

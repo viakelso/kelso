@@ -1823,9 +1823,10 @@ export function handlers(w: World) {
   // Test control, mock only.
   out.push(
     http.post("*/__mock/browser-profiles",async({request})=>{
-      const b=await request.json() as {items?: S["BrowserProfile"][];workers?: S["BrowserProfileWorker"][]};
+      const b=await request.json() as {items?: S["BrowserProfile"][];workers?: S["BrowserProfileWorker"][];hosts?: S["BrowserHost"][]};
       if(b.items)w.browserProfiles.items=new Map(b.items.map(v=>[v.id,v]));
       if(b.workers)w.browserProfiles.workers=b.workers;
+      if(b.hosts)w.browserProfiles.hosts=b.hosts;
       return json({ok:true});
     }),
     http.get("*/__mock/log", () => json({ log: w.log, stepUps: w.stepUps, opened: w.opened, consent: w.appsWorld.lastConsent, decidedTTL: w.decidedTTL ?? null })),

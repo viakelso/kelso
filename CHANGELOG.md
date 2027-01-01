@@ -18,6 +18,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
 
+- Pool brokers can stage sealed mail passwords with editable per-try servers and one login/password for IMAP and
+  optional SMTP. Activation makes them usable; probes send no test message. Offers include local provider defaults,
+  app-password help and a warning that personal Microsoft mail does not support password sign-in. The gateway's
+  customer-account Connect routes remain unavailable on a real gateway.
+
 - A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
   wake the gateway that handled them; periodic discovery still recovers work after an interruption.
 
@@ -51,6 +56,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   unconfirmed until the worker explicitly answers. Confirmed deletions leave the list; a manager can put an unconfirmed
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
+
+- Connect website accounts from the account list, with the setup command when a worker is needed and the live
+  sign-in controls after creating a profile. The installer offers the same optional setup command.
 
 - Browser setup can carry the first CLI sign-in, open the profile page after enrolment, and wait for a person
   to finish signing in before updating. An unknown sign-in count leaves the worker running; an unclean stop names

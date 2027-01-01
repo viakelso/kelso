@@ -214,7 +214,7 @@ export function Device() {
                 This request is {found.status}.{" "}
                 {found.status === "approved" ? (
                   <>
-                    It shows on{" "}
+                    {found.pairing ? "After the CLI finishes saving its login, it shows on" : "It shows on"}{" "}
                     <Link to="/devices" className="underline underline-offset-2">
                       Devices
                     </Link>

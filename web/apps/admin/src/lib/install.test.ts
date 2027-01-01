@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+
 import { describe, expect, it } from "vitest";
 
-import { hostCommand, loginCommand, onlyThisComputer } from "./install";
+import { browserSetupCommand, hostCommand, loginCommand, onlyThisComputer } from "./install";
 
 const compose = { compose: true, private_ca: false };
 const binary = { compose: false, private_ca: false };
@@ -32,4 +35,46 @@ describe("onlyThisComputer", () => {
     for (const h of ["localhost", "LOCALHOST", "kelso.localhost", "127.0.0.1", "127.1.2.3", "[::1]"]) expect(onlyThisComputer(h), h).toBe(true);
     for (const h of ["kelso.example.org", "localhost.example.org", "127.0.0.1.example.org", "192.0.2.7"]) expect(onlyThisComputer(h), h).toBe(false);
   });
+});
+
+
+describe("browser setup command", () => {
+  const id = "kelso-gw:" + "a".repeat(52);
+  it("carries public identity and the private-CA policy without a separate login command", () => {
+    expect(browserSetupCommand("https://kelso.example.org", id, { compose: true, private_ca: true })).toBe(`kelso browser setup --gateway https://kelso.example.org --gateway-identity ${id} --tls-binding-only`);
+    expect(browserSetupCommand("https://kelso.example.org", id, binary)).toBe(`kelso browser setup --gateway https://kelso.example.org --gateway-identity ${id}`);
+    expect(browserSetupCommand("https://kelso.example.org", undefined, binary)).toBe("kelso browser setup --gateway https://kelso.example.org");
+  });
+});
+
+// The copied command must reach kelso with the bracketed origin as one argument even in a glob-refusing shell.
+describe("IPv6 setup arguments", () => {
+  for (const origin of ["https://[::1]", "https://[2001:db8::1]:8443"]) {
+    it(`quotes ${origin} for login and setup`, () => {
+      for (const command of [loginCommand(origin, undefined, binary), browserSetupCommand(origin, undefined, binary)]) {
+        const args = execFileSync("bash", ["-O", "failglob", "-c", `set -- ${command}; printf '%s\\n' "$@"`], { encoding: "utf8" }).trim().split("\n");
+        expect(args.at(-1)).toBe(origin);
+      }
+    });
+  }
+});
+
+// Run the installer's real final handoff with its display and state dependencies stubbed.
+it("the installer also gives IPv6 login and setup arguments to the shell intact", () => {
+  const installer = readFileSync(new URL("../../../../../deploy/install.sh", import.meta.url), "utf8");
+  const quoted = installer.match(/^quoted\(\).*$/m)![0];
+  const finish = installer.match(/^finish\(\) \{[\s\S]*?^\}/m)![0];
+  for (const origin of ["https://[::1]", "https://[2001:db8::1]:8443"]) {
+    const output = execFileSync("sh", ["-c", `${quoted}
+${finish}
+section() { :; }; note() { :; }; half_made() { :; }; state_get() { :; }
+copy_block() { case "$2" in 'kelso '*) printf '%s\\n' "$2" ;; esac; }
+finish`], { encoding: "utf8", env: { ...process.env, ORIGIN: origin, GID: "kelso-gw:" + "a".repeat(52), DIR: "/nonexistent", BR_ETC: "/nonexistent", MODE: "binary", TLS: "public", UPGRADE: "1", HOST: "[::1]" } });
+    const commands = output.trim().split("\n");
+    expect(commands).toHaveLength(2);
+    for (const command of commands) {
+      const args = execFileSync("bash", ["-O", "failglob", "-c", `set -- ${command}; printf '%s\\n' "$@"`], { encoding: "utf8" }).trim().split("\n");
+      expect(args[args.indexOf("--gateway") + 1]).toBe(origin);
+    }
+  }
 });

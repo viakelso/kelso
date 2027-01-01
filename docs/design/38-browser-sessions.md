@@ -1,8 +1,8 @@
 # 38. Browser sessions
 
 > **State:** proposed ([ADR-0062](../adr/0062-browser-sessions.md), [#279](https://github.com/viakelso/kelso/issues/279)).
-> The gateway, its agent socket and CLI wrapper, and profile management exist for **kelso's own worker**
-> ([annex](38-browser-host.md)). Person sign-in and the live viewer are the next step; a cloud provider follows.
+> The gateway, agent socket, CLI wrapper, profile management, person sign-in and live viewer exist for
+> **kelso's own worker** ([annex](38-browser-host.md)). Setup joins the Website account flow. Other providers remain planned.
 > What has to change in the code is in [What exists](#what-exists).
 
 An agent works in a real browser that is already signed in, for the services that have no usable API. The browser runs at a
@@ -43,8 +43,10 @@ to advance beyond the value read before this start. That report advances only wh
 not on a pause or withdrawal. Failure shows the worker's last messages and names the recovery command. With
 `--enrol-again`, an owned active worker receives a fresh certificate after confirmation and passkey step-up, keeping
 its key, memory and profile volumes. This also repairs a certificate refused after replacement of the worker CA.
-A worker already known to be paused is refused at once with advice to resume it. Setup opens the ordinary Browser profiles page after worker enrolment, carrying the worker selection in the page address.
-Create a profile there and sign in through its live view. `--no-browser` prints the page instead. The address holds no
+A worker already known to be paused is refused at once with advice to resume it. Setup opens the Website accounts page after worker enrolment, carrying the worker selection in the page address.
+Create a profile there and sign in through its live view. The account list and new-account page each offer Website as
+one line; requirements and the setup command appear only after choosing it. The installer names the same command as an
+optional step. Enter the website address in the live browser, rather than asking for it twice. `--no-browser` prints the page instead. The address holds no
 viewer secret. An installation or account page can carry the public `--gateway` and `--gateway-identity` details into
 setup; it uses the ordinary CLI sign-in and remembers its profile. `--tls-binding-only` has the same meaning as at login.
 
@@ -61,6 +63,10 @@ explicitly choosing `--interrupt-sign-in`. After Docker stop it checks the worke
 exit prints that some profiles may not have been saved and points to their profile pages. A clean process exit is not
 proof of every profile's saved state.
 
+The account list sends browser profiles to their profile page. Their sign-ins live on the worker, so an active profile
+is not presented as missing a broker credential. Readiness does not assert that a particular website is signed in; only
+the worker's explicit save confirmation marks the person session as saved.
+
 ## Managing profiles now
 
 The Browser profiles page and `kelso browser profiles` have the same lifecycle: create, list, show, rename, pause,
@@ -71,7 +77,7 @@ worker; moving its saved sign-ins is not a setting.
 
 The default is a personal profile and **all public sites**. No second choice of agent access is made: the person's
 existing connection permissions apply, including Full access without approval. Creating an empty profile starts no
-browser. An agent can use it for public browsing immediately. Person sign-in through its live view follows separately.
+browser. An agent can use it for public browsing immediately. The profile page offers person sign-in through its live view.
 The page names the recorded worker owner, or the approver of a shared worker. That record identifies who enrolled or
 approved it, not who physically operates the machine today.
 

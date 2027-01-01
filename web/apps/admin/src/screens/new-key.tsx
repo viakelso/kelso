@@ -12,7 +12,7 @@ import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
 import { Command, ErrorAlert, when } from "../lib/ui";
 import { useAction } from "../lib/use-async";
-import { identityOf } from "./connect";
+import { identityOf } from "../lib/install";
 
 export type Given = Schemas["AgentKeyCode"] & { command: string };
 
