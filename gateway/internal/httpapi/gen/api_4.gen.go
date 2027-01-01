@@ -1084,10 +1084,10 @@ type ManagedServiceAccess struct {
 	// Page The connector's manual revocation page, when known.
 	Page *string `json:"page,omitempty"`
 
-	// Reason A stable reason code; empty when none is needed.
+	// Reason A stable reason code; empty when none is needed. With not_attempted: individual_disconnect_not_supported, the account was disconnected, which doesn't end the access at the service yet; user_removed, its user was removed, which doesn't either; credential_out_of_reach, the credential was in a store that the workspace has no more, so nobody can end the access with it.
 	Reason string `json:"reason"`
 
-	// State not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Individual disconnect currently reports not_attempted with reason individual_disconnect_not_supported.
+	// State not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Today it is always not_attempted.
 	State ManagedServiceAccessState `json:"state"`
 }
 

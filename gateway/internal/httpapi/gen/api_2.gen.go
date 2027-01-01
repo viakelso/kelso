@@ -722,8 +722,10 @@ type Connection struct {
 	AppClientId  *string `json:"app_client_id,omitempty"`
 
 	// Broker The broker that holds the connection's record and credentials; absent until a broker has recorded it.
-	Broker      *string `json:"broker,omitempty"`
-	BrokerGroup string  `json:"broker_group"`
+	Broker *string `json:"broker,omitempty"`
+
+	// BrokerGroup Empty for a managed user.
+	BrokerGroup string `json:"broker_group"`
 
 	// Config The connection's config (its host, for connectors whose fence takes one). It can't change over the tunnel: a connection for another host is a new connection.
 	Config           *map[string]string `json:"config,omitempty"`

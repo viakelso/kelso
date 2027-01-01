@@ -418,7 +418,10 @@ func caseUsers(r *run) {
 	r.refused(r.exchange(r.App, ws, "u1", "ops:read"), "user_unknown", "")
 	r.refused(r.api(act, get, "/v1/connections", nil), "user_unknown", "")
 	r.refused(r.manage(get, path, nil), "user_unknown", "")
-	r.check(r.connection(ws, con)["state"] == "destroyed", "removing a user leaves a credential")
+	left := r.connection(ws, con)
+	r.check(left["state"] == "destroyed", "removing a user leaves a credential")
+	access, _ := left["service_access"].(map[string]any)
+	r.check(access["state"] == "not_attempted" && access["reason"] == "user_removed", "removing a user states the service outcome %v", access)
 	r.is(r.manage(del, path, nil), http.StatusOK)
 	r.refused(r.manage(del, "/"+ws+"/users/nobody", nil), "user_unknown", "")
 
@@ -1106,6 +1109,9 @@ func caseAccountReads(r *run) {
 	r.refused(r.api(second, post, "/v1/watches", watchBody), "not_found", "")
 	account := r.is(r.api(act, get, "/v1/connections/"+own, nil), http.StatusOK)
 	r.check(account.text("account_id") == octocat.Account && account.text("owner") == user && account.text("state") != "", "the account has no owner, identity or state")
+	for _, k := range []string{"broker", "management_mode", "local_delete_command", "stored_ceiling", "fence", "setup"} {
+		r.check(account.body[k] == nil, "the user reads %s, which is the operator's", k)
+	}
 	r.refused(r.api(act, get, "/v1/connections/"+other, nil), "not_found", "")
 	r.refused(r.api(second, get, "/v1/connections/"+own, nil), "not_found", "")
 	foreign := r.acting(r.workspace(), "u1")
@@ -1126,6 +1132,13 @@ func caseAccountReads(r *run) {
 	r.check(gone.object("service_access")["page"] != nil && gone.object("service_access")["instructions"] != nil, "the connector gives no manual service-ending guidance")
 	list = r.is(r.api(act, get, "/v1/connections", nil), http.StatusOK)
 	r.check(len(list.items()) == 1 && list.items()[0]["id"] == keep, "disconnecting one account changed the user's other accounts")
+	removed := r.is(r.api(act, get, "/v1/connections/"+own, nil), http.StatusOK)
+	r.check(removed.text("status") == "removed" && removed.text("state") == "removed" && removed.text("account_id") == octocat.Account, "the user's removed account reads %v", removed.body)
+	r.refused(r.api(second, get, "/v1/connections/"+own, nil), "not_found", "")
+	r.check(len(r.is(r.api(act, get, "/v1/connections?include_removed=true", nil), http.StatusOK).items()) == 2, "include_removed doesn't list the removed account")
+	list = r.is(r.api(act, get, "/v1/connections?status=removed", nil), http.StatusOK)
+	r.check(len(list.items()) == 1 && list.items()[0]["id"] == own, "the removed accounts aren't exactly the one")
+	r.check(len(r.is(r.api(second, get, "/v1/connections?include_removed=true", nil), http.StatusOK).items()) == 1, "another user sees the removed account")
 	r.refused(r.api(act, post, "/v1/connections/"+own+"/ops/github.issue.get", object{"owner": "octocat", "name": "hello", "number": 7}), "not_found", "")
 	for who, id := range map[string]string{act: keep, second: other} {
 		r.is(r.api(who, post, "/v1/connections/"+id+"/ops/github.issue.get", object{"owner": "octocat", "name": "hello", "number": 7}), http.StatusOK)

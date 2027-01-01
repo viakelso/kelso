@@ -11,6 +11,12 @@ SELECT * FROM connections WHERE workspace_id = @workspace_id AND status <> 'remo
 SELECT * FROM connections WHERE workspace_id = @workspace_id AND NOT (status = 'removed' AND label = id)
 ORDER BY label, id LIMIT 5000;
 
+-- name: ConnectionsOfUser :many
+-- A user's own connections after one, by id: as ConnectionListWithRemoved, or without removed ones.
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND scope = 'personal' AND owner_user_id = @user_id::text
+  AND (status <> 'removed' OR @removed::bool AND label <> id) AND id > @after::text
+ORDER BY id LIMIT @lim;
+
 -- name: ConnectionSetAppState :execrows
 -- Records the state announced to client apps, only when it is still prev (NULL included): the instance whose update
 -- lands announces the change; another that read the same prev changes nothing.
@@ -76,7 +82,7 @@ UPDATE connections SET end_stop = 0 WHERE workspace_id = @workspace_id AND id = 
 
 -- name: ManagedConnections :many
 -- The connections of a managed workspace's users as its app sees them, removed ones included: never one without an account.
-SELECT sqlc.embed(c), u.external_id::text AS external_id
+SELECT sqlc.embed(c), u.external_id::text AS external_id, (u.status IN ('left', 'deleted'))::bool AS user_removed
 FROM connections c JOIN users u ON u.workspace_id = c.workspace_id AND u.id = c.owner_user_id
 WHERE c.workspace_id = @workspace_id AND c.scope = 'personal' AND c.status <> 'pending' AND c.account_id IS NOT NULL AND u.external_id IS NOT NULL
   AND (@external_id::text = '' OR u.external_id = @external_id) AND (@id::text = '' OR c.id = @id)

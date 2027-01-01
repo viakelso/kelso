@@ -70,12 +70,12 @@ ON CONFLICT (workspace_id, connection_id) DO UPDATE SET
   credential_expires_at = excluded.credential_expires_at;
 
 -- name: ConnectionActivityList :many
--- Every connection's row, or one connection's (@connection_id; NULL for all).
+-- Every connection's row, or those of @connection_ids (NULL for all).
 SELECT * FROM connection_activity
-WHERE workspace_id = @workspace_id AND (sqlc.narg(connection_id)::text IS NULL OR connection_id = sqlc.narg(connection_id));
+WHERE workspace_id = @workspace_id AND (sqlc.narg(connection_ids)::text[] IS NULL OR connection_id = ANY(sqlc.narg(connection_ids)::text[]));
 
 -- name: ConnectionWatchSummary :many
--- Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
+-- Per connection (every one, or @connection_ids alone): its sources by state, the latest batch any of them
 -- delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
 -- the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
 -- sources that budget slows (poll_budget_shared). Times are Unix seconds, 0 for none (an aggregate over no value).
@@ -99,5 +99,5 @@ SELECT s.connection_id,
                                          AND w.status = 'paused' AND w.paused_reason = 'policy')::int AS watches_paused_policy
 FROM sources s
 WHERE s.workspace_id = @workspace_id AND s.status <> 'removed'
-  AND (sqlc.narg(connection_id)::text IS NULL OR s.connection_id = sqlc.narg(connection_id))
+  AND (sqlc.narg(connection_ids)::text[] IS NULL OR s.connection_id = ANY(sqlc.narg(connection_ids)::text[]))
 GROUP BY s.workspace_id, s.connection_id;

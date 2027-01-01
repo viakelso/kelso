@@ -64,6 +64,9 @@ users who may approve, because there is no owner to fall back on.
 A managed user's token and its derived agents read `/v1/me` and only that user's own accepted personal accounts with
 `GET /v1/connections` and `GET /v1/connections/{id}`. Token selection and the operator's connector ceiling still narrow
 that view; pending proposals and other users' accounts are absent. Ordinary app-consent records are not involved.
+They get a reduced view of a connection: the account, its connector, whether it works or why not, and what it can do. What
+concerns the operator (brokers, ceilings, the OAuth app, set-up steps, host commands) is left out. A removed account stays
+readable by its id and with `include_removed`. `/v1/me` names no page of the gateway's web admin, which these users can't open.
 The product disconnects an account through its management route; the user's act key cannot destroy credentials.
 
 ## The ceiling and the stop
@@ -1363,9 +1366,11 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   The app isn't left to guess: `credentials` says `destroyed`, `not_confirmed` or `none`. With `not_confirmed` the product
   should have the person end the access at the service.
 - **At the service.** Whole-workspace deletion tries eligible service endings in the pool before removing its store,
-  as [40](40-oauth-app-use.md#revoking-at-the-service) describes. Individual disconnect currently destroys kelso's own
-  copy without attempting a service ending. Its `service_access` object says `not_attempted` with reason
-  `individual_disconnect_not_supported`, plus the connector's manual revocation page and instructions when known.
+  as [40](40-oauth-app-use.md#revoking-at-the-service) describes. Disconnecting an account or removing its user currently
+  destroys kelso's own copy without attempting a service ending. The connection's `service_access` then says `not_attempted`,
+  plus the connector's manual revocation page and instructions when known. Its `reason` is
+  `individual_disconnect_not_supported`, `user_removed`, or `credential_out_of_reach` when the credential was in a store
+  that the workspace has no more. A connection that only the workspace's deletion ended has none.
   The service may still list the access until the person removes it there. This replaces `provider_revocation`;
   there is no compatibility copy. The per-connection vocabulary also has `ending`, `ended`, `not_ended` and
   `not_known`, for a later implementation of individual service ending. Ending one connection must not end another

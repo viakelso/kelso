@@ -363,7 +363,7 @@ func TestWhoSetTheCredential(t *testing.T) {
 		t.Helper()
 		var out string
 		w.q(func(q *store.Queries) error {
-			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), &c.Id)
+			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), []string{c.Id})
 			if err == nil && len(rows) == 1 && rows[0].CredentialSetBy != nil {
 				out = *rows[0].CredentialSetBy
 			}

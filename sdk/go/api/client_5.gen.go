@@ -661,6 +661,8 @@ func (c *Client) ConfirmWithPasskeyWithBody(ctx context.Context, challengeId str
 
 // GetConnection One visible connection, by id or label; a removed one too (read only, with its local_delete_command).
 //
+// A managed user's token and its derived agents get the reduced view of GET /v1/connections, without an ETag.
+//
 // Corresponds with GET /v1/connections/{connection} (the `GetConnection` operationId).
 func (c *Client) GetConnection(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetConnectionRequest(c.Server, connection)

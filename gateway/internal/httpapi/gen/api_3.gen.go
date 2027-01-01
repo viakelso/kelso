@@ -1158,7 +1158,7 @@ type ManagedConnection struct {
 	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
 	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
 
-	// ServiceAccess Once destruction is ordered, what this individual disconnect did at the service. kelso has deleted or is deleting its own copy; the service may still list the access until the person removes it there.
+	// ServiceAccess Once the account is disconnected or its user removed, what that did at the service, which may still list the access until the person removes it there. Absent for a connection that only the deletion of its workspace ended: the workspace's service_access counts those.
 	ServiceAccess *ManagedServiceAccess `json:"service_access,omitempty"`
 
 	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,

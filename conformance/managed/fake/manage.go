@@ -365,6 +365,9 @@ func (g *Gateway) deleteUser(c *call) (int, any, *refusal) {
 	for _, k := range c.w.Connections {
 		if k.UserID == u.ID {
 			g.destroy(k)
+			if k.Unended == "" {
+				k.Unended = "user_removed"
+			}
 		}
 	}
 	return http.StatusOK, viewUser(u), nil
@@ -416,9 +419,9 @@ func (g *Gateway) viewConnection(k *connection) map[string]any {
 		if g.has("backup days") {
 			m["backup_days"] = backupDays
 		}
-		fallthrough
-	default:
-		access := map[string]any{"state": "not_attempted", "reason": "individual_disconnect_not_supported"}
+	}
+	if k.Unended != "" {
+		access := map[string]any{"state": "not_attempted", "reason": k.Unended}
 		if raw, err := manifests.Get(k.Connector, 1); err == nil {
 			var guide struct {
 				EndAccess struct{ Page, Instructions string } `json:"end_access"`
@@ -466,6 +469,7 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 		g.endSignIns(c.w, k)
 	}
 	g.destroy(k)
+	k.Unended = "individual_disconnect_not_supported"
 	g.tickDestruction(c.w, g.now())
 	if k.State != "destroyed" || k.Repeated {
 		return http.StatusAccepted, g.viewConnection(k), nil
