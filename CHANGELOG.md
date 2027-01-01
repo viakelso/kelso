@@ -19,6 +19,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
   endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
 
+- Managed workspace deletion now records per-service counts of accesses kelso did not end, with the service's manual
+  revocation page and instructions. The managed workspace API adds `service_access` entries with `service`, `not_ended`,
+  `page` and `instructions`, as specified in [the managed workspace design](docs/design/37-managed-workspaces.md). Every service manifest adds
+  `end_access.page` and `end_access.instructions`; GitHub alone also declares the single-token recipe in
+  `end_access.single_token`. This change sends no revocation requests and retains no account names. Upgrade brokers before gateways:
+  older manifest decoders reject these new fields; update every gateway of the installation together before the first release.
+
 - Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
   cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
   `kelso-gateway admin managed-workspaces list --state deleting` command and check `CAN BE RESTORED`; `no more` means the deletion
@@ -34,12 +41,28 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
+- Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
+  to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
+  paste and coalesces pointer movement.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
   release, update all gateways of an installation together; running older and newer gateways together is not supported.
 
+- Broker pools now try to end an independently issued GitHub token before destroying a deleted workspace's store.
+  The pool host sets `service_ending_for` in `broker.json`: seven days by default, a positive duration such as `24h`, or
+  `none` for one attempt of at most ten seconds. Other services, pasted or older tokens and refresh pairs name their
+  manual page. The API adds `ended` and `not_known` counts to `service_access`; `not_ended` may now be zero. Pool removal
+  orders carry a purpose, absent or unknown means removal only, and confirmations carry service outcomes. Upgrade broker
+  pools before gateways and update gateways together before the first release. See [the first step](docs/design/40-oauth-app-use.md#first-step-pooled-workspace-deletion)
+  for retries, restoration and existing app-secret destination pins. Standalone brokers keep their existing behavior.
+
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
+
+- Pool operators can set server admission once per service with `kelso-broker pool sign-in-servers`: public
+  servers plus any listed trusted private origins, or only a list. The command explains what is open and what is
+  closed. This prepares staged mail, Mattermost and self-run GitLab; it does not enable those sign-in methods yet.
 
 ### Services
 

@@ -80,7 +80,7 @@
 #   1.2.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
 #   1.1.0  Lists across the account's projects, to-dos, approvals and the merge, as above.
 id: gitlab
-version: 1.20.0
+version: 1.21.0
 contract: 1
 title: GitLab
 
@@ -93,6 +93,10 @@ config:
     description: "The most labels or assignees one op names (a list's label filter, the labels one change adds and those it removes, the assignees one write sets), from 1 up. GitLab itself takes at most 200 assignees."
     pattern: "^[1-9][0-9]*$"
     default: "20"
+
+end_access:
+  page: https://docs.gitlab.com/integration/oauth_provider/
+  instructions: "On your GitLab server revoke the app under Authorized applications, or revoke a pasted token under Access tokens."
 
 auth:
   variants:

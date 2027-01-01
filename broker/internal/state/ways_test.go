@@ -24,12 +24,14 @@ func TestEveryWayOutIsDecided(t *testing.T) {
 		"internal/outbound.Outbound.credential": "usable",
 		"internal/outbound.Outbound.do":         "usable", // again after a renewal
 		"internal/outbound.download.request":    "permitSlot",
+		"internal/pool.Pool.endToken":           "EndingCredential", // the ending mark and original slot fence
 		"internal/streams.runner.emit":          "may",
 	}
 	undecided := map[string]string{
-		"internal/outbound.Outbound.send":   "do and its redirects, with the credential that was decided",
-		"internal/mail.Transport.dial":      "with the password that credential decided, or a probe's",
-		"internal/watch.PollScheduler.emit": "each request of the poll was decided just before",
+		"internal/outbound.Outbound.send":        "do and its redirects, with the credential that was decided",
+		"internal/mail.Transport.dial":           "with the password that credential decided, or a probe's",
+		"internal/pool.SignInServer.DialContext": "only a guarded TCP connection, no credential; its adapter must decide use before sending one",
+		"internal/watch.PollScheduler.emit":      "each request of the poll was decided just before",
 
 		"internal/outbound.Outbound.probeSend": "a check says whose a credential is, to whoever manages the connection",
 		"internal/state.State.check":           "the same",

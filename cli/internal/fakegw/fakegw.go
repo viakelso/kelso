@@ -48,6 +48,7 @@ type Gateway struct {
 	Now     func() time.Time
 
 	// Browser is its browser session (browser_sessions.go).
+	PersonSignIns  map[string]gen.BrowserPersonSession
 	Profiles       []gen.BrowserProfile
 	ProfileWorkers []gen.BrowserProfileWorker
 	Browser        Browser

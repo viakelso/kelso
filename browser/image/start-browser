@@ -32,4 +32,8 @@ env -u NEKO_MEMBER_OBJECT_USERS chromium "${flags[@]}" --no-first-run --disable-
   --user-data-dir=/profile --remote-debugging-port=9222 --autoplay-policy=no-user-gesture-required \
   --proxy-server="socks5://$PROXY" --proxy-bypass-list='<-loopback>' \
   --host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE ${PROXY%:*}" about:blank >/dev/null 2>&1 &
+chromium_pid=$!
 wait -n
+# Only Chromium's successful exit proves its graceful close; another program ending first is not a saved profile.
+if kill -0 "$chromium_pid" 2>/dev/null; then exit 1; fi
+wait "$chromium_pid"

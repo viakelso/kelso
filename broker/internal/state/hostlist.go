@@ -132,6 +132,9 @@ func (s *State) SetHostList(l brokerlocal.HostList) (bool, error) {
 	if s.poolList != nil {
 		return false, ErrPoolsList
 	}
+	if len(l.SignInServers) != 0 {
+		return false, errors.New("sign_in_servers is a pool setting: use kelso-broker pool sign-in-servers apply")
+	}
 	l.V = brokerlocal.Version
 	next, err := brokerlocal.MarshalHostList(l)
 	if err != nil {

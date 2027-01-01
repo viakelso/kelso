@@ -193,6 +193,13 @@ request. Never weaken, skip or delete a check to get a pass.
   removes test Postgres containers left by checkouts that no longer exist; `make pg-clean ALL=1` removes every one
   on the machine, including those other checkouts are testing against. Without `KELSO_TEST_PG` a
   database test **fails**, except under `go test -short`, where it is skipped with a message.
+- **Browser sign-in** has two layers. The ordinary gateway checks run sign-in, lost-viewer recovery, save confirmation
+  and agent reuse with the real worker core and fake browser endpoints. Before merging changes to the worker, browser
+  image or live viewer, also run `make browser-sign-in`: its `kelso_container` case uses shipped Chromium and Neko against
+  an isolated local page, without any real account or service. It needs Docker 28 or later and about 2 GB of memory. It starts and removes its test Postgres unless
+  `KELSO_TEST_PG` names one already running. Record the command and result in the pull request; it is opt-in because it builds images and
+  downloads their pinned dependencies. `browser/testkit` is a test-only dependency of the gateway so that this flow
+  exercises the actual worker core and transport rather than another implementation of them.
 - **Time** comes from a `testkit.Clock` in tests, never `time.Now()` in code under test (take a `core.Clock`).
 - **Golden files** live in `testdata/<name>.golden`; update with `KELSO_UPDATE_GOLDEN=1 go test ./...` and review
   the diff.

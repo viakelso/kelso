@@ -185,6 +185,11 @@ func removed(ctx context.Context, q *identitydb.Queries, list ...*Workspace) err
 		if r.Credentials != nil {
 			w.Credentials, w.CredentialsGone = *r.Credentials, r.CredentialsDestroyedAt
 		}
+		if r.Credentials != nil && r.ServiceAccess != nil {
+			if err := json.Unmarshal(r.ServiceAccess, &w.ServiceAccess); err != nil {
+				return fmt.Errorf("the service access record of %s: %w", w.ID, err)
+			}
+		}
 		if r.ScheduledLeft != nil {
 			w.Scheduled.Count = int(*r.ScheduledLeft)
 			if err := json.Unmarshal(r.ScheduledItems, &w.Scheduled.Items); err != nil {

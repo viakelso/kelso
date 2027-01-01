@@ -137,7 +137,7 @@ func (w *world) endStore(ctx context.Context, wsp core.WorkspaceID) (bool, error
 		return false, err
 	} else if gone {
 		epoch := int64(w.fix.Count(`SELECT p.epoch::int FROM `+w.fix.Ident("broker_pools")+` p JOIN `+w.fix.Ident("pool_stores")+` s ON s.pool_id = p.id WHERE s.workspace_id = $1`, string(wsp)))
-		if _, err := w.pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true }); err != nil {
+		if _, err := w.pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true }, nil); err != nil {
 			return false, err
 		}
 	}

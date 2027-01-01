@@ -34,27 +34,29 @@ var rowsOnly = strings.Fields(`access_bundle_entries access_bundles agent_actor_
 // rowsAfter are the workspace's tables whose rows go too, but only after something else: what they stand for is outside
 // the database, or something still needs them.
 var rowsAfter = map[string]string{
-	"audit_checkpoints":      "a trigger refuses every delete, except the owner's in a sealed workspace once the log's time is over",
-	"audit_tree_hashes":      "as audit_checkpoints",
-	"broker_cas":             "a broker's tunnel is recognised by them, so they stay until its store is gone",
-	"call_starts":            "a request may have left: the call's end, or the recovery, writes its entry and removes the row first",
-	"broker_sessions":        "the broker's tunnel ends first",
-	"brokers":                "the broker's store, its keys and its identity go first",
-	"browser_hosts":          "its profiles go first",
-	"browser_profiles":       "the profile on the host's disk goes first: without the row nobody knows it",
-	"browser_runs":           "the browser at the provider ends first",
-	"browser_sessions":       "the browser on the host ends first",
-	"connections":            "the broker has destroyed the credential first",
-	"credential_orders":      "the store that they are for is removed first",
-	"sign_in_places":         "as credential_orders",
-	"sign_ins_under_way":     "as credential_orders",
-	"credentials_sealed":     "a broker may still have to fetch or refuse it",
-	"kept_items":             "the item is ended at the service first, with the credential that is destroyed after it",
-	"sources":                "the broker has let go of the source first",
-	"store_standings":        "as credential_orders",
-	"workspace_key_material": "the keys are destroyed first; what is left of them keeps new ones from being made",
-	"workspace_keys":         "the keys are destroyed first",
-	"workspaces":             "last: the foreign keys keep it until every table tied to it is empty",
+	"audit_checkpoints":       "a trigger refuses every delete, except the owner's in a sealed workspace once the log's time is over",
+	"audit_tree_hashes":       "as audit_checkpoints",
+	"broker_cas":              "a broker's tunnel is recognised by them, so they stay until its store is gone",
+	"call_starts":             "a request may have left: the call's end, or the recovery, writes its entry and removes the row first",
+	"broker_sessions":         "the broker's tunnel ends first",
+	"brokers":                 "the broker's store, its keys and its identity go first",
+	"browser_hosts":           "its profiles go first",
+	"browser_profiles":        "the profile on the host's disk goes first: without the row nobody knows it",
+	"browser_runs":            "the browser at the provider ends first",
+	"browser_person_sessions": "the person's browser ends and its profile is saved or reported unconfirmed first",
+	"browser_viewers":         "the viewer's browser ends first",
+	"browser_sessions":        "the browser on the host ends first",
+	"connections":             "the broker has destroyed the credential first",
+	"credential_orders":       "the store that they are for is removed first",
+	"sign_in_places":          "as credential_orders",
+	"sign_ins_under_way":      "as credential_orders",
+	"credentials_sealed":      "a broker may still have to fetch or refuse it",
+	"kept_items":              "the item is ended at the service first, with the credential that is destroyed after it",
+	"sources":                 "the broker has let go of the source first",
+	"store_standings":         "as credential_orders",
+	"workspace_key_material":  "the keys are destroyed first; what is left of them keeps new ones from being made",
+	"workspace_keys":          "the keys are destroyed first",
+	"workspaces":              "last: the foreign keys keep it until every table tied to it is empty",
 }
 
 // staysThere are the workspace's tables whose row outlives it.
@@ -107,6 +109,8 @@ var identityNames = strings.Fields(`account_emails.verified_by account_passkeys.
 
 // identityOthers are all other columns there that could hold a name, by the reason why a deletion needn't look at them.
 var identityOthers = map[string]string{
+	"service ids, counts and release text, never workspace references": `workspace_removals.service_access`,
+	"connection ids and service outcomes, cleared at the seal":         `pool_stores.service_endings former_pool_stores.service_endings`,
 	"the account, its sign-ins and its passkeys are the person's": `accounts.id accounts.display_name accounts.status account_emails.account_id
 		account_emails.address account_passkeys.id account_passkeys.account_id account_passkeys.credential_id account_passkeys.public_key
 		account_passkeys.transports account_passkeys.aaguid account_passkeys.name account_passkeys.provenance account_sessions.id

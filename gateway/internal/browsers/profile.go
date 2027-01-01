@@ -113,7 +113,7 @@ func (p *profile) want(viewer string) error {
 	}
 	if previous != nil && previous.GetSessionId() == p.cur.ID {
 		// A control change keeps this session's immutable settings; profile changes apply to the next session.
-		run.Hosts, run.MaxFileBytes, run.StartUrl = previous.Hosts, previous.MaxFileBytes, previous.StartUrl
+		run.Hosts, run.MaxFileBytes, run.StartUrl, run.EmptyProfile = previous.Hosts, previous.MaxFileBytes, previous.StartUrl, previous.EmptyProfile
 	}
 	if viewer != "" {
 		run.Control = &v1.Running_ViewerId{ViewerId: viewer}
@@ -195,6 +195,9 @@ func (p *profile) waited(b *store.BrowserSession) bool {
 
 // end ends a session. If it has the profile, its browser is asked to stop, and it has ended once that is certain.
 func (p *profile) end(b *store.BrowserSession, reason string) error {
+	if err := p.endPersonViewers(b); err != nil {
+		return err
+	}
 	switch {
 	case b.State == stateEnding || b.State == stateEnded:
 		return nil
@@ -261,6 +264,9 @@ func (p *profile) finish(reason string) error {
 }
 
 func (p *profile) ended(b *store.BrowserSession, reason string) error {
+	if err := p.endPersonViewers(b); err != nil {
+		return err
+	}
 	if err := p.q.BrowserSessionEnded(p.ctx, reason, p.now, b.WorkspaceID, b.ID); err != nil {
 		return err
 	}
@@ -295,14 +301,17 @@ func (p *profile) allowed(b *store.BrowserSession) (who core.Principal, lost str
 	case !p.holderOK:
 		return who, "host_off", nil
 	}
+	if b.PersonID != nil {
+		return p.personAllowed(b)
+	}
 	d := p.s.descriptor(p.con, b.Purpose, b.StartUrl, int(b.LengthS))
-	if who, err = p.s.cfg.Tokens.CheckLineage(p.ctx, p.s.cfg.Workspace, core.FamilyID(b.FamilyID), d); err != nil {
+	if who, err = p.s.cfg.Tokens.CheckLineage(p.ctx, p.s.cfg.Workspace, core.FamilyID(deref(b.FamilyID)), d); err != nil {
 		if c := kelso.CodeOf(err); c == problem.Internal || c == problem.Transient {
 			return who, "", err
 		}
 		return who, "access_ended", nil
 	}
-	if string(who.Session) != b.WorkSessionID {
+	if string(who.Session) != deref(b.WorkSessionID) {
 		return who, "access_ended", nil
 	}
 	x, err := p.s.decide(p.ctx, who, d, true)

@@ -281,6 +281,12 @@ type Querier interface {
 	// The workers that hold the workspace's deletion up: all of their profiles until they have confirmed that they deleted them, and those
 	// that may have a browser (open), which also keep the workspace from being sealed (kelso_seal_browser_profiles).
 	BrowserHostsLeft(ctx context.Context, workspaceID string) ([]BrowserHostsLeftRow, error)
+	BrowserPersonLatest(ctx context.Context, workspaceID string, connectionID string, personID string) ([]BrowserSession, error)
+	BrowserPersonRecordInsert(ctx context.Context, arg BrowserPersonRecordInsertParams) error
+	BrowserPersonSessionGet(ctx context.Context, workspaceID string, sessionID string) ([]BrowserPersonSession, error)
+	// A person's session and each viewer are changed only while holding its profile's lock.
+	BrowserPersonSessionInsert(ctx context.Context, arg BrowserPersonSessionInsertParams) error
+	BrowserPersonSessionSaved(ctx context.Context, now time.Time, workspaceID string, sessionID string) error
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
 	// The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
@@ -376,6 +382,11 @@ type Querier interface {
 	BrowserSessionsToEnd(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// What an unclear start does to the profile: its own choice, else the workspace's.
 	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)
+	BrowserViewerEnd(ctx context.Context, now time.Time, workspaceID string, iD string) error
+	BrowserViewerGet(ctx context.Context, workspaceID string, iD string) ([]BrowserViewerGetRow, error)
+	BrowserViewerInsert(ctx context.Context, arg BrowserViewerInsertParams) error
+	BrowserViewerUse(ctx context.Context, now time.Time, clientAddress string, workspaceID string, iD string) (int64, error)
+	BrowserViewersEnd(ctx context.Context, now time.Time, workspaceID string, sessionID string) ([]string, error)
 	// KeptHoldsStop for browsers alone.
 	BrowsersHoldStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	BrowsersUnknown(ctx context.Context, workspaceID string, iD string) (int32, error)
@@ -1506,6 +1517,8 @@ type Querier interface {
 	// nothing, nor does that of a login that was stopped, and that of an agent lent by a sign-in counts for nobody (counts_for).
 	// A row that somebody holds is left to the next round: waiting for each could take longer than the round has.
 	RecordUseByWatches(ctx context.Context, workspaceID string) error
+	// Used only until the outside snapshot is reduced to service counts.
+	RemovalAccessInventory(ctx context.Context, workspaceID string) ([]RemovalAccessInventoryRow, error)
 	// The browser hosts that still have to delete the workspace's profiles, with how many.
 	RemovalBrowserHosts(ctx context.Context, workspaceID string) ([]RemovalBrowserHostsRow, error)
 	// The browsers at a provider that run or may still run, by the rule of the seal (0043), oldest first.
@@ -1519,6 +1532,8 @@ type Querier interface {
 	RemovalLeftOutside(ctx context.Context, workspaceID string) (RemovalLeftOutsideRow, error)
 	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	// The same inventory as RemovalLeftOutside, grouped without account names or connection ids.
+	RemovalServiceAccess(ctx context.Context, workspaceID string) ([]RemovalServiceAccessRow, error)
 	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
 	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding). Those in but are left out.
 	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string, but []string) ([]string, error)

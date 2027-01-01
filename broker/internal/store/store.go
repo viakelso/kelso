@@ -115,6 +115,7 @@ type Store struct {
 	keySpace  string     // managed: the name of this store's own keys (destroy.go)
 	enrolment *Enrolment // managed: what the pool enrolled it as
 	held      atomic.Bool
+	ending    atomic.Bool
 
 	hearMu sync.Mutex
 	hear   []func(con string)
@@ -172,6 +173,12 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	mark, err := s.EndingState()
+	if err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	s.ending.Store(mark != nil)
 	return s, nil
 }
 
@@ -331,7 +338,7 @@ func (s *Store) Close() error {
 }
 
 // Available reports whether the store can serve reads (06 Verification order step 5, store_unavailable).
-func (s *Store) Available() bool { return !s.closed.Load() && !s.held.Load() }
+func (s *Store) Available() bool { return !s.closed.Load() && !s.held.Load() && !s.ending.Load() }
 
 // Workspace returns the broker's workspace id.
 func (s *Store) Workspace() string { return s.workspace }
@@ -344,11 +351,18 @@ func (s *Store) View(fn func(*Tx) error) error {
 	return s.view(fn)
 }
 
-func (s *Store) view(fn func(*Tx) error) error {
+func (s *Store) view(fn func(*Tx) error) error { return s.endingView(false, fn) }
+
+func (s *Store) endingView(allow bool, fn func(*Tx) error) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
-	return s.db.View(func(tx *bolt.Tx) error { return fn(&Tx{tx: tx, s: s}) })
+	return s.db.View(func(tx *bolt.Tx) error {
+		if !allow && tx.Bucket(bucketMeta).Get(keyEnding) != nil {
+			return ErrEnding
+		}
+		return fn(&Tx{tx: tx, s: s})
+	})
 }
 
 // Update runs fn in a read-write transaction, committed only if fn returns nil.
@@ -359,12 +373,17 @@ func (s *Store) Update(fn func(*Tx) error) error {
 	return s.update(fn)
 }
 
-func (s *Store) update(fn func(*Tx) error) error {
+func (s *Store) update(fn func(*Tx) error) error { return s.endingUpdate(false, fn) }
+
+func (s *Store) endingUpdate(allow bool, fn func(*Tx) error) error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
 	var gone []string
 	if err := s.db.Update(func(tx *bolt.Tx) error {
+		if !allow && tx.Bucket(bucketMeta).Get(keyEnding) != nil {
+			return ErrEnding
+		}
 		t := &Tx{tx: tx, s: s}
 		if s.managed && !bytes.Equal(tx.Bucket(bucketMeta).Get(keySum), t.sum()) {
 			return s.holdIf(errChecksum) // or the new checksum would make the damage look right

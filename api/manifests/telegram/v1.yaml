@@ -51,9 +51,13 @@
 #   1.4.0  account.kind is the constant bot: a Bot API token is always a bot's (06 Identity probe).
 #   1.3.1  Watch cadence max_s leaves room under the caps (lint watch_cadence_cap).
 id: telegram
-version: 1.13.0
+version: 1.14.0
 contract: 1
 title: Telegram
+
+end_access:
+  page: https://t.me/BotFather
+  instructions: "Open BotFather in Telegram, select your bot and revoke its token; tools that use that token will stop working."
 
 auth:
   variants:

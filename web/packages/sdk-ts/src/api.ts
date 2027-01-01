@@ -81,6 +81,10 @@ export const routes = {
   cancelApproval: ["POST", "/v1/approvals/{approval}/cancel"],
   checkApprovalReturn: ["GET", "/v1/approvals/{approval}/return"],
   listBrowserProfiles: ["GET", "/v1/browser-profiles"],
+  getBrowserProfileSignIn: ["GET", "/v1/browser-profiles/{profile}/sign-in"],
+  beginBrowserProfileSignIn: ["POST", "/v1/browser-profiles/{profile}/sign-in"],
+  openBrowserProfileViewer: ["POST", "/v1/browser-profiles/{profile}/sign-in/viewer"],
+  endBrowserProfileSignIn: ["POST", "/v1/browser-profiles/{profile}/sign-in/end"],
   createBrowserProfile: ["POST", "/v1/browser-profiles"],
   getBrowserProfile: ["GET", "/v1/browser-profiles/{profile}"],
   updateBrowserProfile: ["POST", "/v1/browser-profiles/{profile}/settings"],
@@ -441,6 +445,10 @@ export class Api {
   // Connections
   listBrowserProfiles = () => this.data<Schemas["BrowserProfilePage"]>("listBrowserProfiles");
   getBrowserProfile = (profile: string) => this.data<Schemas["BrowserProfile"]>("getBrowserProfile", { params: { profile } });
+  getBrowserProfileSignIn = (profile: string) => this.data<Schemas["BrowserPersonSession"]>("getBrowserProfileSignIn", { params: { profile } });
+  beginBrowserProfileSignIn = (profile: string, body: { length_s?: number; clean?: boolean }, stepUp: StepUpSigner) => this.data<Schemas["BrowserPersonSession"]>("beginBrowserProfileSignIn", { params: { profile }, body, stepUp });
+  openBrowserProfileViewer = (profile: string) => this.data<Schemas["BrowserViewerGrant"]>("openBrowserProfileViewer", { params: { profile } });
+  endBrowserProfileSignIn = (profile: string) => this.data<Schemas["BrowserPersonSession"]>("endBrowserProfileSignIn", { params: { profile } });
   createBrowserProfile = (body: Schemas["BrowserProfileCreate"], stepUp: StepUpSigner) => this.data<Schemas["BrowserProfile"]>("createBrowserProfile", { body: j(body), stepUp });
   updateBrowserProfile = (profile: string, body: { label?: string; hosts?: string[]; paused?: boolean }, stepUp?: StepUpSigner) =>
     this.data<Schemas["BrowserProfile"]>("updateBrowserProfile", { params: { profile }, body: j(body), ...(stepUp ? { stepUp } : {}) });

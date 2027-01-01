@@ -4705,6 +4705,47 @@ type UpdateBrowserProfiledefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+func (response GetBrowserProfileSignIn200JSONResponse) VisitGetBrowserProfileSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response BeginBrowserProfileSignIn200JSONResponse) VisitBeginBrowserProfileSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response EndBrowserProfileSignIn200JSONResponse) VisitEndBrowserProfileSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
 func (response GetBrowserProfileUncertain200JSONResponse) VisitGetBrowserProfileUncertainResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer

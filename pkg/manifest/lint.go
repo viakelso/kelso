@@ -88,6 +88,7 @@ func Lint(m Manifest) []Finding {
 	l.config()
 	l.fence()
 	l.auth()
+	l.endAccess()
 	l.opScopes()
 	l.account()
 	l.tiers()

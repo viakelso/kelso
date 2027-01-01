@@ -247,6 +247,12 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	wsp, app, tok := string(other.cfg.Workspace), string(p.app.ID), p.token("m1")
 	storetest.Manage(t, home.db, wsp, app)
 	type workspace struct {
+		ServiceAccess []struct {
+			Service      string `json:"service"`
+			NotEnded     int64  `json:"not_ended"`
+			Page         string `json:"page"`
+			Instructions string `json:"instructions"`
+		} `json:"service_access"`
 		Credentials string     `json:"credentials"`
 		Gone        *time.Time `json:"credentials_destroyed_at"`
 		BackupDays  *int       `json:"backup_days"`
@@ -340,7 +346,7 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	// No job runs here, so the end of the deletion is written by hand. TestAWorkspaceIsDeletedToTheEnd has the real one.
 	con := team.NewID("con_")
 	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now(), rows_removed_at = now(), final_at = now(), outside_at = now(), credentials = 'not_confirmed',
-		scheduled_left = 2, scheduled_items = jsonb_build_array(jsonb_build_object('connection', $2::text, 'acts_at', '2030-01-02T03:04:05Z'), jsonb_build_object('connection', $2::text))
+		service_access = '[{"service":"github","not_ended":2,"page":"https://github.com/settings/applications","instructions":"Revoke the app in GitHub settings."}]', scheduled_left = 2, scheduled_items = jsonb_build_array(jsonb_build_object('connection', $2::text, 'acts_at', '2030-01-02T03:04:05Z'), jsonb_build_object('connection', $2::text))
 		WHERE workspace_id = $1`, wsp, con)
 	if w := order(del, "", http.StatusAccepted); w.State != "deleting" || w.Credentials != "not_confirmed" || w.Gone != nil || w.BackupDays != nil || !w.RowsRemoved.IsZero() || !w.Until.IsZero() {
 		t.Errorf("while its rows are being removed: %+v", w)
@@ -355,6 +361,9 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 		}
 		if w.Credentials != "destroyed" || w.Gone == nil || w.BackupDays == nil || *w.BackupDays != 30 {
 			t.Errorf("of its credentials: %+v", w)
+		}
+		if len(w.ServiceAccess) != 1 || w.ServiceAccess[0].Service != "github" || w.ServiceAccess[0].NotEnded != 2 || w.ServiceAccess[0].Page != "https://github.com/settings/applications" || w.ServiceAccess[0].Instructions != "Revoke the app in GitHub settings." {
+			t.Errorf("manual service action after deletion: %+v", w.ServiceAccess)
 		}
 		if w.Left == nil || w.Left.Count != 2 || len(w.Left.Items) != 2 || w.Left.Items[0]["connection"] != con || w.Left.Items[0]["acts_at"] != "2030-01-02T03:04:05Z" || len(w.Left.Items[1]) != 1 {
 			t.Errorf("what may still go out: %+v", w.Left)

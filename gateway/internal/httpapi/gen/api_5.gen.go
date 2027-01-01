@@ -4274,6 +4274,36 @@ func (response UpdateBrowserProfiledefaultApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
+type GetBrowserProfileSignInResponseObject interface {
+	VisitGetBrowserProfileSignInResponse(w http.ResponseWriter) error
+}
+
+func (response BeginBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse) VisitBeginBrowserProfileSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndBrowserProfileSignIn200JSONResponse BrowserPersonSession
+
+func (response EndBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse) VisitEndBrowserProfileSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetBrowserProfileUncertain200JSONResponse BrowserProfileReleaseReview
 
 func (response OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse) VisitOpenBrowserSessionResponse(w http.ResponseWriter) error {

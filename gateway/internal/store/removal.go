@@ -26,7 +26,7 @@ const RemovalBatch = 1000
 // audit log's time.
 var (
 	RemovalOrder = strings.Fields(`access_bundle_entries agent_actor_jtis agent_bundles agent_connections agent_ends_told agent_key_codes agent_offers app_consents approval_decisions approval_statements authorization_codes broker_cas
-		broker_consents broker_join_tokens broker_keysets broker_runs broker_sessions browser_profiles browser_runs call_starts change_set_items
+		broker_consents broker_join_tokens broker_keysets broker_runs broker_sessions browser_person_sessions browser_viewers browser_profiles browser_runs call_starts change_set_items
 		confirm_challenges connection_activity connection_budget_shares connection_members connection_policies
 		content_releases content_session_events credential_consents credentials_sealed device_authorizations devices enrol_codes
 		event_dead_letters event_queue file_handles file_stage_chunks gateway_instances idempotency_keys invites
@@ -392,8 +392,8 @@ func (i *Identity) HasPoolStore(ctx context.Context, wsp ids.WorkspaceID) (has b
 // NoteOutside records, once, that nothing of the workspace is left outside the database that the deletion waits for. The database
 // refuses it while the workspace's store in a broker pool hasn't ended, and finds out what that says of its credentials:
 // "destroyed", "not_confirmed" or "none" (0074, 0079). unconfirmed: somebody else had some too. hostsConfirmed: when the last of the
-// workspace's browser hosts confirmed that it deleted its profiles, nil if none did. entry is written with it.
-func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, hostsConfirmed *time.Time, entry func(credentials string) (HomeEntry, error)) error {
+// workspace's browser hosts confirmed that it deleted its profiles, nil if none did. serviceAccess and entry are written with it.
+func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, hostsConfirmed *time.Time, access *OutsideServices, entry func(credentials string, serviceAccess json.RawMessage) (HomeEntry, error)) error {
 	detail, err := json.Marshal(map[string]any{"unconfirmed": unconfirmed, "confirmed_at": hostsConfirmed})
 	if err != nil {
 		return err
@@ -403,6 +403,20 @@ func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int
 		if err := tx.QueryRow(ctx, `SELECT kelso_removal_note($1, $2, $3, $4)`, string(wsp), gen, string(stepOutside), detail).Scan(&first); err != nil || !first {
 			return err
 		}
+		var serviceAccess json.RawMessage
+		if access != nil {
+			proofs, err := identitydb.New(tx).RemovalAccessProofs(ctx, string(wsp))
+			if err != nil {
+				return err
+			}
+			serviceAccess, err = access.counts(proofs)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `SELECT kelso_removal_services($1, $2, $3)`, string(wsp), gen, serviceAccess); err != nil {
+				return err
+			}
+		}
 		is, err := identitydb.New(tx).GetWorkspaceRemoval(ctx, string(wsp))
 		if err != nil {
 			return err
@@ -410,7 +424,7 @@ func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int
 		if is.Credentials == nil {
 			return errors.New("the record doesn't say what became of the credentials")
 		}
-		e, err := entry(*is.Credentials)
+		e, err := entry(*is.Credentials, serviceAccess)
 		if err != nil {
 			return err
 		}

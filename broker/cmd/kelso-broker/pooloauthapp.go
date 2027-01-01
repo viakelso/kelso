@@ -93,6 +93,14 @@ func tokenServers(ms *state.Manifests, connector string) ([]string, error) {
 			return nil, fmt.Errorf("%s counts its limits per OAuth app, and a pool doesn't keep the workspaces of one app apart there yet: "+
 				"%s can't be offered from a pool", connector, connector)
 		}
+		if e := m.Manifest.EndAccess; e != nil && e.SingleToken != nil {
+			endpoint := strings.ReplaceAll(e.SingleToken.URL, "{client_id}", "app")
+			target, err := netguard.ParseURL(endpoint)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, "https://"+target.Authority())
+		}
 		for _, v := range m.Manifest.Auth.Variants {
 			if v.Kind != manifest.AuthOAuth2 || v.OAuth == nil {
 				continue

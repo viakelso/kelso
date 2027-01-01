@@ -58,9 +58,9 @@ ON CONFLICT (workspace_id) DO NOTHING;
 -- name: PoolStoreKeepFormer :exec
 -- Before PoolStoreForget. A store that was never offered leaves nothing. One that the operator settled isn't kept as removed: nobody
 -- knows what became of it. Its settlement is kept separately from the pool's confirmation.
-INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, gone_epoch, gone_at, settled_at, replaced_at)
+INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, gone_epoch, gone_at, settled_at, service_endings, replaced_at)
 SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id,
-       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END, s.gone_epoch, s.gone_at, s.settled_at,
+       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END, s.gone_epoch, s.gone_at, s.settled_at, s.service_endings,
        @now::timestamptz FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = @workspace_id AND s.enrolment_id IS NOT NULL;
 
@@ -76,7 +76,7 @@ SELECT * FROM former_pool_stores WHERE enrolment_id = @enrolment_id FOR UPDATE;
 
 -- name: FormerPoolStoreGone :exec
 -- Only the present connection's word counts; a repeat at that epoch keeps its time.
-UPDATE former_pool_stores f SET state = 'removed', gone_epoch = @epoch::bigint,
+UPDATE former_pool_stores f SET state = 'removed', gone_epoch = @epoch::bigint, service_endings = CASE WHEN EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'sealed') THEN NULL ELSE sqlc.narg(service_endings)::jsonb END,
   gone_at = CASE WHEN f.gone_epoch = @epoch::bigint THEN f.gone_at ELSE clock_timestamp() END
 WHERE f.enrolment_id = @enrolment_id
   AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = @epoch::bigint);
@@ -132,10 +132,10 @@ UPDATE pool_stores SET state = @state, changed_at = @now::timestamptz WHERE work
 
 -- name: PoolStoreGone :exec
 -- The pool said it at this epoch. Said again there, it keeps its time.
-UPDATE pool_stores SET state = 'removed', missing_epoch = NULL, missing_at = NULL, gone_epoch = @epoch::bigint,
+UPDATE pool_stores s SET service_endings = CASE WHEN EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = s.workspace_id AND r.state = 'sealed') THEN NULL ELSE sqlc.narg(service_endings)::jsonb END, state = 'removed', missing_epoch = NULL, missing_at = NULL, gone_epoch = @epoch::bigint,
                        gone_at = CASE WHEN gone_epoch = @epoch::bigint THEN gone_at ELSE @now::timestamptz END,
                        changed_at = CASE WHEN state = 'removed' THEN changed_at ELSE @now::timestamptz END
-WHERE workspace_id = @workspace_id;
+WHERE s.workspace_id = @workspace_id;
 
 -- name: PoolStoreMissing :exec
 -- Said again at the same epoch, it keeps its time. A late word of an older connection changes nothing.
