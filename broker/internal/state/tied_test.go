@@ -36,7 +36,7 @@ func TestATiedHistoryGoesByTheApp(t *testing.T) {
 		{standalone, false, "-", "app_1", appuse.Permitted},
 		{standalone, false, "", grant.ConsumerPrograms, appuse.AppNotAuthorized},
 		{closed, false, "-", grant.ConsumerPrograms, appuse.OwnAppNotEnabled},
-		{closed, true, "-", grant.ConsumerKelso, appuse.OwnAppNotEnabled},
+		{closed, true, "-", grant.ConsumerKelso, appuse.AppNotVerified},
 		{other, false, "-", grant.ConsumerPrograms, appuse.OwnAppNotEnabled},
 		{open, false, "-", grant.ConsumerPrograms, appuse.Permitted},
 		{open, false, "-", grant.ConsumerKelso, appuse.Permitted},
@@ -68,12 +68,12 @@ func TestATiedHistoryGoesByTheApp(t *testing.T) {
 			t.Fatal(err)
 		}
 		told, _ := e.told()
-		use := appuse.UseFor(manifest.OwnAppFree, nil)
+		use := appuse.UseFor(true, nil)
 		if got, err := e.st.MayUse(cred, c.who, use); err != nil || got != c.want || told.Decide(c.who, use) != c.want {
 			t.Errorf("%s, pasted %v, an app of %q, for %s: %q, %v, by the report %q, want %q", c.name, c.pasted, c.owner, c.who, got, err,
 				told.Decide(c.who, use), c.want)
 		}
-		if got, err := e.st.MayUse(cred, c.who, appuse.UseFor("", nil)); err != nil || got != appuse.Permitted {
+		if got, err := e.st.MayUse(cred, c.who, appuse.UseFor(false, nil)); err != nil || got != appuse.Permitted {
 			t.Errorf("%s, pasted %v, for %s, another use: %q, %v", c.name, c.pasted, c.who, got, err)
 		}
 	}

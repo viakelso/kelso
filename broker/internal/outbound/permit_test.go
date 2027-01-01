@@ -316,7 +316,7 @@ func TestATiedHistoryIsDecidedBeforeSending(t *testing.T) {
 	rec, _, err := w.state.Record(con)
 	must(t, err)
 	m, _ := w.state.Manifests().Get("github", 1)
-	m.Manifest.TiedUses = []manifest.TiedUse{{Use: manifest.UseHistory, OwnApp: manifest.OwnAppFree, ProductApp: manifest.AppPermission}}
+	m.Manifest.TiedUses = []string{manifest.UseHistory}
 	for _, tc := range []struct {
 		name           string
 		hosted, opened bool

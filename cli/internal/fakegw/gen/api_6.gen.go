@@ -682,7 +682,7 @@ type ConnectionAbility struct {
 	// Possible The connector can do it with this account and sign-in.
 	Possible bool `json:"possible"`
 
-	// Reason Why not, when one of both is false. not_supported, the connector can't or not with this kind of account. missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is the reason of use_not_permitted, with which a call would be refused. Others may be added.
+	// Reason Why not, when one of both is false. not_supported, the connector can't or not with this kind of account. missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is the reason of use_not_permitted, with which a call would be refused. broker_state_unknown means the broker has not reported app-use state or could not read it; app_not_verified means the credential's app is unknown. Others may be added.
 	Reason *string `json:"reason,omitempty"`
 }
 

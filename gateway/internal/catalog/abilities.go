@@ -111,7 +111,7 @@ func (c *Catalog) tied(ctx context.Context, wsp core.WorkspaceID, all []Connecti
 	var cons []core.ConnectionID
 	for _, conn := range all {
 		if e, ok := c.reg.lookup(conn.Ref.Connector, conn.Major); ok && conn.Status == StatusActive &&
-			slices.ContainsFunc(e.ops, func(op *regOp) bool { return op.def.TiedHistory != "" }) {
+			slices.ContainsFunc(e.ops, func(op *regOp) bool { return op.def.TiedHistory }) {
 			cons = append(cons, conn.Ref.ID)
 		}
 	}

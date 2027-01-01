@@ -40,7 +40,7 @@ type SlotUse struct {
 	Consumer   string       `json:"consumer,omitempty"`
 	Slots      []string     `json:"slots,omitempty"`   // as Descriptor.Slots
 	Scopes     []string     `json:"scopes,omitempty"`  // the op's (manifest.Op.Scopes), none for a raw request or an MCP tool
-	History    string       `json:"history,omitempty"` // as OpDef.TiedHistory
+	History    bool         `json:"history,omitempty"` // as OpDef.TiedHistory
 }
 
 // UsedSlots collects by which slots of its connection's credentials a call's content came.

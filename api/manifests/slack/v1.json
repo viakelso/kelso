@@ -2317,11 +2317,7 @@
     }
   ],
   "tied_uses": [
-    {
-      "own_app": "free",
-      "product_app": "permission",
-      "use": "history"
-    }
+    "history"
   ],
   "title": "Slack",
   "version": "1.36.0",

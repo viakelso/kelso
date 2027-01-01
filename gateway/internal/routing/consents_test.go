@@ -11,7 +11,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
-	"viakelso.com/kelso/pkg/manifest"
 )
 
 // The gateway goes by what a broker said last of its own connections. A report that comes late, one of another broker and what
@@ -149,7 +148,7 @@ func TestAHistoryUsesTheReportedAppPermission(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, err = known.ToCome(core.SlotUse{Connection: core.ConnectionID(con), Consumer: grant.ConsumerPrograms, History: manifest.OwnAppFree})
+			_, err = known.ToCome(core.SlotUse{Connection: core.ConnectionID(con), Consumer: grant.ConsumerPrograms, History: true})
 			why := consents.Withheld(err)
 			if c.want == appuse.Permitted && err != nil || c.want != appuse.Permitted && (why == nil || why.Reason != string(c.want)) {
 				t.Errorf("%s, opened %v: %v", c.app, c.opened, err)

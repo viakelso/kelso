@@ -2,7 +2,6 @@ package appuse
 
 import (
 	"testing"
-	"viakelso.com/kelso/pkg/manifest"
 )
 
 var (
@@ -19,7 +18,6 @@ var (
 
 	bound   = Use{Cleared: true}
 	history = Use{History: true, Cleared: true}
-	ownHost = Use{History: true, Cleared: true, OwnFree: true} // at a service that leaves it to an own app
 )
 
 func host(p ...Permission) Host {
@@ -81,30 +79,29 @@ func TestPermittedUse(t *testing.T) {
 			host(allow(plannerApp, notes, false, true), allow(plannerApp, notes, true, true)), AppOfAnotherProduct},
 		{"own, a program", signedIn(ownApp, programs), programs, uncleared, host(), Permitted},
 		{"own, an app the workspace granted", signedIn(ownApp, kelso), unlisted, bound, host(), Permitted},
-		{"own, kelso, history", signedIn(ownApp, kelso), kelso, ownHost, host(), OwnAppNotEnabled},
-		{"own, programs, history", signedIn(ownApp, programs), programs, ownHost, host(), OwnAppNotEnabled},
-		{"own, kelso, history opened", signedIn(ownApp, kelso), kelso, ownHost, opened, Permitted},
-		{"own, programs, history opened", signedIn(ownApp, programs), programs, ownHost, opened, Permitted},
-		{"own, history opened at another service", signedIn(App{Service: "google", Client: "own"}, kelso), kelso, ownHost, opened, OwnAppNotEnabled},
-		{"own, history opened, a statement needed", signedIn(ownApp, kelso), kelso, history, opened, OwnAppNotStated},
+		{"own, kelso, history", signedIn(ownApp, kelso), kelso, history, host(), OwnAppNotEnabled},
+		{"own, programs, history", signedIn(ownApp, programs), programs, history, host(), OwnAppNotEnabled},
+		{"own, kelso, history opened", signedIn(ownApp, kelso), kelso, history, opened, Permitted},
+		{"own, programs, history opened", signedIn(ownApp, programs), programs, history, opened, Permitted},
+		{"own, history opened at another service", signedIn(App{Service: "google", Client: "own"}, kelso), kelso, history, opened, OwnAppNotEnabled},
 		{"own, history opened and stated", stated(signedIn(ownApp, kelso)), kelso, history, opened, Permitted},
 		{"own, history stated, not opened", stated(signedIn(ownApp, kelso)), kelso, history, host(), OwnAppNotEnabled},
-		{"own, a product, history", signedIn(ownApp, kelso, planner), planner, ownHost, opened, OwnAppOutsideProduct},
+		{"own, a product, history", signedIn(ownApp, kelso, planner), planner, history, opened, OwnAppOutsideProduct},
 		{"own, a product, history stated", stated(signedIn(ownApp, kelso, planner)), planner, history, opened, OwnAppOutsideProduct},
-		{"own, an unlisted product, history", signedIn(ownApp, kelso), unlisted, ownHost, opened, OwnAppOutsideProduct},
-		{"own, a product, nothing lifts it", signedIn(ownApp, kelso, planner), planner, ownHost,
+		{"own, an unlisted product, history", signedIn(ownApp, kelso), unlisted, history, opened, OwnAppOutsideProduct},
+		{"own, a product, nothing lifts it", signedIn(ownApp, kelso, planner), planner, history,
 			Host{Read: true, OwnHistories: []string{"slack"}, Permissions: []Permission{allow(ownApp, planner, true, true)}}, OwnAppOutsideProduct},
-		{"own, history opened, nobody known", signedIn(ownApp, kelso), nobody, ownHost, opened, NotAuthorizedForConsumer},
-		{"shared, history isn't opened with the own ones", signedIn(sharedApp, kelso), kelso, ownHost, opened, AppNotAuthorized},
-		{"unknown, history", Credential{App: App{Service: "slack"}, Pasted: true}, kelso, ownHost, opened, AppNotVerified},
-		{"unknown, history not opened", Credential{App: App{Service: "slack"}, Pasted: true}, kelso, ownHost, host(), OwnAppNotEnabled},
-		{"unknown, a product, history", Credential{App: App{Service: "slack"}, Pasted: true}, planner, ownHost, opened, OwnAppOutsideProduct},
+		{"own, history opened, nobody known", signedIn(ownApp, kelso), nobody, history, opened, NotAuthorizedForConsumer},
+		{"shared, history isn't opened with the own ones", signedIn(sharedApp, kelso), kelso, history, opened, AppNotAuthorized},
+		{"unknown, history", Credential{App: App{Service: "slack"}, Pasted: true}, kelso, history, opened, AppNotVerified},
+		{"unknown, history not opened", Credential{App: App{Service: "slack"}, Pasted: true}, kelso, history, host(), AppNotVerified},
+		{"unknown, a product, history", Credential{App: App{Service: "slack"}, Pasted: true}, planner, history, opened, AppNotVerified},
 		{"a shared app isn't own by a statement", stated(signedIn(sharedApp, planner)), planner, bound, host(), SharedAppOutsideProduct},
 		{"one name of a shared app is enough", signedIn(App{Service: "slack", ID: "A2"}, planner), planner, bound, host(), SharedAppOutsideProduct},
 		{"the same name at another service isn't", signedIn(App{Service: "google", ID: "A2"}, planner), planner, bound, host(), Permitted},
 		{"unknown", Credential{Pasted: true}, kelso, bound, host(), AppNotVerified},
 		{"unknown, stated", Credential{Stated: true}, kelso, bound, host(), Permitted},
-		{"unknown, stated, history", Credential{App: App{Service: "slack"}, Stated: true}, kelso, history, opened, Permitted},
+		{"unknown, stated, history", Credential{App: App{Service: "slack"}, Stated: true}, kelso, history, opened, AppNotVerified},
 		{"unknown, stated, the host forbids it", Credential{Stated: true}, kelso, bound, Host{Read: true, NoStatements: true}, AppNotVerified},
 		{"nobody known", signedIn(ownApp, kelso), nobody, bound, host(), NotAuthorizedForConsumer},
 	} {
@@ -225,8 +222,8 @@ func TestAStatementIsNoConsent(t *testing.T) {
 		for _, who := range []Consumer{notes, unlisted, kelso, programs, nobody} {
 			for _, use := range []Use{typed, raw, {History: true}} {
 				want := NotAuthorizedForConsumer
-				if use.History && who.Kind == Product {
-					want = OwnAppOutsideProduct
+				if use.History {
+					want = AppNotVerified
 				}
 				if got := Decide(c, who, use, byClient, Hosted); got != want {
 					t.Errorf("%+v, %+v, pasted %v: %q", who, use, pasted, got)
@@ -350,13 +347,13 @@ func TestMissingIsStricter(t *testing.T) {
 func TestStandaloneReadsHistoriesOfItsOwnApps(t *testing.T) {
 	for name, c := range map[string]Credential{"own": signedIn(ownApp, kelso), "no consent": {App: ownApp}, "pasted": {App: App{Service: "slack"}, Pasted: true}} {
 		for _, who := range []Consumer{kelso, programs, planner, unlisted, nobody} {
-			if got := Decide(c, who, ownHost, host(), Standalone); got != Permitted {
+			if got := Decide(c, who, history, host(), Standalone); got != Permitted {
 				t.Errorf("%s, %+v: %q", name, who, got)
 			}
 		}
 	}
 	for app, want := range map[App]Reason{sharedApp: AppNotAuthorized, plannerApp: AppOfAnotherProduct} {
-		if got := Decide(signedIn(app, kelso), kelso, ownHost, host(), Standalone); got != want {
+		if got := Decide(signedIn(app, kelso), kelso, history, host(), Standalone); got != want {
 			t.Errorf("%+v: %q, want %q", app, got, want)
 		}
 	}
@@ -364,7 +361,7 @@ func TestStandaloneReadsHistoriesOfItsOwnApps(t *testing.T) {
 
 // What a slot says of its app decides as the app itself does.
 func TestSlotTellsWhoseAppItIs(t *testing.T) {
-	use := UseFor(manifest.OwnAppFree, nil)
+	use := UseFor(true, nil)
 	for _, tc := range []struct {
 		name string
 		s    Slot
@@ -375,7 +372,8 @@ func TestSlotTellsWhoseAppItIs(t *testing.T) {
 		{"own, opened", Slot{App: OwnApp, OwnHistories: true, Pasted: true}, Programs, Permitted},
 		{"own, opened, an app", Slot{App: OwnApp, OwnHistories: true, Pasted: true}, "app_planner", OwnAppOutsideProduct},
 		{"own, standalone, an app", Slot{App: OwnApp, Mode: Standalone}, "app_planner", Permitted},
-		{"not said", Slot{OwnHistories: true, Pasted: true}, Kelso, AppNotVerified},
+		{"not said, closed", Slot{Pasted: true}, Kelso, AppNotVerified},
+		{"not said, opened", Slot{OwnHistories: true, Pasted: true}, Kelso, AppNotVerified},
 		{"another value", Slot{App: "mine", OwnHistories: true, Pasted: true}, Kelso, AppNotVerified},
 		{"not said, standalone", Slot{Mode: Standalone}, Kelso, Permitted},
 		{"shared", Slot{App: SharedApp, OwnHistories: true}, Kelso, AppNotAuthorized},
@@ -389,7 +387,7 @@ func TestSlotTellsWhoseAppItIs(t *testing.T) {
 		if got := tc.s.Decide(tc.who, use); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
-		if got := tc.s.Decide(tc.who, UseFor("", nil)); got != Permitted {
+		if got := tc.s.Decide(tc.who, UseFor(false, nil)); got != Permitted {
 			t.Errorf("%s, a use that isn't tied: %q", tc.name, got)
 		}
 	}
@@ -408,8 +406,8 @@ func TestStandaloneRefusesNothingElse(t *testing.T) {
 				t.Errorf("mode %q permits %+v", m, c)
 			}
 		}
-		if Decide(c, notes, history, host(), Standalone) == Permitted {
-			t.Errorf("a history is permitted: %+v", c)
+		if got := Decide(c, notes, history, host(), Standalone); (got == Permitted) != c.Pasted {
+			t.Errorf("a standalone history through %+v: %q", c, got)
 		}
 	}
 	if got := Decide(Credential{App: ownApp, Stated: true}, kelso, history, host(), Standalone); got != Permitted {
@@ -433,7 +431,7 @@ func TestStandaloneRefusesNothingElse(t *testing.T) {
 func TestFreeOwnHistoryStillNeedsTheHost(t *testing.T) {
 	c := signedIn(ownApp, kelso)
 	for mode, want := range map[Mode]Reason{Standalone: Permitted, Hosted: OwnAppNotEnabled} {
-		if got := Decide(c, kelso, UseFor(manifest.OwnAppFree, nil), host(), mode); got != want {
+		if got := Decide(c, kelso, UseFor(true, nil), host(), mode); got != want {
 			t.Errorf("%s: %q, want %q", mode, got, want)
 		}
 	}

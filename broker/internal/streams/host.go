@@ -287,7 +287,7 @@ func (h *Host) permit(ctx context.Context, rec brokerlocal.SourceRecord, m *stat
 	if err := state.ProviderRule(m.Manifest, rec.Use(), manifest.WayAPI, h.c.Clock.Now()); err != nil {
 		return err
 	}
-	use := appuse.UseFor("", nil)
+	use := appuse.UseFor(false, nil)
 	if o, ok := m.Router.Op(op); ok {
 		use = appuse.UseFor(m.Manifest.TiedHistory(o), o.Scopes)
 	}

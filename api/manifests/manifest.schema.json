@@ -1227,21 +1227,9 @@
     },
     "tied_uses": {
       "type": "array",
-      "description": "uses that the service ties to the OAuth app that made the credential (40 Permitted use)",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["use", "own_app", "product_app"],
-        "properties": {
-          "use": { "type": "string", "enum": ["history"] },
-          "own_app": {
-            "type": "string",
-            "enum": ["free", "stated"],
-            "description": "whether the organisation's own use needs an owner's statement; hosted own use separately needs the operator's permission"
-          },
-          "product_app": { "type": "string", "enum": ["permission"], "description": "a product needs permission through its own app or a customer's" }
-        }
-      }
+      "items": { "type": "string", "enum": ["history"] },
+      "uniqueItems": true,
+      "description": "Uses tied to the OAuth app and the consumer together (40 Permitted use)."
     },
     "provider_rules": {
       "type": "array",

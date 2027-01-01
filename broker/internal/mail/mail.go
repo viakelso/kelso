@@ -404,7 +404,7 @@ func (t *Transport) credential(ctx context.Context, m *manifest.Manifest, rec br
 	}
 	err = errors.New("mail: nobody decides about the use of credentials")
 	if p := t.permits.Load(); p != nil {
-		err = (*p)(cred, whom, appuse.UseFor("", nil))
+		err = (*p)(cred, whom, appuse.UseFor(false, nil))
 	}
 	if err != nil {
 		cred.Secret.Clear()

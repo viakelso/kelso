@@ -31,7 +31,13 @@ func TestHistories(t *testing.T) {
 		scopes   []string
 		want     catalog.Ability
 	}{
-		"nothing reported": {consumer: grant.ConsumerPrograms, want: catalog.Ability{Possible: true, Reason: string(appuse.OwnAppNotEnabled)}},
+		"nothing reported": {consumer: grant.ConsumerPrograms, want: catalog.Ability{Possible: true, Reason: string(consents.BrokerStateUnknown)}},
+		"unreadable list": {slot: ptr(with(func(s *appuse.Slot) { s.NoList = true })), consumer: grant.ConsumerPrograms,
+			want: catalog.Ability{Possible: true, Reason: string(consents.BrokerStateUnknown)}},
+		"unknown app, closed": {slot: ptr(with(func(s *appuse.Slot) { s.App = ""; s.Pasted = true })), consumer: grant.ConsumerPrograms,
+			want: catalog.Ability{Possible: true, Reason: string(appuse.AppNotVerified)}},
+		"unknown app, opened": {slot: ptr(with(func(s *appuse.Slot) { s.App = ""; s.Pasted = true; s.OwnHistories = true })), consumer: grant.ConsumerPrograms,
+			want: catalog.Ability{Possible: true, Reason: string(appuse.AppNotVerified)}},
 		"closed here": {slot: &hosted, consumer: grant.ConsumerPrograms,
 			want: catalog.Ability{Possible: true, Reason: string(appuse.OwnAppNotEnabled), App: appuse.OwnApp}},
 		"opened": {slot: ptr(with(func(s *appuse.Slot) { s.OwnHistories = true })), consumer: grant.ConsumerPrograms,
@@ -49,7 +55,7 @@ func TestHistories(t *testing.T) {
 	} {
 		r := registryEdit(t, func(m *manifest.Manifest) {
 			if !c.untied {
-				m.TiedUses = []manifest.TiedUse{{Use: manifest.UseHistory, OwnApp: manifest.OwnAppFree, ProductApp: manifest.AppPermission}}
+				m.TiedUses = []string{manifest.UseHistory}
 			}
 			for i := range m.Ops {
 				if m.Ops[i].ID == longRead {

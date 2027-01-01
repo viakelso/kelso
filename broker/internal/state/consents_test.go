@@ -99,10 +99,10 @@ func (e *env) mayUse(st *store.Store, when string, want map[string]bool, scopes 
 		e.t.Errorf("%s: the gateway is told: %v, without a list: %v", when, known, e.noList)
 	}
 	for who, may := range want {
-		if known && (told.Decide(who, appuse.UseFor("", scopes)) == appuse.Permitted) != may {
-			e.t.Errorf("%s: by the report %q may use it: %q, want %v", when, who, told.Decide(who, appuse.UseFor("", scopes)), may)
+		if known && (told.Decide(who, appuse.UseFor(false, scopes)) == appuse.Permitted) != may {
+			e.t.Errorf("%s: by the report %q may use it: %q, want %v", when, who, told.Decide(who, appuse.UseFor(false, scopes)), may)
 		}
-		got, err := e.st.MayUse(c, who, appuse.UseFor("", scopes))
+		got, err := e.st.MayUse(c, who, appuse.UseFor(false, scopes))
 		if e.noList {
 			if state.Code(err) == grant.RefusalStoreUnavailable != !may || may && got != appuse.Permitted {
 				e.t.Errorf("%s: %q without a list: %q, %v, want %v", when, who, got, err, may)
@@ -269,11 +269,11 @@ func TestMayUseStandalone(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, whom := range [][]string{{"app_1", grant.ConsumerPrograms}, {grant.ConsumerPrograms, "app_1"}} {
-		if err := e.st.Permit(c, whom, appuse.UseFor("", nil)); err != nil {
+		if err := e.st.Permit(c, whom, appuse.UseFor(false, nil)); err != nil {
 			t.Errorf("one request for %q, without a list: %v", whom, err)
 		}
 	}
-	if err := e.st.Permit(c, []string{"app_1", "app_2"}, appuse.UseFor("", nil)); state.Code(err) != grant.RefusalStoreUnavailable {
+	if err := e.st.Permit(c, []string{"app_1", "app_2"}, appuse.UseFor(false, nil)); state.Code(err) != grant.RefusalStoreUnavailable {
 		t.Errorf("one request for two that can't be told, without a list: %v", err)
 	}
 	e.signedIn(e.store, nil, nil, store.Consumer{Kind: store.ConsumerProduct, ID: "notes"})

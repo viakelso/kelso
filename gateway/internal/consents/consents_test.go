@@ -2,6 +2,7 @@ package consents_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/consents"
@@ -9,7 +10,6 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
-	"viakelso.com/kelso/pkg/manifest"
 )
 
 const con, app = core.ConnectionID("con_a"), "app_planner"
@@ -139,9 +139,32 @@ func TestAFailureIsNoWithdrawal(t *testing.T) {
 // An absent broker report is no permission for a use tied to the app, even though untied uses remain available.
 func TestATiedHistoryNeedsABrokerReport(t *testing.T) {
 	for _, slots := range [][]string{nil, {"mcp", "default"}} {
-		_, err := (consents.Known{}).ToCome(core.SlotUse{Connection: con, Consumer: grant.ConsumerPrograms, Slots: slots, History: manifest.OwnAppFree})
-		if consents.Withheld(err) == nil {
+		_, err := (consents.Known{}).ToCome(core.SlotUse{Connection: con, Consumer: grant.ConsumerPrograms, Slots: slots, History: true})
+		if w := consents.Withheld(err); w == nil || w.Reason != string(consents.BrokerStateUnknown) || !strings.Contains(w.Detail, "check whether its broker is connected") {
 			t.Fatalf("unreported history: %v", err)
+		}
+	}
+}
+
+// Unreadable state, unknown ownership, and a known own app that is closed need different remedies.
+func TestHistoryRefusalsSayWhatIsKnown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		slot appuse.Slot
+		why  appuse.Reason
+		text string
+	}{
+		"unreadable list": {appuse.Slot{NoList: true, App: appuse.OwnApp}, consents.BrokerStateUnknown, "check whether its broker is connected"},
+		"unknown app":     {appuse.Slot{Mode: appuse.Hosted, Pasted: true}, appuse.AppNotVerified, "app behind this connection isn't known"},
+		"known own app":   {appuse.Slot{Mode: appuse.Hosted, App: appuse.OwnApp}, appuse.OwnAppNotEnabled, "whoever runs kelso can open it"},
+	} {
+		k := consents.Known{con: {"default": tc.slot}}
+		_, err := k.ToCome(core.SlotUse{Connection: con, Consumer: grant.ConsumerPrograms, History: true})
+		w := consents.Withheld(err)
+		if w == nil || w.Reason != string(tc.why) || !strings.Contains(w.Detail, tc.text) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if tc.slot.NoList && k.App(core.SlotUse{Connection: con}) != "" {
+			t.Errorf("%s: claims to know the app", name)
 		}
 	}
 }

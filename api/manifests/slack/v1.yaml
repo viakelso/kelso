@@ -238,7 +238,7 @@ streams:
 # polls and calls of these methods share one budget; Slack's other tiers aren't modelled and their calls draw from none.
 # https://docs.slack.dev/reference/methods/conversations.history, read on 2027-01-01: Slack limits these reads for an app that is
 # installed outside the organisation that made it, and not for an organisation's own.
-tied_uses: [{ use: history, own_app: free, product_app: permission }]
+tied_uses: [history]
 rate_share: { by: app, within: /team_id }
 rate_groups:
   history:

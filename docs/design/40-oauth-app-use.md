@@ -323,8 +323,8 @@ This is the rule on a hosted install. The order matters:
 | Shared | a product | not available; the host permits it per app and product | off; permitted separately |
 | Product app | the same product | yes | off; the host permits it per app |
 | Product app | anybody else, kelso itself included | not available; the host permits it per consumer, if the product asks for it | not available |
-| Own, verified or [stated](#an-app-that-isnt-known) | the organisation itself: its people, their agents, kelso | as today | off until the host [opens it](#the-hosts-list) for the service ([39](39-long-reads.md#possible-and-permitted)) |
-| Own, verified or stated | a product | as today | off; nothing turns it on yet |
+| Own, verified | the organisation itself: its people, their agents, kelso | as today | off until the host [opens it](#the-hosts-list) for the service ([39](39-long-reads.md#possible-and-permitted)) |
+| Own, verified | a product | as today | off; nothing turns it on yet |
 | Unknown | anybody | refused until an owner [states](#an-app-that-isnt-known) that it is the workspace's own app | the same |
 
 **Which uses are bound** stands in the manifest:
@@ -341,17 +341,19 @@ This is the rule on a hosted install. The order matters:
 *Built* for a history, where the manifest says it:
 
 ```yaml
-tied_uses: [{ use: history, own_app: free, product_app: permission }]
+tied_uses: [history]
 ```
 
-`own_app` says whether the organisation's own work through its own app needs an owner's statement: `free` needs none,
-`stated` needs the [statement](39-long-reads.md#the-owners-statement). Hosted own use is a separate decision of the
-operator's list, closed until that service and use is opened. Slack starts closed there; its own app needs no statement
-on either kind of installation.
+A tied history needs permission for a shared or product app, and for an outside product through a customer's own app.
+The outside-product decision is separate from the organisation's own use; this version has no way to enable it through a
+customer's app. The manifest declares the use alone, without fields for fixed rules or an owner's statement that isn't
+implemented. Lint (`tied_use`) refuses a use it doesn't know or one that stands there twice.
 
-`product_app: permission` applies to an outside product through either its own app or a customer's. That permission is
-separate from the organisation's own use; this version offers no way to enable it through a customer's app. Another
-use is added to the list in the same way. Lint (`tied_use`) refuses a use or a value that it doesn't know, and a use that stands there twice.
+An organisation's own work through its own app needs no owner's statement. Hosted own use is a separate decision of the
+operator's list, closed until that service and use is opened. Unknown apps on a hosted installation stay refused; the
+owner's statement remains future work. Missing or unreadable broker state says that kelso doesn't know yet, and asks to
+check whether the broker is connected, without advice to change permission settings. A known own app with a closed switch
+names the operator; an unknown app names its unknown ownership first, even if the switch is closed.
 
 **What Slack says** (read on 2027-01-01):
 
@@ -360,6 +362,13 @@ use is added to the list in the same way. Lint (`tied_use`) refuses a use or a v
 | [conversations.history](https://docs.slack.dev/reference/methods/conversations.history), [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies) and the [change of 2025-05-29](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps/) | new apps and new installs after 2025-05-29 outside their own organisation, without Marketplace approval, get one request a minute and at most 15 messages per call. Older installs, apps in their own organisation and Marketplace-approved apps keep Tier 3; the history maximum is 999, replies 1,000 |
 | [Distribution](https://docs.slack.dev/app-management/distribution/) | internal apps are installed in the workspace or Enterprise organisation where they were created |
 | [API terms](https://slack.com/terms-of-service/api), "Commercial Distribution", in effect since 2025-10-10 | distributing an app commercially needs a separate agreement, also where customers get a custom app or a template for one that connects to a product. That doesn't apply if the app and what is connected to it were created for use only by a single third party |
+
+**Slack's rules and kelso's caution are separate.** The sources above distinguish organisation-only apps from commercial
+distribution and give them different limits; they do not require extra Slack permission for every hosted use by an
+organisation through its own app. Closing hosted own histories until the operator opens `own_apps` is kelso's own cautious
+default. Slack's commercial-distribution rules apply to outside products also through customer-created apps. The separate
+outside-product decision keeps that use closed here until product permission can be represented. "Slack: every use" above
+is kelso's classification for later enforcement, not a claim that Slack asks for extra approval for each ordinary read.
 
 ### A person's own agent and a shared app
 
@@ -483,7 +492,8 @@ sent and before anybody is asked. New reasons:
 | `app_of_another_product` | the app belongs to another product | whoever runs kelso, if that product asks for it; otherwise use another app |
 | `own_app_not_enabled` | a history through an own app isn't [open](#the-hosts-list) at this service on this hosted install | whoever runs kelso; on an installation of one's own it works already |
 | `own_app_outside_product` | on a hosted install, a product asks for a history through an app that isn't its own | nobody yet |
-| `app_not_verified` | the app that made the credential isn't known | an owner, by the statement; or whoever may reconnect, by signing in |
+| `app_not_verified` | the app that made the credential isn't known | no setting in this version states ownership; the owner's statement is future work |
+| `broker_state_unknown` | kelso has no broker report yet, or the broker couldn't read the app-use state | check whether the broker is connected and wait for its report; no permission setting to change |
 
 **If the host's list can't be read** and the use would be refused, the answer is `store_unavailable`, not a reason: only
 the operator can help, and the text says so. **In a managed workspace the list decides who the product is.** If it

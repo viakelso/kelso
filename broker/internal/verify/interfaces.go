@@ -68,7 +68,7 @@ type Call struct {
 
 // Asks is whom the request is for and what its operation uses the credential for, for state.Permit.
 func (c Call) Asks() (whom []string, use appuse.Use) {
-	use = appuse.UseFor("", c.Scopes)
+	use = appuse.UseFor(false, c.Scopes)
 	if c.Route != nil {
 		use = appuse.UseFor(c.Manifest.Manifest.TiedHistory(c.Route.Op), c.Route.Op.Scopes)
 	}

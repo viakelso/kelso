@@ -96,7 +96,7 @@ func TestAWorkspaceAgentsCallNeedsTheWorkspacesConsent(t *testing.T) {
 func TestATiedHistoryIsntHeldWhereItIsClosed(t *testing.T) {
 	for mode, want := range map[appuse.Mode]appuse.Reason{appuse.Hosted: appuse.OwnAppNotEnabled, appuse.Standalone: appuse.Permitted} {
 		w := newWorldWith(t, nil, func(m *manifest.Manifest) {
-			m.TiedUses = []manifest.TiedUse{{Use: manifest.UseHistory, OwnApp: manifest.OwnAppFree, ProductApp: manifest.AppPermission}}
+			m.TiedUses = []string{manifest.UseHistory}
 		})
 		w.consents = consents.Known{w.conn.Ref.ID: {"default": {Mode: mode, Occupied: true, Caller: appuse.CallerNamed, App: appuse.OwnApp,
 			Entries: []appuse.SlotEntry{{Workspace: true}}}}}

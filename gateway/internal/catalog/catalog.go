@@ -341,7 +341,7 @@ func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, erro
 			if c.support != nil && !c.support.Supports(ctx, p.Workspace, conn, op.mop) {
 				continue
 			}
-			if op.def.TiedHistory != "" {
+			if op.def.TiedHistory {
 				if _, err := known.ToCome(entry.slotUse(op, conn, p.Consumer())); err != nil {
 					continue
 				}
