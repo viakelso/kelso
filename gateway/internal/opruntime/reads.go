@@ -1107,6 +1107,9 @@ func (rd *reader) entry(ctx context.Context, kind core.AuditKind, event string, 
 	by := rd.authorizedBy()
 	if isAuthorizedByWrite(ctx) {
 		by = AuthorizedByWrite
+		if core.IsRenewal(ctx) || core.IsEnding(ctx) {
+			by = AuthorizedByUpkeep
+		}
 	}
 	if by != "" {
 		f["read"].(map[string]any)["authorized_by"] = by
