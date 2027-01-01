@@ -581,6 +581,11 @@ func (rd *reader) authorize(ctx context.Context, ro manifest.Op, input json.RawM
 			return ctx, err
 		}
 	}
+	if con := rd.conn.Ref.ID; rd.purpose == PurposeLookup && rd.op.Kind == manifest.KindWrite && p.Constraints.LeavesOut(con, rd.op.Categories()) == "" {
+		// A login that may make this write and not read here still has to say what it writes to. It learns whether that exists,
+		// and nothing else the lookup answers.
+		p.Constraints = p.Constraints.WithRead(con)
+	}
 	err = rd.rt.cfg.Authorize.AuthorizeRead(ctx, p, rd.conn.Ref.ID, ro.ID, ro.Version, input)
 	if err == nil {
 		return ctx, nil

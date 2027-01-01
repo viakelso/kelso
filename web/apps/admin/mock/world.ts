@@ -1651,7 +1651,7 @@ export function handlers(w: World) {
       if (!x || x.status === "removed") throw new MockError(400, "invalid_input", `connections: entry ${i + 1} names no connection you can use`);
       return x;
     });
-    if (Object.entries(b.may ?? {}).some(([ref, cats]) => !picked?.some((x) => x.id === ref || x.label === ref) || !cats.includes("read"))) throw new MockError(400, "invalid_input", "may: refused");
+    if (Object.entries(b.may ?? {}).some(([ref, cats]) => !picked?.some((x) => x.id === ref || x.label === ref) || !cats.length)) throw new MockError(400, "invalid_input", "may: refused");
     const reach = { ...(picked ? { connections: picked.map((x) => x.id) } : {}), ...(b.may ? { may: b.may } : {}) };
     const res = b.resources ?? ["api", "mcp"];
     const refresh_tokens: Record<string, string> = {};

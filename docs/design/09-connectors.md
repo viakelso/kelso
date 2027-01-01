@@ -475,7 +475,9 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   runs it. It is audited as a declared read of the call with `read.authorized_by` `write_pre_decision`, and the
   broker checks it against the ceiling as any read of the read op. A write's read that isn't bound (another issue,
   another page) is decided as the requester's own read of the read op, as above. Reads in Describe (canonicalisers,
-  before the write's decision) are too: no write target exists yet to bind them to. A preview's `kit.ReadOp` output
+  before the write's decision) are too: no write target exists yet to bind them to. A login's
+  [limit](05-identity-and-tokens.md#limits-on-one-connection) that leaves reading out on the connection doesn't refuse a bound
+  read, nor a lookup in Describe for a write that the limit allows. A preview's `kit.ReadOp` output
   is still screened as the read op's output for the requester.
 - **Limits.** At most 8 declared reads per Describe, per Preview, per Plan and per Run (a held and approved call
   passes through Describe twice, Preview, Plan and Run, so at most 40), and a token bucket per workspace, connection

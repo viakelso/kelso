@@ -139,6 +139,18 @@ func (c Constraints) LeavesOut(con ConnectionID, categories []string) string {
 	return ""
 }
 
+// WithRead is c with reading allowed on connection con if c allows something else there: for a read that kelso makes for a write,
+// and whose answer the caller doesn't get.
+func (c Constraints) WithRead(con ConnectionID) Constraints {
+	may, limited := c.May[string(con)]
+	if !limited || len(may) == 0 || slices.Contains(may, manifest.CategoryRead) {
+		return c
+	}
+	c.May = maps.Clone(c.May)
+	c.May[string(con)] = append([]string{manifest.CategoryRead}, may...)
+	return c
+}
+
 // LimitCategories are the categories a login needs on the connection for a call of the categories cats. Whoever opens a
 // browser may do everything its signed-in accounts can do. Withheld content is content to read, whatever its risk.
 func LimitCategories(d *Descriptor, cats []string) []string {

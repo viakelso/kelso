@@ -693,6 +693,8 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (M
 	r.def.Op.Kind, r.def.Op.Risk, r.def.Op.Effects = op.Kind, op.Risk, op.Effects
 	r.summary = SafeSummary("MCP " + manifest.ToolAddress(srv.ID, manifest.ToolsList))
 	r.mcp.TDH = make([]byte, 32)
+	// A login that may write and not read here still has to learn which tools it can write with: it gets the definitions of those.
+	r.desc.Principal.Constraints = r.desc.Principal.Constraints.WithRead(conn.ID)
 	r.enter(StepDecide)
 	r.decision = p.cfg.Policy.Decide(ctx, r.desc, core.DecisionContext{})
 	r.decided = true

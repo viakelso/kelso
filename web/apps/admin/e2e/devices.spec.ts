@@ -120,7 +120,10 @@ test("an agent login is limited on one connection, and the confirmation and the 
   await expect(limit).toHaveValue("everything");
   await limit.selectOption("choose");
   const ticks = page.getByRole("group", { name: "What it may do on work-github" });
-  await expect(ticks.getByRole("checkbox", { name: "Reads" })).toBeDisabled();
+  await ticks.getByRole("checkbox", { name: "Reads" }).uncheck();
+  await expect(ticks).toContainText("It gets only the outcome of each change");
+  await ticks.getByRole("checkbox", { name: "Writes", exact: true }).uncheck();
+  await expect(page.getByRole("button", { name: "Create login with passkey" })).toBeDisabled();
   await expect(ticks.getByRole("checkbox", { name: "Risky actions" })).not.toBeChecked();
   await expect(ticks.getByRole("checkbox", { name: "Writes other people see" })).toHaveAccessibleDescription("post, comment, send");
   await expect(ticks).toContainText("delete, can't be undone, money or access");

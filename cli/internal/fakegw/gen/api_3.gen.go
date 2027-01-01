@@ -677,7 +677,7 @@ type AgentLimits struct {
 	// Connections The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too.
 	Connections *[]string `json:"connections,omitempty"`
 
-	// May What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`.
+	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// ReadOnly The agent may change nothing, on any connection.
