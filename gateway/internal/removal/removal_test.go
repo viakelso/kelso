@@ -561,6 +561,37 @@ func TestDeletionGoesOnWithoutItsLog(t *testing.T) {
 	}
 }
 
+// The log turns out to be another one of the same size when the deletion already waits at the seal. The checkpoint that the pin
+// still has isn't the end of this log, so the record doesn't name it as that.
+func TestAnotherLogsEndIsntKept(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.begin(a, 0)
+	w.due(a, "log")
+	w.pool = func(core.WorkspaceID) (bool, error) { // the last step before the seal
+		w.must(w.cfg.Audit.Finish(t.Context(), a))
+		w.fix.Exec(`ALTER TABLE audit_tree_hashes DISABLE TRIGGER USER`)
+		w.fix.Exec(`UPDATE audit_tree_hashes SET hash = sha256(hash) WHERE workspace_id = $1`, string(a))
+		w.fix.Exec(`ALTER TABLE audit_tree_hashes ENABLE TRIGGER USER`)
+		return true, nil
+	}
+	if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrFork) || !strings.Contains(err.Error(), "admin audit-pin") {
+		t.Fatalf("the round said %v", err)
+	}
+	if problem, err := removal.GoOnWithoutLog(t.Context(), w.home, w.idn, w.cfg.Audit, a, "Olive Operator"); err != nil || !errors.Is(problem, audit.ErrFork) {
+		t.Fatalf("decided: %v, %v", problem, err)
+	}
+	w.round(0, 0)
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND unsigned_why = 'fork'
+		AND log_checkpoint = '' AND log_keys = '[]' AND log_removed_at IS NOT NULL`, string(a)); n != 1 {
+		t.Error("the record names the end of another log")
+	}
+	if n := w.fix.Count(`SELECT count(*) FROM ` + w.fix.Ident("audit_outbox") + ` WHERE entry ->> 'event' = 'workspace.sealed'
+		AND entry @> '{"fields": {"log_unsigned": true}}' AND NOT entry -> 'fields' ?| ARRAY['log_size', 'log_root']`); n != 1 {
+		t.Error("the entry for the seal names the end of another log")
+	}
+}
+
 // Two gateways share a database and both do the deletions.
 func TestTwoGatewaysDeleteOneWorkspace(t *testing.T) {
 	w := newWorld(t)

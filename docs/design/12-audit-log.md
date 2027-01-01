@@ -606,11 +606,13 @@ pin is lost or unreadable. Mostly the database and the state directory came from
 
 `kelso-gateway admin audit-pin` on the gateway's host says which of these it is and changes nothing. With `--adopt --by NAME`
 an operator takes the log as it is for the true one. The log is first verified in full, against the log keys and checkpoints
-that the database has; one that contradicts itself isn't adopted. Then the pin is made anew from them. That is trust on first
-use: what the old pin could prove, that the log once was longer or another, is lost with it. So an entry says it before the pin
-changes (`audit.pin_adopted`), in this log and in the home workspace's: who decided, what was wrong, how many entries the log
-has, and the size and the root hash of the checkpoint that the old pin had, if it could be read. A client that verified a later
-checkpoint still reports the rollback.
+that the database has; one that contradicts itself isn't adopted. That its last entries have no checkpoint yet is no reason
+against it, since none could be signed; the ordinary verification still reports that. Then the pin is made anew from the
+database. That is trust on first use: what the old pin could prove, that the log once was longer or another, is lost with it.
+So an entry says it before the pin changes (`audit.pin_adopted`), in this log and in the home workspace's: who decided, what
+was wrong, how many entries the log has, the size and the root hash of the checkpoint that the old pin had, if it could be
+read, and from which entry on no checkpoint had covered the log (`unsigned_from`), if there is such an entry. A client that
+verified a later checkpoint still reports the rollback.
 
 ### Erasure
 

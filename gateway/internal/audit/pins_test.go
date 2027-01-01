@@ -278,12 +278,27 @@ func TestFinishStoresWhatOnlyThePinHas(t *testing.T) {
 	if err != nil || end.Size != 3 || end.Checkpoint != want[0].SignedNote || len(end.Keys) != 1 {
 		t.Errorf("the end: %+v, %v", end, err)
 	}
-	e.appendN(t, 1)
-	if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
+	pin, _, err := e.cfg.Pins.Load(ctx, e.wsp)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if end, err := e.log.End(ctx, e.wsp); err == nil {
-		t.Errorf("a checkpoint that doesn't cover the log is taken for its end: %+v", end)
+	if err := e.cfg.Pins.Save(ctx, e.wsp, audit.Pin{Keys: pin.Keys, Checkpoint: e.signAs(t, 3, tlog.Hash{7})}); err != nil {
+		t.Fatal(err)
+	}
+	if end, err := e.log.End(ctx, e.wsp); !errors.Is(err, audit.ErrFork) {
+		t.Errorf("the end of another log of the same size: %+v, %v", end, err)
+	}
+	if err := e.cfg.Pins.Save(ctx, e.wsp, pin); err != nil {
+		t.Fatal(err)
+	}
+	e.appendN(t, 1)
+	for _, what := range []string{"without a number", "with one"} {
+		if end, err := e.log.End(ctx, e.wsp); err == nil {
+			t.Errorf("a checkpoint that doesn't cover the last entry, %s, is taken for the end: %+v", what, end)
+		}
+		if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

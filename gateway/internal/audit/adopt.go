@@ -15,7 +15,8 @@ import (
 )
 
 // EventPinAdopted (AuditAdmin) is an operator's decision to take a log as it is: workspace, by, problem (ProblemWord), log_size,
-// and signed_size and signed_root of the checkpoint the old pin had, if it could be read. It is written before the pin is
+// signed_size and signed_root of the checkpoint the old pin had, if it could be read, and unsigned_from, the first entry that no
+// stored checkpoint covers, if there is one. It is written before the pin is
 // replaced, so an adoption that failed after it has an entry too.
 const EventPinAdopted = "audit.pin_adopted"
 
@@ -71,10 +72,8 @@ func (l *Log) examine(ctx context.Context, wsp core.WorkspaceID) error {
 			return fmt.Errorf("audit: head: %w", err)
 		}
 		size = u64(head.TreeSize)
-		if _, err := q.GetAuditEntryBySeq(ctx, string(wsp), &[]int64{head.TreeSize + 1}[0]); err == nil {
-			return fmt.Errorf("%w: there are entries after its end", ErrCorruptHead)
-		} else if !store.IsNotFound(err) {
-			return fmt.Errorf("audit: entry: %w", err)
+		if err := nothingAfter(ctx, q, wsp, head.TreeSize); err != nil {
+			return err
 		}
 		last, err := q.GetLatestAuditCheckpoint(ctx, string(wsp))
 		if err != nil && !store.IsNotFound(err) {
@@ -128,6 +127,17 @@ func (l *Log) examine(ctx context.Context, wsp core.WorkspaceID) error {
 	return err
 }
 
+// nothingAfter is an error if the log has a numbered entry after its stored end.
+func nothingAfter(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, size int64) error {
+	next := size + 1
+	if _, err := q.GetAuditEntryBySeq(ctx, string(wsp), &next); err == nil {
+		return fmt.Errorf("%w: there are entries after its end", ErrCorruptHead)
+	} else if !store.IsNotFound(err) {
+		return fmt.Errorf("audit: entry: %w", err)
+	}
+	return nil
+}
+
 // UnsignedFrom is the number of the first entry that the gateway can't vouch for: the one after its pinned checkpoint, if the log
 // still extends that, and the first of all if the pin is lost or the log is another one. A checkpoint that only the database has
 // counts for nothing.
@@ -170,6 +180,9 @@ type Adoption struct {
 	// had, 0 if there is no such pin or it can't be read.
 	Size, Signed uint64
 	Root         tlog.Hash
+	// UnsignedFrom is the first entry that no checkpoint in the database covers, 0 if one covers them all. Nothing signed ever
+	// vouched for the entries from there on.
+	UnsignedFrom uint64
 }
 
 // Fields are those of an EventPinAdopted.
@@ -178,13 +191,17 @@ func (a Adoption) Fields(wsp core.WorkspaceID, by string) map[string]any {
 	if a.Signed > 0 {
 		f["signed_size"], f["signed_root"] = a.Signed, hex.EncodeToString(a.Root[:])
 	}
+	if a.UnsignedFrom > 0 {
+		f["unsigned_from"] = a.UnsignedFrom
+	}
 	return f
 }
 
 // AdoptPin gives a log a new pin, made from what the database has: every log key in workspace_keys, open-ended for those still
 // active or staged and closed at the latest checkpoint for the others, and that checkpoint. It is trust on first use, so it is
 // an operator's decision, never automatic, and only for a log that can't be signed for want of a pin that fits it. The log is
-// verified in full against those keys before. What the old pin could still tell, that the log was longer or another, is lost
+// verified in full against those keys before, except that its checkpoints needn't have come on time: for want of the pin there
+// were none, and the record says from which entry on. What the old pin could still tell, that the log was longer or another, is lost
 // with it; record is called with that before the pin is replaced, and its error keeps the old one.
 //
 // Another process, the running gateway, can't move the pin meanwhile: it signs nothing for the same reason.
@@ -211,11 +228,6 @@ func (l *Log) AdoptPin(ctx context.Context, wsp core.WorkspaceID, record func(Ad
 	if err != nil {
 		return Pin{}, err
 	}
-	head, _, err := view.Head(ctx)
-	if err != nil {
-		return Pin{}, err
-	}
-	a.Size = u64(head.TreeSize)
 	pin, err := l.pinFromStore(ctx, wsp, u64(latest.TreeSize), latest.SignedNote)
 	if err != nil {
 		return Pin{}, err
@@ -224,12 +236,16 @@ func (l *Log) AdoptPin(ctx context.Context, wsp core.WorkspaceID, record func(Ad
 	if err != nil {
 		return Pin{}, err
 	}
-	rep, _, err := l.verifyWith(ctx, wsp, view, VerifyOptions{}, ks, nil)
+	rep, _, err := l.verifyWith(ctx, wsp, view, VerifyOptions{anyTail: true}, ks, nil)
 	if err != nil {
 		return Pin{}, err
 	}
 	if !rep.OK() {
 		return Pin{}, fmt.Errorf("audit: the log doesn't verify by itself either, so it isn't adopted (%d problems, the first is %s)", len(rep.Problems), rep.Problems[0].Code)
+	}
+	a.Size = rep.To
+	if rep.Covered < rep.To {
+		a.UnsignedFrom = rep.Covered + 1
 	}
 	if record != nil {
 		if err := record(a); err != nil {

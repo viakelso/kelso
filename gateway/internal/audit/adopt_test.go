@@ -7,9 +7,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/tlog"
 )
 
@@ -133,12 +137,84 @@ func TestAdoptWhatCantBeSigned(t *testing.T) {
 	}
 }
 
-// A log that contradicts itself isn't taken for the true one: an entry was changed, or the tree lost a part.
+// While nothing can be signed, no checkpoint comes on time. That is no reason against the adoption that ends it, and the record
+// says from which entry on nothing signed vouches for the log. The ordinary verification still reports such a log.
+func TestAdoptWhatGotNoCheckpointInTime(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		signed, tail int
+		later        time.Duration
+		from         uint64
+	}{
+		"an old tail":        {3, 1, time.Hour, 4},
+		"a long tail":        {3, 20, 0, 4},
+		"no tail":            {3, 0, time.Hour, 0},
+		"never a checkpoint": {0, 20, time.Hour, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t, func(c *audit.Config) { c.CheckpointEvery = 10; c.Pins = audit.NewMemoryPins() })
+			if c.signed > 0 {
+				e.appendN(t, c.signed)
+				if err := e.log.Finish(ctx, e.wsp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.appendN(t, c.tail)
+			if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
+				t.Fatal(err)
+			}
+			e.clock.Advance(c.later)
+			if rep := e.verify(t); hasCode(rep, tlog.ProblemCheckpointMissing) != (c.tail > 0) {
+				t.Fatalf("the ordinary verification: %v", codes(rep))
+			}
+			e.cfg.Pins = audit.NewMemoryPins() // lost
+			if c.signed == 0 {                 // the pin is newer than the database
+				if err := e.cfg.Pins.Save(ctx, e.wsp, audit.Pin{Keys: pinnedKeys(t, e), Checkpoint: e.signAs(t, 500, tlog.Hash{7})}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.log = e.newLog(t)
+			var was audit.Adoption
+			if _, err := e.log.AdoptPin(ctx, e.wsp, func(a audit.Adoption) error { was = a; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			said, ok := was.Fields(e.wsp, "Olive")["unsigned_from"]
+			if was.Size != uint64(c.signed+c.tail) || was.UnsignedFrom != c.from || ok != (c.from > 0) || ok && said != c.from { // #nosec G115 -- small
+				t.Errorf("recorded %+v, unsigned from %v, want %d", was, said, c.from)
+			}
+			if err := e.log.Finish(ctx, e.wsp); err != nil {
+				t.Fatal(err)
+			}
+			if rep := e.verify(t); !rep.OK() {
+				t.Errorf("after the adoption: %v", codes(rep))
+			}
+		})
+	}
+}
+
+// pinnedKeys is the log key of the workspace, pinned from the first entry on.
+func pinnedKeys(t *testing.T, e *env) []tlog.KeyPin {
+	t.Helper()
+	k, err := e.km.Current(context.Background(), e.wsp, keywrap.PurposeLogSign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vk, err := tlog.VerifierKey(e.log.Origin(e.wsp), k.PublicKey.(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []tlog.KeyPin{{VKey: vk, From: 1}}
+}
+
+// A log that contradicts itself isn't taken for the true one: an entry was changed, or the tree lost a part. That holds too for
+// the entries that got no checkpoint while nothing could be signed.
 func TestABrokenLogIsntAdopted(t *testing.T) {
 	ctx := context.Background()
-	for name, breaks := range map[string]string{
-		"an entry was changed":    `UPDATE audit_entries SET body = convert_to(replace(convert_from(body, 'UTF8'), 'call.completed', 'call.other'), 'UTF8') WHERE seq = 2`,
-		"the tree lost its parts": `DELETE FROM audit_tree_hashes`,
+	for name, breaks := range map[string]func(*env){
+		"an entry was changed":         func(e *env) { storetest.ChangeAuditEntry(t, e.db, 2) },
+		"one without a checkpoint was": func(e *env) { storetest.ChangeAuditEntry(t, e.db, 5) },
+		"the tree lost its parts":      func(e *env) { storetest.LoseTreeHashes(t, e.db, false) },
+		"the tree lost its end":        func(e *env) { storetest.LoseTreeHashes(t, e.db, true) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t)
@@ -146,13 +222,16 @@ func TestABrokenLogIsntAdopted(t *testing.T) {
 			e.log = e.newLog(t)
 			e.appendN(t, 3)
 			e.settle(t)
-			if _, err := e.db.Admin.Exec(ctx, `ALTER TABLE audit_entries DISABLE TRIGGER USER; ALTER TABLE audit_tree_hashes DISABLE TRIGGER USER; `+breaks); err != nil {
+			e.appendN(t, 2)
+			if _, err := e.log.Sequence(ctx, e.wsp); err != nil {
 				t.Fatal(err)
 			}
+			e.clock.Advance(time.Hour)
+			breaks(e)
 			e.cfg.Pins = audit.NewMemoryPins() // lost
 			e.log = e.newLog(t)
 			recorded := false
-			if _, err := e.log.AdoptPin(ctx, e.wsp, func(audit.Adoption) error { recorded = true; return nil }); err == nil || recorded {
+			if _, err := e.log.AdoptPin(ctx, e.wsp, func(audit.Adoption) error { recorded = true; return nil }); err == nil || recorded || strings.Contains(err.Error(), tlog.ProblemCheckpointMissing) {
 				t.Errorf("adopted (%v), recorded: %v", err, recorded)
 			}
 			if _, ok, _ := e.cfg.Pins.Load(ctx, e.wsp); ok {

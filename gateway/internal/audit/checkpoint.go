@@ -133,7 +133,8 @@ type End struct {
 	Root tlog.Hash
 }
 
-// End returns the end of the log of a sealed workspace, from the pin. It is an error if that isn't where the stored log ends.
+// End returns the end of the log of a sealed workspace, from the pin. It is an error if that isn't where the stored log
+// ends, if it is the end of another log, or if the log has entries without a number.
 func (l *Log) End(ctx context.Context, wsp core.WorkspaceID) (End, error) {
 	_, anchor, pin, _, err := l.keyPins(ctx, wsp)
 	if err != nil {
@@ -143,22 +144,38 @@ func (l *Log) End(ctx context.Context, wsp core.WorkspaceID) (End, error) {
 	if anchor != nil {
 		end.Size, end.Root = anchor.Size, anchor.Root
 	}
-	var size uint64
 	if err := l.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		head, err := q.GetAuditHead(ctx, string(wsp))
-		if store.IsNotFound(err) {
+		if err != nil && !store.IsNotFound(err) {
+			return fmt.Errorf("audit: head: %w", err)
+		}
+		size := u64(head.TreeSize)
+		switch {
+		case size < end.Size:
+			return fmt.Errorf("%w (signed %d, stored %d)", ErrRollback, end.Size, size)
+		case size > end.Size:
+			return fmt.Errorf("%w (signed %d, stored %d)", ErrNotAdopted, end.Size, size)
+		}
+		if err := nothingAfter(ctx, q, wsp, head.TreeSize); err != nil {
+			return err
+		}
+		if n, err := q.CountUnsequencedAuditEntries(ctx, string(wsp)); err != nil {
+			return fmt.Errorf("audit: entries without a number: %w", err)
+		} else if n > 0 {
+			return fmt.Errorf("audit: the log goes on after its last checkpoint: %d entries have no number", n)
+		}
+		if size == 0 {
 			return nil
 		}
-		size = u64(head.TreeSize)
-		return err
-	}); err != nil {
-		return End{}, fmt.Errorf("audit: head: %w", err)
-	}
-	if size != end.Size {
-		err := fmt.Errorf("%w (signed %d, stored %d)", ErrRollback, end.Size, size)
-		if size > end.Size {
-			err = fmt.Errorf("%w (signed %d, stored %d)", ErrNotAdopted, end.Size, size)
+		root, err := tlog.TreeRoot(size, newHashReader(ctx, q, wsp))
+		if err != nil {
+			return fmt.Errorf("audit: tree root: %w", err)
 		}
+		if root != end.Root {
+			return fmt.Errorf("%w (signed %d, stored %d)", ErrFork, end.Size, size)
+		}
+		return nil
+	}); err != nil {
 		l.alarm(err)
 		return End{}, err
 	}

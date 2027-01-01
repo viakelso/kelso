@@ -26,6 +26,9 @@ type VerifyOptions struct {
 	Trusted []string
 	// ContentDeleted says which entries lost their content with a record: SealedContentDeleted for a sealed workspace's log.
 	ContentDeleted func(seq uint64) bool
+	// anyTail accepts entries that no checkpoint covers, however old and many. Only AdoptPin sets it: a log that can't be signed
+	// gets no checkpoints on time.
+	anyTail bool
 }
 
 // Verify implements core.AuditLog: commitments, the chain, every checkpoint's signature (pinned keys) and root,
@@ -193,7 +196,7 @@ func (l *Log) verifyWith(ctx context.Context, wsp core.WorkspaceID, view View, o
 		if err := addCheckpoints(tlog.MaxTreeSize); err != nil {
 			return tlog.Report{}, 0, err
 		}
-		if err := l.checkHead(ctx, wsp, view, head, v, ks, trusted); err != nil {
+		if err := l.checkHead(ctx, wsp, view, head, v, ks, trusted, opts.anyTail); err != nil {
 			return tlog.Report{}, 0, err
 		}
 	}
@@ -213,8 +216,8 @@ func (l *Log) addCheckpoint(v *tlog.Verifier, c store.AuditCheckpoint) {
 }
 
 // checkHead compares the head row and the stored tree with what the verifier recomputed, and checks the
-// checkpoint schedule.
-func (l *Log) checkHead(ctx context.Context, wsp core.WorkspaceID, view View, head store.AuditHead, v *tlog.Verifier, ks *tlog.KeyPins, trusted []string) error {
+// checkpoint schedule unless anyTail.
+func (l *Log) checkHead(ctx context.Context, wsp core.WorkspaceID, view View, head store.AuditHead, v *tlog.Verifier, ks *tlog.KeyPins, trusted []string, anyTail bool) error {
 	rep := v.Report()
 	chain, err := tlog.HashFrom(head.PrevHash)
 	if err != nil || head.TreeSize != head.Seq || !tlog.Equal(chain, v.Chain()) || (head.Seq > 0 && u64(head.Seq) != rep.To) {
@@ -244,7 +247,7 @@ func (l *Log) checkHead(ctx context.Context, wsp core.WorkspaceID, view View, he
 	// The schedule (12 Structure: every CheckpointEvery entries or CheckpointInterval). A checkpoint that should
 	// exist and doesn't is a finding. Coverage is what the verifier checked, not what the database claims; the
 	// pinned checkpoint bounds how much signed history a rollback could hide (none: it is trusted above).
-	if head.Seq <= 0 {
+	if head.Seq <= 0 || anyTail {
 		return nil
 	}
 	covered := rep.Covered

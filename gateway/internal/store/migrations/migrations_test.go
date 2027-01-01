@@ -184,6 +184,7 @@ var dmlUnderRLS = map[string]string{
 	"0067_sealed_log_content.sql":             "as 0020: the one UPDATE is in a function that runs later",
 	"0074_removal_credentials.sql":            "as 0020: every change is in a function that runs later, on the identity side",
 	"0079_browser_hosts_profiles_deleted.sql": "as 0074",
+	"0086_workspace_removal_unsigned.sql":     "as 0020: every change is in a function that runs later",
 }
 
 // A migration runs as the owner, under forced row-level security, with no workspace set, so a statement that reads or

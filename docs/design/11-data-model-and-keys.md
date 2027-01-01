@@ -430,10 +430,11 @@ can't, so a pool's store doesn't open with it.
     - `--go-on-without` lets the deletion go on without a signed log. The deletion's record keeps who decided it, when and
       why, and from which entry on no checkpoint vouches for the log (`unsigned_by`, `unsigned_at`, `unsigned_why`,
       `unsigned_from`). The home workspace's log has an entry with the same (`workspace.log_given_up`). That number is the
-      entry after the pinned checkpoint if the log still extends it, and 1 if the pin is lost or the log is another. It counts for this deletion only, so a restore voids it. The job still signs the log
-      if that works again. Otherwise the record has an empty checkpoint, and the entry for the seal says `log_unsigned`:
-      nobody can verify that log afterwards. Only the login of the identity side can write this decision, so whoever has
-      only the one that writes to the log can't do without its signature.
+      entry after the pinned checkpoint if the log still extends it, and 1 if the pin is lost or the log is another. The
+      decision counts for this deletion only, so a restore voids it. The job still signs the log if that works again.
+      Otherwise the record has an empty checkpoint, never that of another log, and the entry for the seal says
+      `log_unsigned`: nobody can verify that log afterwards. Only the login of the identity side can write this
+      decision, so whoever has only the one that writes to the log can't do without its signature.
   - **How long the log stays** is said when the deletion begins: 7 days from then, for every workspace, and in any case
     until the steps before have been done. A sealed log isn't pruned any more, so it must not stay longer than an operator
     keeps the content of entries, which is 35 days at least ([12](12-audit-log.md#retention-pruning-and-erasure)). Until it
