@@ -638,6 +638,18 @@ func TestProfileOrphanedProviderHasOnlyAnExceptionalRunReview(t *testing.T) {
 	}
 	con := string(id)
 	w.rules(allowed, "private-shop")
+	// Bob must accept the workspace owner's later widening of his personal connection.
+	if _, err := w.policy.FollowWorkspace(w.ctx, bob, id, func(ctx context.Context) (context.Context, error) {
+		lines, err := w.policy.FollowStepUpDetails(ctx, bob, id)
+		if err != nil {
+			return ctx, err
+		}
+		shown, _ := core.WithStepUpShown(ctx)
+		core.VerifiedStepUpShown(shown, lines)
+		return core.WithStepUp(shown), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	f.longest = 0
 	f.start = func(Run) (bool, error) { return false, errLost }
 	o, err := w.s().Request(w.ctx, w.agent(bob.ID), request(con))
