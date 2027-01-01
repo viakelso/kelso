@@ -266,28 +266,140 @@ func TestAKeysetLeftOutIsStoredBeforeTheNextChange(t *testing.T) {
 
 // Whatever fails in a change of the grant key, the key is changed and brought to the brokers, or nothing happened.
 func TestAChangeThatBreaksOffChangesNothing(t *testing.T) {
+	broken := errors.New("broken off")
+	for name, change := range map[string]func(t *testing.T, h *host) error{
+		"after the change": func(t *testing.T, h *host) error {
+			return tunnelhub.GrantKeyChange{Tx: h.db.WithWorkspace, Grant: h.km, Now: time.Now}.Do(context.Background(), h.cfg.Workspace,
+				func(ctx context.Context) error {
+					if err := rotateGrantKey(ctx, h); err != nil {
+						t.Fatal(err)
+					}
+					return broken
+				})
+		},
+		"at the signature of the new keyset": func(t *testing.T, h *host) error {
+			changed := false
+			signer := grantKeys{GrantKeys: h.km, sign: func() error {
+				if !changed {
+					t.Error("a keyset was signed before the change")
+				}
+				return broken
+			}}
+			return tunnelhub.GrantKeyChange{Tx: h.db.WithWorkspace, Grant: signer, Now: time.Now}.Do(context.Background(), h.cfg.Workspace,
+				func(ctx context.Context) error {
+					changed = true
+					return rotateGrantKey(ctx, h)
+				})
+		},
+		"at the audit entry": func(t *testing.T, h *host) error {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			asked := 0
+			var out, stderr bytes.Buffer
+			err := cmdKeysRotateSigning(ctx, []string{"--purpose", "grant-sign"}, func() time.Time {
+				if asked++; asked == 2 { // the first is for the keyset before the change
+					cancel()
+				}
+				return time.Now()
+			}, &out, &stderr)
+			if err == nil || !strings.Contains(err.Error(), "the audit entry failed") {
+				t.Fatalf("%v; want the audit entry to fail", err)
+			}
+			if out.Len() > 0 {
+				t.Errorf("the command says %q", out.String())
+			}
+			return broken
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := rotationHost(t)
+			ctx, wsp := context.Background(), h.cfg.Workspace
+			has := pinnedKeyset(t, h)
+			before, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries := unsequencedAudit(t, h)
+			if err := change(t, h); !errors.Is(err, broken) {
+				t.Fatal(err)
+			}
+			if n := follow(t, h, has); n != 0 {
+				t.Errorf("%d keysets stored", n)
+			}
+			if k, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || k.ID != before.ID {
+				t.Errorf("%s is active, %v; want %s", k.ID, err, before.ID)
+			}
+			if n := unsequencedAudit(t, h) - entries; n != 0 {
+				t.Errorf("%d audit entries", n)
+			}
+			cli(t, "keys", "rotate-signing", "--purpose", "grant-sign")
+			if n := follow(t, h, has); n != 1 {
+				t.Errorf("%d keysets stored by the next change", n)
+			}
+		})
+	}
+}
+
+// A gateway reads the keys for a keyset, and before it goes on another one changes the grant key. What it read must not be
+// stored after the newer keyset: brokers would go back to the key before.
+func TestKeysReadBeforeAChangeAreNotStoredAfterIt(t *testing.T) {
 	h := rotationHost(t)
 	ctx, wsp := context.Background(), h.cfg.Workspace
 	has := pinnedKeyset(t, h)
-	before, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign)
+	idn, err := openIdentity(ctx, h.db, os.Getenv("KELSO_IDENTITY_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	broken := errors.New("broken off")
-	change := tunnelhub.GrantKeyChange{Tx: h.db.WithWorkspace, Grant: h.km, Now: time.Now}
-	if err := change.Do(ctx, wsp, func(ctx context.Context) error {
-		if _, err := h.km.RotateSigning(ctx, wsp, keywrap.PurposeGrantSign, keys.RotateSigningOptions{}); err != nil {
-			t.Fatal(err)
+	defer idn.Close()
+	reads := 0
+	slow := grantKeys{GrantKeys: h.km, read: func() {
+		if reads++; reads == 1 {
+			cli(t, "keys", "rotate-signing", "--purpose", "grant-sign")
 		}
-		return broken
-	}); !errors.Is(err, broken) {
+	}}
+	hub, err := tunnelhub.New(tunnelhub.Config{Tx: h.db.WithWorkspace, Locators: idn, Data: h.km, Grant: slow,
+		GID: make([]byte, 32), Clock: core.SystemClock{}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if k, err := h.km.Current(ctx, wsp, keywrap.PurposeGrantSign); err != nil || k.ID != before.ID {
-		t.Errorf("%s is active after a change that broke off, %v; want %s", k.ID, err, before.ID)
+	if _, err := hub.Keyset(ctx, wsp); err != nil {
+		t.Fatal(err)
 	}
-	cli(t, "keys", "rotate-signing", "--purpose", "grant-sign")
-	follow(t, h, has)
+	if reads == 0 {
+		t.Fatal("the keys weren't read")
+	}
+	if n := follow(t, h, has); n != 1 {
+		t.Errorf("%d keysets stored by one change", n)
+	}
+}
+
+// grantKeys are the gateway's, with a signature that fails, or something that happens between a read and its use.
+type grantKeys struct {
+	tunnelhub.GrantKeys
+	sign func() error
+	read func()
+}
+
+func (g grantKeys) SignWith(ctx context.Context, wsp core.WorkspaceID, p keywrap.Purpose, version uint32, message []byte) ([]byte, keys.Key, error) {
+	if g.sign != nil {
+		if err := g.sign(); err != nil {
+			return nil, keys.Key{}, err
+		}
+	}
+	return g.GrantKeys.SignWith(ctx, wsp, p, version, message)
+}
+
+func (g grantKeys) Verifiers(ctx context.Context, wsp core.WorkspaceID, p keywrap.Purpose) ([]keys.Key, error) {
+	ks, err := g.GrantKeys.Verifiers(ctx, wsp, p)
+	if g.read != nil {
+		g.read()
+	}
+	return ks, err
+}
+
+func rotateGrantKey(ctx context.Context, h *host) error {
+	_, err := h.km.RotateSigning(ctx, h.cfg.Workspace, keywrap.PurposeGrantSign, keys.RotateSigningOptions{})
+	return err
 }
 
 // The host command runs while the gateway changes keys and hands out keysets.
