@@ -3,9 +3,11 @@ package pool
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/conformance/testkit/canary"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -125,4 +127,87 @@ func TestAdmissionRefusalDoesNotEchoCredentialsInAnOrigin(t *testing.T) {
 		t.Fatal("credential in origin accepted")
 	}
 	canary.AssertAbsent(t, "refusal", []byte(err.Error()))
+}
+
+type waitingResolver struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r waitingResolver) LookupNetIP(ctx context.Context, _, _ string) ([]netip.Addr, error) {
+	close(r.entered)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-r.release:
+		return []netip.Addr{netip.MustParseAddr("10.0.0.2")}, nil
+	}
+}
+
+func TestAdmissionChangeDuringLookupWinsBeforeReturning(t *testing.T) {
+	for _, operation := range []string{"check", "dial"} {
+		for _, change := range []string{"close", "public only"} {
+			t.Run(operation+"/"+change, func(t *testing.T) {
+				r, _ := newRegister(t)
+				origin := "imap://mail.example:993"
+				if _, err := r.SetSignInServers([]brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInList, Servers: []string{origin}}}, 0); err != nil {
+					t.Fatal(err)
+				}
+				resolver := waitingResolver{entered: make(chan struct{}), release: make(chan struct{})}
+				var opened net.Conn
+				base := &netguard.Dialer{Resolver: resolver, Dial: func(context.Context, string, string) (net.Conn, error) {
+					client, server := net.Pipe()
+					opened = server
+					return client, nil
+				}}
+				s := SignInServer{Register: r, Service: "mail", Origin: origin, Dialer: base}
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				done := make(chan error, 1)
+				go func() {
+					if operation == "check" {
+						done <- s.Check(ctx)
+						return
+					}
+					conn, err := s.DialContext(ctx, "tcp", "mail.example:993")
+					if conn != nil {
+						_ = conn.Close()
+						err = errors.New("revoked connection returned")
+					}
+					done <- err
+				}()
+				select {
+				case <-resolver.entered:
+				case <-ctx.Done():
+					t.Fatal("resolver never entered")
+				}
+				var rules []brokerlocal.SignInServers
+				if change == "public only" {
+					rules = []brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInPublic}}
+				}
+				if _, err := r.SetSignInServers(rules, 1); err != nil {
+					t.Fatal(err)
+				}
+				close(resolver.release)
+				select {
+				case err := <-done:
+					if !errors.Is(err, ErrDestinationNotAdmitted) {
+						t.Errorf("stale permission returned: %v", err)
+					}
+				case <-ctx.Done():
+					t.Fatal("admission did not finish")
+				}
+				if opened != nil {
+					defer func() { _ = opened.Close() }()
+					if err := opened.SetReadDeadline(time.Now().Add(time.Second)); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+						t.Fatal(err)
+					}
+					var b [1]byte
+					if n, err := opened.Read(b[:]); n != 0 || !errors.Is(err, io.EOF) {
+						t.Fatalf("revoked connection not closed without sending: %d, %v", n, err)
+					}
+				}
+			})
+		}
+	}
 }

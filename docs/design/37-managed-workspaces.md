@@ -1392,7 +1392,9 @@ say which services admit any public address, which trusted origins are added or 
 are closed. `show --json` produces apply-shaped JSON; an empty array closes all three.
 
 The per-server dialer reads present policy before preparation and every new connection, checks every DNS
-answer, and resolves and checks again on dialing. The staged service must also recheck before activation and
+answer, and resolves and checks again on dialing. After lookup and after connecting, it re-reads admission and
+private-address permission: a changed decision refuses the result, closing an opened connection before any byte
+is sent. No host-list lock is held across these waits. The staged service must also recheck before activation and
 use, including a reused network connection. Admission cannot widen a manifest's fence or weaken TLS.
 This part supplies the setting and guarded dialer only: no additional typed sign-in method is advertised until
 its candidate configuration, probe and live-use checks are implemented. The next part adds mail, one password

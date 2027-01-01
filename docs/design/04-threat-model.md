@@ -287,7 +287,8 @@ Mattermost and self-run GitLab by default. It can admit public servers and/or ex
 private servers. Only a listed protocol/host/port gets a private-address exception; public mode cannot inherit
 one from another connection. Every DNS answer and the address at connect time still pass the network guard,
 including its always-forbidden and operator-added ranges. The setting does not widen a connector's fence or
-turn off TLS. A guarded dialer re-reads admission before each new connection; each staged adapter must also
+turn off TLS. A guarded dialer re-reads admission after resolution and after connecting; a changed admission/private decision
+refuses the result and closes an opened connection before returning it. Each staged adapter must also
 check preparation, activation and use, including reused connections, before its sign-in method is offered.
 
 ### A gateway that serves several workspaces

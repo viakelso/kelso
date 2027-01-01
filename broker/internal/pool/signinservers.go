@@ -63,8 +63,11 @@ func (s SignInServer) Check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = d.Check(ctx, host)
-	return err
+	_, lookupErr := d.Check(ctx, host)
+	if err := s.recheck(len(d.AllowPrivate) != 0); err != nil {
+		return err
+	}
+	return lookupErr
 }
 
 func (s SignInServer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
@@ -75,5 +78,26 @@ func (s SignInServer) DialContext(ctx context.Context, network, address string) 
 	if address != want {
 		return nil, ErrDestinationNotAdmitted
 	}
-	return d.DialContext(ctx, network, address)
+	conn, dialErr := d.DialContext(ctx, network, address)
+	if err := s.recheck(len(d.AllowPrivate) != 0); err != nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return nil, err
+	}
+	return conn, dialErr
+}
+
+// Resolution and dialing do not hold the host-list lock. Their result is usable only under the same permission
+// they began with; in particular a listed private exception cannot survive a change to public-only admission.
+func (s SignInServer) recheck(wasPrivate bool) error {
+	l, err := s.Register.HostList()
+	if err != nil {
+		return err
+	}
+	allowed, private := l.AdmitsSignIn(s.Service, s.Origin)
+	if !allowed || private != wasPrivate {
+		return ErrDestinationNotAdmitted
+	}
+	return nil
 }
