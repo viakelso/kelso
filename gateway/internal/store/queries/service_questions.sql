@@ -132,7 +132,8 @@ WHERE c.workspace_id = @workspace_id AND c.call_id > @after
 ORDER BY c.call_id LIMIT @lim;
 
 -- name: ServiceQuestionExecutorLive :one
-SELECT kelso_lease_live(@executor::text)::boolean;
+SELECT kelso_lease_live(@executor::text)::boolean
+FROM workspaces WHERE workspace_id = @workspace_id;
 
 -- name: ServiceQuestionRecoverSwap :execrows
 UPDATE service_question_calls

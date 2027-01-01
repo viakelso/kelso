@@ -275,6 +275,9 @@ func (j *CallJournal) Step(ctx context.Context, kind string, key [32]byte, send 
 		return out, nil
 	}
 	j.bytes += len(out.Data) + len(out.Meta) + len(kind) + 128
+	if j.restored && j.bytes > j.maxBytes {
+		return out, errors.Join(ErrJournalUnknown, ErrJournalLimit)
+	}
 	if !j.restored && j.bytes > j.maxBytes {
 		j.discarded = true
 		j.snapshot().Steps = nil
@@ -291,7 +294,7 @@ func (j *CallJournal) Step(ctx context.Context, kind string, key [32]byte, send 
 		j.position = index + 1
 	}
 	if err := j.persistLocked(ctx); err != nil {
-		return out, err
+		return out, errors.Join(ErrJournalUnknown, err)
 	}
 	return out, nil
 }

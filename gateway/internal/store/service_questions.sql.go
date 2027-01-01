@@ -663,10 +663,11 @@ func (q *Queries) ServiceQuestionChooseAnswer(ctx context.Context, nonce []byte,
 
 const serviceQuestionExecutorLive = `-- name: ServiceQuestionExecutorLive :one
 SELECT kelso_lease_live($1::text)::boolean
+FROM workspaces WHERE workspace_id = $2
 `
 
-func (q *Queries) ServiceQuestionExecutorLive(ctx context.Context, executor string) (bool, error) {
-	row := q.db.QueryRow(ctx, serviceQuestionExecutorLive, executor)
+func (q *Queries) ServiceQuestionExecutorLive(ctx context.Context, executor string, workspaceID string) (bool, error) {
+	row := q.db.QueryRow(ctx, serviceQuestionExecutorLive, executor, workspaceID)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err

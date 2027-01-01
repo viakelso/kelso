@@ -222,3 +222,36 @@ func TestAServiceCannotShowAHeldCredentialInItsQuestion(t *testing.T) {
 		t.Fatal("credential-bearing question escaped or was answered")
 	}
 }
+
+func TestAnUnavailableRetainedServiceResponseIsNotReportedAsARefusedActionOrRepeated(t *testing.T) {
+	w := newMCPWorld(t, func(m *manifest.Manifest) { m.Limits = nil })
+	w.harness.exec.SetMaxResponse(8 << 20)
+	w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 0)
+	continued := questionService(t, w, "Allow?", nil)
+	next := w.out.answer
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		response, err := next(c, secret)
+		var request struct {
+			Method string          `json:"method"`
+			ID     json.RawMessage `json:"id"`
+		}
+		if err != nil || json.Unmarshal(c.Body, &request) != nil || request.Method != "tools/call" || continued.Load() == 0 {
+			return response, err
+		}
+		body := map[string]json.RawMessage{"jsonrpc": json.RawMessage(`"2.0"`), "id": request.ID}
+		response.Header = map[string][]string{"Content-Type": {"application/json"}}
+		body["result"], _ = json.Marshal(map[string]any{"resultType": "complete", "content": []any{map[string]any{"type": "text", "text": strings.Repeat("x", 2<<20)}}})
+		response.Body, _ = json.Marshal(body)
+		return response, nil
+	}
+	con, tool, args := w.cons["allow"], fakes.MCPToolWrite, `{"title":"synthetic"}`
+	pin := w.toolHash(tool)
+	pending := heldQuestion(t, w, con, tool, manifest.KindWrite, pin, args)
+	reply := selected(pending, false)
+	expectStatus(t, w.answerQuestion(con, tool, manifest.KindWrite, pin, args, reply, nil), brokerv1.ExecResult_OK, "")
+	before := w.out.count()
+	expectStatus(t, w.answerQuestion(con, tool, manifest.KindWrite, pin, args, reply, nil), brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalServiceQuestionResultUnavailable)
+	if continued.Load() != 1 || w.out.count() != before || w.env.GitHubMCP.CallCount(tool) != 1 {
+		t.Fatal("unavailable response caused another dispatch")
+	}
+}

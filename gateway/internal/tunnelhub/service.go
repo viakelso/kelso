@@ -1262,5 +1262,5 @@ func serviceQuestionWelcome(cfg Config, offered uint32) (uint32, uint32) {
 	if retention < time.Second || retention > 365*24*time.Hour {
 		return 0, 0
 	}
-	return 1, uint32(retention / time.Second) //nolint:gosec // bounded to at most 365 days
+	return 1, uint32(retention / time.Second)
 }

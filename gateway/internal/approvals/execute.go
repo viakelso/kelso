@@ -432,6 +432,17 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 		dec.Outcome = core.OutcomeAllow
 		return d, dec, nil
 	}
+	// A service requires a person's response even when kelso policy allows the call. Reuse the ordinary current
+	// approver check rather than letting an allow rule bypass the service's human decision after membership changes.
+	if rec.ctx.ServiceQuestion && (rec.status() == core.ApprovalApproved || rec.status() == core.ApprovalExecuting) {
+		spec := rec.spec
+		if rec.ctx.Rule != nil {
+			spec = *rec.ctx.Rule
+		}
+		if err := s.approvalsHold(ctx, rec, core.Decision{Approvers: spec}); err != nil {
+			return d, core.Decision{}, refuseRun(string(kelso.CodeOf(err)), "the person who answered is no longer eligible to decide this service question", err)
+		}
+	}
 	dec := s.cfg.Policy.Decide(ctx, d, core.DecisionContext{Latest: true})
 	if dec.Outcome == core.OutcomeAsk {
 		approvedBy := rec

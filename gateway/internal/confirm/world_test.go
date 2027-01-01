@@ -32,6 +32,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/upstream"
 	"viakelso.com/kelso/gateway/internal/webauthn/webauthntest"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/mcpwire"
 )
 
 // ADR-0027: the Confirmer in both methods against the fake provider of conformance/fakes, with the real relying party,
@@ -177,7 +178,7 @@ func newWorld(t *testing.T, o opts) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acfg := approvals.Config{Lease: idn.NewLease(), Store: st, Keys: km, Passkeys: w.authn, Policy: &corefakes.PolicyEngine{},
+	acfg := approvals.Config{QuestionVisible: func(context.Context, core.Principal, core.Approval, mcpwire.Pending) error { return nil }, Lease: idn.NewLease(), Store: st, Keys: km, Passkeys: w.authn, Policy: &corefakes.PolicyEngine{},
 		Tokens: &corefakes.TokenService{}, Brokers: &corefakes.BrokerRouter{Broker: broker}, Audit: sink, Clock: clock,
 		Recording: func(core.WorkspaceID, core.ApprovalID) bool { return false },
 		Connection: func(context.Context, core.Principal, string) (core.ConnectionRef, error) {
@@ -395,6 +396,10 @@ func strong(sub string) fakes.OIDCLogin { return fakes.OIDCLogin{Subject: sub, A
 
 // hold holds a comment by the agent and returns the approval.
 func (w *world) hold(body string) core.Approval {
+	return w.holdWith(body)
+}
+
+func (w *world) holdWith(body string, alter ...func(*core.HoldRequest)) core.Approval {
 	w.t.Helper()
 	input, _ := json.Marshal(map[string]any{"owner": "acme", "repo": "api", "number": 412, "body": body})
 	op := "github.issue.comment.create"
@@ -416,10 +421,14 @@ func (w *world) hold(body string) core.Approval {
 		Args:       map[string]any{"owner": "acme", "repo": "api", "number": 412, "body": body},
 		Targets:    map[string][]string{"repo": {"acme/api"}},
 		Session:    core.SessionRef{ID: w.agent.Session, Taint: core.TaintNone}}
-	a, err := w.apr.Hold(w.ctx, core.HoldRequest{Origin: core.CameBy(d.Connection.ID, d.Principal.Consumer()), Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh),
+	h := core.HoldRequest{Origin: core.CameBy(d.Connection.ID, d.Principal.Consumer()), Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh),
 		RH: rh[:], Bind: b.Bind, BH: b.BH, N: 1,
 		Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"writes"}, Taint: core.TaintNone},
-		Summary:  "Comment on acme/api#412", Preview: kit.Preview{After: body}, Input: input})
+		Summary:  "Comment on acme/api#412", Preview: kit.Preview{After: body}, Input: input}
+	for _, f := range alter {
+		f(&h)
+	}
+	a, err := w.apr.Hold(w.ctx, h)
 	if err != nil {
 		w.t.Fatalf("hold: %v", err)
 	}

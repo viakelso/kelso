@@ -1624,7 +1624,7 @@ type Querier interface {
 	ServiceQuestionCallsDrop(ctx context.Context, workspaceID string, now time.Time) error
 	ServiceQuestionCallsExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ServiceQuestionCall, error)
 	ServiceQuestionChooseAnswer(ctx context.Context, nonce []byte, workspaceID string, approvalID string, now time.Time) (int64, error)
-	ServiceQuestionExecutorLive(ctx context.Context, executor string) (bool, error)
+	ServiceQuestionExecutorLive(ctx context.Context, executor string, workspaceID string) (bool, error)
 	ServiceQuestionFind(ctx context.Context, workspaceID string, brokerID string, connectionID string, continuation string) ([]ServiceQuestion, error)
 	ServiceQuestionGet(ctx context.Context, workspaceID string, approvalID string) ([]ServiceQuestion, error)
 	ServiceQuestionInsert(ctx context.Context, arg ServiceQuestionInsertParams) error

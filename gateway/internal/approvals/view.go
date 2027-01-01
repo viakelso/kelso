@@ -106,7 +106,7 @@ func (s *Service) Get(ctx context.Context, wsp core.WorkspaceID, id core.Approva
 
 // known is rec as its readers may be told: an end this gateway is still recording isn't one yet, so the call executes.
 func (s *Service) known(rec record) record {
-	if Terminal(rec.status()) && !(rec.ctx.ServiceQuestion && rec.status() == core.ApprovalDenied) && s.cfg.Recording(rec.workspace(), rec.id()) {
+	if Terminal(rec.status()) && (!rec.ctx.ServiceQuestion || rec.status() != core.ApprovalDenied) && s.cfg.Recording(rec.workspace(), rec.id()) {
 		rec.row.Status = string(core.ApprovalExecuting)
 	}
 	return rec

@@ -506,7 +506,7 @@ func (s *Server) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, ids 
 		gctx, cancel := audit.Outlive(ctx)
 		a, err := s.cfg.Approvals.Get(gctx, wsp, id)
 		cancel()
-		if err != nil || a.Status != core.ApprovalApproved && !(a.Kind == "service" && a.Status == core.ApprovalDenied) {
+		if err != nil || a.Status != core.ApprovalApproved && (a.Kind != "service" || a.Status != core.ApprovalDenied) {
 			continue
 		}
 		s.cfg.Executor(func() {

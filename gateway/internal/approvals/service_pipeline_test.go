@@ -11,12 +11,14 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/idempotency"
 	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/pipeline"
@@ -65,7 +67,8 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 	for _, tc := range []struct {
 		own    bool
 		rounds int
-	}{{false, 1}, {true, 1}, {false, 2}, {true, 2}} {
+		refuse bool
+	}{{false, 1, false}, {true, 1, false}, {false, 2, false}, {true, 2, false}, {false, 1, true}, {true, 1, true}} {
 		ownApproval := tc.own
 		name := "allowed by kelso"
 		if ownApproval {
@@ -73,6 +76,9 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 		}
 		if tc.rounds == 2 {
 			name += " with another service question"
+		}
+		if tc.refuse {
+			name += " with permission withdrawn after the answer"
 		}
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -196,6 +202,44 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 			if _, err = w.svc.Decide(w.ctx, w.owner, w.evidence(w.owner, w.ownerKey, st, []core.ApprovalID{id}, webauthntest.Options{})); err != nil {
 				t.Fatal(err)
 			}
+			work, e := w.store.OpenExecutions(w.ctx, []core.WorkspaceID{w.wsp})
+			if e != nil {
+				t.Fatal(e)
+			}
+			discoverable := false
+			for _, item := range work {
+				if item.Workspace == w.wsp && item.Executor == nil {
+					discoverable = true
+				}
+			}
+			if !discoverable {
+				t.Fatal("the existing recovery search did not discover the answered service question")
+			}
+			if tc.refuse {
+				w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
+					return core.Decision{Outcome: core.OutcomeDeny}
+				}
+				_, err = pl.ExecuteApproved(w.ctx, w.wsp, id)
+				if kelso.CodeOf(err) != problem.PolicyDenied || len(w.broker.Requests) != 1 {
+					t.Fatal("withdrawn permission sent the service response", err)
+				}
+				a, e := w.svc.Get(w.ctx, w.wsp, id)
+				if e != nil || a.ServiceStatus != "refused" || a.Status != core.ApprovalFailed {
+					t.Fatal("withdrawn permission did not durably end the service question", e)
+				}
+				stored, found, e := w.svc.StoredServiceResult(w.ctx, w.agent, a)
+				if e != nil || !found || stored.Status != "refused" || !strings.Contains(string(stored.Payload), string(problem.PolicyDenied)) {
+					t.Fatal("requester lost the reason no response was sent", e)
+				}
+				clear(stored.Payload)
+				if parent != "" {
+					a, e := w.svc.Get(w.ctx, w.wsp, parent)
+					if e != nil || a.Status != core.ApprovalFailed || a.ServiceStatus != "refused" {
+						t.Fatal("kelso's own approval stayed executing after the refusal", e)
+					}
+				}
+				return
+			}
 			result, err = pl.ExecuteApproved(w.ctx, w.wsp, id)
 			if tc.rounds == 2 {
 				if err != nil || result.Approval == nil || result.Approval.Kind != "service" || result.Approval.ID == id {
@@ -207,7 +251,7 @@ func TestTheWholeServiceQuestionUsesOneOrTwoHumanApprovalsAndKeepsItsResult(t *t
 				}
 				id = result.Approval.ID
 				pl = build()
-				st, err := w.svc.ServiceStatement(w.ctx, w.owner, id, []mcpwire.Answer{{Action: "accept", Choice: &zero}})
+				st, err = w.svc.ServiceStatement(w.ctx, w.owner, id, []mcpwire.Answer{{Action: "accept", Choice: &zero}})
 				if err != nil {
 					t.Fatal(err)
 				}

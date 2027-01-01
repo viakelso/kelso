@@ -213,3 +213,45 @@ func TestAResumedJournalMustReachItsHeldRequestBeforeItCanFinish(t *testing.T) {
 		t.Fatal("unfinished held call became success", err)
 	}
 }
+
+func TestAnOversizedResultAfterDispatchStaysUnknownAndDoesNotMakeTheResponsePendingAgain(t *testing.T) {
+	raw := savedCall(t)
+	var persisted []byte
+	limit := len(raw) + 512
+	j, err := RestoreCallJournal(raw, limit, func(_ context.Context, b []byte) error { persisted = append([]byte(nil), b...); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.AnswerReady()
+	_, err = j.Step(t.Context(), "mcp", stepKey("first write"), func(JournalRequest) (JournalOutput, error) {
+		t.Fatal("repeated first write")
+		return JournalOutput{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	_, err = j.Step(t.Context(), "mcp", stepKey("held tool"), func(JournalRequest) (JournalOutput, error) {
+		sent++
+		return journalData(string(make([]byte, limit))), nil
+	})
+	if !errors.Is(err, ErrJournalUnknown) || !errors.Is(err, ErrJournalLimit) || sent != 1 {
+		t.Fatal("a result that could not be kept became a definite action failure", err)
+	}
+	recovered, err := RestoreCallJournal(persisted, limit, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered.AnswerReady()
+	_, _ = recovered.Step(t.Context(), "mcp", stepKey("first write"), func(JournalRequest) (JournalOutput, error) {
+		t.Fatal("repeated first write")
+		return JournalOutput{}, nil
+	})
+	_, err = recovered.Step(t.Context(), "mcp", stepKey("held tool"), func(JournalRequest) (JournalOutput, error) {
+		t.Fatal("repeated an answered tool call")
+		return JournalOutput{}, nil
+	})
+	if !errors.Is(err, ErrJournalUnknown) {
+		t.Fatal("oversized result restored permission to dispatch", err)
+	}
+}

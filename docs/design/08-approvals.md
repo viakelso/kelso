@@ -118,7 +118,8 @@ Evidence binds the question digest, escaped display, original choice positions, 
 
 The service's deadline is retained; a documented duration may supply it. Otherwise a 24-hour local timeout is labelled
 as local. Every late response is refused before dispatch. Current access, policy and actual-sign-in consent are checked
-after the person's decision. If they no longer permit the call, neither an answer nor a fresh original call is sent,
+after the person's decision. The recorded human decision must still satisfy the current connection eligibility check.
+If these checks no longer permit the call, neither an answer nor a fresh original call is sent,
 and both the person and requester receive a value-free reason. A service decision never satisfies a newly asking
 kelso policy.
 

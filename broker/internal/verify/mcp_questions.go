@@ -139,7 +139,9 @@ func (e *Executor) prepareQuestion(ctx context.Context, c *brokerv1.McpCall, ck 
 			return nil, nil, questionRefusal(grant.RefusalServiceQuestionClosed)
 		}
 		if result.Unavailable {
-			result = storedMCPResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalServiceQuestionResultUnavailable}
+			// Without the response the interrupted connector cannot finish. A missing retained body says nothing
+			// about whether the original action took place, and must never make that action eligible to repeat.
+			result = storedMCPResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionResultUnavailable}
 		}
 		good = true
 		return q, &result, nil

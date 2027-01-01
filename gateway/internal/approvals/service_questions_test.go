@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -408,5 +409,93 @@ func TestALastingServiceAnswerLosesItsAuthorityWhenConnectionSettingsAccessIsWit
 	a, err = w.svc.Get(w.ctx, w.wsp, a.ID)
 	if err != nil || a.Status != core.ApprovalPending {
 		t.Fatal("a refused response changed the human verdict", err)
+	}
+}
+
+func TestAnOversizedRetainedServiceResultDoesNotChangeTheKnownOutcomeAndExpiresAfterTheEnd(t *testing.T) {
+	w, h := serviceWorld(t)
+	w.svc = w.service(approvals.Config{ServiceRetention: time.Second})
+	a, err := w.svc.Hold(w.ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.deny(w.owner, a.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	cl, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(cl.Payload)
+	defer clear(cl.Reply)
+	w.clock.Advance(2 * time.Second)
+	if err := w.svc.SweepServiceQuestions(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	if err := w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+		v, e := q.ServiceQuestionCallGet(w.ctx, string(w.wsp), string(h.Call))
+		rows = len(v)
+		return e
+	}); err != nil || rows != 1 {
+		t.Fatal("a live executor lost its private journal", err)
+	}
+	payload, _ := json.Marshal(strings.Repeat("x", approvals.MaxServiceResultBytes))
+	defer clear(payload)
+	if err := w.store.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+		return w.svc.EndServiceCallIn(w.ctx, q, w.wsp, h.Call, cl.Version, cl.Executor, h.Origin, "completed", "", "", payload)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, err = w.svc.Get(w.ctx, w.wsp, a.ID)
+	if err != nil || a.ServiceStatus != "completed" {
+		t.Fatal("result size changed a known completed outcome", err)
+	}
+	result, found, err := w.svc.StoredServiceResult(w.ctx, w.agent, a)
+	if err != nil || !found || result.Status != "completed" || !bytes.Contains(result.Payload, []byte("service_question_result_max_bytes")) {
+		t.Fatal("oversized result did not name its retention limit", err)
+	}
+	clear(result.Payload)
+	w.clock.Advance(2 * time.Second)
+	if err := w.svc.SweepServiceQuestions(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.svc.StoredServiceResult(w.ctx, w.agent, a); kelso.CodeOf(err) != problem.NotFound {
+		t.Fatal("terminal private result outlived its operator retention", err)
+	}
+}
+
+func TestAServiceAnswerStillNeedsItsPersonWhenKelsoPolicyAllowsTheCall(t *testing.T) {
+	for _, change := range []string{"role removed", "membership ended"} {
+		t.Run(change, func(t *testing.T) {
+			w, h := serviceWorld(t)
+			h.Decision.Approvers = core.ApproverSpec{Roles: []string{"approver"}}
+			a, err := w.svc.Hold(w.ctx, h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			zero := 0
+			st, err := w.svc.ServiceStatement(w.ctx, w.alice, a.ID, []mcpwire.Answer{{Action: "accept", Choice: &zero}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.svc.Decide(w.ctx, w.alice, w.evidence(w.alice, w.aliceKey, st, []core.ApprovalID{a.ID}, webauthntest.Options{})); err != nil {
+				t.Fatal(err)
+			}
+			if change == "role removed" {
+				w.exec(fmt.Sprintf(`DELETE FROM role_bindings WHERE workspace_id = '%s' AND user_id = '%s'`, w.wsp, w.aliceID))
+			} else {
+				w.exec(fmt.Sprintf(`UPDATE users SET status = 'disabled' WHERE workspace_id = '%s' AND id = '%s'`, w.wsp, w.aliceID))
+			}
+			cl, err := w.svc.ClaimService(w.ctx, w.wsp, a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(cl.Payload)
+			defer clear(cl.Reply)
+			if kelso.CodeOf(cl.Refusal) != problem.PolicyDenied {
+				t.Fatal("a no-longer-eligible person's response could be sent", cl.Refusal)
+			}
+		})
 	}
 }

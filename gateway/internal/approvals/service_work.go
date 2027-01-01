@@ -76,7 +76,7 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 		}
 		recovery := row.Status == "executing"
 		if recovery {
-			live, e := q.ServiceQuestionExecutorLive(ctx, deref(row.Executor))
+			live, e := q.ServiceQuestionExecutorLive(ctx, deref(row.Executor), string(wsp))
 			if e != nil {
 				return e
 			}
