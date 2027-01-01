@@ -52,7 +52,9 @@ func (c *Certificates) Accept(der []byte) error {
 	c.mu.Lock()
 	ca := c.ca
 	c.mu.Unlock()
-	if err := CheckIssuer(der, ca, c.now()); err != nil {
+	// At its own beginning, as for the first: by a clock that is off every new one would seem not valid yet or ended,
+	// and the renewal would throw each away instead of reaching Due's answer, which tells of the clock.
+	if err := CheckIssuer(der, ca, next.Leaf.NotBefore.Add(time.Second)); err != nil {
 		return err
 	}
 	if !c.early() && !next.Leaf.NotAfter.After(c.NotAfter()) {
