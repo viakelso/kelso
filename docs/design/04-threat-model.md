@@ -315,7 +315,9 @@ app-wide durable replay records and DPoP. Ownership precedes state, user and cei
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
 A copied database backup still forgets later replay records and state. Before serving outside products again, the
 operator runs the offline [`admin restored` command](37-managed-workspaces.md#after-a-restore): managed authority ends,
-apps stop and both histories change together. Starting an app requires operator review; its product repeats its own
+apps stop and both histories change together. The command first ends open connect sessions with the runtime logins
+and commits their broker cleanup, without broker contact; interruption and retry cannot revive ended sessions.
+Starting an app requires operator review; its product repeats its own
 removals before customer work. Earlier managed signatures remain refused after the app starts. Home and ordinary
 workspace authority is unchanged. Matching old backups cannot reveal their own lost intentions; the command and the
 product's durable ledger supply that boundary. Independent audit-pin admission evidence remains a later addition.

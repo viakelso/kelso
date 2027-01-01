@@ -27,7 +27,9 @@ kelso-gateway keys rewrap run     run the re-wrap jobs here to the end, resuming
 kelso-gateway version
 ```
 
-`admin restored` prints its effective cutoff and refuses to move either database side's cutoff backwards. Correct the
+`admin restored` uses the two runtime logins to end open connect sessions and commit cleanup before the owner resets
+managed authority. It prints how many sessions this run ended; repeating leaves ended sessions and their cleanup unchanged.
+It prints its effective cutoff and refuses to move either database side's cutoff backwards. Correct the
 host's clock or wait until the recorded time. Only if that recorded time was wrong, use `--earlier-time-was-wrong`;
 this permits previously refused signatures between those times to work after the apps start. Follow the offline
 [operator recipe](../../../docs/design/16-operations.md#backup-and-restore), including the clock check.
@@ -37,8 +39,8 @@ this permits previously refused signatures between those times to work after the
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `KELSO_STATE_DIR` | all | state directory, mode 0700 (default `/var/lib/kelso-gateway`) |
-| `KELSO_DATABASE_URL` | init, serve, admin except restored, every keys command but export and restore | Postgres URL of the `kelso_app` role |
-| `KELSO_IDENTITY_DATABASE_URL` | init, serve, admin enrol-code | Postgres URL of a login of the install's identity role (`<schema>_identity`): accounts, passkeys and web sessions live in the identity schema, which the app login can't read. serve refuses to start when the two URLs log in as the same role, when either login is a member of the other's role, or when its origin differs from the one init recorded |
+| `KELSO_DATABASE_URL` | init, serve, admin, every keys command but export and restore | Postgres URL of the `kelso_app` role |
+| `KELSO_IDENTITY_DATABASE_URL` | init, serve, admin enrol-code, admin restored | Postgres URL of a login of the install's identity role (`<schema>_identity`): accounts, passkeys and web sessions live in the identity schema, which the app login can't read. serve refuses to start when the two URLs log in as the same role, when either login is a member of the other's role, or when its origin differs from the one init recorded |
 | `KELSO_MIGRATE_DATABASE_URL` | init, admin restored | Postgres URL of the schema owner: optional for init to run migrations, required for the offline managed restore |
 | `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS` | init, serve, admin, keys | `true` accepts a database on another host without a verified certificate (default `false`; see below) |
 | `KELSO_RECOVERY_KEY` | keys restore | the recovery key, or with `_FILE` the file the web admin downloads (otherwise read from stdin) |

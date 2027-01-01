@@ -292,6 +292,11 @@ func EndConnectSessionsForRestore(ctx context.Context, st *store.Store, idn *sto
 			ended = n
 			return e
 		})
+		if store.IsDeleting(err) {
+			// The directory can still list a workspace whose main seal already refuses every write, even an empty update.
+			// Its sessions cannot run and its rows belong to deletion; never lift that seal for cleanup.
+			continue
+		}
 		if err != nil {
 			return count, err
 		}

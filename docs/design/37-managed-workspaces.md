@@ -1670,7 +1670,10 @@ credentials that were destroyed since.
   The schema owner gives both sides one new `history`, revokes managed token families and ends open managed approvals
   and approved calls that have not run, and **stops every managing app**. An execution that may have left is unknown,
   never replayed. Home and ordinary-workspace tokens and approvals are unchanged. The reset and both histories commit
-  together; an interrupted command is safely run again. The operator checks each app's keys, ceiling and stops before
+  together. Open connect sessions are ended first, with their cleanup orders committed before this reset and no broker
+  contact. An interrupted command is safely run again; already ended sessions and their cleanup are unchanged. The command
+  needs the workspace and identity runtime logins as well as the schema owner and prints the number of sessions ended.
+  The operator checks each app's keys, ceiling and stops before
   starting it. The product then repeats its own removals under the new history **before serving customers again**.
 - **Earlier signatures stay refused after an app starts.** Management tokens, managed client authentication and user
   assertions must be issued after the command's time plus the existing 5-second clock allowance. The allowance is added
@@ -1728,8 +1731,8 @@ stores: a store key destroyed there stays destroyed. An encrypted backup of both
 new format, because every store catches up before it is used. It would still have the gap named here.
 
 **Built:** the held store, catching up, enrolment and the offline managed-authority reset. The pool commands and protocol
-use catch-up before admission. Ending open gateway connect sessions belongs immediately before publishing the new history;
-the session engine must wire `managed.EndConnectSessionsForRestore` there before account connection is released.
+use catch-up before admission. The command calls `managed.EndConnectSessionsForRestore` with the workspace and identity
+runtime logins, committing session endings and cleanup before the owner resets authority and publishes the new history.
 
 ## OAuth apps
 
