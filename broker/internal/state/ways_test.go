@@ -57,51 +57,56 @@ func TestEveryWayOutIsDecided(t *testing.T) {
 		"cmd/kelso-broker.listenControl":  "the broker's own socket",
 		"cmd/kelso-broker.e2eOptions":     "for the end-to-end tests",
 		"cmd/kelso-broker.readE2EClock":   "for the end-to-end tests",
-		"internal/tunnel.Gateway.dialRaw": "the gateway",
-		"internal/tunnel.Gateway.verify":  "the gateway",
+		"pkg/gatewaydial.Gateway.dialRaw": "the gateway",
+		"pkg/gatewaydial.Gateway.verify":  "the gateway",
 	}
 	calls := map[string]map[string]bool{}
 	fset := token.NewFileSet()
-	const root = "../.."
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		f, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return err
-		}
-		pkg, err := filepath.Rel(root, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok {
-				continue
+	// The broker reaches the gateway through pkg/gatewaydial, so its ways out are the broker's too.
+	for _, root := range []struct{ dir, as string }{{"../..", ""}, {"../../../pkg/gatewaydial", "pkg/gatewaydial"}} {
+		err := filepath.WalkDir(root.dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
 			}
-			name := fn.Name.Name
-			if fn.Recv != nil {
-				name = strings.TrimPrefix(types.ExprString(fn.Recv.List[0].Type), "*") + "." + name
+			f, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
 			}
-			mentions, out := map[string]bool{}, false
-			ast.Inspect(fn, func(n ast.Node) bool {
-				sel, ok := n.(*ast.SelectorExpr)
+			pkg, err := filepath.Rel(root.dir, filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+			if root.as != "" {
+				pkg = filepath.Join(root.as, pkg)
+			}
+			for _, decl := range f.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
 				if !ok {
-					return true
+					continue
 				}
-				mentions[sel.Sel.Name] = true
-				out = out || wayOut(filepath.ToSlash(pkg), sel)
-				return true
-			})
-			if out {
-				calls[filepath.ToSlash(pkg)+"."+name] = mentions
+				name := fn.Name.Name
+				if fn.Recv != nil {
+					name = strings.TrimPrefix(types.ExprString(fn.Recv.List[0].Type), "*") + "." + name
+				}
+				mentions, out := map[string]bool{}, false
+				ast.Inspect(fn, func(n ast.Node) bool {
+					sel, ok := n.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					mentions[sel.Sel.Name] = true
+					out = out || wayOut(filepath.ToSlash(pkg), sel)
+					return true
+				})
+				if out {
+					calls[filepath.ToSlash(pkg)+"."+name] = mentions
+				}
 			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	for _, fn := range slices.Sorted(maps.Keys(calls)) {
 		by, ok := decided[fn]

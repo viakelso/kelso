@@ -11,15 +11,10 @@ package main
 import (
 	"archive/tar"
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"math/big"
 	"os"
 	"os/exec"
 	"strconv"
@@ -239,37 +234,18 @@ func (w *worker) view(session, viewer string) *browserhost.Stream {
 	}
 }
 
-// prepare makes the worker's volumes and puts the enrolment into the state: the gateway's CA and a certificate of its own,
-// which the fake doesn't check.
+// prepare makes the worker's volumes and enrols it as setup does: the worker makes its key in its own container, and gets
+// a local token for it on standard input. Only ca.pem is put into the state by hand: the fake gateway's TLS certificate is
+// from no CA the worker knows.
 func (w *worker) prepare() {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		w.Fatal(err)
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: w.name}, NotBefore: time.Now().Add(-time.Hour),
-		NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		w.Fatal(err)
-	}
-	k, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		w.Fatal(err)
-	}
 	var files bytes.Buffer
 	tw := tar.NewWriter(&files)
-	for name, b := range map[string]*pem.Block{
-		"ca.pem":   {Type: "CERTIFICATE", Bytes: w.gateway.CA().Raw},
-		"cert.pem": {Type: "CERTIFICATE", Bytes: der},
-		"key.pem":  {Type: "PRIVATE KEY", Bytes: k},
-	} {
-		data := pem.EncodeToMemory(b)
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(data))}); err != nil {
-			w.Fatal(err)
-		}
-		if _, err := tw.Write(data); err != nil {
-			w.Fatal(err)
-		}
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: w.gateway.CA().Raw})
+	if err := tw.WriteHeader(&tar.Header{Name: "ca.pem", Mode: 0o600, Size: int64(len(ca))}); err != nil {
+		w.Fatal(err)
+	}
+	if _, err := tw.Write(ca); err != nil {
+		w.Fatal(err)
 	}
 	if err := tw.Close(); err != nil {
 		w.Fatal(err)
@@ -278,12 +254,26 @@ func (w *worker) prepare() {
 		w.docker("volume", "create", "--label", hostLabel+"="+w.name, w.name+v)
 	}
 	state := "type=volume,src=" + w.name + "-state,dst=" + stateDir
-	cmd := exec.Command("docker", "run", "--rm", "-i", "--mount", state, "--entrypoint", "tar", w.image, "-x", "-C", stateDir) //nolint:gosec // the test's own arguments
+	limits := []string{"--label", hostLabel + "=" + w.name, "--memory", "128m", "--pids-limit", "64", "--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges", "--mount", state}
+	cmd := exec.Command("docker", append(append([]string{"run", "--rm", "-i", "--name", w.name + "-files"}, limits...), //nolint:gosec // the test's own arguments
+		"--entrypoint", "tar", w.image, "-x", "-C", stateDir)...)
 	cmd.Stdin = &files
 	if out, err := cmd.CombinedOutput(); err != nil {
-		w.Fatalf("the enrolment's files: %v: %s", err, out)
+		w.Fatalf("ca.pem: %v: %s", err, out)
 	}
-	w.docker("run", "--rm", "--mount", state, w.image, "-new")
+	key := w.docker(append(append([]string{"run", "--rm", "--name", w.name + "-key"}, limits...), w.image, "-key")...)
+	if again := w.docker(append(append([]string{"run", "--rm", "--name", w.name + "-key"}, limits...), w.image, "-key")...); again != key {
+		w.Fatalf("the key %s, then %s", key, again)
+	}
+	tok := w.gateway.HostToken(key)
+	cmd = exec.Command("docker", append(append([]string{"run", "--rm", "-i", "--name", w.name + "-enrol", "--network", "host"}, limits...), //nolint:gosec // the test's own arguments
+		w.image, "-enrol", "-gateway", tok.Gateway, "-gateway-identity", tok.GatewayIdentity, "-trust-bundle-hash", tok.TrustBundleHash)...)
+	cmd.Stdin = strings.NewReader(tok.Token + "\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "enrolled as "+w.gateway.Host()) || strings.Contains(string(out), tok.Token) {
+		w.Fatalf("the enrolment: %v: %s", err, out)
+	}
 }
 
 // start runs the worker as setup does: with Docker's socket, on the machine's network, so that it reaches a gateway on
@@ -293,14 +283,13 @@ func (w *worker) start() {
 	if err := syscall.Stat(socket, &st); err != nil {
 		w.Fatal(err)
 	}
-	url, _ := w.gateway.Address()
 	w.docker("run", "-d", "--name", w.name+"-worker", "--label", hostLabel+"="+w.name, "--network", "host",
 		"--group-add", strconv.FormatUint(uint64(st.Gid), 10), "--mount", "type=bind,src="+socket+",dst="+socket,
 		"--mount", "type=volume,src="+w.name+"-state,dst="+stateDir,
 		"--mount", "type=volume,src="+w.name+"-sockets,dst=/run/kelso-browser",
 		"--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--memory", "256m", "--pids-limit", "256", "--stop-timeout", "60",
-		w.image, "-gateway", url, "-name", w.name, "-image", w.browser,
+		w.image, "-name", w.name, "-image", w.browser,
 		"-socket-volume", w.name+"-sockets", "-memory", "1610612736", "-slots", "1")
 }
 
