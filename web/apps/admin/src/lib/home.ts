@@ -333,6 +333,9 @@ export interface Setup {
   core: boolean;
 }
 
+/** waitingForAdoption identifies a connection that cannot take calls until somebody reviews it. */
+export const waitingForAdoption = (r: Pick<Report, "issues">): boolean => r.issues.some((i) => i.code === "pending");
+
 /** What else the first run reads, each left out when the session can't read it (the step is then left out too). */
 export interface SetupExtra {
   /** Whether the gateway has a recovery key (owner only, ADR-0045). */
@@ -356,10 +359,11 @@ export interface SetupExtra {
  */
 export function setupSteps(bs: BrokerSummary, reports: readonly Report[], extra: SetupExtra = {}): Setup {
   const broker: SetupStep = { id: "broker", state: bs.online.length + bs.offline.length ? "done" : bs.pending.length ? "waiting" : "todo", to: bs.pending.length === 1 && !(bs.online.length + bs.offline.length) ? `/brokers/${bs.pending[0]!.id}` : "/brokers" };
-  const live = reports.filter((r) => r.state !== "inactive");
-  const connection: SetupStep = { id: "connection", state: reports.length ? "done" : "todo", to: "/connections/new" };
-  const given = reports.some((r) => r.credential.state !== "missing");
-  const next = live.find((r) => r.credential.state === "missing") ?? reports[0];
+  const adopted = reports.filter((r) => !waitingForAdoption(r));
+  const live = adopted.filter((r) => r.state !== "inactive");
+  const connection: SetupStep = { id: "connection", state: adopted.length ? "done" : reports.length ? "waiting" : "todo", to: !adopted.length && reports.length ? "/connections" : "/connections/new" };
+  const given = adopted.some((r) => r.credential.state !== "missing");
+  const next = live.find((r) => r.credential.state === "missing") ?? adopted[0];
   const credential: SetupStep = { id: "credential", state: given ? "done" : "todo", to: next ? `/connections/${encodeURIComponent(next.connection)}` : "/connections" };
   const core = [broker, connection, credential];
   const steps: SetupStep[] = [];

@@ -377,7 +377,8 @@ func report(in healthInput) gen.ConnectionHealthReport {
 	if c.Status == "pending" || c.Status == "disabled" {
 		r.State = gen.ConnectionHealthReportStateInactive
 		if c.Status == "pending" {
-			r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodePending, gen.Info,
+			r.State = gen.ConnectionHealthReportStateAttention
+			r.Issues = append(r.Issues, issue(gen.ConnectionHealthIssueCodePending, gen.Warning,
 				t.pending,
 				gen.ConnectionHealthFixActionAdopt, t.adopt, ""))
 		} else {

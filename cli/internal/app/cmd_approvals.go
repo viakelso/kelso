@@ -184,7 +184,15 @@ func runApprovalsList(ctx context.Context, inv *invocation) error {
 	for i := range all {
 		all[i] = inv.approvalText(all[i])
 	}
-	return inv.print(all, approvalColumns)
+	cols := approvalColumns
+	if inv.mode == output.Table {
+		var err error
+		cols, err = output.ColumnsWithValues(all, cols)
+		if err != nil {
+			return err
+		}
+	}
+	return inv.print(all, cols)
 }
 
 // approvalFilters adds the list's filters to params, as listApprovals takes them: a connection label resolved to its

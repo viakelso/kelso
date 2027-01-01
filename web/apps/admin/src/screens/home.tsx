@@ -11,7 +11,7 @@ import { type ReactNode, useMemo, useRef, useState } from "react";
 import { fixTarget } from "../lib/health";
 import { healthText } from "../lib/health-i18n";
 import { homeText, type HomeText } from "../lib/home-i18n";
-import { auditDays, brokerName, brokerSummary, type ChangesSeen, duration, healthSummary, listPageSize, mayRead, type NotableEvent, notableShown, pendingSummary, readPages, recentChanges, sessionLeft, subjectOf, type Setup, type SetupStep, setupSteps, watchProblems } from "../lib/home";
+import { auditDays, brokerName, brokerSummary, type ChangesSeen, duration, healthSummary, listPageSize, mayRead, type NotableEvent, notableShown, pendingSummary, readPages, recentChanges, sessionLeft, subjectOf, type Setup, type SetupStep, setupSteps, waitingForAdoption, watchProblems } from "../lib/home";
 import { langOf, type Lang, text as permText } from "../lib/permissions";
 import { Link, p } from "../lib/router";
 import { useSession } from "../lib/session";
@@ -57,7 +57,7 @@ export function Home() {
   }, [api, may("apps")]);
   const [hidden, setHidden] = useSetupHidden();
   // Only before the first active connection does it matter whether somebody chose what agents may do.
-  const unused = !hidden && may("policy") && health.data !== undefined && !health.data.items.some((r) => r.state !== "inactive");
+  const unused = !hidden && may("policy") && health.data !== undefined && !health.data.items.some((r) => r.state !== "inactive" && !waitingForAdoption(r));
   const perms = useLoad(() => (unused ? api.getPermissions(lang) : Promise.resolve(undefined)), [api, lang, unused]);
   const all = [approvals, health, brokers, watches, audit];
   const reload = (background: boolean) => [...all, recovery, clients, perms].forEach((l) => l.reload({ background }));
@@ -203,6 +203,8 @@ const setupText: Record<Lang, { title: string; description: (n: number, done: nu
         title: "Add a connection",
         todo: "A connection is one account at a service (GitHub, Google, Slack, Jira) and the policy its agents' calls follow.",
         action: "Add a connection",
+        waiting: "A broker has a connection waiting for you to check who may use it. It cannot take calls yet.",
+        waitingAction: "Review waiting connections",
       },
       credential: {
         title: "Connect your account",

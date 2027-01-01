@@ -20,9 +20,12 @@ export class Proc {
   stdout = "";
   exited: Promise<number>;
   private readonly child: ChildProcess;
+  private readonly program: string;
+  private closed = false;
 
-  constructor(argv: string[], opts: { stdin?: string; keepStdin?: boolean } = {}) {
-    this.child = spawn(argv[0]!, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
+  constructor(argv: string[], opts: { stdin?: string; keepStdin?: boolean; env?: Record<string, string> } = {}) {
+    this.program = argv[0]!;
+    this.child = spawn(argv[0]!, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], env: opts.env ? { ...process.env, ...opts.env } : process.env });
     // A terminal ends lines with \r\n; the output is kept with \n alone.
     const add = (b: Buffer) => (this.out += b.toString("utf8").replaceAll("\r", ""));
     this.child.stdout!.on("data", (b: Buffer) => {
@@ -30,7 +33,13 @@ export class Proc {
       this.stdout += b.toString("utf8");
     });
     this.child.stderr!.on("data", add);
-    this.exited = new Promise((r) => this.child.on("exit", (code) => r(code ?? -1)));
+    this.exited = new Promise((resolve) => {
+      this.child.on("error", (e) => { this.out += `\n${e.message}\n`; });
+      this.child.on("close", (code) => {
+        this.closed = true;
+        resolve(code ?? -1);
+      });
+    });
     // A child that exits before reading all its input closes the pipe, and the write fails with EPIPE: its exit code
     // and output already say what happened. Any other error on stdin is kept in the output.
     this.child.stdin!.on("error", (e: NodeJS.ErrnoException) => {
@@ -46,17 +55,30 @@ export class Proc {
 
   /** waitFor resolves with the first match of re in the output, or fails after ms (or when the process exits). */
   async waitFor(re: RegExp, ms = 120_000): Promise<RegExpMatchArray> {
-    return waitFor(() => this.out, re, ms, () => this.child.exitCode !== null);
+    return waitFor(() => this.out, re, ms, () => this.closed);
   }
 
-  /** result waits for the process to exit. */
-  async result(): Promise<Result> {
-    const code = await this.exited;
-    return { code, out: this.out, stdout: this.stdout };
+  /** result bounds a command's wait, including a Docker command whose service stopped answering. */
+  async result(ms = 120_000): Promise<Result> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const code = await Promise.race([
+        this.exited,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            this.kill("SIGKILL");
+            reject(new Error(`${this.program} did not exit within ${ms / 1000} seconds`));
+          }, ms);
+        }),
+      ]);
+      return { code, out: this.out, stdout: this.stdout };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  kill() {
-    this.child.kill("SIGTERM");
+  kill(signal: NodeJS.Signals = "SIGTERM") {
+    this.child.kill(signal);
   }
 }
 

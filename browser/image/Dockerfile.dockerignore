@@ -1,0 +1,9 @@
+# The context of browser/image/Dockerfile is the repository; the build needs only these folders.
+*
+!api
+!pkg
+!conformance
+!sdk/go
+!browser
+**/testdata
+**/*_test.go
