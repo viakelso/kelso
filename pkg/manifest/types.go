@@ -832,7 +832,8 @@ type ItemMap struct {
 type AnswersWith struct {
 	Op string `json:"op"`
 	// Keep are the paths of the fields that say what was changed and that it was, without the item's content: its ids,
-	// state, times and link. Names are joined by dots (issue.id); a path keeps all that lies below it.
+	// state, times and link. Names are joined by dots (issue.id); a path keeps all that lies below it, and one through a list
+	// holds for each of its objects (messages.message_id).
 	Keep []string `json:"keep"`
 }
 

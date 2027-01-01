@@ -1772,7 +1772,7 @@
             "type": "string"
           },
           "answers_with": {
-            "description": "on a write: its answer shows the item the read op op shows. When the policy doesn't allow that read, the gateway leaves out every field keep doesn't name.",
+            "description": "on a write: its answer shows the item the read op op shows. When the policy doesn't allow that read, the gateway leaves out every field keep doesn't name. A path through a list holds for each of its objects.",
             "type": "object",
             "required": [
               "op",
