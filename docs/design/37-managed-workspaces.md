@@ -928,6 +928,16 @@ original ceiling is sealed with the credential so clipping the new record does n
 | `staging.activate` | `activated`: canonical connection and reconnected; a repeat retains this decision after replacement or destruction |
 | `staging.drop` | `dropped` or `expired`; if activation won, `already_activated` with its activation result |
 
+GitLab.com and Linear use this same path with their shipped full and read-only OAuth variants. GitLab's account pin
+is the service user id at the pinned host; Linear's is the organization id and person id together. Reconnection cannot
+replace that account. The token response supplies granted rights; selecting a full variant does not prove full rights.
+Renewal serializes each credential slot and commits the rotated pair before use. A definitive refresh refusal asks for
+a new sign-in, rather than reporting an outage. A lost answer remains uncertain: GitLab can refuse the spent token;
+[Linear documents a 30-minute recovery window](https://linear.app/developers/oauth-2-0-authentication) for the same refresh
+token, without extending that window on retries. This is a provider rule, not a new operator limit. Pasted GitLab tokens
+keep their separate sealed-input path. Local removal does not claim that either service ended its authorization;
+[the service-ending rules](40-oauth-app-use.md#revoking-at-the-service) still apply.
+
 Final refusal codes are `superseded`, `access_ended`, `other_account`, `already_connected`, `account_busy`,
 `account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `oauth_failed` and `probe_failed`. Bad syntax or
 unknown signed orders are `grant_invalid`; malformed staging bodies are `request_mismatch` or `binding_mismatch`.

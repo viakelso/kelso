@@ -52,6 +52,8 @@ canvas.addEventListener("keydown",e=>{ if(pasteShortcut(e))return; const n=symbo
 canvas.addEventListener("keyup",e=>{ if(pasteShortcut(e))return; const n=symbol(e.key);if(n!==undefined){e.preventDefault();keys.delete(n);press(n,false);} });
 function releaseKeys() { for(const n of keys) press(n,false);keys.clear(); }
 window.addEventListener("blur",releaseKeys);
+window.addEventListener("pagehide",releaseKeys);
+canvas.addEventListener("blur",releaseKeys);
 function point(e) { const r=canvas.getBoundingClientRect();return {x:Math.min(canvas.width-1,Math.max(0,Math.floor((e.clientX-r.left)*canvas.width/r.width))),y:Math.min(canvas.height-1,Math.max(0,Math.floor((e.clientY-r.top)*canvas.height/r.height)))}; }
 const buttons={0:1,1:2,2:3};
 function flushMove(force) {
@@ -74,12 +76,26 @@ document.getElementById("backspace").onclick=()=>tap(65288);
 document.getElementById("up").onclick=()=>send({wheel:{dx:0,dy:-120}});
 document.getElementById("down").onclick=()=>send({wheel:{dx:0,dy:120}});
 function type(value) {
+ value=value.replace(/\r\n?/g,"\n");
  if(value.length>4000 || Array.from(value).length>2000) {
   notice.textContent="Nothing was typed. Paste at most 2,000 characters at a time.";
   return;
  }
+ if(/[^\x20-\x7e\n\t]/.test(value)) {
+  notice.textContent="Nothing was typed. You can paste or type plain English letters, digits and common symbols here. Other letters, accents and emoji don't work in this field yet.";
+  return;
+ }
  notice.textContent="";
- for(const c of value)tap(c==="\n"?65293:symbol(c));
+ releaseKeys();
+ for(const c of value) {
+  const shifted=/[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(c);
+  try {
+   if(shifted) { keys.add(65505);press(65505,true); }
+   tap(c==="\n"?65293:c==="\t"?65289:symbol(c));
+  } finally {
+   if(shifted) { press(65505,false);keys.delete(65505); }
+  }
+ }
 }
 canvas.addEventListener("paste",e=>{
  e.preventDefault();

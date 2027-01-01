@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/conformance/fakes"
@@ -184,9 +186,13 @@ func TestLinearRefusals(t *testing.T) {
 
 // TestLinearRefreshRotation: Linear's OAuth app through the generic authorization server (PKCE, the one
 // comma-separated scope). Each refresh rotates the refresh token; after several rotations exactly one refresh token
-// is live, the newest, and its access token reads the fake as the consenting user.
+// is live, the newest, and its access token reads the fake as the consenting user. The immediate replacement can
+// be recovered after a lost answer for 30 minutes, without extending the window or issuing another pair.
 func TestLinearRefreshRotation(t *testing.T) {
 	c := newCaller(t)
+	var elapsed atomic.Int64
+	start := time.Now()
+	c.env.OAuth.RefreshNow = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
 	const redirect = "https://gateway.fakes.test/oauth/callback"
 	verifier := "verifier-" + strings.Repeat("l", 40)
 	cl := fakes.LinearClient
@@ -231,8 +237,25 @@ func TestLinearRefreshRotation(t *testing.T) {
 	}
 	live := 0
 	var last map[string]any
-	for _, r := range refreshes {
+	for i, r := range refreshes {
 		st, m := exchange(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {r}, "client_id": {cl.ID}, "client_secret": {cl.Secret}})
+		if i == len(refreshes)-2 {
+			if st != 200 || m["refresh_token"] != refreshes[len(refreshes)-1] {
+				t.Fatal("lost-answer retry did not recover its replacement pair")
+			}
+			issued := c.env.OAuth.Issued()
+			form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {r}, "client_id": {cl.ID}, "client_secret": {cl.Secret}}
+			elapsed.Store(int64(29 * time.Minute))
+			if status, again := exchange(form); status != 200 || !reflect.DeepEqual(m, again) || c.env.OAuth.Issued() != issued {
+				t.Fatal("retry changed or spent the replacement pair")
+			}
+			elapsed.Store(int64(31 * time.Minute))
+			if status, expired := exchange(form); status != 400 || expired["error"] != "invalid_grant" {
+				t.Fatal("retry extended the recovery window")
+			}
+			continue
+		}
+
 		switch {
 		case st == 200:
 			live++

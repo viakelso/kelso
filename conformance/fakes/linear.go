@@ -73,6 +73,9 @@ type Linear struct {
 // HostLinear is the Linear API host.
 const HostLinear = "api.linear.app"
 
+// HostLinearAuthorize serves Linear’s browser authorization endpoint.
+const HostLinearAuthorize = "linear.app"
+
 // ServiceLinear is the Grant.Service of Linear tokens.
 const ServiceLinear = "linear"
 
@@ -93,7 +96,7 @@ var (
 	// parameter comma-separated (CommaScopes): "read" or "read,write" as the manifest's entries ask, never the
 	// space-joined "read read,write".
 	LinearClient = Client{ID: "kelso-test-linear", Secret: canary.ClientSecret("linear"), Service: ServiceLinear,
-		Scopes: []string{"read", "write"}, RequirePKCE: true, Account: LinearAlice, CommaScopes: true}
+		Scopes: []string{"read", "write"}, RequirePKCE: true, Account: LinearAlice, CommaScopes: true, RefreshReplay: 30 * time.Minute}
 )
 
 // Linear fixture ids. Linear ids are UUIDs; the fixtures use fixed ones (linearID).
@@ -198,7 +201,7 @@ type LinearReaction struct {
 
 // The Linear host joins the hosts every Env serves. Its test manifest (manifests/linear.json, Manifest("linear")) is
 // in ManifestIDs, so the broker's harnesses load it (its read_post routes with pinned GraphQL documents).
-func init() { Hosts = append(Hosts, HostLinear) }
+func init() { Hosts = append(Hosts, HostLinear, HostLinearAuthorize) }
 
 func newLinear(t *Tokens, o *OAuthServer, clk *clock.Fake) *Linear {
 	far := time.Now().Add(24 * time.Hour)
@@ -1462,4 +1465,12 @@ func (l *Linear) scriptApply(c Change) {
 		is.Trashed, is.Archived = true, c.At
 		l.touch(is, LinearBob, c.At, map[string]any{"trashed": true})
 	}
+}
+
+func linearOAuthRoutes(api http.Handler, oauth *OAuthServer) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /oauth/authorize", oauth.authorize)
+	mux.HandleFunc("POST /oauth/token", oauth.token)
+	mux.Handle("/", api)
+	return mux
 }
