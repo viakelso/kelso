@@ -686,6 +686,12 @@ type AgentRulesQuery struct {
 	// EveryShared Every shared connection, in place of connections.
 	EveryShared *bool `json:"every_shared,omitempty"`
 
+	// HandoverAgent For a handover preview, the agent id; uses the active policy.
+	HandoverAgent *string `json:"handover_agent,omitempty"`
+
+	// HandoverFrom For a handover preview, the former person's user id; requires handover_agent.
+	HandoverFrom *string `json:"handover_from,omitempty"`
+
 	// Source A draft policy document as YAML; the active version without it.
 	Source *string `json:"source,omitempty"`
 }
@@ -2802,6 +2808,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents/{agent}/limits", wrapper.GetAgentLimits)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/agents/{agent}/limits", wrapper.PutAgentLimits)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/reset", wrapper.ResetAgentKey)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/agents/{agent}/offer", wrapper.WithdrawAgentOffer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/offer", wrapper.OfferAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/key", wrapper.BindAgentKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/agents/{agent}", wrapper.DeleteAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sessions", wrapper.CreateSession)
@@ -2969,6 +2977,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/agents/{agent}", wrapper.EndWorkspaceAgent)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/agents/{agent}/connections", wrapper.SetWorkspaceAgentConnections)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agents/{agent}/reset", wrapper.ResetWorkspaceAgentKey)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/agents/{agent}/responsible", wrapper.SetWorkspaceAgentResponsible)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/agent-offers", wrapper.ListAgentOffers)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agent-offers/{agent}/accept", wrapper.AcceptAgentOffer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agent-offers/{agent}/decline", wrapper.DeclineAgentOffer)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/users", wrapper.ListUsers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/users", wrapper.CreateUser)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.RemoveUser)
@@ -3065,12 +3077,29 @@ func (response OauthToken500JSONResponse) VisitOauthTokenResponse(w http.Respons
 	return err
 }
 
+func (response AcceptAgentOffer201JSONResponse) VisitAcceptAgentOfferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateWorkspaceAgentResponseObject interface {
 	VisitCreateWorkspaceAgentResponse(w http.ResponseWriter) error
 }
 
 type PreviewAgentRulesResponseObject interface {
 	VisitPreviewAgentRulesResponse(w http.ResponseWriter) error
+}
+
+type SetWorkspaceAgentResponsibleRequestObject struct {
+	Agent string `json:"agent"`
+	Body  *SetWorkspaceAgentResponsibleJSONRequestBody
 }
 
 type RegisterAppResponseObject interface {
@@ -3418,6 +3447,11 @@ type PutAgentLimitsRequestObject struct {
 
 type CreateAgentLoginResponseObject interface {
 	VisitCreateAgentLoginResponse(w http.ResponseWriter) error
+}
+
+type OfferAgentdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
 }
 
 func (response ResetAgentKey201JSONResponse) VisitResetAgentKeyResponse(w http.ResponseWriter) error {

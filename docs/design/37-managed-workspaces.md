@@ -1,7 +1,8 @@
 # 37. Managed workspaces
 
-> **State:** proposed; not built ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement
-> for building it, except where a sentence says what holds today. The broker can already number sign-ins, [destroy a
+> **State:** partly built; customer-account connection is not available on a real gateway
+> ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for building it, except where a
+> sentence says what holds today. The broker can already number sign-ins, [destroy a
 > credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
 > but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)

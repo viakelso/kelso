@@ -147,6 +147,7 @@ func TestBodyFieldsThatNameAConnectionOrAGroup(t *testing.T) {
 		"POST /v1/admin/policies/coverage connection",                  // a read
 		"POST /v1/admin/policies/draft-rule connection",                // a read
 		"POST /v1/agents/{agent}/login connections",                    // looked up once; the login keeps ids
+		"POST /v1/agents/{agent}/offer connections",                    // id only, by its own check
 		"POST /v1/auth/authorize/decision connections",                 // id only, by its own check
 		"POST /v1/managed-workspaces/{ws}/connect-sessions connection", // id only, by its own check
 		"POST /v1/me/access-bundles entries.connection",                // looked up once; the bundle keeps ids

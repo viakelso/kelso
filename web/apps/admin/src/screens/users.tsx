@@ -104,6 +104,9 @@ export function leaveConsequences(o: { who: string; personal: { label: string; c
   );
   const l = o.leaving;
   if (l?.agents.length) out.push(`${their} agents stop: ${named(l.agents.map((a) => `${a.name} (${a.last_used_at ? `last used ${relative(a.last_used_at)}` : "never used"})`))}.`);
+  const offered = (l?.agents ?? []).filter((a) => a.offered).map((a) => a.name);
+  if (offered.length) out.push(`${you ? "You offer" : "They offer"} ${named(offered)} to the workspace, and nobody has accepted yet. ${you ? "Leaving" : "Removing them"} ends the offer. If the agent is to go on, ${you ? "have it accepted" : "accept it"} first, under Agents of the workspace.`);
+  if (l?.agents.length || (you && o.devices)) out.push(`An agent that others rely on can go on only if ${you ? "you hand it over to the workspace before, on your" : "they hand it over to the workspace before, on their"} Devices page. Nobody else can do that.`);
   if (l?.apps.length) out.push(`Apps ${you ? "you" : "they"} let in lose their access: ${named(l.apps.map((a) => a.name))}.`);
   if (!o.personal) {
     // The list isn't known (still loading, or it failed): say what happens without claiming there is none.
@@ -459,7 +462,9 @@ function Members() {
 export function restWhileDisabled(l: Schemas["MemberLeaving"]): string {
   const n = (k: number, one: string, more: string) => (k ? [`${k} ${k === 1 ? one : more}`] : []);
   const parts = [...n(l.agents.length, "agent", "agents"), ...n(l.apps.length, "app", "apps"), ...n(l.personal.length, "personal connection", "personal connections"), ...n(l.watches_active, "watch", "watches")];
+  const offered = l.agents.filter((a) => a.offered).map((a) => a.name);
   const more = [
+    offered.length ? `Their offer of ${named(offered)} to the workspace ends for good.` : "",
     l.watches_active ? "Watches stay paused until somebody resumes them." : "",
     l.requests ? `Requests of theirs (${l.requests}) wait on, but one that is approved meanwhile ends without running.` : "",
     l.invites ? `Open invites they made (${l.invites}) stop working for good.` : "",

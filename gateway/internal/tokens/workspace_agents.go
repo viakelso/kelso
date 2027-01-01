@@ -18,6 +18,7 @@ var (
 	errNoChoice       = kelso.New(problem.InvalidInput, "connections: name at least one shared connection, or choose every shared one")
 	errNotByID        = kelso.New(problem.InvalidInput, "connections: a change names each connection by its id (con_…), not by its name; "+
 		"GET /v1/connections/{name} shows it")
+	errNotShared   = kelso.New(problem.InvalidInput, "connections: one of them is no shared connection of this workspace")
 	errBothChoices = kelso.New(problem.InvalidInput, "connections: name some or choose every shared one, not both")
 )
 
@@ -129,7 +130,7 @@ func chosen(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, c core.C
 	for _, ref := range c.Connections {
 		i := slices.IndexFunc(rows, func(r store.SharedConnectionsOfRow) bool { return r.ID == ref })
 		if i < 0 { // the same words for a personal one: nobody learns from here that it exists
-			return nil, kelso.New(problem.InvalidInput, "connections: one of them is no shared connection of this workspace")
+			return nil, errNotShared
 		}
 		out[ref], idOf[ref] = nil, ref
 	}
@@ -157,9 +158,10 @@ func give(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agent stri
 
 // choicePlan is what a choice comes to for an agent of the workspace.
 type choicePlan struct {
-	given map[string][]string // as chosen returns it
-	gives bool                // anything that the agent doesn't have yet
-	lines []string            // what a person confirms of it
+	handover []string            // the identity change and retained action limits, when confirming a handover
+	given    map[string][]string // as chosen returns it
+	gives    bool                // anything that the agent doesn't have yet
+	lines    []string            // what a person confirms of it
 }
 
 // reachOfChoice is a choice as the limits of a login are, to compare two of them.

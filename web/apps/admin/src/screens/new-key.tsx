@@ -14,7 +14,39 @@ import { Command, ErrorAlert, when } from "../lib/ui";
 import { useAction } from "../lib/use-async";
 import { identityOf } from "./connect";
 
-type Given = Schemas["AgentKeyCode"] & { command: string };
+export type Given = Schemas["AgentKeyCode"] & { command: string };
+
+/** givenCode adds to a code the command that takes it on the agent's machine. */
+export const givenCode = (code: Schemas["AgentKeyCode"], agent: string, name: string, identity: string | undefined): Given => ({
+  ...code,
+  command: `kelso agent key ${agent} --out ~/.config/kelso-agent-${slug(name)} --gateway ${window.location.origin}${identity ? ` --gateway-identity ${identity}` : ""}`,
+});
+
+/** KeyCode shows the code for an agent's new key, once. */
+export function KeyCode({ given, watches, lang = "en", onDone }: { given: Given; watches: boolean; lang?: Lang; onDone: () => void }) {
+  const t = newKeyText[lang];
+  return (
+    <div className="flex flex-col gap-3 text-sm" data-testid="new-key-code">
+      <p className="font-mono text-2xl tracking-widest">{given.code}</p>
+      <p>{t.until(when(given.expires_at))}</p>
+      <Command command={given.command} label={t.command} lang={lang} />
+      <p className="text-muted-foreground">{t.directory}</p>
+      {watches ? (
+        <p>
+          {t.watches}{" "}
+          <Link to="/watches" className="underline underline-offset-2">
+            {t.watchesLink}
+          </Link>
+        </p>
+      ) : null}
+      <div className="flex justify-end">
+        <Button variant="outline" onClick={onDone}>
+          {t.done}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 export function NewKey({ agent, name, waits, ofWorkspace = false, ended = false, lang = "en", onDone }: { agent: string; name: string; waits: boolean; ofWorkspace?: boolean; ended?: boolean; lang?: Lang; onDone: () => void }) {
   const { api } = useSession();
@@ -27,8 +59,7 @@ export function NewKey({ agent, name, waits, ofWorkspace = false, ended = false,
     const identity = await identityOf(await api.getDiscovery());
     const signer = stepUp({ title: t.stepUp, lines: [{ label: t.agent, value: name }] });
     const code = await (ofWorkspace ? api.resetWorkspaceAgentKey(agent, signer) : api.resetAgentKey(agent, signer));
-    const at = `--gateway ${window.location.origin}${identity ? ` --gateway-identity ${identity}` : ""}`;
-    setGiven({ ...code, command: `kelso agent key ${agent} --out ~/.config/kelso-agent-${slug(name)} ${at}` });
+    setGiven(givenCode(code, agent, name, identity));
     onDone();
   });
   const close = () => {
@@ -42,25 +73,7 @@ export function NewKey({ agent, name, waits, ofWorkspace = false, ended = false,
       </Button>
       <Dialog open={open} onClose={close} title={(given ? t.givenTitle : t.title)(name)}>
         {given ? (
-          <div className="flex flex-col gap-3 text-sm" data-testid="new-key-code">
-            <p className="font-mono text-2xl tracking-widest">{given.code}</p>
-            <p>{t.until(when(given.expires_at))}</p>
-            <Command command={given.command} label={t.command} lang={lang} />
-            <p className="text-muted-foreground">{t.directory}</p>
-            {ofWorkspace ? null : (
-              <p>
-                {t.watches}{" "}
-                <Link to="/watches" className="underline underline-offset-2">
-                  {t.watchesLink}
-                </Link>
-              </p>
-            )}
-            <div className="flex justify-end">
-              <Button variant="outline" onClick={close}>
-                {t.done}
-              </Button>
-            </div>
-          </div>
+          <KeyCode given={given} watches={!ofWorkspace} lang={lang} onDone={close} />
         ) : (
           <div className="flex flex-col gap-3 text-sm">
             {ended ? (

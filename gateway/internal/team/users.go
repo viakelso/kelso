@@ -523,12 +523,16 @@ func (s *Service) Update(ctx context.Context, p core.Principal, id core.UserID, 
 			if err := s.audit(ctx, q, p, core.AuditAdmin, event, f); err != nil {
 				return err
 			}
-			// A disabled user's open invites and owner offers (to or from them) end: re-enabling doesn't bring them back.
+			// A disabled user's open invites, owner offers (to or from them) and offers of agents end: re-enabling doesn't bring
+			// them back.
 			if *status == core.UserDisabled {
 				if revoked, err = s.revokeInvitesBy(ctx, q, p, id, "creator_disabled"); err != nil {
 					return err
 				}
 				if _, err := q.MemberDropOwnerOffers(ctx, string(p.Workspace), string(id)); err != nil {
+					return err
+				}
+				if _, err := q.MemberDropAgentOffers(ctx, string(p.Workspace), string(id)); err != nil {
 					return err
 				}
 			}

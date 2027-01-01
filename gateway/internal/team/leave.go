@@ -73,7 +73,7 @@ type leaving struct {
 // leave is the leave procedure of 14 Members leaving for one membership (29 Leaving, removal and the last-owner
 // rule). The workspace side runs in one transaction: the last-owner rule under its lock, the users row left (it
 // stays, so the audit log keeps resolving usr_), every token family rooted at the member revoked with their agents,
-// devices and PATs, the member taken out of owner offers, the open invites they made revoked, their personal
+// devices and PATs, the member taken out of owner offers, their offers of agents to the workspace dropped, the open invites they made revoked, their personal
 // connections disabled, and user.left. Their connection_members rows stay: a left user's row admits nobody, and
 // deleting the last row of a list would widen it to everyone (step 4 is a narrowing). After it commits: the index
 // row and the session grants end on the identity side (a web session already stops at the two-sided membership
@@ -146,6 +146,10 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, h
 		if err != nil {
 			return err
 		}
+		agentOffers, err := q.MemberDropAgentOffers(ctx, wsp, user)
+		if err != nil {
+			return err
+		}
 		if invites, err = s.revokeInvitesBy(ctx, q, p, id, "creator_left"); err != nil {
 			return err
 		}
@@ -179,7 +183,7 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, h
 		}
 		slices.Sort(out.RevokeAt)
 		f := map[string]any{"user": user, "removed": how.removal, "families_revoked": out.Families,
-			"owner_offers_dropped": offers,
+			"owner_offers_dropped": offers, "agent_offers_dropped": agentOffers,
 			"connections_disabled": out.Connections, "revoke_at": out.RevokeAt}
 		if how.app != nil {
 			how.app.Fields(f)

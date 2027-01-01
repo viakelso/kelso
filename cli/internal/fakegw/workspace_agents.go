@@ -46,10 +46,15 @@ func (g *Gateway) ListWorkspaceAgents(context.Context, gen.ListWorkspaceAgentsRe
 }
 
 // PreviewAgentRules answers TeamState.AgentRules.
-func (g *Gateway) PreviewAgentRules(context.Context, gen.PreviewAgentRulesRequestObject) (gen.PreviewAgentRulesResponseObject, error) {
+func (g *Gateway) PreviewAgentRules(_ context.Context, req gen.PreviewAgentRulesRequestObject) (gen.PreviewAgentRulesResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return gen.PreviewAgentRules200JSONResponse{Rules: append([]gen.AgentRule{}, g.Team.AgentRules...)}, nil
+	out := gen.PreviewAgentRules200JSONResponse{Rules: append([]gen.AgentRule{}, g.Team.AgentRules...)}
+	if req.Body.HandoverAgent != nil {
+		warnings := append([]string{}, g.Team.HandoverWarnings...)
+		out.HandoverWarnings = &warnings
+	}
+	return out, nil
 }
 
 // CreateWorkspaceAgent makes one with its login.
@@ -128,4 +133,50 @@ func (g *Gateway) ResetWorkspaceAgentKey(_ context.Context, req gen.ResetWorkspa
 func (g *Gateway) EndWorkspaceAgent(_ context.Context, req gen.EndWorkspaceAgentRequestObject) (gen.EndWorkspaceAgentResponseObject, error) {
 	g.noteAgent("DELETE", workspaceAgentRoute, req.Agent, nil)
 	return gen.EndWorkspaceAgent204Response{}, nil
+}
+
+// OfferAgent answers with an offer, or with a code when it is accepted in the same step.
+func (g *Gateway) OfferAgent(_ context.Context, req gen.OfferAgentRequestObject) (gen.OfferAgentResponseObject, error) {
+	if !g.agentChange(req.Params.KelsoStepUp, "POST", "/v1/agents/{agent}/offer", req.Agent, req.Body) {
+		return gen.OfferAgentdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	if req.Body.Accept != nil {
+		return gen.OfferAgent201JSONResponse{Key: &gen.AgentKeyCode{Code: "BCDF-GHJK", ExpiresAt: g.now()}}, nil
+	}
+	return gen.OfferAgent201JSONResponse{Offer: &gen.AgentOffer{Id: "aof_x", Agent: req.Agent, Connections: []gen.OfferedConnection{}, Scopes: []string{}}}, nil
+}
+
+// WithdrawAgentOffer takes it back.
+func (g *Gateway) WithdrawAgentOffer(_ context.Context, req gen.WithdrawAgentOfferRequestObject) (gen.WithdrawAgentOfferResponseObject, error) {
+	g.noteAgent("DELETE", "/v1/agents/{agent}/offer", req.Agent, nil)
+	return gen.WithdrawAgentOffer204Response{}, nil
+}
+
+// ListAgentOffers answers TeamState.Offers.
+func (g *Gateway) ListAgentOffers(context.Context, gen.ListAgentOffersRequestObject) (gen.ListAgentOffersResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gen.ListAgentOffers200JSONResponse{Items: append([]gen.AgentOffer{}, g.Team.Offers...)}, nil
+}
+
+// AcceptAgentOffer answers with a code.
+func (g *Gateway) AcceptAgentOffer(_ context.Context, req gen.AcceptAgentOfferRequestObject) (gen.AcceptAgentOfferResponseObject, error) {
+	if !g.agentChange(req.Params.KelsoStepUp, "POST", "/v1/admin/agent-offers/{agent}/accept", req.Agent, req.Body) {
+		return gen.AcceptAgentOfferdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	return gen.AcceptAgentOffer201JSONResponse{Code: "BCDF-GHJK", ExpiresAt: g.now()}, nil
+}
+
+// DeclineAgentOffer leaves it where it is.
+func (g *Gateway) DeclineAgentOffer(_ context.Context, req gen.DeclineAgentOfferRequestObject) (gen.DeclineAgentOfferResponseObject, error) {
+	raw, _ := json.Marshal(req.Body)
+	g.noteAgent("POST", "/v1/admin/agent-offers/{agent}/decline", req.Agent, raw)
+	return gen.DeclineAgentOffer204Response{}, nil
+}
+
+// SetWorkspaceAgentResponsible names another person.
+func (g *Gateway) SetWorkspaceAgentResponsible(_ context.Context, req gen.SetWorkspaceAgentResponsibleRequestObject) (gen.SetWorkspaceAgentResponsibleResponseObject, error) {
+	raw, _ := json.Marshal(req.Body)
+	g.noteAgent("PUT", "/v1/admin/agents/{agent}/responsible", req.Agent, raw)
+	return gen.SetWorkspaceAgentResponsible200JSONResponse{Id: req.Agent, Connections: []gen.GivenConnection{}, Scopes: []string{}, Responsible: &req.Body.User}, nil
 }

@@ -25,3 +25,21 @@ func (d *DB) WaitBlocked(ctx context.Context) bool {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// WaitBlockedN is a barrier on the number of lock waiters in this test's schema, without a timing sleep.
+func (d *DB) WaitBlockedN(ctx context.Context, want int) bool {
+	for ctx.Err() == nil {
+		var n int
+		err := d.pool.QueryRow(ctx, `SELECT count(DISTINCT w.pid) FROM pg_locks w WHERE NOT w.granted AND EXISTS (
+   SELECT 1 FROM pg_locks r JOIN pg_class c ON c.oid = r.relation JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE r.pid = w.pid AND n.nspname = current_schema()
+    AND r.database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&n)
+		if err != nil {
+			return false
+		}
+		if n >= want {
+			return true
+		}
+	}
+	return false
+}
