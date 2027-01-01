@@ -414,16 +414,29 @@ func (a *Admin) connectionByID(ctx context.Context, q *store.Queries, id string)
 
 // viewer is what a caller sees of the connections: tokens.Seen and, for an app chain (ADR-0031), only what its root user
 // left ticked on the app's consent page (none without a consent, or for a disabled app, whose consents are gone).
+// A managed user's verified identity instead limits the view to their own accepted personal accounts.
 type viewer struct {
-	seen    tokens.Seen
-	app     bool
-	consent []string
+	seen       tokens.Seen
+	app        bool
+	consent    []string
+	managed    core.UserID
+	connectors []string
 }
 
 // viewerOf reads what p sees of ids, or of every connection with nil.
 func (a *Admin) viewerOf(ctx context.Context, q *store.Queries, p core.Principal, ids []string) (v viewer, err error) {
-	if v.seen, err = tokens.SeenBy(ctx, q, p, ids); err != nil || p.App == "" {
+	if v.seen, err = tokens.SeenBy(ctx, q, p, ids); err != nil {
 		return v, err
+	}
+	if p.ActingUser != nil {
+		if p.App == "" || string(p.ActingUser.StatedBy) != p.App || core.PrincipalID(p.ActingUser.ID) != p.Root() || p.Ceiling == nil {
+			return v, kelso.New(problem.Unauthenticated, "")
+		}
+		v.managed, v.connectors = p.ActingUser.ID, p.Ceiling.Connectors
+		return v, nil
+	}
+	if p.App == "" {
+		return v, nil
 	}
 	v.app = true
 	c, err := q.AppGetConsent(ctx, string(a.cfg.Workspace), string(p.Root()), p.App)
@@ -434,8 +447,15 @@ func (a *Admin) viewerOf(ctx context.Context, q *store.Queries, p core.Principal
 	return v, internal(err)
 }
 
+// maxOwnConnections bounds one read of a managed user's connections, as ConnectionList bounds the workspace's.
+const maxOwnConnections = 5000
+
 // sees reports whether the caller may know of c. One they may not know of is answered as one that isn't there.
 func (v viewer) sees(c store.Connection) bool {
+	if v.managed != "" && (c.Scope != "personal" || c.OwnerUserID == nil || *c.OwnerUserID != string(v.managed) ||
+		(c.Status == "pending" || c.Status == "removed" && c.Label == c.ID) || !slices.Contains(v.connectors, c.Connector)) {
+		return false
+	}
 	return v.seen.Has(c.ID, c.Scope) && (!v.app || slices.Contains(v.consent, c.ID))
 }
 
@@ -555,6 +575,16 @@ func mayChange(p core.Principal, scope string, owner *string) error {
 		"connections; a member creates and changes only their own personal connections (scope personal)")
 }
 
+// managedUserView is what a managed user, and so the product, reads of a connection: which account it is, whether it works or why not,
+// and what it can do. How the operator runs it is left out, and so is every field that isn't named here.
+func managedUserView(c gen.Connection) gen.Connection {
+	return gen.Connection{Id: c.Id, Label: c.Label, Connector: c.Connector, ConnectorMajor: c.ConnectorMajor, Scope: c.Scope, Owner: c.Owner,
+		AccountId: c.AccountId, AccountIdSteady: c.AccountIdSteady, AccountHost: c.AccountHost, AccountLabel: c.AccountLabel,
+		AccountKind: c.AccountKind, AccountContext: c.AccountContext, Status: c.Status, State: c.State, Health: c.Health,
+		HealthCode: c.HealthCode, HealthCheckedAt: c.HealthCheckedAt, Abilities: c.Abilities, Drafts: c.Drafts, Origin: c.Origin,
+		CreatedAt: c.CreatedAt}
+}
+
 // ListConnections lists the connections the caller sees (viewer).
 func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequestObject) (gen.ListConnectionsResponseObject, error) {
 	p, err := a.caller(ctx)
@@ -580,10 +610,15 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 		}
 		// Removed connections only when asked for (include_removed, status=removed): a client app tells a removed
 		// connection from one it hasn't read yet.
-		if (req.Params.IncludeRemoved != nil && *req.Params.IncludeRemoved) ||
-			(req.Params.Status != nil && *req.Params.Status == gen.ConnectionStatusRemoved) {
+		removed := (req.Params.IncludeRemoved != nil && *req.Params.IncludeRemoved) ||
+			(req.Params.Status != nil && *req.Params.Status == gen.ConnectionStatusRemoved)
+		switch {
+		case v.managed != "": // by owner, so that the limit counts no one else's
+			rows, err = q.ConnectionsOfUser(ctx, store.ConnectionsOfUserParams{WorkspaceID: string(a.cfg.Workspace), UserID: string(v.managed),
+				Removed: removed, After: after, Lim: maxOwnConnections})
+		case removed:
 			rows, err = q.ConnectionListWithRemoved(ctx, string(a.cfg.Workspace))
-		} else {
+		default:
 			rows, err = q.ConnectionList(ctx, string(a.cfg.Workspace))
 		}
 		return internal(err)
@@ -592,6 +627,10 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 	}
 	slices.SortFunc(rows, func(x, y store.Connection) int { return compare(x.ID, y.ID) })
 	out := gen.ListConnections200JSONResponse{Items: []gen.Connection{}, Complete: true}
+	if v.managed != "" && len(rows) == maxOwnConnections { // there may be more
+		out.Complete, out.Next = false, ptr(rows[len(rows)-1].ID)
+	}
+	var listed []store.Connection
 	for _, c := range rows {
 		if c.ID <= after || !v.sees(c) || (req.Params.Status != nil && string(*req.Params.Status) != c.Status) {
 			continue
@@ -603,9 +642,9 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 		}
 		item := a.connectionView(c)
 		v.mark(&item)
-		out.Items = append(out.Items, item)
+		out.Items, listed = append(out.Items, item), append(listed, c)
 	}
-	if err := a.withStates(ctx, rows, out.Items); err != nil {
+	if err := a.withStates(ctx, listed, out.Items); err != nil {
 		return nil, err
 	}
 	if err := a.withOwnerNames(ctx, out.Items); err != nil {
@@ -619,6 +658,11 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 	}
 	if err := a.withAbilities(ctx, p, out.Items); err != nil {
 		return nil, err
+	}
+	if v.managed != "" {
+		for i, c := range out.Items {
+			out.Items[i] = managedUserView(c)
+		}
 	}
 	return out, nil
 }
@@ -788,7 +832,7 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 	managed := a.managed(ctx, string(a.cfg.Workspace))
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, &c)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, c)
 		return err
 	}); err != nil {
 		return nil, err
@@ -815,6 +859,9 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 	view = views[0]
 	if view.Drafts, err = a.draftsWaiting(ctx, c.ID); err != nil {
 		return nil, err
+	}
+	if v.managed != "" { // without the ETag too, a digest of the broker's record
+		return gen.GetConnection200JSONResponse{Body: managedUserView(view)}, nil
 	}
 	return gen.GetConnection200JSONResponse{Body: view, Headers: gen.GetConnection200ResponseHeaders{ETag: ptr(etag(c))}}, nil
 }

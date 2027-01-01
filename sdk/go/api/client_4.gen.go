@@ -5168,7 +5168,7 @@ func (c *ClientWithResponses) InviteRegisterWithBodyWithResponse(ctx context.Con
 // The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
 // with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
 // destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
-// (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+// (service_access). Counts for the hourly limit of destructions, a repeat doesn't.
 //
 // Returns a wrapper object for the known response body format(s).
 //

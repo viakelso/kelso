@@ -121,31 +121,36 @@ func TestManagedOAuthServicesDropAndGrantedRights(t *testing.T) {
 func TestManagedOAuthServicesSerializeRenewals(t *testing.T) {
 	for _, service := range managedOAuthServices {
 		t.Run(service.name, func(t *testing.T) {
-			w, a := managedServiceWorld(t, service)
-			w.stage(a)
-			stagedResult(t, w.stagingCall(nextStageAction(a, grant.OpStagingActivate)), "activated")
-			before, err := w.st.Credential(w.ctx, a.Staging.Connection, "default")
-			must(t, err)
-			defer before.Secret.Clear()
-			issued := w.env.OAuth.Issued()
-			var wg sync.WaitGroup
-			failures := make(chan error, 2)
-			for range 2 {
-				wg.Go(func() {
-					c, e := w.oauth.Refresh(w.ctx, a.Staging.Connection, "default", before.Version)
-					c.Secret.Clear()
-					failures <- e
-				})
-			}
-			wg.Wait()
-			close(failures)
-			for e := range failures {
-				must(t, e)
-			}
-			if w.env.OAuth.Issued() != issued+1 {
-				t.Fatal("simultaneous renewal spent more than one pair")
-			}
+			managedRenewalsSerialize(t, service)
 		})
+	}
+}
+
+func managedRenewalsSerialize(t *testing.T, service managedOAuthService) {
+	t.Helper()
+	w, a := managedServiceWorld(t, service)
+	w.stage(a)
+	stagedResult(t, w.stagingCall(nextStageAction(a, grant.OpStagingActivate)), "activated")
+	before, err := w.st.Credential(w.ctx, a.Staging.Connection, "default")
+	must(t, err)
+	defer before.Secret.Clear()
+	issued := w.env.OAuth.Issued()
+	var wg sync.WaitGroup
+	failures := make(chan error, 2)
+	for range 2 {
+		wg.Go(func() {
+			c, e := w.oauth.Refresh(w.ctx, a.Staging.Connection, "default", before.Version)
+			c.Secret.Clear()
+			failures <- e
+		})
+	}
+	wg.Wait()
+	close(failures)
+	for e := range failures {
+		must(t, e)
+	}
+	if w.env.OAuth.Issued() != issued+1 {
+		t.Fatal("simultaneous renewal spent more than one pair")
 	}
 }
 

@@ -61,6 +61,14 @@ Products should send a random or internal id, not an e-mail address.
 bot or service account, come later. For each of them the product will name the users who may act through it and the
 users who may approve, because there is no owner to fall back on.
 
+A managed user's token and its derived agents read `/v1/me` and only that user's own accepted personal accounts with
+`GET /v1/connections` and `GET /v1/connections/{id}`. Token selection and the operator's connector ceiling still narrow
+that view; pending proposals and other users' accounts are absent. Ordinary app-consent records are not involved.
+They get a reduced view of a connection: the account, its connector, whether it works or why not, and what it can do. What
+concerns the operator (brokers, ceilings, the OAuth app, set-up steps, host commands) is left out. A removed account stays
+readable by its id and with `include_removed`. `/v1/me` names no page of the gateway's web admin, which these users can't open.
+The product disconnects an account through its management route; the user's act key cannot destroy credentials.
+
 ## The ceiling and the stop
 
 The operator sets a ceiling per managing app:
@@ -933,6 +941,15 @@ token, without extending that window on retries. This is a provider rule, not a 
 keep their separate sealed-input path. Local removal does not claim that either service ended its authorization;
 [the service-ending rules](40-oauth-app-use.md#revoking-at-the-service) still apply.
 
+[Notion](https://developers.notion.com/guides/authorization/overview) also uses this path: its browser authorization
+selects pages with `owner=user`, and exchange and renewal use
+JSON with client Basic authentication. Its stable account is the workspace plus human owner, not the integration's
+bot id; a missing stable owner cannot become staged. Page selection and integration capabilities stay enforced by
+Notion, rather than becoming invented OAuth scopes. A replacement bot for the same workspace/person can reconnect;
+a different person cannot. Rotated refresh pairs use the same serialized commit-before-use path. Notion has no
+documented refresh-answer recovery promise here, so a lost answer is uncertain and a subsequent definitive refusal
+requires a new sign-in. Service-side ending remains manual under the rules linked above.
+
 Final refusal codes are `superseded`, `access_ended`, `other_account`, `already_connected`, `account_busy`,
 `account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `refresh_required`, `oauth_failed` and
 `probe_failed`. `refresh_required`: the manifest asks the service for lasting access (`access_type: offline`) and the
@@ -1359,13 +1376,16 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   without its pool or revoked the pool, when people ran a broker themselves, or when a browser host is gone with its profiles.
   The app isn't left to guess: `credentials` says `destroyed`, `not_confirmed` or `none`. With `not_confirmed` the product
   should have the person end the access at the service.
-- **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
-  built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
-  `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
-  yet, so `destroyed_at` and `credentials_destroyed_at` stay absent. The pool keeps it under a key of its own, outside
-  the workspace's store, so an order's new store key, the end of the grace period and `grace=none` don't wait for it.
-  It holds up no new sign-in to the account. The product can have it destroyed at once. At Google revoking ends all
-  tokens of the same user and project, so it isn't tried while another connection uses them.
+- **At the service.** Whole-workspace deletion tries eligible service endings in the pool before removing its store,
+  as [40](40-oauth-app-use.md#revoking-at-the-service) describes. Disconnecting an account or removing its user currently
+  destroys kelso's own copy without attempting a service ending. The connection's `service_access` then says `not_attempted`,
+  plus the connector's manual revocation page and instructions when known. Its `reason` is
+  `individual_disconnect_not_supported`, `user_removed`, or `credential_out_of_reach` when the credential was in a store
+  that the workspace has no more. A connection that only the workspace's deletion ended has none.
+  The service may still list the access until the person removes it there. This replaces `provider_revocation`;
+  there is no compatibility copy. The per-connection vocabulary also has `ending`, `ended`, `not_ended` and
+  `not_known`, for a later implementation of individual service ending. Ending one connection must not end another
+  connection's or product's access.
 - Other connections and the shared OAuth app are untouched. A restored workspace has its connections as they were,
   but none that was destroyed by an order of its own.
 

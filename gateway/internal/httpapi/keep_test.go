@@ -120,6 +120,12 @@ func TestWhatAnAppLearnsAboutItself(t *testing.T) {
 	if a := me("", ids.KindAgent); !strings.HasSuffix(fmt.Sprint(a["access_page"]), "/devices") {
 		t.Errorf("an agent's page: %v", a["access_page"])
 	}
+	p := w.principal(core.ScopeOpsRead)
+	p.App, p.ActingUser = "app_x", &core.ActingUser{ID: core.UserID(p.ID), ExternalID: "customer", StatedBy: "app_x"}
+	var user map[string]any
+	if r := w.send(p, http.MethodGet, "/v1/me", nil); r.code != http.StatusOK || json.Unmarshal(r.body, &user) != nil || user["access"] == nil || user["access_page"] != nil {
+		t.Errorf("a managed user, who can open no page here: %d %s", r.code, r.body)
+	}
 	k.own = nil
 	if lent := me("app_x", ids.KindUser); lent["access"] != nil || lent["access_page"] != nil {
 		t.Errorf("without an access of its own: %v", lent)

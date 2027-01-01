@@ -42,6 +42,7 @@ const (
 // waysOut has a row for every operation that a token of a managed workspace reaches, so a new one is thought about here.
 var waysOut = map[string]wayOut{
 	"listTokenFamilies": once, "revokeTokenFamily": once, "listAgents": once, "createAgent": once, "deleteAgent": once,
+	"listConnections": once, "getConnection": once, "getMe": once,
 	"createSession": once, "getSession": once, "closeSession": once, "getCatalog": once,
 	"callOp": service, "callHTTP": service, "callGraphQL": service, "listMCPTools": service, "callMCPTool": service, "callOpAny": service,
 	"getIdempotencyKey": once, "requestContentRelease": once,
