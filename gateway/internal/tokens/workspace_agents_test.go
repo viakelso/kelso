@@ -265,8 +265,8 @@ func TestNoWorkspaceAgentInAManagedWorkspace(t *testing.T) {
 	}
 }
 
-// shown is a context with the confirmation of act, as the HTTP layer hands it on.
-func (e *env) shown(act core.WorkspaceAgentAct, agent core.AgentID, req core.WorkspaceAgentRequest) (context.Context, []string) {
+// agentStepUp is a context with the confirmation of act, as the HTTP layer hands it on.
+func (e *env) agentStepUp(act core.WorkspaceAgentAct, agent core.AgentID, req core.WorkspaceAgentRequest) (context.Context, []string) {
 	e.t.Helper()
 	lines, err := e.svc.WorkspaceAgentStepUpDetails(e.ctx, e.admin(), act, agent, req)
 	if err != nil {
@@ -412,7 +412,7 @@ func TestTheLinesOfAWorkspaceAgent(t *testing.T) {
 	a, b, c, same := e.connection("a"), e.connection("b"), e.connection("c"), e.connection("same")
 	storetest.AddConnectionMember(t, e.db, string(e.wsp), c, string(e.owner), "")
 	choice := core.ConnectionChoice{Connections: []string{a, b, same}, May: map[string][]string{a: {"read"}}}
-	_, lines := e.shown(core.MakeWorkspaceAgent, "", core.WorkspaceAgentRequest{Name: "nightly", Choice: core.ConnectionChoice{Connections: []string{c}}})
+	_, lines := e.agentStepUp(core.MakeWorkspaceAgent, "", core.WorkspaceAgentRequest{Name: "nightly", Choice: core.ConnectionChoice{Connections: []string{c}}})
 	leftOut := "It can't use this one yet, whose list of who may use it doesn't name it: c (github, " + c + ")"
 	if !slices.Contains(lines, leftOut) {
 		t.Errorf("making one: %q", lines)
@@ -421,7 +421,7 @@ func TestTheLinesOfAWorkspaceAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, lines = e.shown(core.ChooseForWorkspaceAgent, l.Agent.ID, core.WorkspaceAgentRequest{Choice: core.ConnectionChoice{Connections: []string{a, c, same}}})
+	_, lines = e.agentStepUp(core.ChooseForWorkspaceAgent, l.Agent.ID, core.WorkspaceAgentRequest{Choice: core.ConnectionChoice{Connections: []string{a, c, same}}})
 	for _, want := range []string{"Before: a (github, " + a + "), where it may only read", "After: a (github, " + a + "), where it may do what the workspace's rules allow",
 		"No longer: b (github, " + b + ")", "New: c (github, " + c + "), where it may do what the workspace's rules allow", "As before: 1 of its connections", leftOut} {
 		if !slices.Contains(lines, want) {
@@ -451,7 +451,7 @@ func TestAWorkspaceAgentGetsWhatWasShown(t *testing.T) {
 		},
 	} {
 		act, do := change()
-		ctx, _ := e.shown(act, l.Agent.ID, req)
+		ctx, _ := e.agentStepUp(act, l.Agent.ID, req)
 		tx := storetest.Uncommitted(t, e.db, `UPDATE connections SET label = label || '-new' WHERE id = $1`, con)
 		done := make(chan error, 1)
 		go func() { done <- do(ctx) }()
@@ -466,7 +466,7 @@ func TestAWorkspaceAgentGetsWhatWasShown(t *testing.T) {
 	if list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin()); err != nil || len(list) != 1 || list[0].Given[0].Label != "other" {
 		t.Errorf("%+v, %v", list, err)
 	}
-	ctx, _ := e.shown(core.ChooseForWorkspaceAgent, l.Agent.ID, req)
+	ctx, _ := e.agentStepUp(core.ChooseForWorkspaceAgent, l.Agent.ID, req)
 	if _, err := e.svc.SetWorkspaceAgentChoice(ctx, e.admin(), l.Agent.ID, req.Choice, true); err != nil {
 		t.Errorf("unchanged: %v", err)
 	}
@@ -496,7 +496,7 @@ func TestANewKeyBringsAWorkspaceAgentBack(t *testing.T) {
 		if _, err := e.refreshAt(k, l.RefreshTokens["/v1"]); err == nil {
 			t.Fatal("its access hasn't ended")
 		}
-		ctx, lines := e.shown(core.ResetWorkspaceAgent, l.Agent.ID, core.WorkspaceAgentRequest{})
+		ctx, lines := e.agentStepUp(core.ResetWorkspaceAgent, l.Agent.ID, core.WorkspaceAgentRequest{})
 		if !strings.Contains(strings.Join(lines, "\n"), "Its access has ended") {
 			t.Errorf("shown %q", lines)
 		}

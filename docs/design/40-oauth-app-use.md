@@ -216,6 +216,7 @@ grants without it and records no consent.
 |---|---|
 | a signed-in web session | **kelso itself** |
 | a token of the CLI or `kelso mcp`, an access token, a token of a public or self-registered client, and every agent derived from one of them | **a person's programs**. Nobody can tell which program holds such a token |
+| a token of an [agent of the workspace](05-identity-and-tokens.md#agents-of-the-workspace), and its helpers | the same, **a person's programs**: what the workspace's entry allows, and nothing once it is withdrawn. That no person stands behind it makes it no consumer of its own |
 | a token issued with a managing app's key, and what it derives | the **product** that the host's list names for this managing app |
 | a token of an app registered in the workspace, and its agents | the product that the host's list ties to this app id; without an entry, **another product** |
 | anything else | *unknown*: refused for a bound use |
