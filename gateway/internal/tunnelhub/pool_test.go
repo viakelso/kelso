@@ -693,7 +693,9 @@ func TestAPoolAtTwoGateways(t *testing.T) {
 // itself or when the pool offers the store to the next one, and it stays the same store.
 func TestAFailureWhileAStoreIsBound(t *testing.T) {
 	var fails atomic.Bool
+	var enrolled atomic.Int32
 	p := newPoolWorld(t, quick, func(c *tunnelhub.Config) {
+		c.StoreEnrolled = func(context.Context, core.WorkspaceID) error { enrolled.Add(1); return nil }
 		tx := c.Tx
 		c.Tx = func(ctx context.Context, wsp ids.WorkspaceID, fn func(*store.Queries) error) error {
 			return tx(ctx, wsp, func(q *store.Queries) error {
@@ -715,12 +717,18 @@ func TestAFailureWhileAStoreIsBound(t *testing.T) {
 	fails.Store(true)
 	c.offer(keys, enrolment, workspace, app)
 	c.refused(brokerv1.StoreRefusal_CODE_UNAVAILABLE)
+	if enrolled.Load() != 0 {
+		t.Fatal("notified before broker commit")
+	}
 	// Another one can't take its place meanwhile.
 	c.offer(newBroker(t).poolKeys(t), "enr_bbbbbbbbbbbbbbbbbbbbbbbbbb", workspace, app)
 	c.refused(brokerv1.StoreRefusal_CODE_CONFLICT)
 	fails.Store(false)
 	c.offer(keys, enrolment, workspace, app)
 	ref := c.binding().GetStore()
+	if enrolled.Load() != 1 {
+		t.Fatal("missed committed enrolment")
+	}
 	c.catchUp(ref)
 
 	second, app := p.want(t, true)
@@ -815,5 +823,39 @@ func TestAGatewayWithoutPools(t *testing.T) {
 	_ = s.Send(&brokerv1.PoolFrame{}) // a refusal shows when it reads
 	if _, err := s.Receive(); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Errorf("a pool connects: %v", err)
+	}
+}
+
+// A wake before the workspace-side broker commit would leave activation waiting for periodic recovery again.
+func TestStoreEnrolmentNotifiesAfterBrokerCommit(t *testing.T) {
+	var notified atomic.Int32
+	p := newPoolWorld(t, quick, func(c *tunnelhub.Config) {
+		c.StoreEnrolled = func(ctx context.Context, wsp core.WorkspaceID) error {
+			st, err := brokerpools.New(c.Locators.(*store.Identity)).Store(ctx, wsp)
+			if err != nil {
+				return err
+			}
+			if st == nil || st.BrokerID == nil {
+				return errors.New("store not committed")
+			}
+			err = c.Tx(ctx, wsp, func(q *store.Queries) error {
+				rows, err := q.BrokerGet(ctx, string(wsp), *st.BrokerID)
+				if err != nil {
+					return err
+				}
+				if len(rows) != 1 || rows[0].Status != "active" {
+					return errors.New("broker not committed")
+				}
+				return nil
+			})
+			if err == nil {
+				notified.Add(1)
+			}
+			return err
+		}
+	})
+	p.storeInUse("run_a")
+	if notified.Load() == 0 {
+		t.Fatal("enrolment did not wake activation")
 	}
 }

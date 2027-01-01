@@ -79,6 +79,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/stall"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/identitydb"
 	"viakelso.com/kelso/gateway/internal/system"
 	"viakelso.com/kelso/gateway/internal/taint"
 	"viakelso.com/kelso/gateway/internal/team"
@@ -555,7 +556,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.accounts, err = accounts.New(accounts.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Log: log}); err != nil {
 		return err
 	}
-	if g.jobs, err = jobs.New(jobs.Config{Home: cfg.Workspace, Directory: g.idn, Exists: st.WorkspaceExists, Log: log},
+	if g.jobs, err = jobs.New(g.backgroundConfig(),
 		g.backgroundJobs(alog)...); err != nil {
 		return err
 	}
@@ -608,7 +609,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pstore.UseCovers(covers)
 	pstore.UseConnectorLocks(contentcfg.Locks(reg))
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
-	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: brokerpools.New(g.idn), Data: km, Grant: km,
+	pools := brokerpools.New(g.idn)
+	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: pools, StoreEnrolled: g.storeEnrolled, Data: km, Grant: km,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
@@ -2142,4 +2144,39 @@ func mergeOps(sets ...core.InternalOps) core.InternalOps {
 		maps.Copy(out, ops)
 	}
 	return out
+}
+
+// storeEnrolled makes a creation due again after both its store records committed. A previous check may have
+// postponed it while the workspace-side broker record was still being written.
+func (g *gateway) storeEnrolled(ctx context.Context, wsp core.WorkspaceID) error {
+	pending := false
+	if err := g.idn.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		row, err := q.GetUnsettledWorkspace(ctx, string(wsp))
+		if store.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if row.State != "creating" {
+			return nil
+		}
+		pending = true
+		return q.FinishCreatingNow(ctx, g.clock.Now(), string(wsp))
+	}); err != nil {
+		return err
+	}
+	if pending {
+		g.jobs.Wake(managedJob, g.cfg.Workspace)
+	}
+	return nil
+}
+
+func (g *gateway) backgroundConfig() jobs.Config {
+	return jobs.Config{Home: g.cfg.Workspace, Directory: g.idn, Exists: g.st.WorkspaceExists, Log: g.log,
+		Readied: func(wsp core.WorkspaceID) {
+			if wsp != g.cfg.Workspace {
+				g.jobs.Wake(managedJob, g.cfg.Workspace)
+			}
+		}}
 }
