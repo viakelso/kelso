@@ -292,6 +292,7 @@ var coverTable = map[string][]coverRow{
 	"slack": {
 		{"channel.list", "", namesOnly},
 		{"channel.get", "", ""},
+		{"link.resolve", "channel.get", ""},
 		{"message.list", "", ""},
 		{"message.post", "", ownWords},
 		{"user.list", "", namesOnly},

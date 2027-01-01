@@ -1,0 +1,36 @@
+{
+  "args": {
+    "link": "https://app.slack.com/client/T0KELSO01/D0KELSODM1"
+  },
+  "input": {
+    "link": "https://app.slack.com/client/T0KELSO01/D0KELSODM1"
+  },
+  "op": "slack.link.resolve@1",
+  "outputs": [
+    {
+      "channel": "D0KELSODM1",
+      "channel_kind": "dm",
+      "is_member": true,
+      "kind": "channel",
+      "user": "U0OUTSIDER"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/auth.test"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.info?channel=D0KELSODM1"
+    }
+  ],
+  "summary": "Find what a link into D0KELSODM1 points to",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ]
+  }
+}

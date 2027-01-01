@@ -45,6 +45,9 @@ This will be the first public release. **There is no upgrade path from an instal
   for it too.
 - `github.repo.get` and `github.repo.list` give `owner` and `name` in lower case, as every GitHub operation takes them.
   Before, those of a repository with capital letters were refused by the next operation.
+- `slack.link.resolve` does the same for a Slack link: it gives the conversation, and the message or reply it points to. A link of
+  another Slack workspace is refused. A rule against `slack.channel.get` holds for it too, and now also for a raw `GET` of
+  Slack's `auth.test`, which the operation sends as well.
 - Raw requests for a GitHub repository's list of all issue comments or all review comments now also count as reads of
   what they return. Before, they counted only as reads of a single issue or pull request. So a rule against reading issue
   comments or pull requests refuses the first list too, and one against reading reviews the second. A token or a ceiling

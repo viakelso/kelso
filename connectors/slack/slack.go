@@ -91,7 +91,7 @@ const (
 
 // Connector returns the Slack connector's Go side.
 func Connector() kit.Connector {
-	return kit.Connector{ID: ID, Major: Major, Ops: []kit.AnyOp{ChannelList, ChannelGet, MessageList, MessagePost,
+	return kit.Connector{ID: ID, Major: Major, Ops: []kit.AnyOp{ChannelList, ChannelGet, LinkResolve, MessageList, MessagePost,
 		UserList, UserGet, MessageUpdate, ReactionAdd, AuthGet, SearchMessages, ReactionList, ReactionRemove,
 		ConversationMark, DMMessageList, ThreadGet, FileInfo, FileDownload, DMGet, DMOpen, DMMessagePost,
 		FileUpload, FilesUpload, DraftCreate, DraftList, DraftGet, DraftDelete, DraftSend, DraftRenew,

@@ -1,0 +1,36 @@
+{
+  "args": {
+    "link": "https://kelso-test.slack.com/archives/C0KELSOGEN"
+  },
+  "input": {
+    "link": "https://kelso-test.slack.com/archives/C0KELSOGEN"
+  },
+  "op": "slack.link.resolve@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOGEN",
+      "channel_kind": "public",
+      "is_member": true,
+      "kind": "channel",
+      "name": "general"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/auth.test"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.info?channel=C0KELSOGEN"
+    }
+  ],
+  "summary": "Find what a link into C0KELSOGEN points to",
+  "targets": {
+    "channel": [
+      "C0KELSOGEN"
+    ]
+  }
+}

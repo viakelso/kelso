@@ -1,0 +1,36 @@
+{
+  "args": {
+    "link": "https://app.slack.com/client/T0KELSO01/C0KELSOFIN"
+  },
+  "input": {
+    "link": "https://app.slack.com/client/T0KELSO01/C0KELSOFIN"
+  },
+  "op": "slack.link.resolve@1",
+  "outputs": [
+    {
+      "channel": "C0KELSOFIN",
+      "channel_kind": "private",
+      "is_member": true,
+      "kind": "channel",
+      "name": "finance"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/auth.test"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.info?channel=C0KELSOFIN"
+    }
+  ],
+  "summary": "Find what a link into C0KELSOFIN points to",
+  "targets": {
+    "channel": [
+      "C0KELSOFIN"
+    ]
+  }
+}

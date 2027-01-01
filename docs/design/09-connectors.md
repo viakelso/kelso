@@ -1002,19 +1002,24 @@ type stands (`type_at`).
 
 ### Pasted links
 
-`github.link.resolve` (GitHub 1.22.0) takes a `link` and gives the place it names and what it points to there
-([39](39-long-reads.md#finding-a-place-and-the-command-line)). Only the place is read. The item comes from the link's text
-alone: that it exists, and that the account may read it, is for the operation that reads it.
+`github.link.resolve` (GitHub 1.22.0) and `slack.link.resolve` (Slack 1.34.0) take a `link` and give the place it names and
+what it points to there ([39](39-long-reads.md#finding-a-place-and-the-command-line)). Only the place is read. The item
+comes from the link's text alone: that it exists, and that the account may read it, is for the operation that reads it.
 
 | Operation | The place | What the link points to |
 |---|---|---|
 | `github.link.resolve` | `id`, `full_name`, `owner`, `name`, `visibility` | `kind`: `repo`, `issue`, `pull`, `comment`, `review`, `review_comment` or `other`; `number`, `item_id`. GitHub opens the address of an issue for a pull request too, so `issue` and `pull` are what the link says |
+| `slack.link.resolve` | `channel`, `name`, `creator`, `channel_kind`, `user`, `is_member` | `kind`: `channel`, `message`, `reply` or `other`; `ts`, `thread_ts` |
 
 `other` is something else in the place, such as a file. White space around the link, `<…>` and a marked text (`:~:`) are
 left off. A link without a repository (`/orgs/…`, `/settings/…`) is refused before anything is sent, and so is one whose
-path a browser changes before it opens it (`..`, an empty part). The summary names the repository, never the link, whose
+path a browser changes before it opens it (`..`, an empty part). The summary names the place, never the link, whose
 query can hold a token. A link from before a repository was renamed or moved is `not_found`, although a browser still
 opens it: GitHub's redirect isn't followed, and the rules were asked about the old name.
+
+A Slack link of an organisation's own address (`acme.enterprise.slack.com`) works only where that is the address of the
+connection's workspace. Its parts must fit together: a link that names two conversations, or a thread that begins after
+its reply, is refused.
 
 ### Links between items
 

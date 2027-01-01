@@ -1751,6 +1751,81 @@
     "version": 1
   },
   {
+    "id": "slack.link.resolve",
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "link": {
+          "description": "A Slack link (URL) to a conversation or a message, beginning with https://: as Copy link gives it (https://<workspace>.slack.com/archives/…), or the address in the browser (https://app.slack.com/client/…). It is not opened.",
+          "maxLength": 2048,
+          "pattern": "^\\s*<?https://[A-Za-z0-9.-]+[.]slack[.]com/(archives/[CGD][A-Z0-9]{6}[A-Z0-9]*|client/T[A-Z0-9]+/[CGD][A-Z0-9]{6}[A-Z0-9]*)([/?#].*)?>?\\s*$",
+          "type": "string",
+          "x-kelso": [
+            "free_text"
+          ]
+        }
+      },
+      "required": [
+        "link"
+      ],
+      "type": "object"
+    },
+    "kind": "read",
+    "output": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "channel_kind": {
+          "type": "string"
+        },
+        "creator": {
+          "type": "string"
+        },
+        "is_member": {
+          "type": "boolean"
+        },
+        "kind": {
+          "description": "What the link points to, as its text says: channel, message, reply (in a thread), or other: something else in the conversation that isn't told here, such as a file or a profile. Only the conversation was read, so the message may not exist.",
+          "enum": [
+            "channel",
+            "message",
+            "reply",
+            "other"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "thread_ts": {
+          "description": "The thread that the link names with the message: the ts of its first message.",
+          "type": "string"
+        },
+        "ts": {
+          "description": "The message's or the reply's ts. Read a message and its replies with slack.thread.get (channel, and ts: the thread_ts here if there is one, else this).",
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "channel_kind",
+        "is_member",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "risk": 1,
+    "summary": "Find what a link into {channel} points to",
+    "version": 1
+  },
+  {
     "id": "slack.message.list",
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

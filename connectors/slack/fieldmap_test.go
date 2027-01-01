@@ -14,7 +14,7 @@ import (
 
 // structured are output field names (the last path element) that hold ids, times, enums or cursors, never text a
 // person wrote. Any other string an op returns must be in its field map as free text, an author or a scope.
-var structured = []string{"id", "ts", "thread_ts", "time", "edited", "created", "kind", "subtype", "user", "bot_id",
+var structured = []string{"id", "ts", "thread_ts", "time", "edited", "created", "kind", "channel_kind", "subtype", "user", "bot_id",
 	"channel", "next", "incomplete", "tz", "updated", "timestamp", "reaction", "team_id", "user_id", "enterprise_id", "emoji",
 	"partial", "skipped", "users", "permalink",
 	// files: a file reference's op, the file ref, the declared media type, and the gateway's delivery fields
