@@ -2,7 +2,6 @@ package github
 
 import (
 	"errors"
-	"strings"
 	"time"
 
 	"viakelso.com/kelso/connectors/kit"
@@ -43,7 +42,7 @@ func classify(err error) error {
 	}
 	out := *se
 	switch {
-	case se.Status == statusForbidden && secondaryLimit(se.Message):
+	case se.Status == statusForbidden && kit.SecondaryLimit(se.Message):
 		out.Class = kit.ErrRateLimited
 		if out.RetryAfter == 0 {
 			out.RetryAfter = kit.DefaultRetryAfter
@@ -58,11 +57,6 @@ func classify(err error) error {
 		return err
 	}
 	return &out
-}
-
-func secondaryLimit(msg string) bool {
-	m := strings.ToLower(msg)
-	return strings.Contains(m, "secondary rate limit") || strings.Contains(m, "abuse detection")
 }
 
 // ErrorFor classifies a GitHub response with a non-2xx status: kit.ErrorFor refined by classify. It returns nil for

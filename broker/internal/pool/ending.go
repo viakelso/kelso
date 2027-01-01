@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 	"viakelso.com/kelso/pkg/poolwire"
+	"viakelso.com/kelso/pkg/servicerate"
 )
 
 func (p *Pool) endingRound(t *member) (bool, error) {
@@ -43,11 +45,18 @@ func (p *Pool) endingRound(t *member) (bool, error) {
 		if slot.Next > now.UnixMilli() {
 			continue
 		}
-		state, done := p.endToken(t, i)
+		state, done, after := p.endToken(t, i)
 		if slot.Tried && slot.State == "not_known" && state == "not_ended" {
 			state = "not_known"
 		}
-		if err := t.st.EndingResult(i, state, done, p.c.Now().Add(min(time.Duration(1<<min(slot.Attempts+1, 12))*time.Second, time.Hour))); err != nil {
+		if after == 0 {
+			after = min(time.Duration(1<<min(slot.Attempts+1, 12))*time.Second, time.Hour)
+		}
+		next := p.c.Now().Add(after)
+		if deadline := time.UnixMilli(e.Until); next.After(deadline) {
+			next = deadline
+		}
+		if err := t.st.EndingResult(i, state, done, next); err != nil {
 			return false, err
 		}
 		break // One bounded request per lane turn.
@@ -117,66 +126,66 @@ func (p *Pool) endingRound(t *member) (bool, error) {
 }
 
 // endToken uses only the release recipe and the original slot fence. Ordinary OAuth renewal is never entered here.
-func (p *Pool) endToken(t *member, index int) (string, bool) {
+func (p *Pool) endToken(t *member, index int) (string, bool, time.Duration) {
 	mark, err := t.st.EndingState()
 	if err != nil {
-		return "not_known", false
+		return "not_known", false, 0
 	}
 	limit := min(10*time.Second, time.UnixMilli(mark.Until).Sub(p.c.Now()))
 	if limit <= 0 {
-		return "not_known", false
+		return "not_known", false, 0
 	}
 	ctx, stop := context.WithTimeout(p.life, limit)
 	defer stop()
 	c, err := t.st.EndingCredential(ctx, index)
 	if err != nil {
-		return "not_known", false
+		return "not_known", false, 0
 	}
 	defer c.Secret.Clear()
 	if c.Kind != store.KindOAuth2 || c.App == nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	rec, err := t.st.EndingRecord(index)
 	if err != nil || rec.Connector != "github" {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	raw, err := manifests.Get("github", 1)
 	if err != nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	var m manifest.Manifest
 	if json.Unmarshal(raw.JSON, &m) != nil || m.EndAccess == nil || m.EndAccess.SingleToken == nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	recipe := m.EndAccess.SingleToken
 	if recipe.Kind != "github_app_token" {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	endpoint := strings.ReplaceAll(recipe.URL, "{client_id}", url.PathEscape(c.App.Client))
 	target, err := netguard.ParseURL(endpoint)
 	if err != nil || !brokerlocal.InFence(rec.Fence[c.Slot], target) || p.c.HTTP == nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	rawToken, err := c.SecretFor("https://" + target.Authority())
 	if err != nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	tokens, err := oauth.DecodeTokens(rawToken)
 	if err != nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	defer tokens.Clear()
 	if !tokens.IssuedHere || len(tokens.Refresh) > 0 || tokens.Client != nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	apps := p.c.Register.Apps(p.keys)
 	app, err := apps.App("github", c.App.Client)
 	if err != nil || !app.MayUse(t.st.ManagingApp()) {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	secrets, err := apps.Open(ctx, "github", c.App.Client)
 	if err != nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	defer func() {
 		for _, secret := range secrets {
@@ -184,42 +193,58 @@ func (p *Pool) endToken(t *member, index int) (string, bool) {
 		}
 	}()
 	if len(secrets) == 0 {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	secret, err := secrets[0].SecretFor("https://" + target.Authority())
 	if err != nil {
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 	payload, err := json.Marshal(map[string]string{"access_token": string(tokens.Access)})
 	if err != nil {
-		return "not_known", false
+		return "not_known", false, 0
 	}
 	defer clear(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return "not_known", false
+		return "not_known", false, 0
 	}
 	req.SetBasicAuth(c.App.Client, string(secret))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "kelso-broker/"+p.c.Version)
 	if err := t.st.EndingAttempt(index, p.c.Now()); err != nil {
-		return "not_known", false
+		return "not_known", false, 0
 	}
 	client := *p.c.HTTP
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(req)
 	if err != nil {
-		return "not_known", false
+		return "not_known", false, 0
 	}
-	_ = response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusTooManyRequests {
+		limited := response.StatusCode == http.StatusTooManyRequests || servicerate.Limited(response.Header)
+		if !limited {
+			raw, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+			var message struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(raw, &message) == nil {
+				limited = servicerate.SecondaryLimit(message.Message)
+			}
+			clear(raw)
+		}
+		if limited {
+			return "not_known", false, time.Duration(servicerate.RetryAfter(response.Header, p.c.Now())) * time.Second
+		}
+	}
 	switch {
 	case response.StatusCode == http.StatusNoContent:
-		return "ended", true
-	case response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusRequestTimeout || response.StatusCode >= 500:
-		return "not_known", false
+		return "ended", true, 0
+	case response.StatusCode == http.StatusRequestTimeout || response.StatusCode >= 500:
+		return "not_known", false, 0
 	default:
-		return "not_ended", true
+		return "not_ended", true, 0
 	}
 }
 

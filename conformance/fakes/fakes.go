@@ -105,6 +105,7 @@ type Recorded struct {
 
 // Fault makes the next request to a host fail instead of being served.
 type Fault struct {
+	Header http.Header   // response headers for an injected refusal
 	Status int           // HTTP status to answer with; 0 with Drop closes the connection
 	Body   string        // response body
 	Delay  time.Duration // wait before answering (bounded by the request context)
@@ -346,6 +347,11 @@ func serveFault(w http.ResponseWriter, r *http.Request, f Fault) {
 	status := f.Status
 	if status == 0 {
 		status = http.StatusInternalServerError
+	}
+	for name, values := range f.Header {
+		for _, value := range values {
+			w.Header().Add(name, value)
+		}
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(f.Body))

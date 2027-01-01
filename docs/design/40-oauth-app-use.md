@@ -619,7 +619,10 @@ the ending mark is written; a crash between those writes removes only on restart
 The pool host sets `service_ending_for` in its `broker.json` before starting `pool run`: absent means seven days,
 `"none"` means the one ten-second attempt, and a positive Go duration such as `"24h"` sets another window. Changes
 apply only to newly marked stores. Each request gets at most ten seconds and never outlives the mark's deadline;
-transient failures retry with exponential delay bounded by that deadline. A lost answer followed by a refusal stays
+transient failures retry with exponential delay bounded by that deadline. GitHub rate-limit refusals, including
+403 responses identified by its headers or documented secondary-limit wording, use the shared connector parser.
+`Retry-After` or the exhausted primary limit's reset time sets the next try (capped at one day,
+a minute when no usable advice exists), capped by the store deadline. Other 403, 404 and 422 responses are final refusals. A lost answer followed by a refusal stays
 unknown, because the first request may have ended the token. Only a later affirmative confirmation can establish success.
 New exchanges record provenance inside the encrypted token bundle, never a token fingerprint. Old bundles lack it.
 The OAuth app secret must already permit the recipe's origin as well as its token endpoint: entering a GitHub app
