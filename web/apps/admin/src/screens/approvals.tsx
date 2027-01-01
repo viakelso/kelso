@@ -715,7 +715,7 @@ function WaitingRow({
         ) : (
           <div className="flex flex-wrap gap-2">
             <Button asChild size="sm">
-              <Link to={p`/approvals/${a.id}`}>Review and approve</Link>
+              <Link to={p`/approvals/${a.id}`}>{a.can_decide === true || a.can_decide_with_passkey === true ? "Review and approve" : "View request"}</Link>
             </Button>
             <Button size="sm" variant="outline" onClick={() => setDenying(true)}>
               Deny…

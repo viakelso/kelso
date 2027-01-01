@@ -36,6 +36,12 @@ export function connState(c: Pick<Connection, "status" | "health" | "health_code
   return "ready";
 }
 
+/** showsHistory is whether the page says something of whole histories: including unsupported histories. */
+export const showsHistory = (c: Pick<Connection, "abilities">): boolean => {
+  const h = c.abilities?.history;
+  return !!h;
+};
+
 /** stateTone is the badge variant of a state: red only for what is broken, outlined for a choice (disabled). */
 export const stateTone: Record<ConnState, "secondary" | "destructive" | "warning" | "outline"> = {
   reconnect: "destructive",

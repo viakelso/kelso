@@ -162,3 +162,19 @@ SELECT (SELECT count(*) FROM watches w WHERE w.workspace_id = @workspace_id AND 
 SELECT p.id FROM approvals p WHERE p.workspace_id = @workspace_id AND p.requester_root = @user_id::text
   AND p.status = 'pending' AND p.expires_at > @now
 ORDER BY p.id;
+
+-- name: ConnectionVisibility :many
+-- The live membership decision for bounded root/connection pairs, shared by watch enforcement and source lease extensions.
+SELECT coalesce(p.root, '')::text AS root, coalesce(p.connection_id, '')::text AS connection_id, EXISTS (
+  SELECT 1 FROM connections c WHERE c.workspace_id = @workspace_id AND c.id = p.connection_id AND c.status = 'active'
+    AND ((p.root LIKE 'usr\_%' AND EXISTS (SELECT 1 FROM users u
+           WHERE u.workspace_id = c.workspace_id AND u.id = p.root AND u.status = 'active')
+          AND (c.scope = 'shared' OR c.scope = 'personal' AND c.owner_user_id = p.root))
+      OR (p.root LIKE 'agt\_%' AND c.scope = 'shared' AND kelso_agent_has(c.workspace_id, p.root, c.id)))
+    AND (c.scope <> 'shared' OR NOT EXISTS (SELECT 1 FROM connection_members m
+           WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
+      OR EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
+           AND (m.principal_id = p.root OR p.root LIKE 'usr\_%' AND m.role_id IN (
+             SELECT b.role_id FROM role_bindings b WHERE b.workspace_id = c.workspace_id AND b.user_id = p.root AND b.scope = 'workspace'))))
+)::bool AS visible
+FROM jsonb_to_recordset(@pairs::jsonb) AS p(root text, connection_id text);

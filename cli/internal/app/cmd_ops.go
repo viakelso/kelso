@@ -974,11 +974,11 @@ func (inv *invocation) held(ctx context.Context, ar *api.ApprovalRequired) error
 		if err := inv.print(ar, nil); err != nil {
 			return err
 		}
-		inv.note("held for approval %s %s%s. Your user decides in kelso. Wait: kelso approvals wait %s",
+		inv.note("held for approval %s %s%s. A person allowed to approve this request decides in kelso. Wait: kelso approvals wait %s",
 			ar.Approval.Id, strconv.Quote(output.Clean(ar.Approval.Summary)), on, ar.Approval.Id)
 		return exitStatus(clierr.ExitApprovalPending)
 	}
-	inv.note("held for approval %s %s%s; waiting for your user's decision", ar.Approval.Id,
+	inv.note("held for approval %s %s%s; waiting for an approval in kelso", ar.Approval.Id,
 		strconv.Quote(output.Clean(ar.Approval.Summary)), on)
 	inv.ownCall = true
 	return inv.waitApproval(ctx, ar.Approval.Id)

@@ -170,7 +170,7 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		LongRead: h.LongRead, Origin: &h.Origin,
 	}
 	if !strings.HasPrefix(op, core.InternalOpPrefix) {
-		rc.Use = &core.SlotUse{Connection: d.Connection.ID, Consumer: d.Principal.Consumer(), Slots: d.Slots, Scopes: h.Scopes}
+		rc.Use = &core.SlotUse{Connection: d.Connection.ID, Consumer: d.Principal.Consumer(), Slots: d.Slots, Scopes: h.Scopes, History: h.TiedHistory}
 	}
 	if h.LongRead {
 		rc.ReadAccount = d.Connection.AccountKey

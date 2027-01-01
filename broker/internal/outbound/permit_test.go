@@ -2,6 +2,7 @@ package outbound_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -23,21 +24,21 @@ import (
 
 // nobody refuses every use, from the given one on, and keeps who asked.
 type nobody struct {
-	after  int
-	whom   []string
-	scopes []string
+	after int
+	whom  []string
+	use   appuse.Use
 }
 
-func (n *nobody) Permit(_ store.Credential, whom, scopes []string) error {
-	n.whom, n.scopes = whom, scopes
+func (n *nobody) Permit(_ store.Credential, whom []string, use appuse.Use) error {
+	n.whom, n.use = whom, use
 	if n.after--; n.after >= 0 {
 		return nil
 	}
 	return &state.ChangeError{Code: grant.RefusalUseNotPermitted, Reason: string(appuse.NotAuthorizedForConsumer)}
 }
 
-func (n *nobody) PermitSlot(_ context.Context, _, _ string, whom, scopes []string) error {
-	return n.Permit(store.Credential{}, whom, scopes)
+func (n *nobody) PermitSlot(_ context.Context, _, _ string, whom []string, use appuse.Use) error {
+	return n.Permit(store.Credential{}, whom, use)
 }
 
 func refusedUse(t *testing.T, what string, r verify.Result) {
@@ -236,8 +237,8 @@ func TestEveryRequestAsks(t *testing.T) {
 		if err := send(c); code(err) != grant.RefusalUseNotPermitted || sent(err) {
 			t.Errorf("%s: %v", what, err)
 		}
-		if !slices.Equal(no.whom, c.For) || !slices.Equal(no.scopes, c.Route.Op.Scopes) {
-			t.Errorf("%s: asked for %q, %q", what, no.whom, no.scopes)
+		if !slices.Equal(no.whom, c.For) || !slices.Equal(no.use.Scopes, c.Route.Op.Scopes) {
+			t.Errorf("%s: asked for %q, %q", what, no.whom, no.use.Scopes)
 		}
 		if n := len(w.env.Requests(fakes.HostSlack)) - before; n != 0 {
 			t.Errorf("%s: %d requests were sent", what, n)
@@ -303,5 +304,54 @@ func TestRenewedCredentialIsAskedAgain(t *testing.T) {
 	resp, err := w.out.Do(w.ctx, callFor(rec, m, issueGet()))
 	if n := len(w.env.Requests(fakes.HostGitHubAPI)) - before; n != 1 || err != nil || resp.Status != http.StatusUnauthorized {
 		t.Fatalf("%d requests, %+v, %v", n, resp, err)
+	}
+}
+
+// The broker decides a typed history from its own manifest and sends nothing while own hosted use or a product is refused.
+func TestATiedHistoryIsDecidedBeforeSending(t *testing.T) {
+	w := newWorld(t)
+	con := w.connection("github", false)
+	w.app(con, fakes.GitHubClient)
+	w.connectOAuth(con)
+	rec, _, err := w.state.Record(con)
+	must(t, err)
+	m, _ := w.state.Manifests().Get("github", 1)
+	m.Manifest.TiedUses = []string{manifest.UseHistory}
+	for _, tc := range []struct {
+		name           string
+		hosted, opened bool
+		consumer       string
+		want           appuse.Reason
+	}{
+		{"standalone own use", false, false, grant.ConsumerPrograms, appuse.Permitted},
+		{"hosted closed", true, false, grant.ConsumerPrograms, appuse.OwnAppNotEnabled},
+		{"hosted opened", true, true, grant.ConsumerPrograms, appuse.Permitted},
+		{"hosted outside product", true, true, "app_outside", appuse.OwnAppOutsideProduct},
+		{"standalone connected app", false, false, "app_outside", appuse.Permitted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			list := brokerlocal.HostList{Hosted: tc.hosted}
+			if tc.opened {
+				list.OwnApps = []brokerlocal.OwnAppUse{{Service: "github", Use: manifest.UseHistory, RestsOn: "test permission"}}
+			}
+			_, err := w.state.SetHostList(list)
+			must(t, err)
+			c := callFor(rec, m, issueGet())
+			c.Grant.Act.Consumer = tc.consumer
+			c.Route = &manifest.RouteMatch{Op: manifest.Op{LongRead: true}}
+			before := len(w.env.Requests(fakes.HostGitHubAPI))
+			res, err := w.out.Do(w.ctx, c)
+			sent := len(w.env.Requests(fakes.HostGitHubAPI)) - before
+			if tc.want == appuse.Permitted {
+				if err != nil || res.Status != http.StatusOK || sent != 1 {
+					t.Fatalf("response %+v, error %v, sent %d", res, err, sent)
+				}
+			} else {
+				var why *state.ChangeError
+				if code(err) != grant.RefusalUseNotPermitted || !errors.As(err, &why) || why.Reason != string(tc.want) || sent != 0 {
+					t.Fatalf("error %v, sent %d, want %q", err, sent, tc.want)
+				}
+			}
+		})
 	}
 }

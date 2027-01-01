@@ -92,7 +92,7 @@ test("full access is explained, lists what will run without asking, and saves wi
   await expect(dialog).toContainText("Agents can do anything your connected accounts can");
   await expect(dialog).toContainText("A new connection can still only read unless changes were allowed on its broker.");
   // What the passkey signs: the gateway's every reason, under the page's own account.
-  await confirmStepUp(page, "Change what agents may do", ["This loosens what agents may do:", "- permissions.high_risk is looser", "- permissions for work-github: github.repo.delete is looser"]);
+  await confirmStepUp(page, "Change what agents may do", ["This loosens what agents may do:", "- Agents may take more risky actions.", '- Connection "work-github": action "github.repo.delete" has a less restrictive permission.' ]);
   await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
   await expect(page.getByRole("radio", { name: /Full access/ })).toHaveAttribute("aria-checked", "true");
   const { log, stepUps } = await mockLog();

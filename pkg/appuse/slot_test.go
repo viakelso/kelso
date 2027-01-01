@@ -47,7 +47,7 @@ func TestWhatCameByASlotIsKept(t *testing.T) {
 			t.Errorf("%s: %q, want withheld %v", name, got, c.want)
 		}
 		// Whoever withdrew is refused a new use too, but for a product that the list doesn't name.
-		if c.want && name != "one that the list no longer names" && c.slot.Decide(c.signed, nil) == Permitted {
+		if c.want && name != "one that the list no longer names" && c.slot.Decide(c.signed, UseFor(false, nil)) == Permitted {
 			t.Errorf("%s: what they have is withheld, and a new use is permitted", name)
 		}
 	}

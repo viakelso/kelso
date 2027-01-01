@@ -474,10 +474,10 @@ func (s *Service) sessionUsable(ws store.WorkSession, root core.PrincipalID) boo
 		ws.RootPrincipalID == string(root)
 }
 
-// WorkspaceAgentScopes are all that an agent of the workspace may hold: no role gives it more or less. Watches and
-// subscriptions are a person's for now, and nothing here decides or administers.
+// WorkspaceAgentScopes are all that an agent of the workspace may hold: no role gives it more or less. Nothing here
+// decides or administers.
 var WorkspaceAgentScopes = []string{core.ScopeApprovalsRead, core.ScopeApprovalsWait, core.ScopeCatalogRead, core.ScopeContentRelease,
-	core.ScopeGraphQLRaw, core.ScopeHTTPRaw, core.ScopeOpsRead, core.ScopeOpsWrite}
+	core.ScopeEventsRead, core.ScopeEventsWatch, core.ScopeGraphQLRaw, core.ScopeHTTPRaw, core.ScopeOpsRead, core.ScopeOpsWrite}
 
 // rootBound returns the workspace role names of a chain's root and the scopes a token family under it may hold. An agent of the
 // workspace has no role.

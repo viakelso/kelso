@@ -23,11 +23,11 @@ var storedRoots = map[string]bool{
 
 	"browser_runs.root":               false, // a browser is a person's
 	"change_sets.proposer_root":       false, // needs a scope that it can't hold
-	"sources.root_principal_id":       false, // its watches are refused
-	"subscriptions.root_principal_id": false,
-	"watches.chain":                   false,
-	"watches.principal":               false,
-	"watches.root_principal_id":       false,
+	"sources.root_principal_id":       true,  // what it watches
+	"subscriptions.root_principal_id": true,
+	"watches.chain":                   true,
+	"watches.principal":               true,
+	"watches.root_principal_id":       true,
 }
 
 func TestEveryStoredRootIsDecided(t *testing.T) {

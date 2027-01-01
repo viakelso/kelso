@@ -20,15 +20,15 @@ func ProviderRule(m manifest.Manifest, use, way string, now time.Time) error {
 
 // Permit refuses the use of a slot's credential that none of those it is for may make of it (docs/design/40 Where it is
 // decided). Whom names them as the gateway signed them (grant.Action.Consumer): several only where one request serves several
-// sources, nobody when it isn't known. Scopes are the operation's, as for MayUse. The refusal's reason is an appuse.Reason.
-func (s *State) Permit(c store.Credential, whom, scopes []string) error {
+// sources, nobody when it isn't known. The refusal's reason is an appuse.Reason.
+func (s *State) Permit(c store.Credential, whom []string, use appuse.Use) error {
 	if len(whom) == 0 {
 		whom = []string{""}
 	}
 	var why appuse.Reason
 	var failed error
 	for _, signed := range whom {
-		switch r, err := s.MayUse(c, signed, scopes); {
+		switch r, err := s.MayUse(c, signed, use); {
 		case err != nil:
 			failed = err // another of them may be permitted all the same
 		case r == appuse.Permitted:
@@ -46,12 +46,12 @@ func (s *State) Permit(c store.Credential, whom, scopes []string) error {
 // PermitSlot is Permit where the credential itself isn't needed: for a request that carries none, and for content that came
 // before. What it needs of the credential is kept until that is replaced, because it is asked for every streamed event. An
 // empty slot refuses only whom a withdrawal is for: deleting the credential doesn't end one.
-func (s *State) PermitSlot(ctx context.Context, con, slot string, whom, scopes []string) error {
+func (s *State) PermitSlot(ctx context.Context, con, slot string, whom []string, use appuse.Use) error {
 	c, err := s.slotCredential(ctx, con, slot)
 	if err != nil {
 		return err
 	}
-	return s.Permit(c, whom, scopes)
+	return s.Permit(c, whom, use)
 }
 
 // slotCredential is the credential of a slot without its secret, one that only names the slot if it has none.

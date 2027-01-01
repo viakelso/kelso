@@ -50,7 +50,7 @@ export function Device() {
           lines: [
             { label: "Code", value: found.user_code },
             { label: "Client", value: found.client_id },
-            { label: "From", value: found.client_address ?? "unknown address" },
+            { label: "Address seen by gateway", value: found.client_address ?? "unknown address" },
             { label: "Level", value: found.requested_level ?? "standard" },
             { label: narrowed ? "Scopes (narrowed)" : "Scopes", value: scopes.join(" ") || "none" },
           ],
@@ -100,20 +100,20 @@ export function Device() {
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-              <dt className="text-muted-foreground">Asked from</dt>
+              <dt className="text-muted-foreground">Address seen by gateway</dt>
               <dd className="font-medium">
                 {found.client_address ? <PlainText escaped={found.client_address} mono max={80} /> : <span className="text-muted-foreground">unknown address</span>}
-                {found.client_address && isLoopback(found.client_address) ? (
-                  <p className="text-xs font-normal text-muted-foreground" data-testid="loopback-hint">
-                    This machine: the gateway&apos;s own host, or a proxy in front of it that doesn&apos;t pass on the client&apos;s address. Confirm only a code you just started yourself.
-                  </p>
-                ) : null}
               </dd>
               <dt className="text-muted-foreground">Level</dt>
               <dd>
                 <Badge variant={found.requested_level && found.requested_level !== "standard" ? "warning" : "outline"}>{found.requested_level ?? "standard"}</Badge>
               </dd>
             </dl>
+            {found.client_address ? (
+              <p className="text-xs text-muted-foreground" data-testid="address-hint">
+                {isLoopback(found.client_address) ? "The gateway saw a loopback address: its own host or a proxy." : "This may be a container or proxy address."} The address does not identify a computer or person. Confirm only a code you just started yourself.
+              </p>
+            ) : null}
             {found.status === "pending" && found.scopes.length > 0 ? (
               <fieldset className="flex flex-col gap-2">
                 <legend className="text-sm font-medium">What this device may do</legend>

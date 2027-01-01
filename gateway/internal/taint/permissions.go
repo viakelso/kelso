@@ -79,7 +79,7 @@ func (c *PermissionCache) AuthorPush(ctx context.Context, p core.Principal, con 
 // IntakeAuthorPush implements Permissions.
 func (c *PermissionCache) IntakeAuthorPush(ctx context.Context, wsp core.WorkspaceID, src core.IntakeSource,
 	con core.ConnectionID, opID string, version int, container, author string) (bool, error) {
-	k := permKey{wsp: wsp, con: con, asker: core.PrincipalID(src.Root), intake: true, container: strings.ToLower(container),
+	k := permKey{wsp: wsp, con: con, asker: src.Root, intake: true, container: strings.ToLower(container),
 		author: strings.ToLower(author)}
 	return c.cached(k, func() (bool, error) {
 		return c.Inner.IntakeAuthorPush(ctx, wsp, src, con, opID, version, container, author)
