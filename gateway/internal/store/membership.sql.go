@@ -197,27 +197,38 @@ func (q *Queries) MemberLeave(ctx context.Context, now time.Time, workspaceID st
 }
 
 const memberLeavingCounts = `-- name: MemberLeavingCounts :one
-SELECT (SELECT count(*) FROM watches w WHERE w.workspace_id = $1 AND w.root_principal_id = $2::text
-          AND w.status = 'active')::bigint AS watches,
+SELECT (SELECT count(*) FROM watches w WHERE w.workspace_id = $1 AND w.root_principal_id = $2::text)::bigint AS watches,
+  (SELECT count(*) FROM watches w WHERE w.workspace_id = $1 AND w.root_principal_id = $2::text
+     AND w.status = 'active')::bigint AS watches_active,
   (SELECT count(*) FROM kept_items k JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
      WHERE k.workspace_id = $1 AND c.scope = 'personal' AND c.owner_user_id = $2::text
        AND c.status <> 'removed' AND k.left_code IS NULL)::bigint AS drafts,
   (SELECT count(*) FROM approvals p WHERE p.workspace_id = $1 AND p.requester_root = $2::text
-     AND p.status = 'pending' AND p.expires_at > $3)::bigint AS requests
+     AND p.status = 'pending' AND p.expires_at > $3)::bigint AS requests,
+  (SELECT count(*) FROM invites i WHERE i.workspace_id = $1 AND i.created_by = $2::text AND i.accepted_at IS NULL
+     AND i.revoked_at IS NULL AND i.expires_at > $3)::bigint AS invites
 `
 
 type MemberLeavingCountsRow struct {
-	Watches  int64
-	Drafts   int64
-	Requests int64
+	Watches       int64
+	WatchesActive int64
+	Drafts        int64
+	Requests      int64
+	Invites       int64
 }
 
-// What else of the user's stops: watches, the drafts kelso keeps with their personal connections, and their requests that wait for
-// a decision.
+// What else of the user's stops: watches, and of them the active ones, the drafts kelso keeps with their personal connections, their
+// requests that wait for a decision (MemberWaitingRequests), and the open invites they made.
 func (q *Queries) MemberLeavingCounts(ctx context.Context, workspaceID string, userID string, now time.Time) (MemberLeavingCountsRow, error) {
 	row := q.db.QueryRow(ctx, memberLeavingCounts, workspaceID, userID, now)
 	var i MemberLeavingCountsRow
-	err := row.Scan(&i.Watches, &i.Drafts, &i.Requests)
+	err := row.Scan(
+		&i.Watches,
+		&i.WatchesActive,
+		&i.Drafts,
+		&i.Requests,
+		&i.Invites,
+	)
 	return i, err
 }
 
@@ -666,6 +677,33 @@ func (q *Queries) MemberVisibility(ctx context.Context, userID string, workspace
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const memberWaitingRequests = `-- name: MemberWaitingRequests :many
+SELECT p.id FROM approvals p WHERE p.workspace_id = $1 AND p.requester_root = $2::text
+  AND p.status = 'pending' AND p.expires_at > $3
+ORDER BY p.id
+`
+
+// The requests of the user, their agents and their apps that wait for a decision.
+func (q *Queries) MemberWaitingRequests(ctx context.Context, workspaceID string, userID string, now time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, memberWaitingRequests, workspaceID, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

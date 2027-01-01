@@ -239,14 +239,16 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     const known = t.id === bobID && d.connections.has(bobMailID);
     const shared = (connector: string) => (known ? all.filter((x) => x.scope === "shared" && x.connector === connector).map(of) : []);
     return {
-      shared_theirs: shared("github"),
+      shared_theirs: [...shared("github").map((x) => ({ ...x, reason: "signed_in" as const })), ...shared("linear").map((x) => ({ ...x, reason: "same_account" as const }))],
       shared_unknown: shared("slack"),
       agents: known ? [{ id: "agt_bobsdeploybobsdeploybobsde", name: "deploy-bot", last_used_at: iso(Date.now() - 2 * 3600e3) }, { id: "agt_bobsunusedbobsunusedbobsun", name: "draft-bot" }] : [],
       apps: known ? [{ id: "app_boardboardboardboardboardb", name: "Board" }] : [],
       personal: all.filter((x) => x.scope === "personal" && x.owner === t.id).map(of),
-      watches: [...d.appsWorld.watches.values()].filter((x) => x.owner === t.id).length,
+      watches: known ? 3 : 0,
+      watches_active: known ? 1 : 0,
       drafts: 0,
       requests: known ? 2 : 0,
+      invites: known ? 1 : 0,
     } satisfies S["MemberLeaving"];
   });
   route("PATCH", "/v1/admin/users/{user}", { stepUp: true }, (c) => {

@@ -1151,6 +1151,42 @@ func TestAnOldDisabledRecordDoesNotStandForALaterOne(t *testing.T) {
 	w.wantDisabling(w.answer(w.original), w.original)
 }
 
+// Who set the credential stays with the account: the first account of a connection and the same one again leave it, and another one,
+// set on the broker's host, makes it unknown.
+func TestAnotherAccountForgetsWhoSignedIn(t *testing.T) {
+	w := newRecordWorld(t)
+	revision := int64(0)
+	report := func(account *string) {
+		t.Helper()
+		revision++
+		w.q(func(q *store.Queries) error {
+			run := int64(2)
+			return q.ConnectionReported(w.ctx, store.ConnectionReportedParams{BrokerID: string(w.brk), Record: w.original, RecordDigest: []byte{1},
+				Run: &run, Revision: &revision, AccountID: account, Now: time.Now(), WorkspaceID: string(w.wsp), ID: w.con})
+		})
+	}
+	report(nil) // a new connection: nobody has said yet which account it is
+	w.q(func(q *store.Queries) error {
+		return q.ConnectionActivityCredential(w.ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(w.wsp), ConnectionID: w.con,
+			Source: "pasted", SetBy: "usr_bob"})
+	})
+	for i, c := range []struct {
+		account string
+		known   bool
+	}{{"1", true}, {"1", true}, {"2", false}} {
+		report(&c.account)
+		known, account := false, w.row().AccountID
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), &w.con)
+			known = err == nil && len(rows) == 1 && rows[0].CredentialSetBy != nil
+			return err
+		})
+		if account == nil || *account != c.account || known != c.known {
+			t.Errorf("report %d: account %v, known %v", i, account, known)
+		}
+	}
+}
+
 // During an update, a gateway from before absent_run stores the record that is there again, by statements that say nothing
 // of it (ConnectionRecordDigest, ConnectionReported): the deletion holds no longer, and the stop is owed.
 func TestAnOlderGatewayEndsADeletion(t *testing.T) {

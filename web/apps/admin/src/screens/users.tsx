@@ -117,8 +117,9 @@ export function leaveConsequences(o: { who: string; personal: { label: string; c
   }
   if (l?.drafts) out.push(`Drafts kelso keeps with ${you ? "your" : "their"} personal connections are deleted: ${l.drafts}.`);
   const watches = l?.watches ?? o.watches;
-  out.push(`${their} ${watches !== undefined ? `${watches} watches` : "watches"} and ${you ? "your" : "their"} subscriptions are deleted with their queued events.`);
-  if (l?.requests) out.push(`Requests of ${you ? "yours" : "theirs"} that wait for a decision end: ${l.requests}.`);
+  out.push(`${their} ${watches ? `${watches} ${watches === 1 ? "watch" : "watches"}` : "watches"} and ${you ? "your" : "their"} subscriptions are deleted with their queued events.`);
+  if (l?.requests) out.push(`Requests of ${you ? "yours" : "theirs"} that wait for a decision are cancelled: ${l.requests}.`);
+  if (l?.invites) out.push(`Open invites ${you ? "you" : "they"} made stop working: ${l.invites}.`);
   out.push(`Pending approvals ${you ? "you" : "they"} could decide go to the others who may decide them; decided ones stay in the audit log.`);
   out.push(`The membership stays in the audit log as left. Joining again later is a new membership, and old personal connections stay disabled.${you ? " Your account and its other workspaces stay." : " Their account stays."}`);
   return out;
@@ -129,49 +130,72 @@ function named(names: string[]): string {
   return names.length > 10 ? `${names.slice(0, 10).join(", ")} and ${names.length - 10} more` : names.join(", ");
 }
 
-/**
- * SharedAccounts names the shared connections that go on with an account of the member after a removal or while they are disabled. The
- * connections of which nobody knows whose account they use are folded, so that they don't hide the ones that are known.
- */
+/** SharedAccounts names the shared connections that go on after a removal, or while the member is disabled, and may use their account. */
 function SharedAccounts({ l, who }: { l: Schemas["MemberLeaving"]; who: string }) {
-  if (!l.shared_theirs.length && !l.shared_unknown.length) return null;
-  const list = (items: Schemas["LeavingConnection"][]) => (
-    <ul className="flex list-disc flex-col gap-1 ps-5">
-      {items.map((c) => (
-        <li key={c.id}>
-          <Link to={p`/connections/${c.id}`} className="font-medium underline underline-offset-4">
-            {c.label}
-          </Link>{" "}
-          ({serviceName(c.connector)}
-          {c.account_label ? (
-            <>
-              , <PlainText escaped={c.account_label} max={60} />
-            </>
-          ) : null}
-          ) ·{" "}
-          <Link to={`/connections/new?connector=${encodeURIComponent(c.connector)}`} className="underline underline-offset-4">
-            Connect another account
-          </Link>
-        </li>
-      ))}
-    </ul>
+  if (!l.shared_theirs.length) return null;
+  const you = who === "you";
+  const whose = you ? "your" : `${who}'s`;
+  const other = (c: Schemas["LeavingConnection"], text: string) => (
+    <Link to={`/connections/new?connector=${encodeURIComponent(c.connector)}`} className="underline underline-offset-4">
+      {text}
+    </Link>
   );
   return (
-    <div data-testid="shared-accounts" className="flex flex-col gap-2 text-sm">
-      {l.shared_theirs.length ? (
-        <Alert variant="warning" className="flex flex-col gap-1">
-          <span className="font-medium">Shared connections that go on with {who === "you" ? "your" : `${who}'s`} account</span>
-          <span>They aren&apos;t switched off: kelso goes on using the account until somebody disables the connection or the service ends the access. To use another account, connect it as a new connection and disable this one.</span>
-          {list(l.shared_theirs)}
-        </Alert>
+    <Alert variant="warning" data-testid="shared-accounts" className="flex flex-col gap-1 text-sm">
+      <span className="font-medium">Shared connections that may use {whose} account</span>
+      <span>They aren&apos;t switched off: kelso goes on using the account until somebody disables the connection or the service ends the access.</span>
+      <ul className="flex list-disc flex-col gap-1 ps-5">
+        {l.shared_theirs.map((c) => (
+          <li key={c.id}>
+            <SharedName c={c} />.{" "}
+            {c.reason === "same_account" ? (
+              <>
+                This is {whose} account. To use another one, {other(c, "connect it as a new connection")} and disable this one.
+              </>
+            ) : (
+              <>
+                {you ? "You" : who} signed this in. If it is {whose} own account, {other(c, "connect another one")}; a team&apos;s or bot&apos;s account can stay.
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
+/** UnknownAccounts folds the connections of which nobody knows who signed them in, so that they don't hide the ones that are known. */
+function UnknownAccounts({ l }: { l: Schemas["MemberLeaving"] }) {
+  if (!l.shared_unknown.length) return null;
+  return (
+    <details data-testid="shared-unknown" className="text-sm">
+      <summary className="cursor-pointer">Shared connections of which kelso doesn&apos;t know who signed them in: {l.shared_unknown.length}</summary>
+      <p className="pt-1">kelso knows it once somebody signs in to the connection again.</p>
+      <ul className="flex list-disc flex-col gap-1 ps-5 pt-1">
+        {l.shared_unknown.map((c) => (
+          <li key={c.id}>
+            <SharedName c={c} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function SharedName({ c }: { c: Schemas["LeavingConnection"] }) {
+  return (
+    <>
+      <Link to={p`/connections/${c.id}`} className="font-medium underline underline-offset-4">
+        {c.label}
+      </Link>{" "}
+      ({serviceName(c.connector)}
+      {c.account_label ? (
+        <>
+          , <PlainText escaped={c.account_label} max={60} />
+        </>
       ) : null}
-      {l.shared_unknown.length ? (
-        <details data-testid="shared-unknown">
-          <summary className="cursor-pointer">Shared connections of which kelso doesn&apos;t know whose account they use: {l.shared_unknown.length}</summary>
-          <div className="pt-1">{list(l.shared_unknown)}</div>
-        </details>
-      ) : null}
-    </div>
+      )
+    </>
   );
 }
 
@@ -429,8 +453,13 @@ function Members() {
 /** restWhileDisabled says what rests while a member is disabled. */
 export function restWhileDisabled(l: Schemas["MemberLeaving"]): string {
   const n = (k: number, one: string, more: string) => (k ? [`${k} ${k === 1 ? one : more}`] : []);
-  const parts = [...n(l.agents.length, "agent", "agents"), ...n(l.apps.length, "app", "apps"), ...n(l.personal.length, "personal connection", "personal connections"), ...n(l.watches, "watch", "watches")];
-  return `While a member is disabled, their sign-ins${parts.length ? ` and what runs for them (${parts.join(", ")})` : ""} don't work. Enabling brings the sign-ins back.`;
+  const parts = [...n(l.agents.length, "agent", "agents"), ...n(l.apps.length, "app", "apps"), ...n(l.personal.length, "personal connection", "personal connections"), ...n(l.watches_active, "watch", "watches")];
+  const more = [
+    l.watches_active ? "Watches stay paused until somebody resumes them." : "",
+    l.requests ? `Requests of theirs (${l.requests}) wait on, but one that is approved meanwhile ends without running.` : "",
+    l.invites ? `Open invites they made (${l.invites}) stop working for good.` : "",
+  ];
+  return `While a member is disabled, their sign-ins${parts.length ? ` and what runs for them (${parts.join(", ")})` : ""} don't work. Enabling brings the sign-ins back.${more.filter(Boolean).map((m) => ` ${m}`).join("")}`;
 }
 
 /** Manage is one member's roles and status, each change a step-up (and perhaps a held approval). */
@@ -502,8 +531,16 @@ function Manage({ u, can, onClose, onChanged, onRemove }: { u: User; can: RoleAc
       <TeamErrorAlert error={act.error} />
       {leaving.data ? (
         <div className="flex flex-col gap-2 border-t pt-3">
-          {can.disable ? <p className="text-sm text-muted-foreground">{restWhileDisabled(leaving.data)}</p> : null}
           <SharedAccounts l={leaving.data} who={u.display_name} />
+          {can.disable ? (
+            <details data-testid="disable-effects" className="text-sm">
+              <summary className="cursor-pointer">What disabling does</summary>
+              <div className="flex flex-col gap-2 pt-1">
+                <p className="text-muted-foreground">{restWhileDisabled(leaving.data)}</p>
+                <UnknownAccounts l={leaving.data} />
+              </div>
+            </details>
+          ) : null}
         </div>
       ) : null}
       <div className="flex flex-wrap justify-between gap-2 border-t pt-3">
@@ -638,7 +675,12 @@ function LeaveDialog({ target, personal, onClose, onDone }: { target?: User; per
           ))}
         </ul>
       </div>
-      {leaving.data ? <SharedAccounts l={leaving.data} who={self ? "you" : target.display_name} /> : null}
+      {leaving.data ? (
+        <>
+          <SharedAccounts l={leaving.data} who={self ? "you" : target.display_name} />
+          <UnknownAccounts l={leaving.data} />
+        </>
+      ) : null}
       {held ? <Held a={held} what={`removing ${target?.display_name ?? ""}`} /> : null}
       <TeamErrorAlert error={go.error} />
       <div className="flex flex-wrap justify-end gap-2">

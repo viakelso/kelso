@@ -1031,32 +1031,42 @@ func (q *Queries) ConnectionReportScopes(ctx context.Context, arg ConnectionRepo
 }
 
 const connectionReported = `-- name: ConnectionReported :exec
-UPDATE connections SET broker_id = $1::text, record = $2::bytea, record_digest = $3::bytea,
-                       record_run = COALESCE($4::bigint,
-                         CASE WHEN connections.broker_id = $1::text THEN connections.record_run ELSE 0 END),
-                       record_revision = COALESCE($5::bigint,
-                         CASE WHEN connections.broker_id = $1::text THEN connections.record_revision ELSE 0 END),
-                       config = COALESCE($6::jsonb, connections.config),
-                       connector_major = COALESCE($7::int, connections.connector_major),
-                       stored_ceiling = $8, account_id = $9, updated_at = $10,
+WITH old AS (
+  SELECT c.id, c.account_id FROM connections c WHERE c.workspace_id = $1 AND c.id = $2 FOR NO KEY UPDATE
+), moved AS (
+UPDATE connections SET broker_id = $3::text, record = $4::bytea, record_digest = $5::bytea,
+                       record_run = COALESCE($6::bigint,
+                         CASE WHEN connections.broker_id = $3::text THEN connections.record_run ELSE 0 END),
+                       record_revision = COALESCE($7::bigint,
+                         CASE WHEN connections.broker_id = $3::text THEN connections.record_revision ELSE 0 END),
+                       config = COALESCE($8::jsonb, connections.config),
+                       connector_major = COALESCE($9::int, connections.connector_major),
+                       stored_ceiling = $10, account_id = $11, updated_at = $12,
                        -- A label describes the account it came with: another account drops it until its own arrives.
-                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM $9
+                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11
                          THEN connections.account_label END,
-                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM $9
+                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11
                          THEN connections.account_kind END,
-                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM $9
+                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11
                          THEN connections.account_context END,
-                       account_acts_as = CASE WHEN $11::text IS NOT NULL THEN $11::text
-                         WHEN connections.account_id IS NOT DISTINCT FROM $9 THEN connections.account_acts_as END,
-                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM $9
+                       account_acts_as = CASE WHEN $13::text IS NOT NULL THEN $13::text
+                         WHEN connections.account_id IS NOT DISTINCT FROM $11 THEN connections.account_acts_as END,
+                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM $11
                          THEN connections.account_admin ELSE false END,
-                       broker_group_id = CASE WHEN connections.broker_id = $1::text
-                         THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = $12 AND b.id = $1::text), connections.broker_group_id)
+                       broker_group_id = CASE WHEN connections.broker_id = $3::text
+                         THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = $1 AND b.id = $3::text), connections.broker_group_id)
                          ELSE connections.broker_group_id END
-WHERE connections.workspace_id = $12 AND connections.id = $13
+FROM old WHERE connections.workspace_id = $1 AND connections.id = old.id
+RETURNING (old.account_id IS NOT NULL AND old.account_id IS DISTINCT FROM connections.account_id)::bool AS another
+)
+UPDATE connection_activity SET credential_set_by = NULL
+WHERE connection_activity.workspace_id = $1 AND connection_activity.connection_id = $2
+  AND connection_activity.credential_set_by IS NOT NULL AND (SELECT m.another FROM moved m)
 `
 
 type ConnectionReportedParams struct {
+	WorkspaceID    string
+	ID             string
 	BrokerID       string
 	Record         []byte
 	RecordDigest   []byte
@@ -1068,8 +1078,6 @@ type ConnectionReportedParams struct {
 	AccountID      *string
 	Now            time.Time
 	AccountActsAs  *string
-	WorkspaceID    string
-	ID             string
 }
 
 // A record a broker reported in a change outcome, or one it applied: who holds it, the record and its digest, its
@@ -1079,8 +1087,11 @@ type ConnectionReportedParams struct {
 // binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 // already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
 // run and revision are the record's place in the broker's order; NULL keeps what the connection has.
+// When it is another account than before, nobody knows who set its credential; the first account of a connection tells nothing.
 func (q *Queries) ConnectionReported(ctx context.Context, arg ConnectionReportedParams) error {
 	_, err := q.db.Exec(ctx, connectionReported,
+		arg.WorkspaceID,
+		arg.ID,
 		arg.BrokerID,
 		arg.Record,
 		arg.RecordDigest,
@@ -1092,8 +1103,6 @@ func (q *Queries) ConnectionReported(ctx context.Context, arg ConnectionReported
 		arg.AccountID,
 		arg.Now,
 		arg.AccountActsAs,
-		arg.WorkspaceID,
-		arg.ID,
 	)
 	return err
 }

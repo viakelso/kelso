@@ -150,7 +150,7 @@ func (s *Server) GetUserLeaving(ctx context.Context, req gen.GetUserLeavingReque
 	}
 	out := gen.GetUserLeaving200JSONResponse{SharedTheirs: leavingConnections(l.Theirs), SharedUnknown: leavingConnections(l.Unknown),
 		Personal: leavingConnections(l.Personal), Agents: make([]gen.LeavingAgent, len(l.Agents)), Apps: make([]gen.LeavingApp, len(l.Apps)),
-		Watches: l.Watches, Drafts: l.Drafts, Requests: l.Requests}
+		Watches: l.Watches, WatchesActive: l.WatchesActive, Drafts: l.Drafts, Requests: l.Requests, Invites: l.Invites}
 	for i, a := range l.Agents {
 		out.Agents[i] = gen.LeavingAgent{Id: a.ID, Name: a.Name}
 		if !a.LastUsed.IsZero() {
@@ -167,6 +167,9 @@ func leavingConnections(cs []team.LeavingConnection) []gen.LeavingConnection {
 	out := make([]gen.LeavingConnection, len(cs))
 	for i, c := range cs {
 		out[i] = gen.LeavingConnection{Id: c.ID, Label: c.Label, Connector: c.Connector, AccountLabel: nonEmpty(c.AccountLabel)}
+		if c.Reason != "" {
+			out[i].Reason = new(gen.LeavingConnectionReason(c.Reason))
+		}
 	}
 	return out
 }

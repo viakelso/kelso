@@ -281,12 +281,30 @@ func (s *Service) endConnections(ctx context.Context, wsp core.WorkspaceID, id c
 	return out
 }
 
-// endRest reassigns the pending approvals of a member who left, and ends their subscriptions and watches.
+// withdrawRequests cancels the requests of a member who left: their chains are revoked (08 State machine).
+func (s *Service) withdrawRequests(ctx context.Context, wsp core.WorkspaceID, id core.UserID) error {
+	var waiting []string
+	if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+		waiting, err = q.MemberWaitingRequests(ctx, string(wsp), string(id), s.now())
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.cfg.Reassigner.WithdrawAll(ctx, wsp, waiting, "system", "the person who asked, or whose agent or app did, has left the workspace")
+}
+
+// endRest cancels the requests of a member who left, reassigns the pending approvals they could decide, and ends their
+// subscriptions and watches.
 func (s *Service) endRest(ctx context.Context, wsp core.WorkspaceID, id core.UserID) {
 	if s.cfg.CatalogChanged != nil {
 		s.cfg.CatalogChanged()
 	}
 	if s.cfg.Reassigner != nil {
+		s.step(ctx, func(ctx context.Context) {
+			if err := s.withdrawRequests(ctx, wsp, id); err != nil {
+				s.cfg.Log.Warn("leave: withdraw requests", "user", string(id), "err", err.Error())
+			}
+		})
 		s.step(ctx, func(ctx context.Context) {
 			if err := s.cfg.Reassigner.ReassignFor(ctx, wsp, id); err != nil {
 				s.cfg.Log.Warn("leave: reassign approvals", "user", string(id), "err", err.Error())

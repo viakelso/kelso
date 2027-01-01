@@ -220,18 +220,25 @@ test("removing or disabling a member names the shared connections that go on wit
   await go(page, "/team");
   await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
   const manage = page.getByRole("dialog", { name: /Bob Member/ });
-  await expect(manage).toContainText("2 agents, 1 app, 1 personal connection");
-  await expect(manage.getByTestId("shared-accounts")).toContainText("go on with Bob Member's account");
+  await expect(manage.getByTestId("shared-accounts")).toContainText("Bob Member signed this in. If it is Bob Member's own account, connect another one; a team's or bot's account can stay.");
+  // Whoever only changes a role isn't shown what disabling does, nor what nobody knows.
+  const effects = manage.getByTestId("disable-effects");
+  await expect(effects.getByTestId("shared-unknown")).toBeHidden();
+  await effects.getByText("What disabling does").click();
+  await expect(effects).toContainText("2 agents, 1 app, 1 personal connection, 1 watch");
+  await expect(effects).toContainText("Watches stay paused until somebody resumes them.");
+  await expect(effects).toContainText("Open invites they made (1) stop working for good.");
+  await expect(effects.getByTestId("shared-unknown")).toBeVisible();
   await axe(page, "manage dialog with shared accounts");
   await manage.getByRole("button", { name: "Remove from the workspace…" }).click();
   const leave = page.getByRole("dialog", { name: "Remove Bob Member?" });
   const list = leave.getByTestId("leave-consequences");
   await expect(list).toContainText(/deploy-bot \(last used .*\), draft-bot \(never used\)/);
   await expect(list).toContainText("Board");
-  await expect(list).toContainText("Requests of theirs that wait for a decision end: 2.");
+  await expect(list).toContainText("Requests of theirs that wait for a decision are cancelled: 2.");
   const shared = leave.getByTestId("shared-accounts");
   await expect(shared.getByRole("link", { name: "work-github" })).toBeVisible();
-  await expect(shared.getByRole("link", { name: "Connect another account" }).first()).toHaveAttribute("href", /\/connections\/new\?connector=github$/);
+  await expect(shared.getByRole("link", { name: "connect another one" }).first()).toHaveAttribute("href", /\/connections\/new\?connector=github$/);
   // What nobody knows is folded behind its count, so it doesn't hide the connection that is known.
   const unknown = leave.getByTestId("shared-unknown");
   await expect(unknown.getByRole("link", { name: "team-slack" })).toBeHidden();

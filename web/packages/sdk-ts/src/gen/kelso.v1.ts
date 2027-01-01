@@ -3854,9 +3854,12 @@ export interface paths {
         /**
          * What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
          * @description For whoever may remove the member. It changes nothing and refuses nothing: removing and disabling don't need it.
-         *     After a removal what it lists under agents, apps, personal, watches, drafts and requests has ended; while a member
-         *     is disabled it rests. The shared connections go on in both cases, until somebody disables them or the service ends
-         *     the access. A connection keeps its account, so another account is connected as a connection of its own.
+         *     After a removal what it lists under agents, apps, personal, watches, drafts, requests and invites has ended. While
+         *     a member is disabled, their agents, apps and personal connections can't be used and go on when they are enabled. The
+         *     watches are paused, and stay so until somebody resumes them. The requests wait on, but one that is approved
+         *     meanwhile ends without running. The invites are revoked for good. The shared connections go on in both cases, until
+         *     somebody disables them or the service ends the access. A connection keeps its account, so another account is
+         *     connected as a connection of its own.
          */
         get: operations["getUserLeaving"];
         put?: never;
@@ -5597,7 +5600,7 @@ export interface components {
             retrying: boolean;
         };
         MemberLeaving: {
-            /** @description Shared connections in use that go on with an account of this member - they last signed it in or pasted its credential, or it is the account of one of their personal connections. A bot's account isn't listed. */
+            /** @description Shared connections in use whose account may be this member's; reason says why each is listed. A bot's account isn't listed where the connector tells a bot from a person. */
             shared_theirs: components["schemas"]["LeavingConnection"][];
             /** @description Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example because the credential was set on the broker's host. One that somebody else signed in isn't listed. */
             shared_unknown: components["schemas"]["LeavingConnection"][];
@@ -5607,12 +5610,16 @@ export interface components {
             apps: components["schemas"]["LeavingApp"][];
             /** @description The member's personal connections that are in use. */
             personal: components["schemas"]["LeavingConnection"][];
-            /** @description The active watches of the member, their agents and their apps. */
+            /** @description The watches of the member, their agents and their apps, the paused ones too; a removal deletes them. */
             watches: number;
+            /** @description Those of the watches that aren't paused; disabling pauses them. */
+            watches_active: number;
             /** @description The drafts kelso keeps at services with their personal connections; a removal deletes them. */
             drafts: number;
-            /** @description The requests of the member, their agents and their apps that wait for a decision. */
+            /** @description The requests of the member, their agents and their apps that wait for a decision; a removal cancels them. */
             requests: number;
+            /** @description The open invites the member made; they stop working. */
+            invites: number;
         };
         LeavingConnection: {
             id: string;
@@ -5620,6 +5627,11 @@ export interface components {
             connector: string;
             /** @description Display-escaped. */
             account_label?: string;
+            /**
+             * @description In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+             * @enum {string}
+             */
+            reason?: "same_account" | "signed_in";
         };
         LeavingAgent: {
             id: string;

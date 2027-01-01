@@ -156,11 +156,16 @@ func (inv *invocation) noteShared(l *api.MemberLeaving) {
 		if c.AccountLabel != nil {
 			account = " (" + *c.AccountLabel + ")"
 		}
-		inv.note("The shared connection %s goes on with this member's account at %s%s. To use another account, connect it as a "+
-			"new connection, then run: kelso connections disable %s", c.Label, c.Connector, account, c.Id)
+		if c.Reason != nil && *c.Reason == api.SameAccount {
+			inv.note("The shared connection %s goes on with this member's account at %s%s. To use another account, connect it as a "+
+				"new connection, then run: kelso connections disable %s", c.Label, c.Connector, account, c.Id)
+			continue
+		}
+		inv.note("This member signed in the shared connection %s at %s%s, and it goes on. If the account is their own, connect another "+
+			"one as a new connection, then run: kelso connections disable %s. A team's or bot's account can stay.", c.Label, c.Connector, account, c.Id)
 	}
 	if n := len(l.SharedUnknown); n > 0 {
-		inv.note("Of %d other shared connections kelso doesn't know whose account they use; kelso team leaving %s --json names them.",
+		inv.note("Of %d other shared connections kelso doesn't know who signed them in; kelso team leaving %s --json names them.",
 			n, inv.str("user"))
 	}
 }

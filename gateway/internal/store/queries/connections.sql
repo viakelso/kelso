@@ -156,6 +156,10 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending';
 -- binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 -- already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
 -- run and revision are the record's place in the broker's order; NULL keeps what the connection has.
+-- When it is another account than before, nobody knows who set its credential; the first account of a connection tells nothing.
+WITH old AS (
+  SELECT c.id, c.account_id FROM connections c WHERE c.workspace_id = @workspace_id AND c.id = @id FOR NO KEY UPDATE
+), moved AS (
 UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, record_digest = @record_digest::bytea,
                        record_run = COALESCE(sqlc.narg(run)::bigint,
                          CASE WHEN connections.broker_id = @broker_id::text THEN connections.record_run ELSE 0 END),
@@ -178,7 +182,12 @@ UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, re
                        broker_group_id = CASE WHEN connections.broker_id = @broker_id::text
                          THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = @workspace_id AND b.id = @broker_id::text), connections.broker_group_id)
                          ELSE connections.broker_group_id END
-WHERE connections.workspace_id = @workspace_id AND connections.id = @id;
+FROM old WHERE connections.workspace_id = @workspace_id AND connections.id = old.id
+RETURNING (old.account_id IS NOT NULL AND old.account_id IS DISTINCT FROM connections.account_id)::bool AS another
+)
+UPDATE connection_activity SET credential_set_by = NULL
+WHERE connection_activity.workspace_id = @workspace_id AND connection_activity.connection_id = @id
+  AND connection_activity.credential_set_by IS NOT NULL AND (SELECT m.another FROM moved m);
 
 -- name: ConnectionSetAccountLabel :exec
 -- The display label of the account a broker-local credential change pinned, from the broker's change outcome

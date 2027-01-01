@@ -563,6 +563,7 @@ type Querier interface {
 	// binding), so the group follows the broker's, which also repairs a creation that raced a move. Only a broker that
 	// already held the connection moves it: a broker claiming an unheld (legacy) row takes the broker_id, never the group.
 	// run and revision are the record's place in the broker's order; NULL keeps what the connection has.
+	// When it is another account than before, nobody knows who set its credential; the first account of a connection tells nothing.
 	ConnectionReported(ctx context.Context, arg ConnectionReportedParams) error
 	// The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
 	// next report carries the record. A label the broker didn't return keeps the stored one. The broker probed the
@@ -1175,8 +1176,8 @@ type Querier interface {
 	MemberInviteLinkChallenge(ctx context.Context, arg MemberInviteLinkChallengeParams) error
 	// The leave procedure's workspace side: the users row stays, with status left (29 Leaving).
 	MemberLeave(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
-	// What else of the user's stops: watches, the drafts kelso keeps with their personal connections, and their requests that wait for
-	// a decision.
+	// What else of the user's stops: watches, and of them the active ones, the drafts kelso keeps with their personal connections, their
+	// requests that wait for a decision (MemberWaitingRequests), and the open invites they made.
 	MemberLeavingCounts(ctx context.Context, workspaceID string, userID string, now time.Time) (MemberLeavingCountsRow, error)
 	// The members of a connection: users (principal_id, with the user's status) and roles (role_id, with the role's
 	// name).
@@ -1205,6 +1206,8 @@ type Querier interface {
 	// (none: every member of the workspace may use it), whether the user is one of them (by user or by a role the user
 	// holds workspace-wide), and whether the user is an active member of the workspace.
 	MemberVisibility(ctx context.Context, userID string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error)
+	// The requests of the user, their agents and their apps that wait for a decision.
+	MemberWaitingRequests(ctx context.Context, workspaceID string, userID string, now time.Time) ([]string, error)
 	MissAgentKeyCode(ctx context.Context, workspaceID string, agentID string) error
 	MoveFamilySession(ctx context.Context, wsid string, workspaceID string, iD string) (int64, error)
 	// Replaces a family's own constraints and scopes (the caller checked they only narrow) and bumps the constraints

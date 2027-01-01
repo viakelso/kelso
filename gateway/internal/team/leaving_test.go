@@ -21,6 +21,13 @@ func connIDs(cs []team.LeavingConnection) []core.ConnectionID {
 	return out
 }
 
+// request adds a request of by that ends in so long.
+func (e *env) request(id string, by core.UserID, status string, in time.Duration) {
+	e.exec(`INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, op, tier, dh, summary,
+		policy_version, approvers, expires_at, status) VALUES ($1, $2, $2, $3, $3, ARRAY[$3], '\x00', 'fam_a', 'kelso.settings.team@1', 'op', '\x00', 's',
+		'\x00', '{}', now() + make_interval(secs => $5), $4)`, string(e.wsp), id, string(by), status, in.Seconds())
+}
+
 // Which shared connections go on with a member's account: the one they signed in, and the one with the account of their personal
 // connection, whoever signed it in. Nobody's known is apart, and somebody else's, a bot's and a disabled one are left out. An equal
 // account id at another server is another account.
@@ -65,6 +72,11 @@ func TestLeavingNamesSharedAccounts(t *testing.T) {
 	slices.Sort(want)
 	got := connIDs(l.Theirs)
 	slices.Sort(got)
+	for _, c := range l.Theirs {
+		if why := map[string]string{string(signed): team.ReasonSignedIn, string(same): team.ReasonSameAccount}[c.ID]; c.Reason != why {
+			t.Errorf("%s is listed as %q, want %q", c.ID, c.Reason, why)
+		}
+	}
 	if !slices.Equal(got, want) || !slices.Equal(connIDs(l.Unknown), []core.ConnectionID{unknown}) || !slices.Equal(connIDs(l.Personal), []core.ConnectionID{personal}) {
 		t.Fatalf("theirs %v, unknown %v, personal %v", got, l.Unknown, l.Personal)
 	}
@@ -95,17 +107,19 @@ func TestLeavingNamesWhatEnds(t *testing.T) {
 	e.exec(`INSERT INTO apps (workspace_id, id, name, client_id, client_auth_method) VALUES ($1, $2, 'Board', 'board', 'none')`, w, app)
 	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level, app_id)
 		VALUES ($1, $2, $3, $3, 'standard', $4)`, w, ids.New(ids.PrefixFamily), b, app)
-	for id, status := range map[string]string{"apr_a": "pending", "apr_b": "denied"} {
-		e.exec(`INSERT INTO approvals (workspace_id, id, call_id, requester_leaf, requester_root, chain, chain_hash, family_id, op, tier, dh, summary,
-			policy_version, approvers, expires_at, status) VALUES ($1, $2, $2, $3, $3, ARRAY[$3], '\x00', 'fam_a', 'kelso.settings.team@1', 'op', '\x00', 's',
-			'\x00', '{}', now() + interval '1 hour', $4)`, w, id, b, status)
+	e.request("apr_a", bob, "pending", time.Hour)
+	e.request("apr_b", bob, "denied", time.Hour)
+	role := e.scalar(`SELECT id FROM roles WHERE workspace_id = $1 AND name = 'member'`, w).(string)
+	for i, ended := range []bool{false, true} {
+		e.exec(`INSERT INTO invites (workspace_id, id, secret_hash, role_id, created_by, expires_at, revoked_at) VALUES ($1, $2, $3, $4, $5,
+			now() + interval '1 day', CASE WHEN $6 THEN now() END)`, w, ids.New(ids.PrefixInvite), []byte{byte(i)}, role, b, ended)
 	}
 	l, err := e.svc.Leaving(t.Context(), e.as(e.owner), bob)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(l.Agents) != 1 || l.Agents[0].ID != deploy || !l.Agents[0].LastUsed.Equal(used) || !slices.Equal(l.Apps, []team.LeavingApp{{ID: app, Name: "Board"}}) ||
-		l.Requests != 1 || l.Watches != 0 || l.Drafts != 0 {
+		l.Requests != 1 || l.Invites != 1 || l.Watches != 0 || l.Drafts != 0 {
 		t.Fatalf("%+v", l)
 	}
 }

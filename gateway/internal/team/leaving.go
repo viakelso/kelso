@@ -16,19 +16,26 @@ import (
 
 // Leaving is what the removal of a member would stop, and what goes on with their account (14 Members leaving).
 type Leaving struct {
-	// Theirs are the shared connections in use with an account of the member: they set its credential last, or it is the account of
-	// one of their personal connections. Unknown are those of which nobody knows who set it. A bot's account is in neither.
+	// Theirs are the shared connections in use whose account may be the member's: it is the account of one of their personal
+	// connections, or they set its credential last, which doesn't say whose account it is. Unknown are those of which nobody knows
+	// who set it. A bot's account is in neither, where the connector tells a bot.
 	Theirs, Unknown []LeavingConnection
 	Agents          []LeavingAgent
 	Apps            []LeavingApp
 	Personal        []LeavingConnection
-	// Watches, Drafts and Requests count the active watches, the drafts kelso keeps with the personal connections, and the requests
-	// that wait for a decision.
-	Watches, Drafts, Requests int
+	// Watches counts all of them, and WatchesActive those that aren't paused. Drafts are those kelso keeps with the personal
+	// connections, Requests those that wait for a decision, and Invites the open ones they made.
+	Watches, WatchesActive, Drafts, Requests, Invites int
 }
 
-// LeavingConnection names a connection; AccountLabel is the service's text, display-escaped.
-type LeavingConnection struct{ ID, Label, Connector, AccountLabel string }
+// Why a shared connection is among Theirs.
+const (
+	ReasonSameAccount = "same_account" // the account of one of their personal connections
+	ReasonSignedIn    = "signed_in"    // they set the credential last; whose account it is, kelso doesn't know
+)
+
+// LeavingConnection names a connection; AccountLabel is the service's text, display-escaped. Reason is set in Theirs only.
+type LeavingConnection struct{ ID, Label, Connector, AccountLabel, Reason string }
 
 func leavingConnection(c store.Connection) LeavingConnection {
 	out := LeavingConnection{ID: c.ID, Label: c.Label, Connector: c.Connector}
@@ -36,6 +43,11 @@ func leavingConnection(c store.Connection) LeavingConnection {
 		out.AccountLabel, _ = screen.EscapeLine(*c.AccountLabel)
 	}
 	return out
+}
+
+func (c LeavingConnection) because(reason string) LeavingConnection {
+	c.Reason = reason
+	return c
 }
 
 // LeavingAgent is an agent that can still work.
@@ -83,8 +95,10 @@ func (s *Service) Leaving(ctx context.Context, p core.Principal, id core.UserID)
 			_, kind := s.account(r.Connection)
 			switch {
 			case kind == manifest.ActorBot:
-			case r.SetBy == user || slices.ContainsFunc(personal, func(o store.Connection) bool { return s.sameAccount(r.Connection, o) }):
-				out.Theirs = append(out.Theirs, leavingConnection(r.Connection))
+			case slices.ContainsFunc(personal, func(o store.Connection) bool { return s.sameAccount(r.Connection, o) }):
+				out.Theirs = append(out.Theirs, leavingConnection(r.Connection).because(ReasonSameAccount))
+			case r.SetBy == user:
+				out.Theirs = append(out.Theirs, leavingConnection(r.Connection).because(ReasonSignedIn))
 			case r.SetBy == "":
 				out.Unknown = append(out.Unknown, leavingConnection(r.Connection))
 			}
@@ -108,7 +122,8 @@ func (s *Service) Leaving(ctx context.Context, p core.Principal, id core.UserID)
 			out.Apps = append(out.Apps, LeavingApp{ID: a.ID, Name: a.Name})
 		}
 		n, err := q.MemberLeavingCounts(ctx, wsp, user, s.now())
-		out.Watches, out.Drafts, out.Requests = int(n.Watches), int(n.Drafts), int(n.Requests)
+		out.Watches, out.WatchesActive, out.Drafts = int(n.Watches), int(n.WatchesActive), int(n.Drafts)
+		out.Requests, out.Invites = int(n.Requests), int(n.Invites)
 		return err
 	})
 	if err != nil {

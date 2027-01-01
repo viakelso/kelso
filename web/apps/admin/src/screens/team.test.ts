@@ -102,13 +102,15 @@ describe("the leave dialog", () => {
     expect(all).toMatch(/pending approvals/i);
     expect(all).toMatch(/revoke/i);
   });
-  const leaving = (agents: number) => ({ shared_theirs: [], shared_unknown: [], agents: Array.from({ length: agents }, (_, i) => ({ id: `agt_${i}`, name: `bot-${i}` })), apps: [], personal: [], watches: 4, drafts: 0, requests: 0 });
+  const leaving = (agents: number) => ({ shared_theirs: [], shared_unknown: [], agents: Array.from({ length: agents }, (_, i) => ({ id: `agt_${i}`, name: `bot-${i}` })), apps: [], personal: [], watches: 4, watches_active: 0, drafts: 0, requests: 0, invites: 0 });
   it("says nothing of what there is none of, and counts the agents after the tenth", () => {
     const all = leaveConsequences({ who: "Bob", personal, leaving: leaving(12) }).join("\n");
     expect(all).toMatch(/bot-9 \(never used\) and 2 more/);
     expect(all).toMatch(/4 watches/);
-    expect(all).not.toMatch(/Apps they let in|Drafts kelso keeps|Requests of theirs/);
-    expect(restWhileDisabled(leaving(0))).toMatch(/\(4 watches\)/);
+    expect(all).not.toMatch(/Apps they let in|Drafts kelso keeps|Requests of theirs|Open invites/);
+    // Paused watches go with a removal, and disabling changes nothing for them.
+    expect(restWhileDisabled(leaving(0))).not.toMatch(/watch/i);
+    expect(leaveConsequences({ who: "Bob", personal, leaving: { ...leaving(0), watches: 0 } }).join("\n")).not.toMatch(/0 watches/);
   });
   it("without personal connections says so", () => {
     expect(leaveConsequences({ who: "Bob", personal: [] }).join("\n")).toMatch(/no personal connections/);

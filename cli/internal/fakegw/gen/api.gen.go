@@ -2892,6 +2892,24 @@ func (e LatencyClass) Valid() bool {
 	}
 }
 
+// Defines values for LeavingConnectionReason.
+const (
+	SameAccount LeavingConnectionReason = "same_account"
+	SignedIn    LeavingConnectionReason = "signed_in"
+)
+
+// Valid indicates whether the value is a known member of the LeavingConnectionReason enum.
+func (e LeavingConnectionReason) Valid() bool {
+	switch e {
+	case SameAccount:
+		return true
+	case SignedIn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Level.
 const (
 	Reviewer Level = "reviewer"
@@ -7895,7 +7913,13 @@ type LeavingConnection struct {
 	Connector    string  `json:"connector"`
 	Id           string  `json:"id"`
 	Label        string  `json:"label"`
+
+	// Reason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+	Reason *LeavingConnectionReason `json:"reason,omitempty"`
 }
+
+// LeavingConnectionReason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+type LeavingConnectionReason string
 
 // Level defines model for Level.
 type Level string
@@ -8390,20 +8414,26 @@ type MemberLeaving struct {
 	// Drafts The drafts kelso keeps at services with their personal connections; a removal deletes them.
 	Drafts int `json:"drafts"`
 
+	// Invites The open invites the member made; they stop working.
+	Invites int `json:"invites"`
+
 	// Personal The member's personal connections that are in use.
 	Personal []LeavingConnection `json:"personal"`
 
-	// Requests The requests of the member, their agents and their apps that wait for a decision.
+	// Requests The requests of the member, their agents and their apps that wait for a decision; a removal cancels them.
 	Requests int `json:"requests"`
 
-	// SharedTheirs Shared connections in use that go on with an account of this member - they last signed it in or pasted its credential, or it is the account of one of their personal connections. A bot's account isn't listed.
+	// SharedTheirs Shared connections in use whose account may be this member's; reason says why each is listed. A bot's account isn't listed where the connector tells a bot from a person.
 	SharedTheirs []LeavingConnection `json:"shared_theirs"`
 
 	// SharedUnknown Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example because the credential was set on the broker's host. One that somebody else signed in isn't listed.
 	SharedUnknown []LeavingConnection `json:"shared_unknown"`
 
-	// Watches The active watches of the member, their agents and their apps.
+	// Watches The watches of the member, their agents and their apps, the paused ones too; a removal deletes them.
 	Watches int `json:"watches"`
+
+	// WatchesActive Those of the watches that aren't paused; disabling pauses them.
+	WatchesActive int `json:"watches_active"`
 }
 
 // MembershipEnded defines model for MembershipEnded.

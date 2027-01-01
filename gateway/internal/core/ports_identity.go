@@ -457,6 +457,8 @@ type ApproverResolver interface {
 // separate interface so ApprovalService doesn't change; the approval service implements it.
 type ApprovalReassigner interface {
 	ReassignFor(ctx context.Context, wsp WorkspaceID, user UserID) error
+	// WithdrawAll cancels those of the approvals ids that still wait: the requests of the leaving user.
+	WithdrawAll(ctx context.Context, wsp WorkspaceID, ids []string, by, reason string) error
 }
 
 // PendingReason says why a pending approval can't be decided yet (Approval.PendingReason).

@@ -136,12 +136,21 @@ WHERE p.workspace_id = @workspace_id AND EXISTS (SELECT 1 FROM token_families f 
 ORDER BY p.name, p.id;
 
 -- name: MemberLeavingCounts :one
--- What else of the user's stops: watches, the drafts kelso keeps with their personal connections, and their requests that wait for
--- a decision.
-SELECT (SELECT count(*) FROM watches w WHERE w.workspace_id = @workspace_id AND w.root_principal_id = @user_id::text
-          AND w.status = 'active')::bigint AS watches,
+-- What else of the user's stops: watches, and of them the active ones, the drafts kelso keeps with their personal connections, their
+-- requests that wait for a decision (MemberWaitingRequests), and the open invites they made.
+SELECT (SELECT count(*) FROM watches w WHERE w.workspace_id = @workspace_id AND w.root_principal_id = @user_id::text)::bigint AS watches,
+  (SELECT count(*) FROM watches w WHERE w.workspace_id = @workspace_id AND w.root_principal_id = @user_id::text
+     AND w.status = 'active')::bigint AS watches_active,
   (SELECT count(*) FROM kept_items k JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
      WHERE k.workspace_id = @workspace_id AND c.scope = 'personal' AND c.owner_user_id = @user_id::text
        AND c.status <> 'removed' AND k.left_code IS NULL)::bigint AS drafts,
   (SELECT count(*) FROM approvals p WHERE p.workspace_id = @workspace_id AND p.requester_root = @user_id::text
-     AND p.status = 'pending' AND p.expires_at > @now)::bigint AS requests;
+     AND p.status = 'pending' AND p.expires_at > @now)::bigint AS requests,
+  (SELECT count(*) FROM invites i WHERE i.workspace_id = @workspace_id AND i.created_by = @user_id::text AND i.accepted_at IS NULL
+     AND i.revoked_at IS NULL AND i.expires_at > @now)::bigint AS invites;
+
+-- name: MemberWaitingRequests :many
+-- The requests of the user, their agents and their apps that wait for a decision.
+SELECT p.id FROM approvals p WHERE p.workspace_id = @workspace_id AND p.requester_root = @user_id::text
+  AND p.status = 'pending' AND p.expires_at > @now
+ORDER BY p.id;
