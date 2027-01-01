@@ -55,8 +55,8 @@ export class Proc {
     return { code, out: this.out, stdout: this.stdout };
   }
 
-  kill() {
-    this.child.kill("SIGTERM");
+  kill(signal: NodeJS.Signals = "SIGTERM") {
+    this.child.kill(signal);
   }
 }
 

@@ -385,8 +385,8 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
   // Until the worker can open a profile, a volume with a profile's name and label stands in for one: remove keeps it
   // or deletes it as it would a profile's data.
   const profile = `kelso-browser-${name}-profile-test`;
-  const kelso = (args: string[]) => {
-    const p = new Proc([cli, ...args], { env: { KELSO_CONFIG_DIR: `${env("KELSO_E2E_WORK")}/cli`, NO_COLOR: "1" } });
+  const kelso = (args: string[], more: Record<string, string> = {}) => {
+    const p = new Proc([cli, ...args], { env: { KELSO_CONFIG_DIR: `${env("KELSO_E2E_WORK")}/cli`, NO_COLOR: "1", ...more } });
     procs.push(p);
     return p;
   };
@@ -396,17 +396,21 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
     return r.out;
   };
   /** record is the worker's row in the gateway's database: id, status, the number of its last connection. */
-  const record = async () => {
-    const sql = `SELECT id, status, connection FROM browser_hosts WHERE name = '${name}' AND status <> 'gone'`;
+  const record = async (n = name) => {
+    const sql = `SELECT id, status, connection FROM browser_hosts WHERE name = '${n}' AND status <> 'gone'`;
     const [id = "", status = "", connection = "0"] = (await host.root(`cd /tmp && runuser -u postgres -- psql -d kelso -AtF ' ' -c ${shq(sql)}`, undefined, true)).trim().split(" ");
     return { id, status, connection: Number(connection) };
   };
-  /** confirmHandOff confirms a step-up the CLI printed as <origin>/step-up/<id>, on the admin's page. */
-  const confirmHandOff = async (p: Proc, summary: RegExp) => {
+  /**
+   * confirmHandOff confirms the join token's step-up that the CLI printed as <origin>/step-up/<id>, on the admin's
+   * page, which shows the gateway's own summary of the request.
+   */
+  const confirmHandOff = async (p: Proc, n: string) => {
+    const summary = new RegExp(`Create a join token for the browser worker ${n} on `);
     const link = (await p.waitFor(new RegExp(`Confirm with your passkey: ${summary.source}[^\\n]*\\n\\s+(\\S+/step-up/\\S+)`), 30 * 60_000))[1]!;
     await go(page, new URL(link).pathname);
     const card = page.getByTestId("step-up-hand-off");
-    await expect(card).toContainText(summary);
+    await expect(card).toContainText(`Create a join token for a browser host (name: "${n}", scope: "personal"`);
     await card.getByRole("button", { name: "Confirm with passkey" }).click();
     await expect(page.getByTestId("step-up-done")).toBeVisible();
   };
@@ -461,7 +465,7 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
   let id = "";
   await step("kelso browser setup builds the images, enrols the worker and starts it", async () => {
     const p = setup();
-    await confirmHandOff(p, new RegExp(`Create a join token for the browser worker ${name} on `));
+    await confirmHandOff(p, name);
     const out = await ok(p);
     id = out.match(/The worker is enrolled as (brh_[a-z0-9]+)\./)?.[1] ?? "";
     expect(id, out).not.toBe("");
@@ -500,6 +504,112 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
     // kelso still lists it: remove touches only this machine.
     expect((await record()).status).toBe("active");
   });
+
+  if (process.env.KELSO_E2E_BROWSER_TRIAL) await browserWorkerTrial();
+
+  /** browserWorkerTrial: what is tried once, on the trial branch only. */
+  async function browserWorkerTrial() {
+    const work = env("KELSO_E2E_WORK");
+    const secs = (t: number) => `${Math.round((Date.now() - t) / 1000)} s`;
+    const left = async (n: string) => docker(["ps", "-a", "--filter", `label=com.viakelso.browser.host=${n}`, "--format", "{{.Names}} {{.Status}}"]);
+    const disk = async (when: string) => console.log(`disk ${when}:\n${(await new Proc(["df", "-h", "/"]).result()).stdout}${await docker(["system", "df"])}`);
+    await disk("after the lasting steps");
+
+    await step("trial: setup interrupted at each step, then run again to the end", async () => {
+      const n = `${name}i`;
+      await docker(["image", "rm", "kelso-browser", "kelso-browserd"]);
+      await docker(["builder", "prune", "-af"]);
+      const joinToken = /Confirm with your passkey: Create a join token[^\n]*\n\s+(\S+\/step-up\/\S+)/;
+      // What it says as a step begins, and how long after that the interruption comes.
+      const stages: [string, RegExp, number][] = [
+        ["the build", /Building the images from/, 30_000],
+        ["the step-up", joinToken, 0],
+        ["the enrolment", /Enrolling the worker; what it says:/, 1000],
+        ["the start", /The worker is enrolled as/, 2000],
+      ];
+      for (const [what, at, after] of stages) {
+        const t = Date.now();
+        const p = kelso(["browser", "setup", "--source", source, "--name", n, "--yes"]);
+        let from = 0;
+        for (;;) {
+          const m = await waitFor(() => p.out.slice(from), new RegExp(`${at.source}|${joinToken.source}`), 30 * 60_000);
+          from += m.index! + m[0].length;
+          if (at.test(m[0])) break;
+          // A run after an interruption asks for a new join token when the worker didn't enrol before.
+          await go(page, new URL(m[1]!).pathname);
+          await page.getByTestId("step-up-hand-off").getByRole("button", { name: "Confirm with passkey" }).click();
+          await expect(page.getByTestId("step-up-done")).toBeVisible();
+        }
+        await new Promise((r) => setTimeout(r, after));
+        p.kill("SIGINT");
+        const r = await p.result();
+        console.log(`interrupted at ${what} after ${secs(t)}, exit ${r.code}; left on Docker:\n${await left(n)}\n--- what it said:\n${r.out}\n---`);
+      }
+      const t = Date.now();
+      const p = kelso(["browser", "setup", "--source", source, "--name", n, "--yes"]);
+      const out = await waitFor(() => p.out, /Confirm with your passkey: Create a join token[^\n]*\n\s+(\S+\/step-up\/\S+)|The worker \S+ runs/, 30 * 60_000);
+      if (out[1]) {
+        await go(page, new URL(out[1]).pathname);
+        await page.getByTestId("step-up-hand-off").getByRole("button", { name: "Confirm with passkey" }).click();
+        await expect(page.getByTestId("step-up-done")).toBeVisible();
+      }
+      console.log(`the run after the interruptions:\n${await ok(p)}\ntook ${secs(t)}`);
+      expect(await docker(["inspect", "-f", "{{.State.Running}} {{.RestartCount}}", `kelso-browserd-${n}`])).toBe("true 0");
+      await expect.poll(async () => (await record(n)).connection, { timeout: 120_000 }).toBeGreaterThan(0);
+      console.log(`left on Docker:\n${await left(n)}`);
+      await ok(kelso(["browser", "remove", "--name", n, "--delete-profiles", "--yes"]));
+      expect(await left(n)).toBe("");
+    });
+
+    const caName = `${name}c`;
+    await step("trial: a private CA, refused without --ca-file and taken with it", async () => {
+      await writeFile(`${work}/ca.pem`, await host.root(`cat ${DIR}/ca/kelso-ca.pem`, undefined, true));
+      const caEnv = { KELSO_CONFIG_DIR: `${work}/cli-ca`, SSL_CERT_FILE: `${work}/ca.pem` };
+      const p = kelso(login.replace(" --tls-binding-only", "").split(" ").slice(1), caEnv);
+      const code = (await p.waitFor(/confirm code (\S+) at/))[1]!;
+      await go(page, `/device?user_code=${encodeURIComponent(code)}`);
+      await page.getByRole("button", { name: "Look up" }).click();
+      await page.getByTestId("device-request").getByRole("button", { name: "Approve with passkey" }).click();
+      await confirmStepUp(page, "Sign in a device");
+      await ok(p);
+      const top = kelso(["login", "--admin", "--ttl", "1h"], caEnv);
+      await page.goto((await top.waitFor(/confirm with your passkey in the browser:\n\s+(\S+)/))[1]!);
+      await page.getByTestId("consent-request").getByRole("button", { name: "Allow with passkey" }).click();
+      await confirmStepUp(page, "Sign in a client");
+      await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/callback/);
+      await ok(top);
+      await page.goto("/");
+      const without = kelso(["browser", "setup", "--source", source, "--name", caName, "--yes"], caEnv);
+      await confirmHandOff(without, caName);
+      const r = await without.result();
+      console.log(`without --ca-file, exit ${r.code}:\n${r.out}`);
+      expect(r.out).toContain("the gateway's TLS certificate is from a CA that the worker's container doesn't know");
+      const t = Date.now();
+      const withCA = kelso(["browser", "setup", "--source", source, "--name", caName, "--yes", "--ca-file", `${work}/ca.pem`], caEnv);
+      await confirmHandOff(withCA, caName);
+      console.log(`with --ca-file:\n${await ok(withCA)}\ntook ${secs(t)}`);
+      await expect.poll(async () => (await record(caName)).connection, { timeout: 120_000 }).toBeGreaterThan(0);
+    });
+
+    await step("trial: Docker's service restarts; the worker comes back and connects again", async () => {
+      console.log(`live restore: ${await docker(["info", "--format", "{{.LiveRestoreEnabled}}"])}`);
+      const before = (await record(caName)).connection;
+      // The installed host and the fake GitHub start again with Docker, as a server would after a restart.
+      await docker(["update", "--restart", "unless-stopped", host.name, github.name]);
+      const t = Date.now();
+      const r = await new Proc(["sudo", "-n", "systemctl", "restart", "docker"]).result();
+      expect(r.code, r.out).toBe(0);
+      console.log(`Docker restarted in ${secs(t)}`);
+      await expect.poll(async () => (await host.sh("systemctl is-system-running --wait")).out.trim(), { timeout: 180_000 }).toBe("running");
+      await expectServicesUp();
+      await expect.poll(async () => docker(["inspect", "-f", "{{.State.Running}}", `kelso-browserd-${caName}`]), { timeout: 120_000 }).toBe("true");
+      await expect.poll(async () => (await record(caName)).connection, { timeout: 180_000 }).toBeGreaterThan(before);
+      console.log(`the worker connected again ${secs(t)} after the restart began`);
+      await ok(kelso(["browser", "remove", "--name", caName, "--delete-profiles", "--yes"], { KELSO_CONFIG_DIR: `${work}/cli-ca`, SSL_CERT_FILE: `${work}/ca.pem` }));
+      expect(await left(caName)).toBe("");
+      await disk("at the end of the trial");
+    });
+  }
 }
 
 // --- the run ----------------------------------------------------------------------------------------------------

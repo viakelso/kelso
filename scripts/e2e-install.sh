@@ -168,7 +168,7 @@ for d in "${distros[@]}"; do
 		df -h / "$(docker info --format '{{.DockerRootDir}}')" | sed 's/^/  /'
 		hosts_line="$ip kelso.e2e.test # $run"
 		echo "$hosts_line" | sudo -n tee -a /etc/hosts >/dev/null
-		browser=(KELSO_E2E_BROWSER_WORKER="$root/dist/release/linux_$arch/kelso" KELSO_E2E_SOURCE="$root" KELSO_E2E_WORKER_NAME="$worker")
+		browser=(KELSO_E2E_BROWSER_WORKER="$root/dist/release/linux_$arch/kelso" KELSO_E2E_SOURCE="$root" KELSO_E2E_WORKER_NAME="$worker" KELSO_E2E_BROWSER_TRIAL=1)
 	fi
 
 	echo "e2e-install: $d ($name, $ip, origin name by ${resolve[$d]})"
