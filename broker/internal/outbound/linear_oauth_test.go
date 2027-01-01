@@ -87,7 +87,7 @@ func TestLinearOAuthScopesRefused(t *testing.T) {
 // TestLinearRefreshRotation: Linear rotates the refresh token on every refresh. Through the broker's
 // own refresh path, with the Linear manifest against the fake, each expiring access token is renewed before the
 // call and the rotated refresh token is committed before the new access token is used; after several rotations
-// exactly one refresh token is live at the fake, the one the broker stored.
+// only the newest pair advances the authorization; its spent predecessor can recover that pair within the service window.
 func TestLinearRefreshRotation(t *testing.T) {
 	w := newWorld(t)
 	con := w.connection("linear", false)
