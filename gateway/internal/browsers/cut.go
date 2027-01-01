@@ -118,17 +118,16 @@ func (s *Service) Heard(payload string) {
 				s.cfg.Log.Warn("browser host: can't say that its connection is cut", "host", f[2], "err", err.Error())
 			}
 		}()
-	case len(f) == 5 && f[0] == "delete" && f[1] == string(s.cfg.Workspace):
-		if deletion, err := strconv.ParseInt(f[4], 10, 64); err == nil {
-			go s.deleteHere(f[2], f[3], deletion)
+	case len(f) == 4 && f[0] == "delete" && f[1] == string(s.cfg.Workspace):
+		if deletion, err := strconv.ParseInt(f[3], 10, 64); err == nil {
+			go s.deleteHere(f[2], deletion)
 		}
-	case len(f) == 5 && f[0] == "deleted": // of any workspace: the one that asked may be another's Service
+	case len(f) == 6 && f[0] == "deleted": // of any workspace: the one that asked may be another's Service
 		s.mu.Lock()
-		answer := s.deletes[f[1]+" "+f[2]]
-		s.mu.Unlock()
-		if answer != nil {
+		defer s.mu.Unlock()
+		for answer := range s.deletes[f[1]+" "+f[2]+" "+f[3]] {
 			select {
-			case answer <- f[3] + " " + f[4]:
+			case answer <- f[4] + " " + f[5]:
 			default:
 			}
 		}

@@ -2,7 +2,6 @@ package browsers
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"strconv"
@@ -28,18 +27,23 @@ var ErrNoAnswer = errors.New("browsers: the browser host hasn't answered; it may
 // went, and an error unless the host has confirmed that nothing of the workspace is left: then the order has to be given again,
 // unless a confirmation is recorded by then. deletion is the number of the deletion, which the host keeps.
 func (s *Service) DeleteProfiles(ctx context.Context, wsp core.WorkspaceID, host string, deletion int64) (profiles int, err error) {
-	req := rand.Text()
-	answer := make(chan string, 1)
+	order := host + " " + strconv.FormatInt(deletion, 10)
+	key, answer := string(wsp)+" "+order, make(chan string, 1)
 	s.mu.Lock()
-	s.deletes[string(wsp)+" "+req] = answer
+	if s.deletes[key] == nil {
+		s.deletes[key] = map[chan string]bool{}
+	}
+	s.deletes[key][answer] = true
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.deletes, string(wsp)+" "+req)
-		s.mu.Unlock()
+		defer s.mu.Unlock()
+		if delete(s.deletes[key], answer); len(s.deletes[key]) == 0 {
+			delete(s.deletes, key)
+		}
 	}()
 	if err := asKelso(s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		return q.BrowserHostCutNotify(ctx, "delete", string(wsp), host+" "+req+" "+strconv.FormatInt(deletion, 10))
+		return q.BrowserHostCutNotify(ctx, "delete", string(wsp), order)
 	})); err != nil {
 		if ctx.Err() != nil {
 			// The order may have gone out all the same, with the commit: nobody knows what the host did.
@@ -60,23 +64,23 @@ func (s *Service) DeleteProfiles(ctx context.Context, wsp core.WorkspaceID, host
 	}
 }
 
-// deleteHere gives a host the order of DeleteProfiles if this process has its connection, and says the answer on CutChannel to
-// everybody who asked for it until it came. The host works on one order after the other, so a second one for the same deletion
-// goes out only when the first has its answer or its connection ended: a slow host would get them faster than it carries them
-// out. The wait has no limit of its own, because the host's begins only when it starts with the order.
-func (s *Service) deleteHere(host, req string, deletion int64) {
-	key := host + " " + strconv.FormatInt(deletion, 10)
+// deleteHere gives a host the order of DeleteProfiles if this process has its connection, and says the answer once on CutChannel,
+// for whoever waits for it then. The host works on one order after the other, so a second one for the same deletion goes out only
+// when the first has its answer or its connection ended: a slow host would get them faster than it carries them out. The wait has
+// no limit of its own, because the host's begins only when it starts with the order.
+func (s *Service) deleteHere(host string, deletion int64) {
+	order := host + " " + strconv.FormatInt(deletion, 10)
 	s.mu.Lock()
-	asked, underWay := s.ordered[key]
-	s.ordered[key] = append(asked, req)
+	underWay := s.ordered[order]
+	s.ordered[order] = true
 	s.mu.Unlock()
 	if underWay {
 		return
 	}
 	said, answered := s.orderHere(host, deletion)
+	// Before the answer is said: who asks after that needs an order of its own.
 	s.mu.Lock()
-	asked = s.ordered[key]
-	delete(s.ordered, key)
+	delete(s.ordered, order)
 	s.mu.Unlock()
 	if !answered {
 		return // the order is given again
@@ -84,12 +88,7 @@ func (s *Service) deleteHere(host, req string, deletion int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), recordWait)
 	defer cancel()
 	if err := s.tx(ctx, func(q *store.Queries) error {
-		for _, req := range asked {
-			if err := q.BrowserHostCutNotify(ctx, "deleted", string(s.cfg.Workspace), req+" "+said); err != nil {
-				return err
-			}
-		}
-		return nil
+		return q.BrowserHostCutNotify(ctx, "deleted", string(s.cfg.Workspace), order+" "+said)
 	}); err != nil {
 		s.cfg.Log.Warn("browser host: the answer to the end of the workspace can't be passed on", "host", host, "err", err.Error())
 	}

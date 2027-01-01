@@ -276,23 +276,24 @@ func TestOneOrderAtATimeForASlowHost(t *testing.T) {
 	}
 	round := func(s *Service) {
 		t.Helper()
-		short, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+		short, stop := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer stop()
 		if _, err := s.DeleteProfiles(short, w.wsp, w.host, 3); !errors.Is(err, ErrNoAnswer) {
 			t.Errorf("before the host answered: %v", err)
 		}
 	}
-	waiting := func(n int) {
+	// keeps waits until a process has so many callers that wait, and so many orders under way.
+	keeps := func(s *Service, callers, orders int) {
 		t.Helper()
 		for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			two.mu.Lock()
-			got := len(two.ordered[w.host+" 3"])
-			two.mu.Unlock()
-			if got == n {
+			s.mu.Lock()
+			all, here, under := len(s.deletes), len(s.deletes[string(w.wsp)+" "+w.host+" 3"]), len(s.ordered)
+			s.mu.Unlock()
+			if here == callers && (all == 0) == (callers == 0) && under == orders {
 				return
 			}
 			if time.Now().After(end) {
-				t.Fatalf("%d requests wait for the answer, want %d", got, n)
+				t.Fatalf("%d callers wait, of %d entries, and %d orders are under way, want %d and %d", here, all, under, callers, orders)
 			}
 		}
 	}
@@ -307,15 +308,18 @@ func TestOneOrderAtATimeForASlowHost(t *testing.T) {
 		done <- result{n, err}
 	}
 
-	for range 3 {
+	for range 20 {
 		round(one)
 		round(two)
 	}
+	first := <-got
+	keeps(one, 0, 0)
+	keeps(two, 0, 1)
 	go ask(one)
 	go ask(one)
 	go ask(two)
-	waiting(9)
-	first := <-got
+	keeps(one, 2, 0)
+	keeps(two, 1, 1)
 	if len(got) != 0 {
 		t.Fatalf("%d further orders while the first is under way", len(got))
 	}
@@ -329,17 +333,18 @@ func TestOneOrderAtATimeForASlowHost(t *testing.T) {
 		t.Error("the confirmation isn't recorded")
 	}
 
-	// The frames come in their order, so this one follows the first only if there was none between.
+	// The next order goes out again, and once more when its connection ended without an answer.
 	round(one)
-	if next := <-got; next.GetRequestId() != first.GetRequestId()+1 {
-		t.Errorf("the next order is number %d, the first was %d", next.GetRequestId(), first.GetRequestId())
-	}
+	<-got
 	_ = st.CloseRequest()
-	waiting(0)
+	keeps(one, 0, 0)
+	keeps(two, 0, 0)
 	st = w.dial(ctx, two, con)
 	got = orders(st)
 	go ask(one)
-	answer(st, <-got)
+	again := <-got
+	keeps(one, 1, 0)
+	answer(st, again)
 	if r := <-done; r.n != 2 || r.err != nil {
 		t.Errorf("after a new connection: %d profiles, %v", r.n, r.err)
 	}

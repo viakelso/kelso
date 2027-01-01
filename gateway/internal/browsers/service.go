@@ -138,10 +138,10 @@ type Service struct {
 	cfg Config
 
 	mu      sync.Mutex
-	lines   map[string]*line         // by host
-	cuts    map[string]chan<- string // the cuts that wait for word, by request
-	deletes map[string]chan<- string // the ends of the workspace on a host that wait for its answer, by workspace and request
-	ordered map[string][]string      // the orders to delete its profiles that a host has from here, by host and deletion, with the requests that wait for the answer
+	lines   map[string]*line                // by host
+	cuts    map[string]chan<- string        // the cuts that wait for word, by request
+	deletes map[string]map[chan string]bool // who waits here for a host's answer to the end of a workspace, by workspace, host and deletion
+	ordered map[string]bool                 // the orders to delete its profiles that a host has from here, by host and deletion
 
 	agents   map[*Stream]struct{} // those of the agents' connections
 	stopping bool                 // the process ends and lets no agent in any more
@@ -178,7 +178,7 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Host == nil {
 		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
 	}
-	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, deletes: map[string]chan<- string{}, ordered: map[string][]string{},
+	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, deletes: map[string]map[chan string]bool{}, ordered: map[string]bool{},
 		agents: map[*Stream]struct{}{}, requests: ratelimit.New[netip.Addr](agentLimit), attempts: ratelimit.NewGauge[string](maxAttempts), ping: pingEvery,
 		conns: map[*conn]bool{}, recheck: recheckEvery, retry: retryEvery, confirmWithin: confirmWithin, lookLimit: lookLimit,
 		searched: map[string]time.Time{}}, nil
