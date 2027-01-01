@@ -123,6 +123,7 @@ type Querier interface {
 	// membership index. Run only through Identity.WithIdentity, as the install's identity role, with the identity schema as
 	// the search path.
 	GetInstance(ctx context.Context) (Instance, error)
+	GetManagedRestoreCutoff(ctx context.Context) (time.Time, error)
 	// Managed workspaces (37 The ceiling and the stop): what the live check asks this side.
 	// Everything the live check needs from this side, in one statement: app, stop, state and ceiling are of one moment, and so
 	// is the sum of the stops. Always one row; app_id is empty when no app runs the workspace. act_kids are the act keys that work.

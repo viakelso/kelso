@@ -3,6 +3,7 @@ package managed
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -28,8 +29,14 @@ func (r *Registry) VerifyActing(ctx context.Context, issuer, assertionType, asse
 		if err != nil {
 			return invalid(err.Error())
 		}
+		var cutoff time.Time
 		var public []map[string]string
 		if err := r.cfg.Identity.WithAppClient(ctx, func(q *identitydb.Queries) error {
+			var err error
+			cutoff, err = q.GetManagedRestoreCutoff(ctx)
+			if err != nil {
+				return err
+			}
 			keys, err := q.ListManagingAppKeys(ctx, string(c.App))
 			if err != nil {
 				return err
@@ -62,6 +69,9 @@ func (r *Registry) VerifyActing(ctx context.Context, issuer, assertionType, asse
 		}
 		if err := a.Verify(keys, string(c.App), issuer, r.now()); err != nil {
 			return invalid(err.Error())
+		}
+		if !a.AfterRestore(cutoff) {
+			return invalid("iat")
 		}
 		if a.KeyID != c.Kid {
 			return nil, nil, kelso.New(problem.KeysDiffer, "")

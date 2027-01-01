@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { type BrowserSession, NotActive, Product, type Known, type ProductOptions, Refused } from "../../examples/managed-product";
+import { type BrowserSession, NotActive, Product, ReconciliationRequired, type Known, type ProductOptions, Refused } from "../../examples/managed-product";
 import { generateClientKey } from "../../src/app";
 import { decode } from "../../src/b64url";
 import { createDPoPKey } from "../../src/dpop";
@@ -157,6 +157,43 @@ describe("the sample product", () => {
   });
 });
 
+describe("recovery before customer work", () => {
+  it("repeats removals before using authority from a new history", async () => {
+    const deleted = `wsp_${"f".repeat(26)}`;
+    const { product, count, store } = await setup({
+      "POST /oauth2/token": () => [200, { access_token: "fresh", expires_in: 300, history: h2 }],
+      "GET /v1/managed-workspaces": () => [200, { items: [{ id: ws, state: "active" }], complete: true, history: h2 }],
+      [`DELETE /v1/managed-workspaces/${deleted}`]: () => [200, { id: deleted, state: "deleted", history: h2 }],
+      [`DELETE /v1/managed-workspaces/${ws}/users/old-person`]: () => [200, { id: usr, external_id: "old-person", removed_at: "2027-01-01T00:00:00Z" }],
+      [op]: () => [200, {}],
+    }, { now: h2 });
+    await expect(call(product)).rejects.toBeInstanceOf(ReconciliationRequired);
+    expect(count(op)).toBe(0);
+    expect(store.record.reconciled).toBe(false);
+    await product.reconcile(async () => {
+      expect((await product.workspaces()).complete).toBe(true);
+      await product.closeWorkspace(deleted);
+      await product.removeUser(ws, "old-person");
+      expect(count(op)).toBe(0);
+      await expect(call(product)).rejects.toBeInstanceOf(ReconciliationRequired);
+    });
+    expect(store.record.reconciled).toBe(true);
+    await call(product);
+    expect(count(op)).toBe(1);
+  });
+
+  it("starts no account connection when its management token first reveals the restore", async () => {
+    const { product, count } = await setup({
+      "POST /oauth2/token": () => [200, { access_token: "fresh", expires_in: 300, history: h2 }],
+      [sessions]: created,
+    }, { now: h2 });
+    const browser: BrowserSession = { workspace: ws, user: "u_1" };
+    await expect(product.connect(browser, "github")).rejects.toBeInstanceOf(ReconciliationRequired);
+    expect(count(sessions)).toBe(0);
+    expect(browser.connecting).toBeUndefined();
+  });
+});
+
 describe("what ends an access", () => {
   const refused = (body: unknown, status = 403) => ({ [op]: () => [status, body] as Answer });
 
@@ -279,9 +316,13 @@ describe("what ends an access", () => {
   // A new product has nothing to reconcile, and mustn't stay unable to end anything. One restored from a backup has.
   it("counts the first history as reconciled for a new product only", async () => {
     for (const reconciled of [true, false]) {
-      const { product, store } = await setup(refused({ code: "user_unknown", history: h1 }));
+      const { product, store } = await setup({
+        ...refused({ code: "user_unknown", history: h1 }),
+        [`GET /v1/managed-workspaces/${ws}`]: () => [200, { id: ws, state: "active", history: h1 }],
+      });
       store.record = { generation: "g-0", reconciled };
-      // The token answer brings the history, before the call is sent.
+      // Management reads can learn the history while customer work remains stopped.
+      await product.workspace(ws);
       expect(await failure(call(product))).toMatchObject({ ended: reconciled });
       expect(store.record).toMatchObject({ history: h1, reconciled });
     }

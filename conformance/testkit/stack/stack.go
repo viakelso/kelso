@@ -36,10 +36,12 @@ const checkpointEnv = "KELSO_E2E_AUDIT_CHECKPOINT_INTERVAL"
 
 // Config configures a dev stack.
 type Config struct {
-	Root        string // the repository root (migrations)
-	Dir         string // the stack's state directory; created, and removed by Close
-	Bins        Bins
-	DatabaseURL string // the admin DSN of a Postgres the stack may create a schema in (KELSO_TEST_PG)
+	Root string // the repository root (migrations)
+	Dir  string // the stack's state directory; created, and removed by Close
+	Bins Bins
+	// DeletionInterval shortens scheduling only in the test gateway, without changing deadlines or confirmations. Zero leaves it as released.
+	DeletionInterval time.Duration
+	DatabaseURL      string // the admin DSN of a Postgres the stack may create a schema in (KELSO_TEST_PG)
 
 	// Listen addresses, loopback only; port 0 picks a free port.
 	GatewayAddr, FrontAddr, ControlAddr string
@@ -282,6 +284,9 @@ func (s *Stack) startGateway(ctx context.Context, step func(string, ...any)) err
 		"KELSO_WEB_SESSION_LIFETIME=72h",
 	)
 	step("gateway: init and serve on %s", s.Origin)
+	if s.cfg.DeletionInterval != 0 {
+		s.gwEnv = append(s.gwEnv, "KELSO_E2E_DELETION_INTERVAL="+s.cfg.DeletionInterval.String())
+	}
 	r := Run(ctx, s.gwEnv, "", s.cfg.Bins.Gateway, "init", "--json", "--origin", s.Origin, "--owner-handle", "owner")
 	if r.Err != nil {
 		return fmt.Errorf("kelso-gateway init: %w\n%s%s", r.Err, r.Stdout, Tail(r.Stderr, 4000))

@@ -39,6 +39,15 @@ export class NotActive extends Error {
   }
 }
 
+/** ReconciliationRequired keeps customer work stopped until the product has repeated its own removals. */
+export class ReconciliationRequired extends Error {
+  readonly ended = false;
+  constructor() {
+    super("kelso: reconcile the new history before serving customers");
+    this.name = "ReconciliationRequired";
+  }
+}
+
 /** BrowserSession is the product's own session of one browser, kept on the server: who is signed in, and what they began. */
 export interface BrowserSession {
   /** The product's id of the person signed in to the product, which is their external_id at kelso. */
@@ -141,17 +150,33 @@ export class Product {
     return this.manage("PUT", `/v1/managed-workspaces/${seg(ws)}/users/${seg(user)}`);
   }
 
+  /** workspaces lists every state. Follow next until complete; an absent id is never proof of deletion. */
+  workspaces(cursor?: string): Promise<Schemas["ManagedWorkspacePage"]> {
+    return this.manage("GET", `/v1/managed-workspaces${cursor ? `?cursor=${seg(cursor)}` : ""}`);
+  }
+
+  /** user reads the current kelso id, so replaying an older removal never deletes a newer user of the same name. */
+  user(ws: string, user: string): Promise<Schemas["ManagedUser"]> {
+    return this.manage("GET", `/v1/managed-workspaces/${seg(ws)}/users/${seg(user)}`);
+  }
+
+  /** removeUser repeats the product's durable removal order, including one confirmed before a restore. */
+  removeUser(ws: string, user: string): Promise<Schemas["ManagedUser"]> {
+    return this.manage("DELETE", `/v1/managed-workspaces/${seg(ws)}/users/${seg(user)}`);
+  }
+
   // --- Connecting an account: three duties (37 What each side must do) ----------------------------------------------
 
   /** connect starts a session for the person signed in (duty 1). Redirect this browser to the returned address at once. */
   async connect(browser: BrowserSession, connector: string): Promise<string> {
+    await this.ready();
     const state = random();
     const s = await this.manage<Schemas["ConnectSessionNew"]>("POST", `/v1/managed-workspaces/${seg(browser.workspace)}/connect-sessions`, {
       user: browser.user,
       connector,
       return_url: this.o.returnUrl,
       state,
-    });
+    }, {}, true);
     browser.connecting = { session: s.id, state };
     return s.url;
   }
@@ -169,10 +194,10 @@ export class Product {
     const path = `/v1/managed-workspaces/${seg(browser.workspace)}/connect-sessions/${seg(began.session)}`;
     const code = q.get("code");
     // Only a success brings a code; without one the session says why.
-    let s = code ? await this.manage<Session>("POST", `${path}/complete`, { code, user: browser.user }) : await this.manage<Session>("GET", path);
+    let s = code ? await this.manage<Session>("POST", `${path}/complete`, { code, user: browser.user }, {}, true) : await this.manage<Session>("GET", path, undefined, {}, true);
     while (s.state === "completing") {
       await new Promise((r) => setTimeout(r, this.o.poll ?? 1000));
-      s = await this.manage<Session>("GET", path);
+      s = await this.manage<Session>("GET", path, undefined, {}, true);
     }
     // Only now: after an error above, loading the address again repeats the completion, which is safe.
     browser.connecting = undefined;
@@ -186,10 +211,15 @@ export class Product {
    * with it is safe too, and never runs the call twice.
    */
   async call(access: Access, connection: string, op: string, input: Schemas["JSONObject"], key: string): Promise<Schemas["CallResult"] | Schemas["ApprovalRequired"]> {
+    await this.ready();
     const scope = "ops:read ops:write";
     const path = `/v1/connections/${seg(connection)}/ops/${seg(op)}`;
     const cached = JSON.stringify([access.workspace, access.id, scope]);
-    const send = (t: string) => this.api<Schemas["CallResult"] | Schemas["ApprovalRequired"]>(t, this.o.actDPoP, "POST", path, input, { "Idempotency-Key": key }, access);
+    const send = async (t: string) => {
+      // A token answer can be the first word of the restore. Do not use its fresh authority before reconciliation.
+      await this.ready();
+      return this.api<Schemas["CallResult"] | Schemas["ApprovalRequired"]>(t, this.o.actDPoP, "POST", path, input, { "Idempotency-Key": key }, access);
+    };
     try {
       return await send(await this.userToken(cached, access, scope));
     } catch (e) {
@@ -224,6 +254,7 @@ export class Product {
    * confirmed ones, and makes again what the product still wants. Until then no refusal ends an access.
    */
   async reconcile(work: () => Promise<void>): Promise<void> {
+    this.tokens.clear();
     for (;;) {
       const known = await this.o.store.known();
       // First the history the work is for. Learnt from an answer in the middle, it would make the work start again.
@@ -236,6 +267,10 @@ export class Product {
       // Another restore meanwhile has changed the generation: once more.
       if (await this.change(known, now, true)) return;
     }
+  }
+
+  private async ready(): Promise<void> {
+    if (!(await this.o.store.known()).reconciled) throw new ReconciliationRequired();
   }
 
   private change(known: Known, history: string | undefined, reconciled: boolean): Promise<boolean> {
@@ -275,6 +310,7 @@ export class Product {
 
   /** assertion is the statement "this user asked for it", by the profile user-assertion v1. */
   async assertion(ws: string, user: string, scope: string): Promise<string> {
+    await this.ready();
     const iat = Math.floor(this.now().getTime() / 1000);
     const header = { typ: "kelso-user-assertion-v1+jwt", alg: "ES256", kid: this.o.actKey.kid };
     const claims = { iss: this.o.clientId, sub: user, aud: this.o.issuer, wsp: ws, scope, iat, exp: iat + 60, jti: random() };
@@ -290,16 +326,21 @@ export class Product {
     }), access);
   }
 
-  private async manage<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  private async manage<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, customer = false): Promise<T> {
     const workspace = /^\/v1\/managed-workspaces\/(wsp_[a-z2-7]+)/.exec(path)?.[1];
     const about = workspace ? { workspace } : {};
     const token = () => this.token("manage", this.o.manageKey, this.o.manageDPoP, () => Promise.resolve({ grant_type: "client_credentials", scope: "workspaces:manage" }));
+    const send = async () => {
+      const value = await token();
+      if (customer) await this.ready();
+      return this.api<T>(value, this.o.manageDPoP, method, path, body, headers, about);
+    };
     try {
-      return await this.api<T>(await token(), this.o.manageDPoP, method, path, body, headers, about);
+      return await send();
     } catch (e) {
       if (!(e instanceof Refused && e.code === "unauthenticated")) throw e;
       this.tokens.delete("manage");
-      return await this.api<T>(await token(), this.o.manageDPoP, method, path, body, headers, about);
+      return await send();
     }
   }
 

@@ -471,6 +471,9 @@ can't, so a pool's store doesn't open with it.
   ([16](16-operations.md#backup-and-restore)). The owner makes that key in the web admin after enrolment, in the
   browser, and sees it once; the gateway keeps only its public half
   ([ADR-0045](../adr/0045-recovery-key-handover-in-the-web-admin.md)). `keys restore` opens the export.
+- A database restore for outside products needs the offline
+  [`admin restored` step](16-operations.md#backup-and-restore) before any gateway serves. It changes both histories and
+  resets managed authority; an ordinary home installation needs no additional command.
 - Brokers: an export of the store sealed to a recovery public key is planned. Until then a lost broker is rebuilt by
   re-connecting its credentials.
 
