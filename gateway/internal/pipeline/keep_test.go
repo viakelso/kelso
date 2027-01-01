@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/keeper"
+	"viakelso.com/kelso/gateway/internal/notify"
 	"viakelso.com/kelso/gateway/internal/opruntime"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -281,8 +284,8 @@ func TestKeptDrafts(t *testing.T) {
 	if got := kept.ids(); !slices.Equal(got, []string{"slack.draft.renew/" + d2.ID}) || d2.ID == d.ID || d2.ThreadTS != d.ThreadTS {
 		t.Fatalf("after renewal: kept %v, renewed %+v", got, d2)
 	}
-	// Before scheduling the copy, the renewal pended its post time on the item it renewed.
-	if want := d.ID + `: {"pending_at":"` + d2.PostsAt + `"}`; !slices.Equal(kept.pends, []string{want}) || len(kept.tentatives) != 1 {
+	// Before scheduling the copy, the renewal pended its post time and its text's digest on the item it renewed.
+	if want := d.ID + `: {"digest":"` + d.Digest + `","pending_at":"` + d2.PostsAt + `"}`; !slices.Equal(kept.pends, []string{want}) || len(kept.tentatives) != 1 {
 		t.Fatalf("pends %v, tentatives %d; want %s", kept.pends, len(kept.tentatives), want)
 	}
 	if it2 := kept.items["slack.draft.renew/"+d2.ID]; it2.Consumer != "kelso" || !slices.Equal(it2.Chain, []string{string(w.user)}) {
@@ -613,7 +616,7 @@ func TestEndKeptDraft(t *testing.T) {
 			w := newWorldReg(t, "slack", func(c *catalog.Connection) { c.Status = status }, reg)
 			env := cfakes.Start(t)
 			env.Clock.Set(time.Now())
-			w.router.Func = fakeBroker(env, "Bearer "+cfakes.SlackBotToken)
+			w.router.Func = finding(m, "slack.draft.discard", fakeBroker(env, "Bearer "+cfakes.SlackBotToken))
 			w.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
 				return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"deny-all"}}
 			}
@@ -650,7 +653,7 @@ func TestEndKeptDraft(t *testing.T) {
 				t.Fatalf("ending through slack.draft.delete: %v", err)
 			}
 			res, err := w.p.End(ctx, rn)
-			if err != nil || !res.Executed || res.Released != "" {
+			if err != nil || !res.Executed || res.Released != "" || res.Gone {
 				t.Fatalf("ending: %v %+v", err, res)
 			}
 			if got := len(env.Slack.Scheduled()); got != n-1 {
@@ -685,6 +688,142 @@ func TestEndKeptDraft(t *testing.T) {
 			}
 		})
 	}
+}
+
+// finding answers the looks of op through broker as the broker does (manifest.Find).
+func finding(m manifest.Manifest, op string, broker func(core.ExecRequest) (core.ExecResult, error)) func(core.ExecRequest) (core.ExecResult, error) {
+	o := m.Ops[slices.IndexFunc(m.Ops, func(o manifest.Op) bool { return o.ID == op })]
+	return func(req core.ExecRequest) (core.ExecResult, error) {
+		i := slices.IndexFunc(o.Routes, func(r manifest.Route) bool { return r.Find != nil && r.Method == req.Exec.GetHttp().GetMethod() })
+		if i < 0 || len(req.Body) == 0 {
+			return broker(req)
+		}
+		want, err := o.Routes[i].Find.Wants(req.Body)
+		if err != nil {
+			return core.ExecResult{}, err
+		}
+		req.Body = nil
+		res, err := broker(req)
+		res.Body = o.Routes[i].Find.Answer(res.Body, want)
+		if h := res.Result.GetHttp(); h != nil {
+			h.BodySize = uint64(len(res.Body))
+		}
+		return res, err
+	}
+}
+
+// oneItem is the keeper.Items of one due item.
+type oneItem struct {
+	keeper.Items
+	it store.KeptItem
+}
+
+func (o oneItem) Due(context.Context, core.WorkspaceID, time.Time, int32) ([]store.KeptItem, error) {
+	return []store.KeptItem{o.it}, nil
+}
+func (o oneItem) Of(context.Context, core.WorkspaceID, []core.ConnectionID) ([]store.KeptItem, error) {
+	return []store.KeptItem{o.it}, nil
+}
+func (oneItem) Claim(context.Context, core.WorkspaceID, store.KeptItem, time.Time) (bool, error) {
+	return true, nil
+}
+func (oneItem) Recipients(context.Context, core.WorkspaceID, core.ConnectionID, core.PrincipalID) ([]core.UserID, error) {
+	return []core.UserID{"usr_owner"}, nil
+}
+
+func (oneItem) Ending(context.Context, core.WorkspaceID) ([]core.ConnectionID, error) {
+	return nil, nil
+}
+func (oneItem) Owed(context.Context, core.WorkspaceID, time.Time, []core.BrokerID, core.ConnectionID, int32) ([]keeper.Owing, error) {
+	return nil, nil
+}
+
+// withdrawn is a pipeline at a connection that may not be used for its drafts any more.
+type withdrawn struct{ *pipeline.Pipeline }
+
+func (withdrawn) Renew(context.Context, pipeline.Renewal) (pipeline.RenewResult, error) {
+	return pipeline.RenewResult{}, kelso.New(problem.UseNotPermitted, "")
+}
+
+type told func(core.KeepNotice)
+
+func (f told) Keep(_ context.Context, _ core.WorkspaceID, _ core.UserID, n core.KeepNotice) error {
+	f(n)
+	return nil
+}
+
+// From Slack's answer to the words of the notice: kelso says that nothing was posted only of a draft that Slack confirmed it
+// deleted. One that went between the look and the deletion may have been posted.
+func TestANoticeOfAnEndedDraftSaysWhatIsKnown(t *testing.T) {
+	mf, err := manifests.Get(slack.ID, slack.Major)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := catalog.NewRegistry(catalog.Source{Connector: slack.Connector(), Manifest: m, Digest: mf.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name       string
+		gone       bool
+		says, not  string
+		titleSays  string
+		titleSaysN string
+	}{
+		{name: "deleted", says: "Nothing was posted", not: "may have been posted", titleSays: "deleted", titleSaysN: "no longer scheduled"},
+		{name: "gone before the deletion", gone: true, says: "may have been posted", not: "Nothing was posted", titleSays: "no longer scheduled", titleSaysN: "deleted"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorldReg(t, "slack", nil, reg)
+			env := cfakes.Start(t)
+			env.Clock.Set(time.Now())
+			broker := finding(m, "slack.draft.discard", fakeBroker(env, "Bearer "+cfakes.SlackBotToken))
+			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				if c.gone && strings.HasSuffix(req.Exec.GetHttp().GetUrl(), "/chat.deleteScheduledMessage") {
+					if _, err := broker(req); err != nil { // somebody else was first
+						return core.ExecResult{}, err
+					}
+				}
+				return broker(req)
+			}
+			w.p = w.with(func(cfg *pipeline.Config) { cfg.Keeps = &keeps{items: map[string]store.KeptPutParams{}} })
+			at := time.Now().Add(5 * 24 * time.Hour).Truncate(time.Second)
+			id := schedule(t, env, cfakes.SlackGeneral, "Draft one", at)
+			in, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": id, "posts_at": at.UTC().Format(time.RFC3339),
+				"digest": slack.TextDigest("Draft one")})
+			var got []core.KeepNotice
+			k, err := keeper.New(keeper.Config{Items: oneItem{it: store.KeptItem{WorkspaceID: string(w.wsp), ConnectionID: string(w.conn.Ref.ID),
+				Op: "slack.draft.renew", Item: id, Input: in, RenewAt: time.Now(), ActsAt: &at, Chain: []string{string(w.user)}}},
+				Renewer: withdrawn{w.p}, Lineage: noLineage{}, Notifier: told(func(n core.KeepNotice) { got = append(got, n) }),
+				InUse: core.AlwaysInUse, MayKeep: core.AlwaysUsable,
+				MayEnd: func(context.Context, core.WorkspaceID) (core.Begun, *kelso.Error, error) {
+					return core.Begun{}, nil, nil
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := k.Sweep(context.Background(), w.wsp); err != nil || len(got) != 1 || !got[0].Ended {
+				t.Fatalf("%v, told %+v", err, got)
+			}
+			n := notify.Notification{Kind: notify.KindKeepEnded, Keep: &got[0]}
+			if text := n.Body(); !strings.Contains(text, c.says) || strings.Contains(text, c.not) || !strings.Contains(text, id) {
+				t.Errorf("the notice: %s", text)
+			}
+			if title := n.Title(); !strings.Contains(title, c.titleSays) || strings.Contains(title, c.titleSaysN) {
+				t.Errorf("the title: %s", title)
+			}
+		})
+	}
+}
+
+type noLineage struct{}
+
+func (noLineage) CheckLineage(context.Context, core.WorkspaceID, core.FamilyID, core.Descriptor) (core.Principal, error) {
+	return core.Principal{}, kelso.New(problem.Unauthenticated, "")
 }
 
 // schedule schedules a message at the fake Slack, past kelso.

@@ -709,6 +709,8 @@ type Route struct {
 	// op out where the named reads have the same route: the op asks there only on its way. So may a write that looks at something first under
 	// its own grant; its GET route then takes no part in what a raw request is.
 	RawReads []string `json:"raw_reads,omitempty"`
+	// Find (find.go): the broker answers with the one item that the request's body names, and with nothing else.
+	Find *Find `json:"find,omitempty"`
 	// Verb (ADR-0060, additive) makes the route a mail verb of pkg/mailwire instead of an HTTP request: a route has
 	// either a verb or a method and a path. A manifest's routes are all verbs or none.
 	Verb string `json:"verb,omitempty"`

@@ -246,6 +246,9 @@ func (n Notification) Title() string {
 	case KindKeepReleased:
 		return "kelso: stopped keeping an item"
 	case KindKeepEnded:
+		if n.Keep != nil && n.Keep.Gone {
+			return "kelso: a kept item it may no longer renew is no longer scheduled"
+		}
 		return "kelso: deleted a kept item it may no longer renew"
 	case KindKeepLeft:
 		return "kelso: could not delete the drafts of a removed connection"
@@ -327,7 +330,10 @@ func (n Notification) Body() string {
 				k.Op, k.Item, k.Connection, k.Attempts, k.Since.UTC().Format(time.RFC3339), k.Code, at)
 		}
 	case KindKeepEnded:
-		if k := n.Keep; k != nil {
+		if k := n.Keep; k != nil && k.Gone {
+			fmt.Fprintf(&b, "Connection %s may no longer be used for %s, so kelso stopped renewing it. It is no longer scheduled at the "+
+				"service, but it was gone before kelso could delete it: it may have been posted.\n", k.Connection, keptName(k.Item))
+		} else if k != nil {
 			fmt.Fprintf(&b, "Connection %s may no longer be used for %s, so kelso deleted it at the service instead of renewing it. "+
 				"Nothing was posted.\n", k.Connection, keptName(k.Item))
 		}

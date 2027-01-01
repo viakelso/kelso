@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -129,15 +127,10 @@ type Draft struct {
 
 // textKey is a scheduled message's text as compared: Slack keeps &, < and > as entities, so a text listed back
 // compares equal to the text sent.
-func textKey(text string) string {
-	return strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">").Replace(text)
-}
+func textKey(text string) string { return kit.PlainText(text) }
 
 // TextDigest is Draft.Digest of a text: kelso finds a draft and the copy a renewal asked for by it.
-func TextDigest(text string) string {
-	sum := sha256.Sum256([]byte(textKey(text)))
-	return hex.EncodeToString(sum[:])
-}
+func TextDigest(text string) string { return kit.TextDigest(text) }
 
 func previewDraft(ctx kit.Ctx, in DraftCreateIn) (kit.Preview, error) {
 	days, renew, err := draftTimes(ctx.Connection())
@@ -282,19 +275,11 @@ type listed struct {
 // scheduled reads all of a conversation's scheduled messages of the account through the declared read
 // slack.draft.list, page by page.
 func scheduled(ctx kit.Ctx, channel string) ([]listed, error) {
-	return listAll(channel, func(in DraftListIn) (page kit.Page[ScheduledItem], err error) {
-		err = kit.ReadOp(ctx, DraftList.ID, in, &page)
-		return page, err
-	})
-}
-
-// listAll reads a conversation's scheduled messages with read, page by page.
-func listAll(channel string, read func(DraftListIn) (kit.Page[ScheduledItem], error)) ([]listed, error) {
 	var out []listed
 	cursor := ""
 	for {
-		page, err := read(DraftListIn{Channel: channel, PageInput: kit.PageInput{Limit: 100, Cursor: cursor}})
-		if err != nil {
+		var page kit.Page[ScheduledItem]
+		if err := kit.ReadOp(ctx, DraftList.ID, DraftListIn{Channel: channel, PageInput: kit.PageInput{Limit: 100, Cursor: cursor}}, &page); err != nil {
 			return nil, err
 		}
 		for _, it := range page.Items {
@@ -613,7 +598,7 @@ func renewDraft(ctx kit.Ctx, in DraftRenewIn) (Draft, error) {
 	if copy == nil {
 		at := DraftPostAt(in.Channel, old.Text, now(ctx), days)
 		d, err := schedule(ctx, DraftCreateIn{Channel: in.Channel, Text: old.Text, Thread: in.Thread}, at, renew,
-			map[string]any{"pending_at": rfc3339(at)})
+			map[string]any{"pending_at": rfc3339(at), "digest": TextDigest(old.Text)}) // of the copy: the person may have edited the draft
 		if err != nil {
 			return Draft{}, err
 		}
@@ -651,11 +636,15 @@ type Discarded struct {
 	// Released is set when the draft was left alone: the person rescheduled it in Slack to post sooner than kelso's
 	// record, so it is a message of theirs that posts then.
 	Released string `json:"released,omitempty"`
+	// Gone is set when Slack had the draft or its copy no more: the person deleted it, or it was posted. What was still there is
+	// deleted all the same.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // DraftDiscard deletes a draft kelso can renew no longer, before it would post by itself (manifest keep.end): the
-// draft, and the copy a renewal may have made (pending_at), found as slack.draft.renew finds them. Only the gateway runs
-// it, on its record of the draft, so the age rule doesn't apply. One the person rescheduled to post sooner stays.
+// draft, and the copy a renewal may have made (pending_at). It asks for these two alone (find): the
+// broker names no other message and shows no text. Only the gateway runs it, on its record of the draft, so the age rule
+// doesn't apply. One the person rescheduled to post sooner stays.
 var DraftDiscard = kit.Op[DraftRenewIn, Discarded]{
 	ID: "slack.draft.discard", Version: 1, Title: "Discard a draft",
 	Summary: "Delete Slack draft {id} in channel {channel}, which kelso can no longer renew",
@@ -678,18 +667,24 @@ func discardDraft(ctx kit.Ctx, in DraftRenewIn) (Discarded, error) {
 			return Discarded{}, err
 		}
 	}
-	// Under this op's own grant: after a withdrawal the connection serves the end of a draft, and no read.
-	items, err := listAll(in.Channel, func(l DraftListIn) (kit.Page[ScheduledItem], error) { return DraftList.Run(ctx, l) })
+	old, pending, err := findKept(ctx, in, pendingAt)
 	if err != nil {
 		return Discarded{}, err
 	}
-	old, pending := renewState(items, in, pendingAt)
 	if old == nil && pending == nil {
 		return Discarded{}, errNoDraft
 	}
-	out := Discarded{ID: in.ID, Channel: in.Channel}
+	out := Discarded{ID: in.ID, Channel: in.Channel, Gone: old == nil && in.ID != ""}
+	del := func(id string) error {
+		err := deleteScheduled(ctx, in.Channel, id)
+		if gone(err) {
+			out.Gone = true
+			return nil
+		}
+		return err
+	}
 	if pending != nil {
-		if err := deleteScheduled(ctx, in.Channel, pending.ID); err != nil && !gone(err) {
+		if err := del(pending.ID); err != nil {
 			return Discarded{}, err
 		}
 		if out.ID == "" {
@@ -699,15 +694,44 @@ func discardDraft(ctx kit.Ctx, in DraftRenewIn) (Discarded, error) {
 	if old == nil {
 		return out, nil
 	}
-	if old.postAt < recorded {
-		out.Released = "draft " + in.ID + " was rescheduled in Slack to post at " + rfc3339(old.postAt) +
+	if old.PostAt < recorded {
+		out.Released = "draft " + in.ID + " was rescheduled in Slack to post at " + rfc3339(old.PostAt) +
 			", sooner than kelso's " + in.PostsAt + ": it posts then"
 		return out, nil
 	}
-	if err := deleteScheduled(ctx, in.Channel, old.ID); err != nil && !gone(err) {
+	if err := del(old.ID); err != nil {
 		return Discarded{}, err
 	}
 	return out, nil
+}
+
+// findKept looks for the draft in names and for its copy at pendingAt, under this op's own grant: after a withdrawal the
+// connection serves the end of a draft, and no read.
+func findKept(ctx kit.Ctx, in DraftRenewIn, pendingAt int64) (old, pending *slackScheduled, err error) {
+	want := kit.Wanted{ID: in.ID}
+	if pendingAt != 0 && in.Digest != "" {
+		want.At, want.Digest = pendingAt, in.Digest
+	}
+	cursor := ""
+	for {
+		var raw scheduledPage
+		if err := call(ctx, ctx.Request("GET", "/chat.scheduledMessages.list", kit.Query("channel", in.Channel), kit.Query("limit", 100),
+			kit.QueryIf("cursor", cursor), kit.JSON(want)), &raw); err != nil {
+			return nil, nil, err
+		}
+		for _, m := range raw.Messages {
+			switch {
+			case m.Channel != in.Channel:
+			case in.ID != "" && m.ID == in.ID:
+				old = &m
+			case pendingAt != 0 && m.PostAt == pendingAt:
+				pending = &m
+			}
+		}
+		if cursor = raw.Metadata.NextCursor; cursor == "" {
+			return old, pending, nil
+		}
+	}
 }
 
 // unixOf parses an RFC 3339 input field.

@@ -750,6 +750,7 @@ func (l *linter) ops() {
 			l.add(p+".long_read", "op_long_read_account", "a long read needs a connector that names its connections' accounts (account)")
 		}
 		l.lintRawReads(p, op)
+		l.lintFind(p, op)
 		if op.ReplacedBy != "" && (!ids[op.ReplacedBy] || op.ReplacedBy == op.ID) {
 			l.add(p+".replaced_by", "op_replaced_by_unknown", "replaced_by %q names no other op", op.ReplacedBy)
 		}

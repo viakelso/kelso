@@ -392,10 +392,11 @@ consumer, the use, the host's entries and the mode, and answers *allowed* or a r
   confirmation is sent again without another question.
 - **Exceptions with rows of their own:** renewing, revoking and destroying a credential, and ending [kept
   drafts](09-connectors.md#items-kelso-keeps-alive). They give nothing to a caller. *Built:* the broker knows the end of
-  a kept draft by its operation (`keep.end` in the manifest), which looks for the draft under its own grant. Every read,
-  renewal and raw request stays refused. That the draft is one of kelso's is the gateway's record: the broker has no
-  list of them. The gateway deletes the draft when its renewal is due, and says so; consent given again before then
-  keeps it.
+  a kept draft by its operation (`keep.end` in the manifest), which looks for the draft under its own grant. The
+  request names the recorded draft, and the broker answers [for that one alone](09-connectors.md#watch-specs): whether it is
+  there, and when it posts, never a text. Every other read, every renewal and raw request stays refused. **What the broker
+  can't check** is that the draft is one of kelso's: that is the gateway's record, and the broker has no list of them. The
+  gateway deletes the draft when its renewal is due, and says so; consent given again before then keeps it.
 - **Older versions.** The new fields come with a protocol number in both directions. A gateway sends no bound use to a
   broker that doesn't know it, and a broker refuses a bound use without the fields. It has no fallback.
 

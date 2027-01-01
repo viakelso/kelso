@@ -92,6 +92,9 @@ type RenewResult struct {
 	// Released is the reason the renew op gave for releasing the item instead of renewing it (manifest
 	// keep.released: the service says it is no longer kelso's to keep); the item was dropped. "" otherwise.
 	Released string
+	// Gone is of an end op: the service had the item, or a part of it, no more, so nobody knows whether it acted on it. What was
+	// still there is ended.
+	Gone bool
 }
 
 // Renew runs one renewal: the renew op is resolved and described for the principal (steps 2 to 4), decided allowed
@@ -120,7 +123,7 @@ func (p *Pipeline) End(ctx context.Context, rn Renewal) (RenewResult, error) {
 	}
 	resp, err := r.execute(ctx, core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Def: r.def,
 		Op: r.op, Input: r.input, DH: r.dh})
-	return RenewResult{Response: resp, Executed: true, Released: r.released}, err
+	return RenewResult{Response: resp, Executed: true, Released: r.released, Gone: r.gone}, err
 }
 
 func (r *run) renew1to5(ctx context.Context, rn Renewal) error {
@@ -196,8 +199,10 @@ func (r *run) recordKeeps(ctx context.Context, q *store.Queries, output json.Raw
 	if r.ending && ks != nil {
 		var out struct {
 			Released string `json:"released"`
+			Gone     bool   `json:"gone"`
 		}
-		_ = json.Unmarshal(output, &out) // an end op's answer: only this field matters here
+		_ = json.Unmarshal(output, &out) // an end op's answer: only these fields matter here
+		r.gone = out.Gone
 		if r.released = out.Released; r.released != "" {
 			return nil // it stays at the service, so the keeper drops its record once somebody has been told
 		}

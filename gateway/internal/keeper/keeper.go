@@ -260,9 +260,9 @@ func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptI
 		return false
 	case err == nil && notice.Withdrawn:
 		k.cfg.Log.Warn("keeper: kept item ended, since the connection may not be used for it any more", "workspace", string(wsp),
-			"in_use", inUse, "connection", it.ConnectionID, "op", it.Op, "item", it.Item)
+			"in_use", inUse, "connection", it.ConnectionID, "op", it.Op, "item", it.Item, "gone_already", res.Gone)
 		if inUse {
-			notice.Ended = true
+			notice.Ended, notice.Gone = true, res.Gone
 			k.notify(ctx, wsp, it, notice)
 		}
 		return false

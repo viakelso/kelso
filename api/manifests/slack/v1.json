@@ -1412,6 +1412,23 @@
       "risk": 2,
       "routes": [
         {
+          "find": {
+            "at": "/post_at",
+            "id": "/id",
+            "items": "/scheduled_messages",
+            "keep": [
+              "/ok",
+              "/error",
+              "/needed",
+              "/response_metadata/next_cursor"
+            ],
+            "show": [
+              "/id",
+              "/channel_id",
+              "/post_at"
+            ],
+            "text": "/text"
+          },
           "method": "GET",
           "path": "/chat.scheduledMessages.list",
           "raw_reads": [

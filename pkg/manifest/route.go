@@ -382,11 +382,13 @@ func NewRouter(m Manifest) (*Router, error) {
 	return r, nil
 }
 
-// BodyAllowed reports whether a request on the route may carry a body: never for GET and HEAD, for DELETE only
-// when the route declares delete_body, always for the other methods.
+// BodyAllowed reports whether a request on the route may carry a body: for GET only on a route with find, whose body is for the
+// broker, never for HEAD, for DELETE only when the route declares delete_body, always for the other methods.
 func BodyAllowed(rt Route) bool {
 	switch strings.ToUpper(rt.Method) {
-	case "GET", "HEAD":
+	case "GET":
+		return rt.Find != nil
+	case "HEAD":
 		return false
 	case "DELETE":
 		return rt.DeleteBody

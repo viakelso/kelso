@@ -134,6 +134,9 @@ func TestLintRules(t *testing.T) {
 			o := op(m, "github.issue.comment.create")
 			o.Routes[0].RawReads = []string{"github.issue.get"}
 		}},
+		{"op_find", func(m *Manifest) { // the op isn't the end of a kept item
+			op(m, "github.issue.get").Routes[0].Find = &Find{Items: "/items", ID: "/id", At: "/at", Text: "/text", Show: []string{"/id"}}
+		}},
 		{"op_raw_reads", func(m *Manifest) { // no read has this route
 			o := op(m, "github.issue.comment.create")
 			o.Routes = append(o.Routes, Route{Method: "GET", Path: "/repos/{owner}/{repo}/nowhere", RawReads: []string{"github.issue.get"}})

@@ -366,7 +366,7 @@ func TestDraftRenew(t *testing.T) {
 		t.Errorf("the copy: %v; left %s", rt.sched, rt.ids())
 	}
 	if len(last.Tentatives) != 1 || last.Tentatives[0].After != 1 ||
-		string(last.Tentatives[0].Fields) != `{"pending_at":"`+copyAt.Format(time.RFC3339)+`"}` {
+		string(last.Tentatives[0].Fields) != `{"digest":"`+slack.TextDigest("draft text")+`","pending_at":"`+copyAt.Format(time.RFC3339)+`"}` {
 		t.Errorf("tentatives %+v", last.Tentatives)
 	}
 	// The copy's answer can't be read: the listing finds the copy at its fingerprint, and the renewal goes on.
@@ -651,16 +651,19 @@ func TestDraftDiscard(t *testing.T) {
 		rt       *draftsRT
 		left     string
 		released bool
+		gone     bool
 		code     problem.Code // "": no error; "any": some error, not not_found
 	}{
 		{name: "the draft", in: input("Q1", ""), msgs: []draftMsg{old}},
 		{name: "the draft and a pending copy", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{old, pending}},
-		{name: "only the pending copy is left", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{pending}},
+		{name: "only the pending copy is left", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{pending}, gone: true},
 		{name: "tentative, found", in: input("", stamp(copyAt)), msgs: []draftMsg{pending}},
 		{name: "tentative, absent", in: input("", stamp(copyAt)), code: problem.NotFound},
 		{name: "gone", in: input("Q1", ""), code: problem.NotFound},
 		{name: "gone while it is deleted", in: input("Q1", ""), msgs: []draftMsg{old},
-			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage": "invalid_scheduled_message_id"}}, left: "Q1"},
+			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage": "invalid_scheduled_message_id"}}, left: "Q1", gone: true},
+		{name: "the copy is gone while it is deleted", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{old, pending},
+			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage:Q2": "invalid_scheduled_message_id"}}, left: "Q2", gone: true},
 		{name: "rescheduled sooner", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{sooner, pending}, left: "Q1", released: true},
 		{name: "the delete is refused", in: input("Q1", ""), msgs: []draftMsg{old},
 			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage": "ratelimited"}}, left: "Q1", code: "any"},
@@ -688,7 +691,7 @@ func TestDraftDiscard(t *testing.T) {
 				t.Errorf("left %q, want %q", rt.ids(), want)
 			}
 			if err == nil {
-				if d := out.(slack.Discarded); d.ID == "" || d.Channel != ch || (d.Released != "") != c.released {
+				if d := out.(slack.Discarded); d.ID == "" || d.Channel != ch || (d.Released != "") != c.released || d.Gone != c.gone {
 					t.Errorf("answer %+v", d)
 				}
 			}

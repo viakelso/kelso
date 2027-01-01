@@ -902,6 +902,9 @@
         "channel": {
           "type": "string"
         },
+        "gone": {
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },

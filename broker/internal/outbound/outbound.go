@@ -265,9 +265,10 @@ func (o *Outbound) permit(c verify.Call, cred store.Credential) error {
 }
 
 // endsKept reports a call of the op that ends what the gateway keeps alive (manifest.Keep.End). It needs nobody's consent: after a
-// withdrawal the gateway may renew the item no more, and the service would then act on it by itself.
+// withdrawal the gateway may renew the item no more, and the service would then act on it by itself. A read of that op counts only
+// where its answer is cut down to the item (manifest.Find).
 func endsKept(c verify.Call) bool {
-	return c.Route != nil && c.Manifest.Manifest.Ends(c.Route.Op.ID) != ""
+	return c.Route != nil && c.Manifest.Manifest.Ends(c.Route.Op.ID) != "" && (c.Method != http.MethodGet && !c.Route.Route.ReadPost || c.Route.Route.Find != nil)
 }
 
 // sameServers refuses the call if the slot's fence lost a server it had when the call was checked. The operator
