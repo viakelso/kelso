@@ -123,7 +123,7 @@ type serveFlags struct {
 	checkTimeout           time.Duration       // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
 	trustPermissionTTL     time.Duration       // how long an author's looked-up push access is kept (taint.PermissionCache)
 	idempotencyRetention   time.Duration       // how long an Idempotency-Key is kept (idempotency.Keys)
-	backupDays             *int                // how long the operator keeps backups of broker stores or their keys, nil when they don't say
+	backupDays             *int                // how long the operator keeps backups of broker stores, their keys or the database, nil when they don't say
 	auditRetentionDays     int                 // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
 	applyTimeout           time.Duration       // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
 	diffTimeout            time.Duration       // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
@@ -246,8 +246,8 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 		"how many days the audit log keeps the content of its entries, default 400, at least 35, or \"keep\" for ever; what "+
 			"is dropped never comes back (KELSO_AUDIT_RETENTION)")
 	backups := fs.String("backup-days", env("KELSO_BACKUP_DAYS", ""),
-		"how many days backups of the broker pools' stores or of their keys are kept, whichever is longer, 0 if none are. Managing apps "+
-			"are told it with each destroyed credential; empty: they are told nothing (KELSO_BACKUP_DAYS)")
+		"how many days backups of the broker pools' stores, of their keys and of this database are kept, whichever is longest, 0 if none "+
+			"are. Managing apps are told it with each destroyed credential and each deleted workspace; empty: they are told nothing (KELSO_BACKUP_DAYS)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -769,7 +769,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
-		Usage: g.mcpUsage,
+		Usage: g.mcpUsage, Sensitive: engine,
 		HostsApp: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
 			return g.admin.HostsApp(ctx, wsp, con) // set below, before anything is served
 		},
@@ -1019,6 +1019,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		ChangeSets: sets, ChangeSetPolicy: pstore, ChangeSetAgentName: agentName(st),
 		Notifications: g.notify, // ADR-0054
 		Content:       g.content,
+		Browsers:      g.browsers,
 		Accounts:      accounts,
 		Recovery:      recoveryKeys{st: sd, db: st, alog: alog, ws: cfg.Workspace}}) // ADR-0045
 	if err != nil {

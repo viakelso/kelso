@@ -76,19 +76,20 @@ KELSO_DIST_REGISTRY=localhost:5000 KELSO_DIST_PLATFORMS="linux/$(go env GOARCH)"
 sh deploy/install.sh --mode compose --release-url "file://$PWD/dist/release" --insecure-skip-verify
 ```
 
-The installer prints the gateway identity and an enrol code for `<origin>/enrol`, each value to copy on a line of its
-own. After you enrol, the admin's Home asks you to save the gateway's recovery key: it is made in your browser and
-shown once, to copy or download ([ADR-0045](docs/adr/0045-recovery-key-handover-in-the-web-admin.md)). The installer
-joins a broker on the same host, which you approve in the admin page after comparing its short authentication
-string. It then offers to create the first connection on the broker host. Without a certificate of your own it makes
-a local CA that can sign only server certificates for the origin's host and names under it: trust that CA in your
-browser first ([deploy/README.md](deploy/README.md#trusting-the-local-ca)); passkeys don't work on a certificate
-error.
+At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address
+(`--origin` says it without the question). It prints an enrol code for `<origin>/enrol`, each value to copy on a line of
+its own. After you enrol, it approves the broker that it started on the same host, and ends with the address to open and
+the CLI's sign-in line. The admin's Home then asks you to save the gateway's recovery key: it is made in your browser and
+shown once, to copy or download ([ADR-0045](docs/adr/0045-recovery-key-handover-in-the-web-admin.md)). Add your first
+connection in the browser, under Connections. Without a certificate of your own the installer makes a local CA that can
+sign only server certificates for the origin's host and names under it: trust that CA in your browser first
+([deploy/README.md](deploy/README.md#trusting-the-local-ca)); passkeys don't work on a certificate error.
 
 Then, from your machine:
 
 ```sh
-kelso login --gateway https://localhost:8443 --gateway-identity kelso-gw:…   # the identity the installer printed
+kelso login --gateway https://localhost:8443 --gateway-identity kelso-gw:…   # the whole line is at the installer's end;
+                                        # with its local CA it also has --tls-binding-only
 kelso connections list
 kelso login --admin                     # 15 minutes at the top level, for admin changes
                                         # (--remote when the browser is on another machine, e.g. over SSH)

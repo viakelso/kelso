@@ -819,7 +819,8 @@
                         "type": "string"
                       },
                       "no_headers": {
-                        "type": "string"
+                        "type": "string",
+                        "pattern": "^[a-z_]+([.][a-z_]+)*$"
                       },
                       "keep": {
                         "type": "array",
@@ -1580,6 +1581,20 @@
                   },
                   "description": "on each route of a long read: the reads whose content a request there returns. The policy decides a raw request on it as those, not as the long read."
                 },
+                "find": {
+                  "type": "object",
+                  "description": "on the GET route of the op that ends a kept item: the broker looks for the one item that the request's body names and hands out only what show names of it. All are JSON pointers.",
+                  "additionalProperties": false,
+                  "required": ["items", "id", "at", "text", "show"],
+                  "properties": {
+                    "items": { "type": "string", "pattern": "^/" },
+                    "id": { "type": "string", "pattern": "^/" },
+                    "at": { "type": "string", "pattern": "^/", "description": "a Unix time in seconds" },
+                    "text": { "type": "string", "pattern": "^/", "description": "compared, never handed out" },
+                    "show": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^/" } },
+                    "keep": { "type": "array", "items": { "type": "string", "pattern": "^/" }, "description": "of the answer around the items" }
+                  }
+                },
                 "verb": {
                   "type": "string",
                   "pattern": "^(imap|smtp)\\.[a-z_]+$",
@@ -2135,7 +2150,8 @@
                     "type": "string"
                   },
                   "no_headers": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^[a-z_]+([.][a-z_]+)*$"
                   },
                   "keep": {
                     "type": "array",

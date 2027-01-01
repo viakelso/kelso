@@ -1048,7 +1048,7 @@ type EventPage struct {
 	Cursor *string `json:"cursor,omitempty"`
 	Events []Event `json:"events"`
 
-	// HeldBack Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+	// HeldBack Sources of which events are queued that this reader can't have, with the reason. The page that reaches the end of the queue (`more` is false) names them all; one before it may name none. Absent when there are none to name. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
 	HeldBack *[]EventsHeldBack `json:"held_back,omitempty"`
 	More     bool              `json:"more"`
 }
@@ -4122,6 +4122,38 @@ func (response CompleteStepUpHandOff204Response) VisitCompleteStepUpHandOffRespo
 }
 
 type BeginUpstreamdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse) VisitOpenBrowserSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response GetBrowserSessionAddressdefaultApplicationProblemPlusJSONResponse) VisitGetBrowserSessionAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CloseBrowserSession204Response struct {
+}
+
+type CloseBrowserSessiondefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
 }

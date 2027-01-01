@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,6 +101,16 @@ type Options struct {
 	// OnRetry, when set, is told about each error the consumer retries and how long it waits first. It must not
 	// block. The error carries no event content.
 	OnRetry func(err error, delay time.Duration)
+	// OnHeldBack (LongPoll), when set, is told of which sources events wait that this reader can't have, and why: once, and again
+	// when that changes; with none when nothing is held back any more. It must not block. A stream doesn't say it.
+	OnHeldBack func([]HeldBack)
+}
+
+// HeldBack is a source of which events are queued that this reader can't have. They stay queued until they expire.
+type HeldBack struct {
+	Source string `json:"source"`
+	Code   string `json:"code"`   // provider_rule: a rule of the service's provider
+	Detail string `json:"detail"` // the rule, whose it is, and what the person can do
 }
 
 // ErrReplaced is returned by Run when another stream of the same subscription replaced this consumer's stream: the
@@ -365,10 +376,13 @@ type page struct {
 	Events []json.RawMessage `json:"events"`
 	Cursor string            `json:"cursor"`
 	More   bool              `json:"more"`
+	// HeldBack is complete only on a page that reaches the end of the queue.
+	HeldBack []HeldBack `json:"held_back"`
 }
 
 func (c *Consumer) runPoll(ctx context.Context, h Handler) error {
 	var b backoff
+	var held []HeldBack
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -387,6 +401,11 @@ func (c *Consumer) runPoll(ctx context.Context, h Handler) error {
 			continue
 		}
 		b.reset()
+		if !p.More && !slices.Equal(held, p.HeldBack) {
+			if held = p.HeldBack; c.opt.OnHeldBack != nil {
+				c.opt.OnHeldBack(held)
+			}
+		}
 		evs := make([]Event, 0, len(p.Events))
 		for _, raw := range p.Events {
 			e, err := parseEvent(raw)

@@ -40,6 +40,9 @@ func (c *Ctx) ByTool() bool {
 	return manifest.UsesTools(c.Op) && (c.Tools || !api)
 }
 
+// HoldsBack implements kit.FilterAware.
+func (c *Ctx) HoldsBack() bool { return !c.Unfiltered }
+
 // CallTool implements kit.ToolCaller.
 func (c *Ctx) CallTool(req *kit.ToolRequest) (json.RawMessage, error) {
 	if err := c.countRequest(); err != nil {

@@ -3375,6 +3375,30 @@ func (r CompleteStepUpHandOffResponse) StatusCode() int {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
+func (r OpenBrowserSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBrowserSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBrowserSessionAddressResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
 func (r ListConnectorsResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
@@ -4541,6 +4565,21 @@ func (c *ClientWithResponses) BeginUpstreamWithBodyWithResponse(ctx context.Cont
 	return ParseBeginUpstreamResponse(rsp)
 }
 
+// OpenBrowserSessionWithResponse Open a browser profile for the agent that asks, or ask a person whether it may.
+//
+// The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-sessions (the `OpenBrowserSession` operationId).
+func (c *ClientWithResponses) OpenBrowserSessionWithResponse(ctx context.Context, body OpenBrowserSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenBrowserSessionResponse, error) {
+	rsp, err := c.OpenBrowserSession(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenBrowserSessionResponse(rsp)
+}
+
 // ConfirmWithPasskeyWithBodyWithResponse Complete a passkey challenge, or the second half of a floor action, with a passkey assertion.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -5213,6 +5252,39 @@ func ParseSignInOptionsResponse(rsp *http.Response) (*SignInOptionsResponse, err
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest WebAuthnRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseOpenBrowserSessionResponse parses an HTTP response from a OpenBrowserSessionWithResponse call
+func ParseOpenBrowserSessionResponse(rsp *http.Response) (*OpenBrowserSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &OpenBrowserSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserSession
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

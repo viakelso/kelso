@@ -231,4 +231,6 @@ type WorkspaceRemoval struct {
 	UnsignedBy             *string
 	UnsignedWhy            *string
 	UnsignedFrom           *int64
+	ScheduledLeft          *int32
+	ScheduledItems         json.RawMessage
 }

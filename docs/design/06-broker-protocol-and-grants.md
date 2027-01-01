@@ -762,8 +762,7 @@ both per connection and **unique per broker**:
 - **Creation cap.** Connections created over the tunnel get the ceiling the gateway proposes, **clipped** to the
   broker's creation cap. The cap is set locally. Its default, written at join, is `access: read`, `ops: ["*"]`,
   `raw: deny`, `mcp: deny`, with the default rates. A new account the gateway connects over the tunnel therefore starts
-  read-only, and writes need `kelso-broker ceiling apply` on the broker host. The installer offers that step for the
-  first connection ([16](16-operations.md#install)). An operator who trusts the gateway for new connections can raise
+  read-only, and writes need `kelso-broker ceiling apply` on the broker host. An operator who trusts the gateway for new connections can raise
   the cap: `kelso-broker join --allow-changes`, which the installer passes only after a yes typed at its terminal, sets
   `access: read_write`, `raw: allow`, `mcp: allow` and `files: allow` and keeps the cap's other fields.
   `files` follows once the broker has met its gateway, which has to know the field, with the limit of 25 MiB if the cap

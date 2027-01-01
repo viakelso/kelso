@@ -26,7 +26,7 @@ func TestParseRawMessage(t *testing.T) {
 		t.Errorf("body %q", got)
 	}
 	att, _ := attachmentsOf("m1", p)
-	if len(att) != 1 || att[0].Name != "a.pdf" || att[0].Size != 6 || att[0].PartID != "1" {
+	if len(att) != 1 || att[0].Name != "a.pdf" || *att[0].Size != 6 || att[0].PartID != "1" {
 		t.Errorf("attachments %+v", att)
 	}
 	if plainDraft(p) {

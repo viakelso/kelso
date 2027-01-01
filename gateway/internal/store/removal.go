@@ -420,17 +420,32 @@ func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int
 
 // StepRemoval records, once, that one of the steps that NoteRemoval doesn't know is done, and writes the entries with it.
 func (i *Identity) StepRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, step RemovalStep, entries ...HomeEntry) error {
-	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
-		var first bool
-		if err := tx.QueryRow(ctx, `SELECT kelso_removal_step($1, $2, $3)`, string(wsp), gen, string(step)).Scan(&first); err != nil || !first {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error { return noteStep(ctx, tx, wsp, gen, step, entries) })
+}
+
+func noteStep(ctx context.Context, tx pgx.Tx, wsp ids.WorkspaceID, gen int64, step RemovalStep, entries []HomeEntry) error {
+	var first bool
+	if err := tx.QueryRow(ctx, `SELECT kelso_removal_step($1, $2, $3)`, string(wsp), gen, string(step)).Scan(&first); err != nil || !first {
+		return err
+	}
+	for _, e := range entries {
+		if err := e.write(ctx, tx); err != nil {
 			return err
 		}
-		for _, e := range entries {
-			if err := e.write(ctx, tx); err != nil {
+	}
+	return nil
+}
+
+// DraftsEnded records, once, that what kelso kept at services is ended, and what is left: how many, and of the first ones the
+// connection and time as JSON. Only the record outlives the workspace.
+func (i *Identity) DraftsEnded(ctx context.Context, wsp ids.WorkspaceID, gen int64, left int, items json.RawMessage, entries ...HomeEntry) error {
+	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		if left > 0 {
+			if _, err := tx.Exec(ctx, `SELECT kelso_removal_scheduled($1, $2, $3, $4)`, string(wsp), gen, left, items); err != nil {
 				return err
 			}
 		}
-		return nil
+		return noteStep(ctx, tx, wsp, gen, StepDrafts, entries)
 	})
 }
 

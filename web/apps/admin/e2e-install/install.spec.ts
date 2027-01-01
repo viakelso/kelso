@@ -197,11 +197,7 @@ function copiedAfter(label: RegExp): RegExp {
   return new RegExp(`${label.source}\\r?\\n\\r?\\n {4}${sgr}(\\S.*?)${sgr}\\r?$`, "m");
 }
 
-async function finishInstall(i: Installer, p: Proc | null): Promise<string> {
-  if (p) {
-    await i.waitFor(/Connector \(github, google, slack; empty to skip\): $/m, 180_000);
-    p.write("\n");
-  }
+async function finishInstall(i: Installer): Promise<string> {
   const r = await i.result();
   expect(r.code, `the installer:\n${r.out}`).toBe(0);
   expectOriginChecked(r.out);
@@ -466,7 +462,7 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       await expect(card.getByTestId("recovery-key-done")).toBeVisible();
       // The installer approves the broker it started, by itself, now that the owner has enrolled.
       await installer.waitFor(/^Approved broker brk_[a-z0-9]+ in group default\.$/m);
-      const out = await finishInstall(installer, tty);
+      const out = await finishInstall(installer);
       gid = out.match(copiedAfter(/Gateway identity \([^)]*\):/))![1]!;
       expect(gid).toMatch(/^kelso-gw:[a-z2-7]+$/);
       expect(out.includes(recoveryKey) || out.includes("kelso-recovery-v1-"), "the installer printed no recovery key").toBe(false);

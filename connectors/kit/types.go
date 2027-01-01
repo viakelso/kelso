@@ -274,6 +274,8 @@ type Error struct {
 	Message    string
 	Reason     string
 	RetryAfter int // seconds, 0 if none
+	// FromTool is an error that the tool itself answered with (isError), not one of the protocol around it.
+	FromTool bool
 }
 
 func (e *Error) Error() string { return string(e.Class) + ": " + e.Message }

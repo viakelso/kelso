@@ -41,6 +41,7 @@ type pretend struct {
 	saving   bool          // what has ended isn't saved yet
 	hangs    chan struct{} // while it is open, every start waits
 	inside   chan struct{} // gets one for each start that waits
+	answered func()        // called after an address was sent, before its answer
 	before   func()        // called before a request for a session is signed
 }
 
@@ -128,6 +129,9 @@ func (f *pretend) Status(_ context.Context, r Run) (Status, error) {
 func (f *pretend) Address(ctx context.Context, r Run) (string, error) {
 	if err := f.sign(ctx); err != nil {
 		return "", err
+	}
+	if f.answered != nil {
+		f.answered()
 	}
 	return "wss://browser.example/" + r.External + "?key=" + f.secret, nil
 }

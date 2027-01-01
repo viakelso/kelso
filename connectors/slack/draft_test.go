@@ -201,7 +201,7 @@ func (rt *draftsRT) RoundTrip(r *http.Request) (*http.Response, error) {
 		if rt.listFail || rt.listFailFrom > 0 && rt.lists >= rt.listFailFrom {
 			return answer(502, `{}`)
 		}
-		var items []map[string]any
+		items := []map[string]any{}
 		for _, m := range rt.msgs {
 			if ch := r.URL.Query().Get("channel"); ch == "" || ch == m.Channel {
 				items = append(items, map[string]any{"id": m.ID, "channel_id": m.Channel, "text": m.Text,
@@ -366,7 +366,7 @@ func TestDraftRenew(t *testing.T) {
 		t.Errorf("the copy: %v; left %s", rt.sched, rt.ids())
 	}
 	if len(last.Tentatives) != 1 || last.Tentatives[0].After != 1 ||
-		string(last.Tentatives[0].Fields) != `{"pending_at":"`+copyAt.Format(time.RFC3339)+`"}` {
+		string(last.Tentatives[0].Fields) != `{"digest":"`+slack.TextDigest("draft text")+`","pending_at":"`+copyAt.Format(time.RFC3339)+`"}` {
 		t.Errorf("tentatives %+v", last.Tentatives)
 	}
 	// The copy's answer can't be read: the listing finds the copy at its fingerprint, and the renewal goes on.
@@ -651,16 +651,20 @@ func TestDraftDiscard(t *testing.T) {
 		rt       *draftsRT
 		left     string
 		released bool
+		gone     bool
 		code     problem.Code // "": no error; "any": some error, not not_found
 	}{
 		{name: "the draft", in: input("Q1", ""), msgs: []draftMsg{old}},
 		{name: "the draft and a pending copy", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{old, pending}},
-		{name: "only the pending copy is left", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{pending}},
+		{name: "the pending copy is already absent", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{old}, gone: true},
+		{name: "only the pending copy is left", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{pending}, gone: true},
 		{name: "tentative, found", in: input("", stamp(copyAt)), msgs: []draftMsg{pending}},
 		{name: "tentative, absent", in: input("", stamp(copyAt)), code: problem.NotFound},
 		{name: "gone", in: input("Q1", ""), code: problem.NotFound},
 		{name: "gone while it is deleted", in: input("Q1", ""), msgs: []draftMsg{old},
-			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage": "invalid_scheduled_message_id"}}, left: "Q1"},
+			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage": "invalid_scheduled_message_id"}}, left: "Q1", gone: true},
+		{name: "the copy is gone while it is deleted", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{old, pending},
+			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage:Q2": "invalid_scheduled_message_id"}}, left: "Q2", gone: true},
 		{name: "rescheduled sooner", in: input("Q1", stamp(copyAt)), msgs: []draftMsg{sooner, pending}, left: "Q1", released: true},
 		{name: "the delete is refused", in: input("Q1", ""), msgs: []draftMsg{old},
 			rt: &draftsRT{refuse: map[string]string{"chat.deleteScheduledMessage": "ratelimited"}}, left: "Q1", code: "any"},
@@ -677,7 +681,7 @@ func TestDraftDiscard(t *testing.T) {
 			rt := &draftsRT{now: at.Unix(), msgs: append(slices.Clone(c.msgs), own1, own2), refuse: c.rt.refuse, lose: c.rt.lose, listFail: c.rt.listFail}
 			b := &conformance.Backend{Client: &http.Client{Transport: rt}, Credential: fakes.SlackBotToken, Variant: "token"}
 			ctx := conformance.NewCtx(t.Context(), m, m.Ops[i], kit.Connection{ID: "con_test", Label: "work", Connector: "slack"}, b, at)
-			ctx.Ops = slack.Connector().Ops
+			// No other op runs for it: after a withdrawal the connection serves this one alone.
 			out, err := slack.DraftDiscard.Invoke(ctx, json.RawMessage(c.in))
 			switch {
 			case c.code == "" && err != nil, c.code == "any" && (err == nil || isCode(err, problem.NotFound)),
@@ -688,12 +692,135 @@ func TestDraftDiscard(t *testing.T) {
 				t.Errorf("left %q, want %q", rt.ids(), want)
 			}
 			if err == nil {
-				if d := out.(slack.Discarded); d.ID == "" || d.Channel != ch || (d.Released != "") != c.released {
+				if d := out.(slack.Discarded); d.ID == "" || d.Channel != ch || (d.Released != "") != c.released || d.Gone != c.gone {
 					t.Errorf("answer %+v", d)
 				}
 			}
 			if len(rt.sched) != 0 {
 				t.Errorf("a discard scheduled %v", rt.sched)
+			}
+		})
+	}
+}
+
+// A page that cannot establish absence leaves cleanup retryable, with no deletion or response content in the error.
+func TestDraftDiscardRejectsUnfaithfulPages(t *testing.T) {
+	m := loadManifest(t)
+	op := m.Ops[slices.IndexFunc(m.Ops, func(o manifest.Op) bool { return o.ID == "slack.draft.discard" })]
+	for name, body := range map[string]string{
+		"list is a string":          `{"ok":true,"scheduled_messages":"private response"}`,
+		"list is null":              `{"ok":true,"scheduled_messages":null}`,
+		"list is missing":           `{"ok":true}`,
+		"item is not an object":     `{"ok":true,"scheduled_messages":["private response"]}`,
+		"item has no id":            `{"ok":true,"scheduled_messages":[{"text":"private response","post_at":1}]}`,
+		"trailing garbage":          `{"ok":true,"scheduled_messages":[]}private response`,
+		"trailing document":         `{"ok":true,"scheduled_messages":[]}{"text":"private response"}`,
+		"cursor is too long":        `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":"` + strings.Repeat("x", 2049) + `"}}`,
+		"cursor is an object":       `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":{"text":"private response"}}}`,
+		"metadata is not an object": `{"ok":true,"scheduled_messages":[],"response_metadata":"private response"}`,
+		"service error":             `{"ok":false,"error":"ratelimited"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := &draftsRT{unread: map[string]string{"chat.scheduledMessages.list": body}}
+			b := &conformance.Backend{Client: &http.Client{Transport: rt}, Credential: fakes.SlackBotToken, Variant: "token"}
+			ctx := conformance.NewCtx(t.Context(), m, op, kit.Connection{ID: "con_test", Connector: "slack"}, b, time.Now())
+			_, err := slack.DraftDiscard.Invoke(ctx, json.RawMessage(`{"channel":"C0KELSOGEN","id":"Q1","posts_at":"2027-01-08T00:00:00Z","digest":"`+slack.TextDigest("draft")+`"}`))
+			if err == nil || isCode(err, problem.NotFound) || strings.Contains(err.Error(), "private response") {
+				t.Errorf("cleanup error: %v", err)
+			}
+			if !slices.Equal(rt.calls, []string{"chat.scheduledMessages.list"}) {
+				t.Errorf("cleanup calls: %v", rt.calls)
+			}
+		})
+	}
+}
+
+// A supported continuation is followed even when no wanted item is on the first page.
+func TestDraftDiscardFollowsTheWholeCursor(t *testing.T) {
+	m := loadManifest(t)
+	op := m.Ops[slices.IndexFunc(m.Ops, func(o manifest.Op) bool { return o.ID == "slack.draft.discard" })]
+	for _, size := range []int{1025, 2048} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			cursor := strings.Repeat("x", size)
+			deleted, pages := false, 0
+			rt := roundTrip(func(r *http.Request) string {
+				if strings.HasSuffix(r.URL.Path, "/chat.deleteScheduledMessage") {
+					deleted = true
+					return `{"ok":true}`
+				}
+				pages++
+				if pages == 1 {
+					return `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":"` + cursor + `"}}`
+				}
+				if pages > 2 || r.URL.Query().Get("cursor") != cursor {
+					t.Fatal("continuation changed")
+				}
+				return `{"ok":true,"scheduled_messages":[{"id":"Q1","channel_id":"C0KELSOGEN","post_at":1799366400,"text":"draft"}]}`
+			})
+			b := &conformance.Backend{Client: &http.Client{Transport: rt}, Credential: fakes.SlackBotToken, Variant: "token"}
+			ctx := conformance.NewCtx(t.Context(), m, op, kit.Connection{ID: "con_test", Connector: "slack"}, b, time.Now())
+			_, err := slack.DraftDiscard.Invoke(ctx, json.RawMessage(`{"channel":"C0KELSOGEN","id":"Q1","posts_at":"2027-01-08T00:00:00Z","digest":"`+slack.TextDigest("draft")+`"}`))
+			if err != nil || !deleted || pages != 2 {
+				t.Fatalf("error %v, deleted %v, pages %d", err, deleted, pages)
+			}
+		})
+	}
+}
+
+// Optional text and unrelated fields must not prevent deletion of a draft identified by its recorded ID.
+func TestDraftDiscardWithOptionalFields(t *testing.T) {
+	m := loadManifest(t)
+	op := m.Ops[slices.IndexFunc(m.Ops, func(o manifest.Op) bool { return o.ID == "slack.draft.discard" })]
+	const old = `{"id":"Q1","channel_id":"C0KELSOGEN","post_at":1799366400}`
+	for name, items := range map[string]string{
+		"another item without text":                 strings.TrimSuffix(old, "}") + `,"text":"draft"}` + `,{"id":"Q9","channel_id":"C0KELSOGEN","post_at":1799366460}`,
+		"the recorded item without text":            old,
+		"unrelated optional fields of another kind": old + `,{"id":"Q9","post_at":{},"text":[]}`,
+		"unknown fields":                            `{"id":"Q1","channel_id":"C0KELSOGEN","post_at":1799366400,"text":"draft","future":{"nested":true}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			deleted := false
+			b := &conformance.Backend{Credential: fakes.SlackBotToken, Variant: "token", Client: &http.Client{Transport: roundTrip(func(r *http.Request) string {
+				if strings.HasSuffix(r.URL.Path, "/chat.deleteScheduledMessage") {
+					deleted = true
+					return `{"ok":true}`
+				}
+				return `{"ok":true,"scheduled_messages":[` + items + `],"warning":{"future":[]}}`
+			})}}
+			ctx := conformance.NewCtx(t.Context(), m, op, kit.Connection{ID: "con_test", Connector: "slack"}, b, time.Now())
+			_, err := slack.DraftDiscard.Invoke(ctx, json.RawMessage(`{"channel":"C0KELSOGEN","id":"Q1","posts_at":"2027-01-08T00:00:00Z","digest":"`+slack.TextDigest("draft")+`"}`))
+			if err != nil || !deleted {
+				t.Fatalf("error %v, deleted %v", err, deleted)
+			}
+		})
+	}
+}
+
+// A possible pending copy without comparison text is uncertain, while another time rules it out.
+func TestDraftDiscardNeedsTextForAPossibleCopy(t *testing.T) {
+	m := loadManifest(t)
+	op := m.Ops[slices.IndexFunc(m.Ops, func(o manifest.Op) bool { return o.ID == "slack.draft.discard" })]
+	for name, c := range map[string]struct {
+		candidate string
+		bad       bool
+	}{
+		"other time":                     {`{"id":"Q9","post_at":1799452860}`, false},
+		"same time without text":         {`{"id":"Q9","post_at":1799452800}`, true},
+		"same time with unreadable text": {`{"id":"Q9","post_at":1799452800,"text":{}}`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deleted := false
+			b := &conformance.Backend{Credential: fakes.SlackBotToken, Variant: "token", Client: &http.Client{Transport: roundTrip(func(r *http.Request) string {
+				if strings.HasSuffix(r.URL.Path, "/chat.deleteScheduledMessage") {
+					deleted = true
+					return `{"ok":true}`
+				}
+				return `{"ok":true,"scheduled_messages":[{"id":"Q1","channel_id":"C0KELSOGEN","post_at":1799366400},` + c.candidate + `]}`
+			})}}
+			ctx := conformance.NewCtx(t.Context(), m, op, kit.Connection{ID: "con_test", Connector: "slack"}, b, time.Now())
+			_, err := slack.DraftDiscard.Invoke(ctx, json.RawMessage(`{"channel":"C0KELSOGEN","id":"Q1","posts_at":"2027-01-08T00:00:00Z","pending_at":"2027-01-09T00:00:00Z","digest":"`+slack.TextDigest("draft")+`"}`))
+			if (err != nil) != c.bad || deleted == c.bad || err != nil && isCode(err, problem.NotFound) {
+				t.Fatalf("error %v, deleted %v", err, deleted)
 			}
 		})
 	}

@@ -31,7 +31,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/sigstore"
 	"viakelso.com/kelso/pkg/gatewayid"
@@ -529,6 +528,34 @@ func removeFile(t *testing.T, p string) {
 	}
 }
 
+// TestInstallerSaysWhereAReleaseComesFrom: nothing is published until the installer pins a verifier, and a local
+// release may not be built yet. Both say so and what to run instead, before anything is downloaded or written.
+func TestInstallerSaysWhereAReleaseComesFrom(t *testing.T) {
+	t.Parallel()
+	empty := t.TempDir()
+	for _, c := range []struct{ name, mode, url, says, build string }{
+		{"the default address", "compose", "", "no kelso release is published yet", "KELSO_DIST_REGISTRY=localhost:5000 "},
+		{"the default address, binaries", "binary", "", "no kelso release is published yet", "KELSO_DIST_PLATFORMS="},
+		{"an empty folder", "compose", "file://" + empty, "there is no release in " + empty, "KELSO_DIST_REGISTRY=localhost:5000 "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			dir := filepath.Join(home, "kelso")
+			env := append(installEnv(t, home, &testRelease{}, map[string]string{"docker": "#!/bin/sh\nexit 0\n",
+				"curl": "#!/bin/sh\necho curl was called\nexit 22\n"}), "KELSO_RELEASE_URL="+c.url)
+			out, err := runInstaller(t, env, "", "--mode", c.mode, "--dir", dir)
+			if err == nil || !strings.Contains(out, c.says) || !strings.Contains(out, c.build) || !strings.Contains(out, "make dist") ||
+				!strings.Contains(out, "sh deploy/install.sh --mode "+c.mode+" --release-url ") || strings.Contains(out, "curl was called") {
+				t.Fatalf("installer: %v\n%s", err, out)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "installed")); err == nil {
+				t.Error("the installer left an install behind")
+			}
+		})
+	}
+}
+
 // fakeGID is the gateway identity the fake docker's `gateway init` prints.
 var fakeGID = "kelso-gw:" + strings.Repeat("a", 52)
 
@@ -541,6 +568,15 @@ const fakeDocker = `#!/bin/sh
 log=$FAKE_DOCKER_LOG
 printf 'docker %s\n' "$*" >>"$log"
 [ "$*" != 'compose version' ] || exit 0
+# The scripts in the install folder: no broker runs, and the program's own arguments are shown one by one.
+if [ -n "${FAKE_SCRIPTS:-}" ]; then
+	[ -z "${KELSO_DATABASE_URL:-}" ] || { echo "fake docker: KELSO_DATABASE_URL leaked into compose" >&2; exit 1; }
+	case "$*" in *' ps -q '*) exit 0 ;; esac
+	printf docker
+	for a; do case $a in 'a b' | c) printf '|%s' "$a" ;; *) printf ' %s' "$a" ;; esac; done
+	echo
+	exit 0
+fi
 # Compose prefers the environment to .env: the installer's own KELSO_DATABASE_URL must not reach it.
 [ -z "${KELSO_BROKER_NETWORK:-}" ] || { echo "fake docker: KELSO_BROKER_NETWORK leaked into compose" >&2; exit 1; }
 [ -z "${KELSO_DATABASE_URL:-}" ] || { echo "fake docker: KELSO_DATABASE_URL leaked into compose" >&2; exit 1; }
@@ -564,6 +600,7 @@ case "$*" in
 		printf '{"gateway_identity":"%s","identity_created":false,"bootstrapped":false,"recovery_key_set":false}\n' "$FAKE_GID"
 	fi
 	touch "$log.init"
+	[ -z "${FAKE_INIT_INTERRUPTED:-}" ] || exit 1
 	exit 0 ;;
 *' run --rm -T gateway admin join-token --json')
 	stdin
@@ -588,6 +625,7 @@ case "$*" in
 *' stop -t 60 gateway') [ -z "${FAKE_STOP_FAILS:-}" ] || exit 1; : >"$log.stopped"; exit 0 ;;
 *' up -d gateway') rm -f "$log.stopped"; exit 0 ;;
 *' up -d broker') : >"$log.asked"; exit 0 ;;
+*' exec -T broker /usr/local/bin/kelso connection list') printf '%s\n' "${FAKE_CONNECTIONS:-[]}"; exit 0 ;;
 *' exec -T broker /usr/local/bin/kelso status')
 	# Asked first, no broker runs yet: status works, and says so. Then one of another release answers, not restarted
 	# yet; then the one just installed.
@@ -637,6 +675,44 @@ func TestInstallerComposeFlow(t *testing.T) {
 		}
 		return string(b)
 	}
+
+	// An installer that stopped halfway leaves a connection without an account. The next run says how to go on with it,
+	// and doesn't name one that is connected.
+	t.Run("a half-made connection", func(t *testing.T) {
+		env, dir, _ := setup(t, join(fakeGID, origin))
+		env = append(env, `FAKE_CONNECTIONS=[
+  { "id": "con_half", "connector": "github", "status": "active" },
+  { "id": "con_whole", "connector": "slack", "account": "T1", "status": "active" }
+]`)
+		for range 2 {
+			out, err := runInstaller(t, env, "", "--mode", "compose", "--dir", dir, "--origin", origin, "--answers-from-stdin")
+			if err != nil || !strings.Contains(out, origin+"/connections/con_half") ||
+				!strings.Contains(out, dir+"/kelso-broker connection delete --connection con_half") || strings.Contains(out, "con_whole") {
+				t.Fatalf("installer: %v\n%s", err, out)
+			}
+		}
+	})
+
+	t.Run("resume after init before the owner enrols", func(t *testing.T) {
+		env, dir, _ := setup(t, join(fakeGID, origin))
+		args := []string{"--mode", "compose", "--dir", dir, "--origin", origin, "--answers-from-stdin"}
+		if out, err := runInstaller(t, append(slices.Clone(env), "FAKE_INIT_INTERRUPTED=1"), "\n", args...); err == nil || !strings.Contains(out, "kelso-gateway init failed") {
+			t.Fatalf("interrupted init: %v\n%s", err, out)
+		}
+		writeFile(t, filepath.Join(dir, "installed"), []byte("tls self-signed\n"))
+		cert, err := os.ReadFile(filepath.Join(dir, "secrets", "tls_cert.pem"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := runInstaller(t, env, "\n", args...)
+		if err != nil || !strings.Contains(out, "Import it as an authority") || !strings.Contains(out, dir+"/ca/kelso-ca.pem") ||
+			!strings.Contains(out, "gets a new code with:") || strings.Contains(out, "ABCD-EFGH") {
+			t.Fatalf("resume without a new CA or enrol code: %v\n%s", err, out)
+		}
+		if after, err := os.ReadFile(filepath.Join(dir, "secrets", "tls_cert.pem")); err != nil || !bytes.Equal(cert, after) {
+			t.Fatalf("resume replaced the certificate: %v", err)
+		}
+	})
 
 	t.Run("install, re-run, downgrade", func(t *testing.T) {
 		env, dir, log := setup(t, join(fakeGID, origin))
@@ -754,10 +830,28 @@ func TestInstallerComposeFlow(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// What a page calls kelso-gateway and kelso-broker is a script of that name here, for this user alone. The
+		// shell's own KELSO_ variables don't reach compose, and arguments arrive as they were given.
+		for name, call := range map[string]string{"kelso-gateway": "run --rm -T gateway", "kelso-broker": "run --rm -T broker"} {
+			script := filepath.Join(dir, name)
+			if fi, err := os.Stat(script); err != nil || fi.Mode().Perm() != 0o700 {
+				t.Errorf("%s: %v, want mode 700", script, err)
+			}
+			if !strings.Contains(out, script) {
+				t.Errorf("the installer doesn't name %s:\n%s", script, out)
+			}
+			cmd := exec.Command(script, "a b", "c") //nolint:gosec // G204: what the installer wrote
+			cmd.Env = append(slices.Clone(env), "KELSO_DATABASE_URL=postgres://elsewhere/x", "FAKE_SCRIPTS=1")
+			got, err := cmd.Output()
+			if want := "docker compose --project-directory " + dir + " -f " + dir + "/compose.yaml " + call + "|a b|c\n"; err != nil || string(got) != want {
+				t.Errorf("%s: %v %q, want %q", name, err, got, want)
+			}
+		}
 		// A re-run upgrades: same identity, no new join (the broker's enrolment is kept), the services restarted.
 		before := len(calls)
 		out, err = runInstaller(t, env, "", args...)
-		if err != nil || !strings.Contains(out, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+fakeGID) ||
+		if err != nil || !strings.Contains(out, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+fakeGID+"\n\nDone\nOpen kelso:\n\n    "+origin+"\n\n"+
+			"Sign in with the CLI:\n\n    kelso login --gateway "+origin+" --gateway-identity "+fakeGID+" --tls-binding-only\n") ||
 			strings.Contains(out, "Join command") {
 			t.Fatalf("re-run: %v\n%s", err, out)
 		}
@@ -872,8 +966,8 @@ func TestInstallerComposeFlow(t *testing.T) {
 	})
 
 	// curl … | sh: the script is the installer's stdin, so no child may read it. Under bash (which reads a piped
-	// script a byte at a time) and the system sh, the run goes past every docker call to the first prompt, which
-	// finds no terminal; nothing of the script reached a container.
+	// script a byte at a time) and the system sh, the run goes past every docker call to its end: without a terminal
+	// nothing is asked, and nothing of the script reached a container.
 	script, err := os.ReadFile(installScript)
 	if err != nil {
 		t.Fatal(err)
@@ -885,7 +979,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 			}
 			env, dir, log := setup(t, join(fakeGID, origin))
 			out, err := runShell(t, shell, env, bytes.NewReader(script), "-s", "--", "--mode", "compose", "--dir", dir, "--origin", origin)
-			if err == nil || !strings.Contains(out, "no terminal to ask on") {
+			if err != nil || !strings.Contains(out, "\nDone\n") {
 				t.Fatalf("%s -s < install.sh: %v\n%s", shell, err, out)
 			}
 			if calls := readLog(t, log); !strings.Contains(calls, "gateway init") || !strings.Contains(calls, "up -d gateway") {
@@ -1151,11 +1245,6 @@ func TestInstallBinaryMode(t *testing.T) {
 	}
 	answers, answer := io.Pipe()
 	t.Cleanup(func() { _ = answer.Close() })
-	say := func(s string) {
-		if _, err := io.WriteString(answer, s+"\n"); err != nil {
-			t.Fatalf("answer the installer: %v", err)
-		}
-	}
 	args := []string{installScript, "--mode", "binary", "--origin", w.origin, "--dir", dir, "--prefix", prefix,
 		"--answers-from-stdin"}
 	// --listen binds the gateway to the one address given; the readiness check connects there.
@@ -1222,35 +1311,15 @@ func TestInstallBinaryMode(t *testing.T) {
 	h.run = w.start("kelso-broker (installed unit)", h.env(), nil, "sh", "-c", brRun)
 	waitFor(t, "the broker to connect", 30*time.Second, func() bool { return w.brokerConnected(b, h.id) })
 
-	// 6. GitHub on this host: the OAuth app secret typed into the installer, the consent in the browser.
-	w.waitOutput(inst, regexp.MustCompile(`(Connector \(github)`), 60*time.Second)
-	say("github")
-	say("") // label: the default
-	say(fakes.GitHubClient.ID)
-	say(fakes.GitHubClient.Secret)
-	url := w.waitOutput(inst, regexp.MustCompile(`\n  (https://github\.com/login/oauth/authorize\?\S+)`), 30*time.Second)
-	w.followOAuth(b, url)
-	w.waitOutput(inst, regexp.MustCompile(`(Ceiling: read or read_write)`), 60*time.Second)
-	say("read_write")
-	say("")            // ops: *
-	say("")            // raw: deny
-	_ = answer.Close() // the last answer: exec waits for its stdin to close
+	_ = answer.Close() // nothing is asked any more: exec waits for its stdin to close
 	select {
 	case <-inst.Done:
 	case <-time.After(60 * time.Second):
 		t.Fatalf("the installer didn't finish:\n%s", inst.Out.String())
 	}
-	if inst.Err != nil || !regexp.MustCompile(`\nDone\nSign in with the CLI:\n\n    kelso login --gateway \S+ --gateway-identity kelso-gw:[a-z2-7]+ --tls-binding-only\n`).MatchString(inst.Out.String()) {
+	if inst.Err != nil || !regexp.MustCompile(`\nDone\nOpen kelso:\n\n    https://\S+\n\nSign in with the CLI:\n\n    kelso login --gateway \S+ --gateway-identity kelso-gw:[a-z2-7]+ --tls-binding-only\n`).MatchString(inst.Out.String()) {
 		t.Fatalf("installer (the local CA: the CLI trusts the binding): %v\n%s", inst.Err, inst.Out.String())
 	}
-	if strings.Contains(inst.Out.String(), fakes.GitHubClient.Secret) {
-		t.Fatal("the installer echoed the OAuth client secret")
-	}
-	con := regexp.MustCompile(`\((con_[a-z0-9]+)\) is ready`).FindStringSubmatch(inst.Out.String())
-	if con == nil {
-		t.Fatalf("no connection id in:\n%s", inst.Out.String())
-	}
-
 	// What it did as root: two system users, each owning its state; every command as the service's user; the
 	// broker joined with --binding-only (a self-signed gateway); no database URL on any command line.
 	rl, err := os.ReadFile(rootLog)
@@ -1266,7 +1335,6 @@ func TestInstallBinaryMode(t *testing.T) {
 		"runuser -u kelso-gateway -- " + filepath.Join(prefix, "kelso-gateway") + " init --json --origin " + w.origin + "\n",
 		"runuser -u kelso-broker -- " + filepath.Join(prefix, "kelso-broker") + " join --gateway " + w.origin,
 		" --binding-only\n",
-		"runuser -u kelso-broker -- " + filepath.Join(prefix, "kelso-broker") + " oauth start",
 	} {
 		if !bytes.Contains(rl, []byte(want)) {
 			t.Errorf("as root, the installer didn't %q:\n%s", want, rl)
@@ -1323,9 +1391,8 @@ func TestInstallBinaryMode(t *testing.T) {
 		}
 	}
 
-	// The owner adopts it; its ceiling stays what the host set.
-	c := w.adopt(b, con[1], "github", "approve-writes")
-	if c.AccountID == nil || *c.AccountID != "583231" || c.StoredCeiling == nil || c.StoredCeiling.Access != "read_write" {
+	// GitHub on this host, with the operator's own commands: the owner adopts it, and its ceiling stays what the host set.
+	if c := w.addGitHubAtBroker(b, h, "github"); c.AccountID == nil || *c.AccountID != "583231" || c.StoredCeiling == nil || c.StoredCeiling.Access != "read_write" {
 		t.Fatalf("adopted connection %+v", c)
 	}
 	cli := w.newCLI("owner-cli")
@@ -1398,7 +1465,7 @@ func TestInstallBinaryMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	rerun, rerunErr, err := w.run("install.sh (again)", rerunEnv, "", "sh", rerunArgs...)
-	if rerun += rerunErr; err != nil || !strings.Contains(rerun, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+w.gid) ||
+	if rerun += rerunErr; err != nil || !strings.Contains(rerun, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+w.gid+"\n\nDone\nOpen kelso:\n\n    "+w.origin+"\n") ||
 		strings.Contains(rerun, "Join command") || !strings.Contains(rerun, "fake systemctl: restart kelso-broker") ||
 		strings.Contains(rerun, "database URL") {
 		t.Fatalf("re-run: %v\n%s", err, rerun)
@@ -1660,7 +1727,7 @@ esac
 	for _, c := range []struct{ mode, root, want string }{
 		{"binary", "1", "sudo /usr/local/bin/kelso-gateway"},
 		{"binary", "0", "/usr/local/bin/kelso-gateway"},
-		{"compose", "1", "docker compose --project-directory /root/kelso -f /root/kelso/compose.yaml run --rm -T gateway"},
+		{"compose", "1", "/root/kelso/kelso-gateway"},
 	} {
 		out, err := exec.Command("sh", "-c", hint+`MODE=$1 ROOT=$2 PREFIX=/usr/local/bin DIR=/root/kelso; gw_host_command`, "sh", c.mode, c.root).Output() //nolint:gosec // G204: the installer's own function
 		if err != nil || string(out) != c.want {
@@ -1808,8 +1875,8 @@ func TestInstallerUnverifiedDatabase(t *testing.T) {
 // TestInstallerRerunKeepsSettings: what a real upgrade in binary mode once lost on the
 // installer's re-run. The re-run keeps every line an operator added to gateway.env and broker.env (not only the web
 // session timeouts), keeps the installed origin when --origin is not given (it reset it to https://localhost:8443),
-// and warns when --origin moves it. A release directory without another platform's CLI build (an operator who copied
-// only this host's) installs with a warning instead of stopping. Without root and without a database, so init fails;
+// and refuses another --origin before writing files. A release directory without another platform's CLI build
+// (an operator who copied only this host's) installs with a warning instead of stopping. Without root and without a database, so init fails;
 // everything checked here is written before it runs.
 func TestInstallerRerunKeepsSettings(t *testing.T) {
 	t.Parallel()
@@ -1920,11 +1987,65 @@ func TestInstallerRerunKeepsSettings(t *testing.T) {
 		t.Fatalf("an invalid --origin on a re-run: %v\n%s", err, out)
 	}
 
-	// --origin still moves it, with a warning.
+	// Another origin is refused before rewriting the installed files.
 	const moved = "https://127.0.0.2:9443"
-	out, _ = runInstaller(t, env, "", append(args, "--origin", moved)...)
-	if !strings.Contains(out, "WARNING: changing the origin from "+origin+" to "+moved) || !strings.Contains(read(gwEnv), "KELSO_ORIGIN='"+moved+"'\n") {
-		t.Fatalf("--origin on a re-run:\n%s\n%s", out, read(gwEnv))
+	writeFile(t, filepath.Join(dir, "installed"), []byte("tls self-signed\n"))
+	before, state := read(gwEnv), read(filepath.Join(dir, "installed"))
+	out, err = runInstaller(t, env, "", append(args, "--origin", moved)...)
+	if err == nil || !strings.Contains(out, "--origin cannot change it") || read(gwEnv) != before || read(filepath.Join(dir, "installed")) != state {
+		t.Fatalf("--origin on a re-run: %v\n%s", err, out)
+	}
+}
+
+// TestInstallerRefusesShortDNSNames: --origin must not leave an installation the gateway cannot initialise.
+func TestInstallerRefusesShortDNSNames(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "kelso")
+	out, err := runInstaller(t, os.Environ(), "", "--mode", "compose", "--dir", dir, "--origin", "https://kelso")
+	if err == nil || !strings.Contains(out, "full DNS name") {
+		t.Fatalf("short name: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("short name wrote the install directory: %v", err)
+	}
+}
+
+// TestInstallerEquivalentOrigin: an upgrade accepts the same origin in another spelling and keeps the stored one.
+func TestInstallerEquivalentOrigin(t *testing.T) {
+	fns := installerFunc(t, "die", "matches", "installed_origin", "choose_origin", "split_origin", "origin_changed")
+	for _, mode := range []string{"binary", "compose"} {
+		for _, tc := range []struct {
+			stored, requested string
+			refused           bool
+		}{
+			{"https://kelso.example.org", "https://KELSO.example.org:443/", false},
+			{"https://KELSO.example.org:443", "https://kelso.example.org", false},
+			{"HTTPS://KELSO.example.org:443/", "https://kelso.example.org", false},
+			{"https://kelso.example.org", "HTTPS://kelso.example.org/", false},
+			{"https://kelso.example.org:443", "https://kelso.example.org:8443", true},
+			{"https://kelso.example.org", "https://other.example.org", true},
+		} {
+			t.Run(mode+"/"+tc.stored+"/"+tc.requested, func(t *testing.T) {
+				dir := t.TempDir()
+				path, content := filepath.Join(dir, ".env"), "KELSO_ORIGIN="+tc.stored+"\n"
+				if mode == "binary" {
+					path = filepath.Join(dir, "etc", "gateway", "gateway.env")
+					content = "KELSO_ORIGIN='" + tc.stored + "'\n"
+				}
+				writeFile(t, path, []byte(content))
+				cmd := exec.Command("sh", "-c", fns+`MODE=$1 DIR=$2 ORIGIN=$3; choose_origin; split_origin || die "$ORIGIN_PROBLEM"; origin_changed; printf '%s\n' "$ORIGIN"`, "sh", mode, dir, tc.requested) //nolint:gosec // G204: the installer's own functions
+				out, err := cmd.CombinedOutput()
+				if tc.refused {
+					if err == nil || !bytes.Contains(out, []byte("--origin cannot change it")) {
+						t.Fatalf("different origin: %v %s", err, out)
+					}
+				} else if err != nil || string(out) != tc.stored+"\n" {
+					t.Fatalf("same origin: %v %s", err, out)
+				}
+				if after, err := os.ReadFile(path); err != nil || string(after) != content {
+					t.Fatalf("stored address changed: %v", err)
+				}
+			})
+		}
 	}
 }
 
