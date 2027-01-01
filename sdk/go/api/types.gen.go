@@ -79,19 +79,19 @@ func (e ActionCategory) Valid() bool {
 
 // Defines values for AgentPairingChoiceReach.
 const (
-	AgentPairingChoiceReachAll        AgentPairingChoiceReach = "all"
-	AgentPairingChoiceReachConnection AgentPairingChoiceReach = "connection"
-	AgentPairingChoiceReachPersonal   AgentPairingChoiceReach = "personal"
+	PairingAll        AgentPairingChoiceReach = "all"
+	PairingConnection AgentPairingChoiceReach = "connection"
+	PairingPersonal   AgentPairingChoiceReach = "personal"
 )
 
 // Valid indicates whether the value is a known member of the AgentPairingChoiceReach enum.
 func (e AgentPairingChoiceReach) Valid() bool {
 	switch e {
-	case AgentPairingChoiceReachAll:
+	case PairingAll:
 		return true
-	case AgentPairingChoiceReachConnection:
+	case PairingConnection:
 		return true
-	case AgentPairingChoiceReachPersonal:
+	case PairingPersonal:
 		return true
 	default:
 		return false
@@ -3037,22 +3037,22 @@ func (e Level) Valid() bool {
 
 // Defines values for LoginReach.
 const (
-	LoginReachAll      LoginReach = "all"
-	LoginReachBundles  LoginReach = "bundles"
-	LoginReachFixed    LoginReach = "fixed"
-	LoginReachPersonal LoginReach = "personal"
+	All              LoginReach = "all"
+	Bundles          LoginReach = "bundles"
+	Fixed            LoginReach = "fixed"
+	PersonalAccounts LoginReach = "personal"
 )
 
 // Valid indicates whether the value is a known member of the LoginReach enum.
 func (e LoginReach) Valid() bool {
 	switch e {
-	case LoginReachAll:
+	case All:
 		return true
-	case LoginReachBundles:
+	case Bundles:
 		return true
-	case LoginReachFixed:
+	case Fixed:
 		return true
-	case LoginReachPersonal:
+	case PersonalAccounts:
 		return true
 	default:
 		return false
@@ -5143,7 +5143,7 @@ type AgentLimits struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only together are refused.
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
 	PersonalOnly *bool `json:"personal_only,omitempty"`
 
 	// ReadOnly The agent may change nothing, on any connection.
@@ -5167,7 +5167,7 @@ type AgentLimitsView struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only together are refused.
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
 	PersonalOnly *bool `json:"personal_only,omitempty"`
 
 	// ReadOnly The agent may change nothing, on any connection.

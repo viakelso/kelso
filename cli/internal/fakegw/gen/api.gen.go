@@ -19,11 +19,11 @@ import (
 // Valid indicates whether the value is a known member of the AgentPairingChoiceReach enum.
 func (e AgentPairingChoiceReach) Valid() bool {
 	switch e {
-	case AgentPairingChoiceReachAll:
+	case PairingAll:
 		return true
-	case AgentPairingChoiceReachConnection:
+	case PairingConnection:
 		return true
-	case AgentPairingChoiceReachPersonal:
+	case PairingPersonal:
 		return true
 	default:
 		return false

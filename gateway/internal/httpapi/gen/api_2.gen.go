@@ -289,22 +289,22 @@ func (e HealthStatus) Valid() bool {
 
 // Defines values for LoginReach.
 const (
-	LoginReachAll      LoginReach = "all"
-	LoginReachBundles  LoginReach = "bundles"
-	LoginReachFixed    LoginReach = "fixed"
-	LoginReachPersonal LoginReach = "personal"
+	All              LoginReach = "all"
+	Bundles          LoginReach = "bundles"
+	Fixed            LoginReach = "fixed"
+	PersonalAccounts LoginReach = "personal"
 )
 
 // Valid indicates whether the value is a known member of the LoginReach enum.
 func (e LoginReach) Valid() bool {
 	switch e {
-	case LoginReachAll:
+	case All:
 		return true
-	case LoginReachBundles:
+	case Bundles:
 		return true
-	case LoginReachFixed:
+	case Fixed:
 		return true
-	case LoginReachPersonal:
+	case PersonalAccounts:
 		return true
 	default:
 		return false

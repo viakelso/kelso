@@ -86,14 +86,16 @@ identify service content and keep its words distinct from kelso's instructions.
 
 On the agent's machine, pair it with kelso in a directory of its own. No personal CLI sign-in is needed. Compare the
 name, machine and key fingerprint in your terminal with the pairing page, then confirm with your passkey. The default
-reaches all of your own accounts, including later ones; the page also offers only one named account. Workspace accounts
-and other people's accounts need a separate choice. Permission settings and broker limits still apply.
+reaches all of your own accounts, including later ones. Add `--connection ID` to offer **Only this account** on the
+page; copy its id from the connection page. Workspace accounts and other people's accounts need a separate choice.
+Permission settings and broker limits still apply.
 
-Use the gateway address and identity printed by the installer. Keep `kelso` on PATH in the shell that starts the client.
+Use the gateway address and identity printed by the installer. For the default local-CA install, include
+`--tls-binding-only`, as below. Keep `kelso` on PATH in the shell that starts the client.
 
 ```sh
 kelso agent pair my-agent --out "$HOME/.config/kelso-agent" \
-  --gateway https://localhost:8443 --gateway-identity kelso-gw:…
+  --gateway https://localhost:8443 --gateway-identity kelso-gw:… --tls-binding-only
 
 # Claude Code
 claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- kelso mcp

@@ -120,15 +120,29 @@ func TestAgentPairingReachSurvivesMCPAndRefresh(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if reach == "personal" {
+				req := e.tokenReq(nil, core.TokenRequest{GrantType: tokens.GrantTokenExchange, SubjectToken: r.AccessToken, SubjectTokenType: tokens.TokenTypeAccess, Resource: issuer + "/mcp", ClientID: "kelso-cli", KelsoSession: "new"})
+				req.DPoP = e.proof(k, req.Method, req.URL, tokenstest.ProofOpts{AccessToken: r.AccessToken})
+				if _, err := e.svc.Token(e.ctx, e.wsp, req); code(err) != problem.SessionInheritRequired {
+					t.Fatalf("pairing resource exchange started a clean session: %v", err)
+				}
+			}
 			mcp, err := e.resourceExchange(r.AccessToken, k, r.AccessToken, issuer+"/mcp", "")
 			if err != nil {
 				t.Fatal(err)
 			}
+			if _, err := e.resourceExchange(mcp.AccessToken, k, mcp.AccessToken, issuer+"/v1", ""); oauthCode(err) != "invalid_grant" {
+				t.Fatalf("MCP child moved back to the API: %v", err)
+			}
 			later := e.connection("later", e.owner)
+			root := e.mustVerify(r.AccessToken, k)
 			for _, item := range []struct{ token, resource string }{{r.AccessToken, "/v1"}, {mcp.AccessToken, "/mcp"}} {
 				p, err := e.verify(item.token, k, item.resource)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if p.CountsFor != root.Family {
+					t.Fatal("resource use did not belong to the paired agent's own login")
 				}
 				for _, c := range []string{own, later, shared, other} {
 					want := c == own || reach == "all" || reach == "personal" && c == later
@@ -206,6 +220,7 @@ func TestAgentPairingRejectsChangedReviewAndInvalidChoices(t *testing.T) {
 	if _, err := e.poll(k, g.DeviceCode); oauthCode(err) != "authorization_pending" {
 		t.Fatalf("refusal consumed pairing: %v", err)
 	}
+	e.clock.Advance(6 * time.Second)
 	e.pairApprove(g, core.AgentPairingChoice{Reach: "personal"})
 	r, err := e.poll(k, g.DeviceCode)
 	if err != nil {
@@ -298,6 +313,21 @@ func TestAgentPairingMixedLoginReachIsShownAccurately(t *testing.T) {
 	after, err := e.svc.AgentLimits(e.ctx, e.web(e.owner), agent)
 	if err != nil || !slices.Contains(after.Connections, later) || after.Version == now.Version {
 		t.Fatal("mixed limits did not notice another personal account")
+	}
+	e.noLeaks()
+}
+
+// An ordinary API-only agent login does not gain a resource that its person left out.
+func TestAgentPairingExchangeDoesNotWidenOtherAgentLogins(t *testing.T) {
+	e := setup(t)
+	a, k := e.agent(e.web(e.owner), "api-only")
+	login, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, core.AgentLoginRequest{Resources: []string{"api"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := e.mustRefreshAt(k, login.RefreshTokens["/v1"])
+	if _, err := e.resourceExchange(r.AccessToken, k, r.AccessToken, issuer+"/mcp", ""); oauthCode(err) != "invalid_grant" {
+		t.Fatalf("API-only login gained MCP: %v", err)
 	}
 	e.noLeaks()
 }

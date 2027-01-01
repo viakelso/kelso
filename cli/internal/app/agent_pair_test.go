@@ -68,3 +68,40 @@ func TestAgentPairingResumesWithoutAPersonalLogin(t *testing.T) {
 		t.Fatal("an existing login was changed")
 	}
 }
+
+// A lost session read after collection must resume the saved login, rather than asking for a second agent.
+func TestAgentPairingFinishesAfterTheTokenWasSaved(t *testing.T) {
+	h := newHarness(t)
+	h.g.AgentAccess = &gen.AccessEnd{}
+	h.g.MeUnavailable.Store(true)
+	dir := filepath.Join(t.TempDir(), "agent")
+	args := []string{"agent", "pair", "triage", "--out", dir, "--gateway", h.g.URL(), "--gateway-identity", h.g.Fingerprint(), "--no-prompts", "--tls-binding-only"}
+	if r := h.run(args...); r.code == 0 {
+		t.Fatal("the unavailable session read succeeded")
+	}
+	target := config.Store{Dir: dir}
+	before, err := target.Tokens().Load(t.Context())
+	if err != nil {
+		t.Fatal("the collected login was lost")
+	}
+	if p, err := target.LoadPairing(); err != nil || p == nil {
+		t.Fatal("the completion was not left resumable")
+	}
+	h.g.MeUnavailable.Store(false)
+	if r := h.run(args...); r.code != 0 {
+		t.Fatalf("finishing the saved pairing failed: %d %s", r.code, r.err)
+	}
+	after, err := target.Tokens().Load(t.Context())
+	if err != nil || before.Refresh != after.Refresh {
+		t.Fatal("completion replaced the collected login")
+	}
+	if p, err := target.LoadPairing(); err != nil || p != nil {
+		t.Fatal("completed pairing kept its pending code")
+	}
+	if len(h.g.DeviceScopes) != 1 {
+		t.Fatal("completion started another pairing")
+	}
+	if _, err := (config.Store{Dir: h.dir}).Tokens().Load(t.Context()); !errors.Is(err, kelso.ErrSignedOut) {
+		t.Fatal("completion created a personal CLI login")
+	}
+}

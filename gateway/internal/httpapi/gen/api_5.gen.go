@@ -18,9 +18,9 @@ import (
 
 // Defines values for AgentPairingChoiceReach.
 const (
-	AgentPairingChoiceReachAll        AgentPairingChoiceReach = "all"
-	AgentPairingChoiceReachConnection AgentPairingChoiceReach = "connection"
-	AgentPairingChoiceReachPersonal   AgentPairingChoiceReach = "personal"
+	PairingAll        AgentPairingChoiceReach = "all"
+	PairingConnection AgentPairingChoiceReach = "connection"
+	PairingPersonal   AgentPairingChoiceReach = "personal"
 )
 
 // Defines values for AppPatchStatus.

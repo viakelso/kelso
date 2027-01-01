@@ -26,7 +26,7 @@ func startPairing(req core.DeviceAuthorizationRequest, c Client, jkt *string) ([
 		return nil, nil
 	}
 	r := req.Pairing
-	if !c.DeviceBound || c.App != "" || jkt == nil {
+	if c.ID != "kelso-cli" || !c.DeviceBound || c.App != "" || jkt == nil {
 		return nil, oauthErr("unauthorized_client", "agent pairing needs kelso's key-bound CLI")
 	}
 	if !validAgentName(r.Name) || strings.TrimSpace(r.Machine) == "" || len(r.Machine) > 100 {
@@ -104,7 +104,7 @@ func pairingChoice(ctx context.Context, q *store.Queries, p core.Principal, da s
 }
 
 func pairingLines(a *agentPairing, d core.DeviceDecision, scopes []string) []string {
-	lines := []string{"Agent: " + strconv.Quote(a.Name) + " (" + a.ID + ")", "Machine: " + strconv.Quote(a.Machine), "Key fingerprint: " + a.JKT, "Rights: " + rightsLine(scopes)}
+	lines := []string{"Agent: " + strconv.Quote(a.Name), "Machine: " + strconv.Quote(a.Machine), "Agent id: " + a.ID, "Key fingerprint: " + a.JKT, "Use: kelso API and MCP, within the granted rights", "Rights: " + rightsLine(scopes)}
 	switch d.Pairing.Reach {
 	case "personal":
 		lines = append(lines, "Accounts: all of your own accounts, later ones too; no workspace accounts or other people's accounts")

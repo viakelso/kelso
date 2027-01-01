@@ -115,8 +115,9 @@ export function Device() {
             {found.pairing ? (
               <div className="flex min-w-0 flex-col gap-2" data-testid="agent-pairing">
                 <p>These names were chosen by whoever ran the command. Compare them and the key fingerprint with your terminal. If this wasn&apos;t you, end the request below.</p>
-                <p>Agent <q><PlainText escaped={found.pairing.name} /></q><br /><Code>{found.pairing.id}</Code></p>
+                <p>Agent <q><PlainText escaped={found.pairing.name} /></q></p>
                 <p>Machine <q><PlainText escaped={found.pairing.machine} /></q></p>
+                <p>Agent id<br /><Code>{found.pairing.id}</Code></p>
                 <p>Key fingerprint<br /><Code className="break-all">{found.pairing.jkt}</Code></p>
                 {found.status === "pending" ? (
                   <>

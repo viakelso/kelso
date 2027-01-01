@@ -247,7 +247,8 @@ any client, a code with `dpop_jkt` is redeemed only with that key.
 ### Direct pairing of an agent
 
 `kelso agent pair NAME --out DIR --gateway ORIGIN --gateway-identity FINGERPRINT` uses the existing device flow
-without signing a personal CLI in. The agent's machine creates and retains its own DPoP key. Optional form fields
+without signing a personal CLI in. A local-CA install uses `--tls-binding-only` beside its printed identity,
+as the existing CLI login does. The agent's machine creates and retains its own DPoP key. Optional form fields
 `agent_name`, `agent_machine` and `agent_connection` ask for pairing; only the built-in key-bound CLI may ask.
 The response must include `agent_pairing: true`; a CLI refuses an older gateway's ordinary device response before
 collecting it. Names and machine descriptions are untrusted text, displayed in quotes beside the reserved agent id
@@ -261,16 +262,19 @@ an explicit **Include workspace accounts and other people's accounts** choice. E
 continue to decide each action. An agent may exist before its person connects an account.
 
 Approval requires a web session and one passkey confirmation bound to the code, scopes, reach and lifetime choice.
-Gateway-derived details name the agent, machine, key, exact account reach and inactivity or explicit ending.
+Gateway-derived details name the agent, machine, key, API and MCP use, exact account reach and inactivity or explicit ending.
 For one account they also identify its connection, connector, scope, owner and service account as currently known.
 A changed review is refused before applying it. **This wasn't me** denies the request without a passkey prompt.
 The same key alone can collect the approved code, once. Collection creates an agent directly under its person and
-one standard `/v1` login; it creates no personal device. The existing resource exchange supplies `/mcp` access.
+one standard `/v1` login; it creates no personal device. Its root `/v1` family is bound to the built-in CLI client and
+may use resource exchange to make a narrower `/mcp` child. The child cannot exchange back to `/v1`. Other agent families, including explicit API-only logins and lent
+logins, keep their existing resource boundary.
 Agent names remain unique under their parent. Expiry or denial leaves no agent or login. Agent limits preserve the
 personal selector unless the person explicitly changes its reach.
 
 The CLI keeps its private pending code with its key in the agent's directory. An interrupted wait resumes with that
-key; a different pending request or an existing login is refused rather than replaced. Once paired, it prints both
+key, and a failed final session read finishes with the login already collected. A different pending request or an
+unrelated existing login is refused rather than replaced. Once paired, it prints both
 Claude Code and codex setup commands with this directory in `KELSO_CONFIG_DIR`. In a terminal it detects the installed
 clients and offers to execute the shown commands with one explicit yes that includes any same-name replacement.
 With no terminal or `--no-prompts`, it only prints them. It never uses a shell to execute these commands.
@@ -778,8 +782,9 @@ read it keeps the device signed in.
 **Resource exchange (same principal, another audience).** A family is bound to one resource, and a refresh for another
 resource is `invalid_target`. A person whose CLI logged in for `/v1` gets a `/mcp` token (for `kelso mcp`) by the
 same grant **without** an `actor_token`: `subject_token` = the device's access token, `resource` = `/mcp`, the `DPoP`
-proof by the subject's key with `ath`. Only a DPoP-bound subject at the standard level whose leaf is a person (a
-user or device) qualifies: an agent's family stays bound to the resource it was minted for. The result is a
+proof by the subject's key with `ath`. A DPoP-bound standard user or device family qualifies. A directly paired
+agent's root `/v1` family, identified by its built-in CLI binding, may also make its `/mcp` child. Other agent families
+stay bound to the resource their person chose, and an agent's MCP child cannot exchange back to the API. The result is a
 new refreshable family for the **same principal and chain**, a child of the subject's family (revoking the login
 revokes it), bound to the same key, with scopes narrowed to those the resource serves (asking for any other scope
 is `invalid_scope`). The CLI caches that family's refresh token beside the login and refreshes it for `/mcp`; when
@@ -788,7 +793,8 @@ it is gone it exchanges again.
 Work done with the exchanged family is [use of the login](#whose-use-it-is), so who uses only one resource stays signed
 in, and the login's own refresh token lives as long. Everything else about the login still counts at each use:
 revocation, its end, its scopes and limits, its user and its app. The exchanged family itself ends when nothing renews it
-for 30 days; then its holder exchanges again. An agent's family doesn't stand for the login that started it.
+for 30 days; then its holder exchanges again. A paired agent's MCP child counts as use of that agent's own login;
+a lent agent's family does not stand for the person's login that started it.
 
 The SDK sends the same token again with the next request after a renewal that got no answer. That often helps, because the
 first try may never have arrived; but if it did, a late retry is reuse and ends the exchanged tokens and the agents too.

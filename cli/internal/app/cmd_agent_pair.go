@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/cli/internal/output"
 	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/api"
+	"viakelso.com/kelso/sdk/go/dpop"
 )
 
 func init() {
@@ -51,10 +52,16 @@ func runAgentPair(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	defer unlock()
-	if _, err := out.Tokens().Load(ctx); !errors.Is(err, kelso.ErrSignedOut) {
-		if err != nil {
-			return configError(err)
-		}
+	pending, err := out.LoadPairing()
+	if err != nil {
+		return configError(err)
+	}
+	_, tokenErr := out.Tokens().Load(ctx)
+	if tokenErr != nil && !errors.Is(tokenErr, kelso.ErrSignedOut) {
+		return configError(tokenErr)
+	}
+	collected := tokenErr == nil
+	if collected && pending == nil {
 		return clierr.New("conflict", clierr.ExitOther, "the output directory already holds a login", "choose another --out; no key or login was replaced")
 	}
 	cfg, err := inv.agentGateway(st, out)
@@ -67,11 +74,13 @@ func runAgentPair(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	cfg.GatewayIdentity = identity
-	if err := out.Save(cfg); err != nil {
-		return configError(err)
-	}
 	ks := config.ChooseKeystore(out, inv.env.Getenv)
-	key, _, err := config.LoadOrCreateKey(ks)
+	var key *dpop.Key
+	if collected {
+		key, err = ks.Load()
+	} else {
+		key, _, err = config.LoadOrCreateKey(ks)
+	}
 	if err != nil {
 		return configError(err)
 	}
@@ -79,45 +88,48 @@ func runAgentPair(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	pending, err := out.LoadPairing()
-	if err != nil {
-		return configError(err)
-	}
 	if pending != nil && (pending.Gateway != cfg.Gateway || pending.Name != inv.str("name") || pending.Connection != inv.str("connection") || pending.JKT != key.Thumbprint()) {
 		return clierr.New("conflict", clierr.ExitDenied, "the directory has another pending pairing", "rerun its original command, or choose another --out")
 	}
-	if pending == nil || !inv.env.Now().Before(pending.ExpiresAt) {
-		machine, err := os.Hostname()
-		if err != nil {
+	if err := out.Save(cfg); err != nil {
+		return configError(err)
+	}
+	if !collected {
+		if pending == nil || !inv.env.Now().Before(pending.ExpiresAt) {
+			machine, err := os.Hostname()
+			if err != nil {
+				return err
+			}
+			da, err := client.StartAgentPairing(ctx, inv.str("name"), machine, inv.str("connection"))
+			if err != nil {
+				return err
+			}
+			pending = &config.PendingPairing{Gateway: cfg.Gateway, Name: inv.str("name"), Connection: inv.str("connection"), Machine: machine, JKT: key.Thumbprint(), Authorization: *da, ExpiresAt: inv.env.Now().Add(time.Duration(da.ExpiresIn) * time.Second)}
+			if err := out.SavePairing(pending); err != nil {
+				return configError(err)
+			}
+		}
+		target := pending.Authorization.VerificationURI
+		if !sameOrigin(target, cfg.Gateway) {
+			return clierr.New("gateway_mismatch", clierr.ExitDenied, "the gateway sent a pairing page on another origin", "do not pair")
+		}
+		inv.note("Pair agent %s on machine %s.", strconv.Quote(output.Clean(pending.Name)), strconv.Quote(output.Clean(pending.Machine)))
+		inv.note("Compare this key fingerprint in the browser: %s", pending.JKT)
+		inv.note("Confirm code %s at %s. If you did not run this command, choose This wasn't me.", output.Clean(pending.Authorization.UserCode), output.Clean(target))
+		if !inv.flag("no_browser") && inv.env.OpenURL != nil && inv.env.StdoutTTY {
+			_ = inv.env.OpenURL(target)
+		}
+		remaining := pending.Authorization
+		remaining.ExpiresIn = int(pending.ExpiresAt.Sub(inv.env.Now()) / time.Second)
+		if err := client.PollDeviceToken(ctx, &remaining, inv.env.Sleep); err != nil {
+			if errors.Is(err, kelso.ErrDeviceDenied) || errors.Is(err, kelso.ErrDeviceExpired) {
+				_ = out.RemovePairing()
+				inv.note("This pairing ended. Rerun the command to start another request with the same local key.")
+			} else {
+				inv.note("Rerun the same command to resume. If collection finished but saving failed, inspect Devices in kelso and end the agent there before pairing again.")
+			}
 			return err
 		}
-		da, err := client.StartAgentPairing(ctx, inv.str("name"), machine, inv.str("connection"))
-		if err != nil {
-			return err
-		}
-		pending = &config.PendingPairing{Gateway: cfg.Gateway, Name: inv.str("name"), Connection: inv.str("connection"), Machine: machine, JKT: key.Thumbprint(), Authorization: *da, ExpiresAt: inv.env.Now().Add(time.Duration(da.ExpiresIn) * time.Second)}
-		if err := out.SavePairing(pending); err != nil {
-			return configError(err)
-		}
-	}
-	target := pending.Authorization.VerificationURI
-	if !sameOrigin(target, cfg.Gateway) {
-		return clierr.New("gateway_mismatch", clierr.ExitDenied, "the gateway sent a pairing page on another origin", "do not pair")
-	}
-	inv.note("Pair agent %s on machine %s.", strconv.Quote(output.Clean(pending.Name)), strconv.Quote(output.Clean(pending.Machine)))
-	inv.note("Compare this key fingerprint in the browser: %s", pending.JKT)
-	inv.note("Confirm code %s at %s. If you did not run this command, choose This wasn't me.", output.Clean(pending.Authorization.UserCode), output.Clean(target))
-	if !inv.flag("no_browser") && inv.env.OpenURL != nil && inv.env.StdoutTTY {
-		_ = inv.env.OpenURL(target)
-	}
-	remaining := pending.Authorization
-	remaining.ExpiresIn = int(pending.ExpiresAt.Sub(inv.env.Now()) / time.Second)
-	if err := client.PollDeviceToken(ctx, &remaining, inv.env.Sleep); err != nil {
-		if errors.Is(err, kelso.ErrDeviceDenied) || errors.Is(err, kelso.ErrDeviceExpired) {
-			_ = out.RemovePairing()
-		}
-		inv.note("Rerun the same command to resume. If collection finished but saving failed, inspect Devices in kelso and end the agent there before pairing again.")
-		return err
 	}
 	me, err := client.API().GetMeWithResponse(ctx)
 	if err := check(me, err, http.StatusOK); err != nil {

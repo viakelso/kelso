@@ -783,7 +783,7 @@ export function handlers(w: World) {
     } else if (target.method === "POST" && target.route === "/v1/device-authorizations/{user_code}/decision") {
       const d = w.devices.get(target.params.user_code ?? "");
       const body = target.body as { pairing?: S["AgentPairingChoice"] };
-      if (d?.pairing && body.pairing) details = [`Agent: "${d.pairing.name}" (${d.pairing.id})`, `Machine: "${d.pairing.machine}"`, `Key fingerprint: ${d.pairing.jkt}`, body.pairing.reach === "personal" ? "Accounts: all of your own accounts, later ones too; no workspace accounts or other people's accounts" : body.pairing.reach === "all" ? "Accounts: every account you can use, including workspace accounts and other people's accounts, later ones too" : "Account: only this account"];
+      if (d?.pairing && body.pairing) details = [`Agent: ${JSON.stringify(d.pairing.name)}`, `Machine: ${JSON.stringify(d.pairing.machine)}`, `Agent id: ${d.pairing.id}`, `Key fingerprint: ${d.pairing.jkt}`, "Use: kelso API and MCP, within the granted rights", body.pairing.reach === "personal" ? "Accounts: all of your own accounts, later ones too; no workspace accounts or other people's accounts" : body.pairing.reach === "all" ? "Accounts: every account you can use, including workspace accounts and other people's accounts, later ones too" : "Account: only this account"];
     } else if (target.method === "POST" && target.route === "/v1/admin/policies/{version}/activate") {
       const v = w.policy.versions.find((x) => String(x.version) === target.params.version);
       if (v?.personal_refusal) throw new MockError(403, "personal_connection", v.personal_refusal.reasons.join("; "));

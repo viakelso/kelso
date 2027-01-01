@@ -288,3 +288,12 @@ func TestAgentPairingDecisionHashPreservesExplicitLifetime(t *testing.T) {
 		seen[got] = true
 	}
 }
+
+// A root agent's built-in CLI binding identifies pairing for its one-way MCP exchange; another client cannot claim it.
+func TestAgentPairingRequiresTheBuiltInCLI(t *testing.T) {
+	jkt := strings.Repeat("A", 43)
+	_, err := startPairing(core.DeviceAuthorizationRequest{Pairing: &core.AgentPairingRequest{Name: "worker", Machine: "local"}}, Client{ID: "another-cli", DeviceBound: true}, &jkt)
+	if err == nil {
+		t.Fatal("another key-bound client started a built-in CLI pairing")
+	}
+}

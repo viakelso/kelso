@@ -73,7 +73,7 @@ for (const reach of ["personal", "connection", "all"] as const) {
     await confirmStepUp(page, "Give this agent its own login", ["Key fingerprint: pairing-key-fingerprint", reach === "personal" ? "Accounts: all of your own accounts, later ones too; no workspace accounts or other people's accounts" : reach === "all" ? "Accounts: every account you can use, including workspace accounts and other people's accounts, later ones too" : "Account: only this account"]);
     await expect(req).toContainText("This request is approved.");
     const { log } = await mockLog();
-    const decision = log.findLast((e) => e.path.endsWith("/decision") && e.status === 200);
+    const decision = log.filter((e) => e.path.endsWith("/decision") && e.status === 200).at(-1);
     expect(JSON.parse(decision!.requestBody).pairing).toEqual({ reach });
   });
 }

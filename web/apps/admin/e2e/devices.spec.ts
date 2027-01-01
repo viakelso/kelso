@@ -748,22 +748,22 @@ test("a container address is what the gateway saw, not a device identity", async
 
 // A read-only edit of a paired agent must keep its own-account selector, rather than silently widening to shared accounts.
 test("changing a paired agent to read-only preserves personal reach", async ({ signedIn: page, mockLog }) => {
-  await page.route("**/v1/agents/*/limits", async (r) => {
-    if (r.request().method() !== "GET") return r.fallback();
-    const response = await r.fetch();
-    const now = await response.json();
-    delete now.connections;
-    delete now.may;
-    await r.fulfill({ response, json: { ...now, personal_only: true, read_only: false } });
-  });
+  const now = new Date().toISOString();
+  await page.request.post(`${origin()}/__mock/signed-in`, { data: { items: [{
+    id: "agt_pairedpairedpairedpairedpa", kind: "agent", name: "paired-bot", parent: "me", created_at: now,
+    level: "standard", scopes: ["ops:read", "ops:write", "catalog:read", "approvals:wait"], families: 1, reach: "personal",
+    access: { ends_at: new Date(Date.now() + 30 * 86400e3).toISOString(), unless_used: true, soon: false, until_ended: false },
+  }] } });
   await go(page, "/devices");
-  const card = page.getByTestId("signed-in").filter({ hasText: "triage" });
-  await card.getByRole("button", { name: "Change what triage may do" }).click();
+  const card = page.getByTestId("signed-in").filter({ hasText: "paired-bot" });
+  await card.getByRole("button", { name: "Change what paired-bot may do" }).click();
   const form = card.getByTestId("agent-limits");
   await expect(form.getByRole("radio", { name: "All of my own accounts, later ones too" })).toBeChecked();
   await form.getByRole("radio", { name: "only read", exact: true }).check();
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toBeHidden();
-  const put = (await mockLog()).log.findLast((x) => x.method === "PUT" && x.path.endsWith("/limits"));
+  const put = (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.endsWith("/limits")).at(-1);
   expect(JSON.parse(put!.requestBody)).toEqual({ read_only: true, personal_only: true });
+  expect((await mockLog()).stepUps).toHaveLength(0);
+  await expect(card).toContainText("all of your own accounts, later ones too");
 });

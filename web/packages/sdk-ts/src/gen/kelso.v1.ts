@@ -5605,7 +5605,7 @@ export interface components {
             [key: string]: components["schemas"]["ActionCategory"][];
         };
         AgentLimits: {
-            /** @description Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only together are refused. */
+            /** @description Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused. */
             personal_only?: boolean;
             /** @description The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too. */
             connections?: string[];
