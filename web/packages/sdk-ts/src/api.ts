@@ -52,6 +52,8 @@ export const routes = {
   createAgent: ["POST", "/v1/agents"],
   createAgentLogin: ["POST", "/v1/agents/{agent}/login"],
   resetAgentKey: ["POST", "/v1/agents/{agent}/reset"],
+  getAgentLimits: ["GET", "/v1/agents/{agent}/limits"],
+  putAgentLimits: ["PUT", "/v1/agents/{agent}/limits"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
   listCLIDownloads: ["GET", "/v1/downloads/cli"],
   getDeviceAuthorization: ["GET", "/v1/device-authorizations/{user_code}"],
@@ -356,6 +358,12 @@ export class Api {
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   /** resetAgentKey takes an agent's key away and gives the code with which its machine gets a new one (step-up). */
   resetAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetAgentKey", { params: { agent }, stepUp });
+  /** getAgentLimits is what an agent of the user may do with its own login, with the ETag that putAgentLimits needs. */
+  getAgentLimits = (agent: string) => this.op<Schemas["AgentLimitsView"]>("getAgentLimits", { params: { agent } });
+  /** putAgentLimits replaces it as a whole. Anything more than now needs stepUp: the gateway answers step_up_required without it and
+   * stores nothing. */
+  putAgentLimits = (agent: string, l: Schemas["AgentLimits"], ifMatch: string, stepUp?: StepUpSigner) =>
+    this.op<Schemas["AgentLimitsView"]>("putAgentLimits", { params: { agent }, body: j(l), ifMatch, ...(stepUp ? { stepUp } : {}) });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
   listCLIDownloads = () => this.data<Schemas["CLIDownloadList"]>("listCLIDownloads");
 

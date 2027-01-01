@@ -443,6 +443,27 @@ type DeviceAdmin interface {
 	ResetAgentKey(ctx context.Context, p Principal, agent AgentID) (AgentKeyCode, error)
 	// BindAgentKey binds the key that req proves to an agent that waits for one. Nobody is signed in: the code is what allows it.
 	BindAgentKey(ctx context.Context, wsp WorkspaceID, agent AgentID, req AgentKeyRequest) ([]AgentLogin, error)
+	// AgentLimits returns what an agent of the user may do with its own logins.
+	AgentLimits(ctx context.Context, p Principal, agent AgentID) (AgentLimits, error)
+	// SetAgentLimits replaces them in all its own logins at once, if they are still of version. A change that gives any of them
+	// more needs a step-up (stepped); one that only takes away doesn't.
+	SetAgentLimits(ctx context.Context, p Principal, agent AgentID, version string, want LimitsOfAgent, stepped bool) (AgentLimits, error)
+}
+
+// LimitsOfAgent is what a person lets an agent's own logins do.
+type LimitsOfAgent struct {
+	Connections []string            // ids; nil: every connection the user can use, later ones too
+	May         map[string][]string // as Constraints.May, by an id in Connections
+	ReadOnly    bool                // without the right to change anything
+}
+
+// AgentLimits is what an agent's own logins may do now, together. Version names exactly this state.
+type AgentLimits struct {
+	LimitsOfAgent
+	Differ    bool    // its logins don't all have the same limits
+	Following bool    // one of them follows access bundles, also when none is left: Connections can only be reduced
+	Follows   []Named // those bundles; Connections has what is in them now
+	Version   string
 }
 
 // AgentKeyCode is the code for a new key of an agent. It works once, until ExpiresAt.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { keeps, limitOf, withLimit } from "./agent-limits";
+import { choiceOf, keeps, limitOf, limitsLine, withLimit } from "./agent-limits";
 
 describe("the limit of a login on one connection", () => {
   // Sent as a limit, all four would hold back a kind of action that is added later; left out, a limit would be lost.
@@ -26,5 +26,16 @@ describe("the limit of a login on one connection", () => {
     expect(withLimit("slack", undefined)).toBe("slack");
     expect(withLimit("slack", [])).toBe("slack (may do nothing)");
     expect(withLimit("slack", ["read", "write"])).toBe("slack (only reads, writes)");
+  });
+
+  // A form that opens with more than is stored would give the agent more with the next save.
+  it("comes back from what is stored as it was", () => {
+    for (const limit of [["read"], ["read", "write"], ["read", "outward", "high_risk"]]) expect(limitOf(choiceOf(limit))).toEqual(limit);
+  });
+
+  it("is named for each connection, and its absence for the whole login", () => {
+    const label = (id: string) => id.replace("con_", "");
+    expect(limitsLine({ read_only: false, connections: ["con_a", "con_b"], may: { con_a: ["read"] } }, label)).toBe("does what you may: a (only reads), b");
+    expect(limitsLine({ read_only: true }, label)).toBe("only reads: all connections you can use, also ones added later");
   });
 });

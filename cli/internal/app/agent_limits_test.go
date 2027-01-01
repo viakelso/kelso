@@ -96,3 +96,71 @@ func TestAgentTokenRefusesALimitItCantKeep(t *testing.T) {
 		t.Error("the login without the limit was saved")
 	}
 }
+
+// What the flags don't name goes back as the gateway had it: left out, it would be lifted. Less needs no confirmation, more does.
+func TestAgentLimitsChangesOnlyWhatItNames(t *testing.T) {
+	h := bundleHarness(t)
+	h.loginAdmin()
+	agent := "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	slack, github := []string{"con_bbbbbbbbbbbbbbbbbbbbbbbbbb"}, "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	h.g.Policy.Limits = gen.AgentLimitsView{Connections: &slack, May: &gen.ConnectionRights{slack[0]: {"read", "write"}}}
+
+	if r := h.run("agent", "limits", agent, "--json"); r.code != 0 || !strings.Contains(r.out, slack[0]) || len(h.g.Policy.LimitSets) != 0 {
+		t.Fatalf("shown: %d %s %s", r.code, r.out, r.err)
+	}
+	asked := len(h.g.StepUpSummaries)
+	if r := h.run("agent", "limits", agent, "--read-only"); r.code != 0 || len(h.g.StepUpSummaries) != asked {
+		t.Fatalf("less: %d %s, %d confirmations", r.code, r.err, len(h.g.StepUpSummaries)-asked)
+	}
+	got := h.g.Policy.LimitSets[0]
+	if !got.ReadOnly || got.Connections == nil || !slices.Equal(*got.Connections, slack) || got.May == nil || len((*got.May)[slack[0]]) != 2 {
+		t.Fatalf("sent %+v", got)
+	}
+	if r := h.run("agent", "limits", agent, "--connections", "github:read,slack"); r.code != 0 {
+		t.Fatal(r.err)
+	}
+	if got = h.g.Policy.LimitSets[1]; !got.ReadOnly || !slices.Equal(*got.Connections, []string{github, slack[0]}) || len(*got.May) != 1 ||
+		len((*got.May)[github]) != 1 {
+		t.Fatalf("sent %+v", got)
+	}
+	for _, list := range []string{"github,nowhere", "github:read," + github} { // a name of nothing; one connection under both, with a limit
+		if r := h.run("agent", "limits", agent, "--connections", list); r.code == 0 || len(h.g.Policy.LimitSets) != 2 {
+			t.Errorf("%s: %d %s", list, r.code, r.err)
+		}
+	}
+	if r := h.run("agent", "limits", agent, "--connections", "all", "--read-write"); r.code != 0 || len(h.g.StepUpSummaries) != asked+1 {
+		t.Fatalf("more: %d %s, %d confirmations", r.code, r.err, len(h.g.StepUpSummaries)-asked)
+	}
+	if got = h.g.Policy.LimitSets[2]; got.ReadOnly || got.Connections != nil || got.May != nil {
+		t.Fatalf("sent %+v", got)
+	}
+	// Logins that differ are shown with what they may do together. Sent back for what wasn't named, that would be more for one of them.
+	h.g.Policy.Limits = gen.AgentLimitsView{Connections: &slack, Differ: true}
+	for _, args := range [][]string{{"--read-only"}, {"--read-write"}, {"--connections", "slack"}} {
+		if r := h.run(append([]string{"agent", "limits", agent}, args...)...); r.code != 2 || !strings.Contains(r.err, "different limits") || len(h.g.Policy.LimitSets) != 3 {
+			t.Errorf("%v for logins that differ: %d %s", args, r.code, r.err)
+		}
+	}
+	if r := h.run("agent", "limits", agent, "--connections", "slack", "--read-only"); r.code != 0 || len(h.g.Policy.LimitSets) != 4 {
+		t.Errorf("both named, for logins that differ: %d %s", r.code, r.err)
+	}
+	// From a login that follows a bundle connections can be taken; if only the right to change things is named, they go back as they came.
+	h.g.Policy.Limits = gen.AgentLimitsView{Connections: &slack, Following: true, Follows: &[]gen.NamedRef{{Id: "bdl_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "work"}}}
+	if r := h.run("agent", "limits", agent, "--read-only"); r.code != 0 || len(h.g.Policy.LimitSets) != 5 || !slices.Equal(*h.g.Policy.LimitSets[4].Connections, slack) {
+		t.Errorf("only reading for one that follows: %d %s", r.code, r.err)
+	}
+	h.g.Policy.Limits = gen.AgentLimitsView{Connections: &slack, Following: true, Differ: true}
+	if r := h.run("agent", "limits", agent, "--read-write"); r.code != 0 || !strings.Contains(r.err, "--read-write changes nothing") || len(h.g.Policy.LimitSets) != 5 {
+		t.Errorf("a right that one of them has, for logins that follow and differ: %d %s", r.code, r.err)
+	}
+	if r := h.run("agent", "limits", agent, "--connections", "slack"); r.code != 0 || len(h.g.Policy.LimitSets) != 6 || h.g.Policy.LimitSets[5].ReadOnly {
+		t.Errorf("a list alone, for logins that follow and differ: %d %s", r.code, r.err)
+	}
+	sets := len(h.g.Policy.LimitSets)
+	for _, args := range [][]string{{"--read-only", "--read-write"}, {"--connections", ""}, {"--connections", "all,slack"}, {"--connections", "slack:fly"},
+		{"--connections", "slack:read+write", "--read-only"}} {
+		if r := h.run(append([]string{"agent", "limits", agent}, args...)...); r.code != 2 || len(h.g.Policy.LimitSets) != sets {
+			t.Errorf("%v: %d %s", args, r.code, r.err)
+		}
+	}
+}

@@ -1491,6 +1491,69 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AgentLogin" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/agents/{agent}/limits:
+    get:
+      tags: [tokens]
+      operationId: getAgentLimits
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: What one of the user's agents may do with its own login.
+      description: |
+        A user's web session, or the top level of one of their devices (kelso login --admin). Conflict when the agent has no
+        living login of its own: what an app or another agent lent it can't be changed here.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso agent limits
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The limits. The ETag names exactly this state, for the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentLimitsView" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [tokens]
+      operationId: putAgentLimits
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Replace what one of the user's agents may do; anything more than now needs step-up.
+      description: |
+        For the same callers; an agent can't change its own limits today. The body is the whole: what it leaves out is no longer
+        a limit. If-Match (the ETag of GET) is required, and limits that changed since are a conflict. The agent's logins for
+        the API and for MCP change together, and it keeps its key and login. A change that only takes away holds from the next
+        request and needs no step-up; a call that waits for an approval is checked against the new limits before it runs. A
+        change that gives the agent anything more needs one, can't give more than the caller has, and can take until the
+        agent's token is renewed, up to 10 minutes. What the agent lent to others keeps the limits it was lent with: it loses
+        what the agent loses, and gets that back if the agent does, but never more than it was lent. A login that follows
+        access bundles goes on following. Besides `read_only`, connections can be taken from it, and those it names itself can
+        be limited further; what is taken stays away from it whatever is done with the bundles, and can't be given back here.
+        Anything else is a conflict.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso agent limits
+      x-kelso-step-up:
+        summary: "Let agent {agent} do more"
+        fields: [connections, may, read_only]
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentLimits" }
+      responses:
+        "200":
+          description: The limits that hold now.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentLimitsView" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/agents/{agent}/reset:
     post:
       tags: [tokens]
@@ -7770,6 +7833,45 @@ components:
       additionalProperties:
         type: array
         items: { $ref: "#/components/schemas/ActionCategory" }
+    AgentLimits:
+      type: object
+      required: [read_only]
+      properties:
+        connections:
+          type: array
+          maxItems: 1088
+          description: >-
+            The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one
+            the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones
+            it reaches now, possibly none. Absent - every connection the user can use, those added later too.
+          items: { type: string, maxLength: 63 }
+        may:
+          description: >-
+            What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be
+            among them today. Refused without `connections`.
+          allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
+        read_only: { type: boolean, description: "The agent may change nothing, on any connection." }
+    AgentLimitsView:
+      allOf:
+        - $ref: "#/components/schemas/AgentLimits"
+        - type: object
+          required: [differ, following]
+          properties:
+            following:
+              type: boolean
+              description: >-
+                One of its logins follows access bundles, also when none of them is left. `connections` can only be reduced
+                then; absent, when another login reaches every connection, it can be replaced by a list.
+            follows:
+              type: array
+              description: The access bundles its logins follow; absent when none is left. `connections` has what is in them now.
+              items: { $ref: "#/components/schemas/NamedRef" }
+            differ:
+              type: boolean
+              description: >-
+                The agent has several logins and they don't have the same limits. The other fields then are what they may do
+                together, and a change gives all of them the same. Except when one of them follows access bundles: each then
+                keeps what the new list leaves of its own, and its own right to change things unless `read_only` changes.
     AgentLogin:
       type: object
       required: [agent, scopes, reach, refresh_tokens, until_ended]
@@ -7928,7 +8030,7 @@ components:
       description: >-
         fixed - the connections named, and none that is added later. all - every connection the user can use, later ones
         too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the
-        login is made; no setting changes it.
+        login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
     AccessBundleEntry:
       type: object
       required: [connection, state]

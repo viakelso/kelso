@@ -81,6 +81,23 @@ func init() {
 		run:      runAgentList,
 	})
 	register(&command{
+		name: "agent limits",
+		summary: "Show or change what an agent with a login of its own may do; it keeps its key and login " +
+			"(needs kelso login --admin; anything more than it may do now takes a confirmation)",
+		examples: []string{
+			"kelso agent limits triage",
+			"kelso agent limits triage --connections slack:read,github",
+			"kelso agent limits triage --read-only",
+			"kelso agent limits triage --connections all --read-write",
+		},
+		spec: argv.Spec{Args: []argv.Arg{{Name: "agent", Required: true}}, Flags: []argv.Flag{
+			{Name: "connections", Kind: argv.String, Help: "the whole new list, as for `kelso agent token`: slack:read limits the agent to reading there, and `all` is every connection you can use, later ones too"},
+			{Name: "read-only", Kind: argv.Bool, Help: "the agent may only read, on every connection"},
+			{Name: "read-write", Kind: argv.Bool, Help: "take --read-only back: the agent may change things where its connections allow it"},
+		}},
+		run: runAgentLimits,
+	})
+	register(&command{
 		name:     "agent remove",
 		summary:  "Remove an agent and revoke its tokens",
 		examples: []string{"kelso agent remove triage", "kelso agent remove agt_… --json"},
@@ -207,6 +224,16 @@ func agentConnections(inv *invocation, bundles []string) ([]string, api.Connecti
 	return conns, may, nil
 }
 
+// onlyReads refuses limits that allow changes beside --read-only.
+func onlyReads(may api.ConnectionRights) error {
+	for ref, limit := range may {
+		if slices.ContainsFunc(limit, func(c api.ActionCategory) bool { return c != api.ActionCategoryRead }) {
+			return clierr.Usage("--read-only and a limit that allows changes contradict each other: give " + output.Clean(ref) + " without one")
+		}
+	}
+	return nil
+}
+
 // agentScopes are the scopes the flags ask for, nil for what an agent gets by default. may are the limits of --connections.
 func agentScopes(inv *invocation, may api.ConnectionRights) ([]string, error) {
 	scopes := strings.Fields(inv.str("scope"))
@@ -216,10 +243,8 @@ func agentScopes(inv *invocation, may api.ConnectionRights) ([]string, error) {
 	if slices.Contains(scopes, "ops:write") {
 		return nil, clierr.Usage("--read-only and the scope ops:write contradict each other")
 	}
-	for ref, limit := range may {
-		if slices.ContainsFunc(limit, func(c api.ActionCategory) bool { return c != api.ActionCategoryRead }) {
-			return nil, clierr.Usage("--read-only and a limit that allows changes contradict each other: give " + output.Clean(ref) + " without one")
-		}
+	if err := onlyReads(may); err != nil {
+		return nil, err
 	}
 	if len(scopes) == 0 {
 		scopes = slices.DeleteFunc(strings.Fields(agentScope), func(s string) bool { return s == "ops:write" })
@@ -632,6 +657,115 @@ func agentsNamed(s *session) named[api.Agent] {
 		},
 		ref: func(a api.Agent) (string, string) { return a.Id, a.Name },
 	}
+}
+
+// limitsByID are conns and may with each connection by its id: a change of an agent's limits takes no names.
+func limitsByID(ctx context.Context, inv *invocation, s *session, conns []string, may api.ConnectionRights) ([]string, api.ConnectionRights, error) {
+	if conns == nil {
+		return nil, may, nil
+	}
+	out, limits := make([]string, 0, len(conns)), api.ConnectionRights{}
+	for _, ref := range conns {
+		id, err := inv.connectionID(ctx, s, ref)
+		if err != nil {
+			return nil, nil, err
+		}
+		limit, limited := may[ref]
+		if _, before := limits[id]; slices.Contains(out, id) && (limited || before) {
+			return nil, nil, clierr.Usage("--connections names " + output.Clean(ref) + " twice, with a limit")
+		}
+		if limited {
+			limits[id] = limit
+		}
+		out = append(out, id)
+	}
+	return out, limits, nil
+}
+
+// runAgentLimits shows an agent's limits, or changes what the flags name of them and sends the rest back as it was. Whether that is more
+// than the agent may do now, and needs a confirmation, is the gateway's to say.
+func runAgentLimits(ctx context.Context, inv *invocation) error {
+	if inv.flag("read_only") && inv.flag("read_write") {
+		return clierr.Usage("give one of --read-only and --read-write")
+	}
+	var conns []string
+	var may api.ConnectionRights
+	listed := inv.res.Set["connections"]
+	if listed {
+		var err error
+		if conns, may, err = agentConnections(inv, nil); err != nil {
+			return err
+		}
+		if inv.flag("read_only") {
+			if err := onlyReads(may); err != nil {
+				return err
+			}
+		}
+	}
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	if conns, may, err = limitsByID(ctx, inv, s, conns, may); err != nil {
+		return err
+	}
+	ref := inv.str("agent")
+	id, err := idByName(ctx, ref, agentsNamed(s))
+	if err != nil {
+		return err
+	}
+	cur, err := s.admin().GetAgentLimitsWithResponse(ctx, id)
+	if err := check(cur, err, http.StatusOK); err != nil {
+		return err
+	}
+	now := *cur.JSON200
+	if !listed && !inv.flag("read_only") && !inv.flag("read_write") {
+		if now.Differ {
+			inv.note("Its logins have different limits; this is what they may do together.")
+		}
+		if now.Following {
+			inv.note("It follows access bundles, and reaches what is in them now. Here you can take connections from it; those from a bundle stay away from it. More comes from the bundle or a new login.")
+		}
+		return inv.print(now, nil)
+	}
+	rights := inv.flag("read_only") || inv.flag("read_write")
+	switch {
+	case now.Following && now.Differ && inv.flag("read_write") && !now.ReadOnly: // each login keeps its own right
+		inv.note("--read-write changes nothing: one of the agent's logins may change things already, and a login that only reads stays that way. " +
+			"Give the agent a new login if that one should change things too.")
+		if !listed {
+			return inv.print(now, nil)
+		}
+	case !now.Following && now.Differ && listed != rights:
+		// What isn't named would be what the logins may do together: more for one of them than it has, whatever was asked for.
+		return clierr.Usage("the agent's logins have different limits, and a change gives all of them the same: name both, --connections and " +
+			"one of --read-only and --read-write")
+	}
+	body := api.AgentLimits{Connections: now.Connections, May: now.May, ReadOnly: now.ReadOnly && !inv.flag("read_write") || inv.flag("read_only")}
+	if listed {
+		body.Connections, body.May = nil, nil
+		if conns != nil {
+			body.Connections = &conns
+		}
+		if len(may) > 0 {
+			body.May = &may
+		}
+	}
+	etag := cur.HTTPResponse.Header.Get("ETag")
+	err = inv.stepUpIfAsked(ctx, s, http.MethodPut, "/v1/agents/{agent}/limits", map[string]string{"agent": id}, body, etag,
+		"Let the agent "+ref+" do more", func(hdr *string) error {
+			r, err := s.admin().PutAgentLimitsWithResponse(ctx, id, &api.PutAgentLimitsParams{IfMatch: &etag, KelsoStepUp: hdr}, body)
+			if err := check(r, err, http.StatusOK); err != nil {
+				return err
+			}
+			now = *r.JSON200
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	inv.note("Changed what %s may do, with the same key and login. What you took away is gone from its next request; what you added can take up to 10 minutes.", output.Clean(ref))
+	return inv.print(now, nil)
 }
 
 func runAgentList(ctx context.Context, inv *invocation) error {
