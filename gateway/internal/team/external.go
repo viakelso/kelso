@@ -35,7 +35,7 @@ func (s *Service) AddExternal(ctx context.Context, wsp core.WorkspaceID, by core
 			return err
 		})
 	}
-	if err = add(); store.IsUniqueViolation(err) { // another request has just added them
+	if err = add(); store.IsNotFound(err) { // another request has just added them
 		err = add()
 	}
 	return out, created && err == nil, internal(err)

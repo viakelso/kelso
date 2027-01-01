@@ -1677,7 +1677,8 @@ type Querier interface {
 	TeamHandleTaken(ctx context.Context, workspaceID string, handle string) (bool, error)
 	TeamInsertInvite(ctx context.Context, arg TeamInsertInviteParams) (Invite, error)
 	// A membership's workspace side (29 Membership): account_id is NULL for a managed user (27), and external_id for everybody
-	// but a managing app's users (37).
+	// but a managing app's users (37). No row when the app's user is there already: as an error, the app's own name for them would
+	// stand in the database's log.
 	TeamInsertUser(ctx context.Context, arg TeamInsertUserParams) (User, error)
 	TeamInviteTTLSet(ctx context.Context, inviteTtlS int32, workspaceID string) (int64, error)
 	// Invites, newest first, with the role's name: open ones and those that ended after @since.
@@ -1704,6 +1705,8 @@ type Querier interface {
 	TeamSetDisplayName(ctx context.Context, displayName string, now time.Time, workspaceID string, iD string) (int64, error)
 	// Disable or enable a membership (never 'left': that is the leave procedure).
 	TeamSetUserStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) (int64, error)
+	// How many users the workspace may hold; NULL is the gateway's default.
+	TeamSetUsersLimit(ctx context.Context, usersPerWorkspace *int32, workspaceID string) (int64, error)
 	// Team core, workspace side (14 Members and connections, 29 Membership, Invitations): users and their roles, the
 	// last-owner lock, invites, owner offers and the team's settings. Every query filters by workspace_id explicitly;
 	// row-level security is the second line of defence.

@@ -173,6 +173,30 @@ func TestUsersPerWorkspaceSetting(t *testing.T) {
 	}
 }
 
+// An app's user who is there already is no error of the database's: its message, in the database's own log, would hold the app's name
+// for them. Once they left, the name is free.
+func TestAnAppsUserIsInsertedOnce(t *testing.T) {
+	e := newEnv(t)
+	name := "max.mustermann"
+	insert := func() error {
+		id := ids.New(ids.PrefixUser)
+		return e.st.WithWorkspace(t.Context(), e.wsp, func(q *store.Queries) error {
+			_, err := q.TeamInsertUser(t.Context(), store.TeamInsertUserParams{WorkspaceID: string(e.wsp), ID: id, Handle: id, ExternalID: &name})
+			return err
+		})
+	}
+	if err := insert(); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert(); !store.IsNotFound(err) {
+		t.Errorf("the second: %v, want no row", err)
+	}
+	e.exec(`UPDATE users SET status = 'left', left_at = now() WHERE workspace_id = $1 AND external_id = $2`, string(e.wsp), name)
+	if err := insert(); err != nil {
+		t.Errorf("after they left: %v", err)
+	}
+}
+
 func TestDisableAndTheLastOwner(t *testing.T) {
 	e := newEnv(t)
 	ctx := stepped()

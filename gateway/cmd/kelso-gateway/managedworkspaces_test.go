@@ -449,7 +449,12 @@ func TestManagedWorkspaceCommands(t *testing.T) {
 		t.Fatalf("list:\n%s", out)
 	}
 	do(`state +suspended by the operator`, "suspend")
-	do(`state +active\n`, "resume")
+	do(`state +active\n(.*\n)*users at most +1000 \(the default\)`, "resume")
+	do(`users at most +5000\n`, "limit", "--users", "5000")
+	do(`users at most +5000\n`, "show")
+	do(`users at most +1000 \(the default\)`, "limit", "--users", "0")
+	refused("--users must say", "limit", "--workspace", wsp)
+	refused("no app runs", "limit", "--workspace", home, "--users", "5")
 	do(`state +deleting by the operator\n(.*\n)*can be restored +until 20`, "delete")
 	do(`state +active\n`, "restore")
 	refused("add --yes", "delete", "--workspace", wsp, "--without-grace")
@@ -469,7 +474,7 @@ func TestManagedWorkspaceCommands(t *testing.T) {
 	refused("wsp_…", "suspend", "--workspace", "Board")
 	refused("--state must be", "list", "--state", "gone")
 
-	for event, want := range map[string]int{managed.EventSuspended: 1, managed.EventResumed: 1, removal.EventBegun: 2, removal.EventRestored: 1} {
+	for event, want := range map[string]int{managed.EventUsersLimit: 2, managed.EventSuspended: 1, managed.EventResumed: 1, removal.EventBegun: 2, removal.EventRestored: 1} {
 		if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2`, home, event); n != want {
 			t.Errorf("%s: %d entries in the home workspace's log, want %d", event, n, want)
 		}

@@ -6,6 +6,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/removal"
 )
@@ -118,4 +119,40 @@ func TestOperatorLists(t *testing.T) {
 			t.Errorf("app %q, state %q: %d, want %d: %v", c.app, c.state, len(got), len(c.want), err)
 		}
 	}
+}
+
+// The operator alone says how many users a workspace may hold. Each change is in the log once, and none is made in a workspace that
+// is not in use.
+func TestOperatorSetsTheUsersLimit(t *testing.T) {
+	m := newMaking(t)
+	ctx, op := t.Context(), m.ws.Operator()
+	w, _ := m.create("a", managed.Choice{})
+	is := func(want int) {
+		t.Helper()
+		if n, err := op.UsersLimit(ctx, w.ID); err != nil || n != want {
+			t.Errorf("the limit is %d, want %d: %v", n, want, err)
+		}
+	}
+	_, err := op.SetUsersLimit(ctx, w.ID, 2)
+	refusal(t, "while it is being created", err, problem.WorkspaceCreating, "it isn't in use yet")
+	m.row(w.ID, "state = 'active'")
+	for _, n := range []int{-1, core.MaxLimitSetting + 1} {
+		if _, err := op.SetUsersLimit(ctx, w.ID, n); kelso.CodeOf(err) != problem.InvalidInput {
+			t.Errorf("%d: %v", n, err)
+		}
+	}
+	is(0)
+	for _, n := range []int{2, 2, core.MaxLimitSetting, 0, 0} {
+		if _, err := op.SetUsersLimit(ctx, w.ID, n); err != nil {
+			t.Fatal(err)
+		}
+		is(n)
+	}
+	if n := m.logged(managed.EventUsersLimit); n != 3 {
+		t.Errorf("%d entries, want 3", n)
+	}
+	m.row(w.ID, "state = 'deleting', deleted_by = 'by_app'")
+	_, err = op.SetUsersLimit(ctx, w.ID, 3)
+	refusal(t, "in deletion", err, problem.WorkspaceDeleting, "by_app")
+	is(0)
 }
