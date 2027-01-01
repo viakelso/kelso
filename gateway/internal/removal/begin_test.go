@@ -15,6 +15,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
@@ -654,47 +655,197 @@ func TestNothingEndsBeforeItIsFinal(t *testing.T) {
 	}
 }
 
-// Nothing here can have a pool destroy a store yet. So the deletion of a workspace with one never says that it is complete, also
-// when brokers and browser hosts are said to be empty.
-func TestAStoreInAPoolHoldsTheDeletion(t *testing.T) {
-	for _, state := range []string{"wanted", "active", "removing", "removed"} {
-		t.Run(state, func(t *testing.T) {
+// As long as kelso can't finish deletions, one whose grace period is over stays as it is, and the log says so once. What was final
+// before goes on, and so does every one once the hold is gone.
+func TestAHeldDeletionIsNotMadeFinal(t *testing.T) {
+	w := newWorld(t)
+	var log bytes.Buffer
+	w.cfg.Log, w.cfg.Hold = slog.New(slog.NewTextHandler(&log, nil)), true
+	a := w.workspace("alice")
+	w.used(a)
+	w.kept = 1
+	before := w.connections(a)
+	w.order(removal.Order{Workspace: a, By: "app_one", Kid: "k1", NoGrace: true})
+	r := w.remover()
+	for range 2 {
+		next, err := r.Round(t.Context())
+		w.must(err)
+		if next <= 0 || next > removal.LogAgain {
+			t.Errorf("looks again in %v", next)
+		}
+	}
+	stores := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("pool_stores")+` WHERE workspace_id = $1 AND state = 'active'`, string(a))
+	if got := w.connections(a); got != before || !strings.Contains(got, "active active") || w.tries != 0 || stores != 1 {
+		t.Errorf("connections: %s, before: %s; asked %d times to end drafts, %d stores in use", got, before, w.tries, stores)
+	}
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND state = 'closed' AND final_at IS NULL`, string(a)); n != 1 {
+		t.Error("the deletion is final")
+	}
+	if s := log.String(); strings.Count(s, "can't finish deletions yet") != 1 || !strings.Contains(s, "workspace="+string(a)) {
+		t.Errorf("the log says %s", s)
+	}
+	final := w.workspace("bob")
+	w.begin(final, 0)
+	w.must(w.idn.NoteRemoval(t.Context(), final, 1, store.RemovalNote{Step: store.StepFinal}))
+	if _, err := r.Round(t.Context()); err != nil || w.tries != 1 {
+		t.Errorf("the drafts of the one that was final before were to be ended %d times, %v", w.tries, err)
+	}
+	w.cfg.Hold, w.kept = false, 0
+	w.over(a, 10*time.Minute)
+	if _, err := w.remover().Round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NOT NULL`, string(a)); n != 1 {
+		t.Error("without the hold it isn't final either")
+	}
+}
+
+// The workspace's store in a broker pool, and the credentials in it, go before anything of the workspace is sealed, however long the
+// pool is away. Its word counts only at the connection it was given at: a pool that came back from a backup since has the store again.
+func TestTheDeletionWaitsForTheStore(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.begin(a, 0)
+	waits := func(when string) {
+		t.Helper()
+		w.round(-1, -1)
+		if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NOT NULL
+			AND num_nonnulls(credentials, credentials_destroyed_at, outside_at, sealed_at) = 0`, string(a)); n != 1 {
+			t.Errorf("%s: the record says more than that the deletion is final", when)
+		}
+		if n := w.fix.Count(`SELECT count(*) FROM workspace_fences WHERE workspace_id = $1 AND state = 'closed' AND outside_at IS NULL`, string(a)); n != 1 {
+			t.Errorf("%s: the workspace isn't closed any more", when)
+		}
+	}
+	w.pool = func(core.WorkspaceID) (bool, error) { return false, nil }
+	waits("the pool is away")
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("pool_stores")+` WHERE workspace_id = $1 AND state = 'removing'`, string(a)); n != 1 {
+		t.Error("the store isn't ordered removed")
+	}
+	_, err := w.pools.Gone(t.Context(), a, 1, time.Now(), func(brokerpools.Store) bool { return true })
+	w.must(err)
+	w.fix.Exec(`UPDATE ` + w.fix.Ident("broker_pools") + ` SET epoch = 2`)
+	waits("the pool connected again")
+	w.pool = func(core.WorkspaceID) (bool, error) { return true, nil }
+	before := time.Now().Add(-time.Second)
+	w.round(week-time.Hour, week)
+	if got := w.credentials(a); got != "destroyed/true/0/0" {
+		t.Errorf("the record and the home log say %s", got)
+	}
+	at, _ := w.fix.Scalar(`SELECT credentials_destroyed_at FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1`, string(a)).(time.Time)
+	if at.Before(before) || at.After(time.Now()) {
+		t.Errorf("destroyed at %v", at)
+	}
+}
+
+// credentials returns what the record and the entry in the home workspace's log say became of the workspace's credentials: the
+// word, whether there is a time, and how many authorizations were and weren't ended at their services.
+func (w *world) credentials(wsp core.WorkspaceID) string {
+	w.t.Helper()
+	s, _ := w.fix.Scalar(`SELECT concat_ws('/', r.credentials, (r.credentials_destroyed_at IS NOT NULL)::text, o.entry -> 'fields' ->> 'ended_at_service',
+			o.entry -> 'fields' ->> 'not_ended_at_service', o.entry -> 'fields' ->> 'browser_profiles_left')
+		FROM `+w.fix.Ident("workspace_removals")+` r JOIN `+w.fix.Ident("audit_outbox")+` o ON o.workspace_id = $1 AND o.entry ->> 'event' = $3
+			AND o.entry -> 'fields' ->> 'workspace' = r.workspace_id AND o.entry -> 'fields' ->> 'credentials' = r.credentials
+		WHERE r.workspace_id = $2`, string(w.home), string(wsp), removal.EventCredentials).(string)
+	return s
+}
+
+// The record says of the credentials what kelso knows, and gives a time only when every one was destroyed by a pool's word. What
+// nobody can confirm doesn't hold the deletion up.
+func TestTheRecordSaysWhatBecameOfTheCredentials(t *testing.T) {
+	const (
+		broker = `INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+			VALUES ('@w', 'brk_own', 'bgr_a', '\x00', '\x00', '\x00', '@s', 'sas', 'join_own')`
+		former = `INSERT INTO @i.former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
+			VALUES ('enr_former', '@w', 'brk_pool', 'app_one', 'brk_former', '@s', now())`
+		noStore = `DELETE FROM @i.pool_stores WHERE workspace_id = '@w'`
+	)
+	for name, c := range map[string]struct {
+		set  []string
+		want string
+	}{
+		"a store":                        {nil, "destroyed/true/0/0"},
+		"and a former one that went":     {[]string{strings.ReplaceAll(former, "@s", "removed")}, "destroyed/true/0/0"},
+		"and one whose pool was revoked": {[]string{strings.ReplaceAll(former, "@s", "active")}, "not_confirmed/false/0/0"},
+		"and a broker of their own":      {[]string{strings.ReplaceAll(broker, "@s", "active")}, "not_confirmed/false/0/0"},
+		"and a broker that never got in": {[]string{strings.ReplaceAll(broker, "@s", "pending")}, "destroyed/true/0/0"},
+		"a store that was never made":    {[]string{`UPDATE @i.pool_stores SET state = 'wanted', enrolment_id = NULL, broker_id = NULL, sealing_pub = NULL WHERE workspace_id = '@w'`}, "none/false/0/0"},
+		"a store that its host removes":  {[]string{`UPDATE @i.pool_stores SET app_id = '' WHERE workspace_id = '@w'`}, "not_confirmed/false/0/0"},
+		"a broker of their own":          {[]string{noStore, strings.ReplaceAll(broker, "@s", "active")}, "not_confirmed/false/0/0"},
+		"one that was revoked":           {[]string{noStore, strings.ReplaceAll(broker, "@s", "revoked")}, "not_confirmed/false/0/0"},
+		"nobody ever had any":            {[]string{noStore}, "none/false/0/0"},
+		"connections, one of them removed": {[]string{strings.ReplaceAll(broker, "@s", "active"),
+			`UPDATE connections SET broker_id = 'brk_own' WHERE workspace_id = '@w' AND id IN ('con_active', 'con_disabled')`,
+			`UPDATE connections SET status = 'removed' WHERE workspace_id = '@w' AND id = 'con_disabled'`}, "not_confirmed/false/0/2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t)
-			a, b := w.workspace("alice"), w.workspace("bob")
-			w.fix.Exec(`INSERT INTO `+w.fix.Ident("broker_pools")+` (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status,
-				id, identity_pub, sealing_pub, sas, created_at) VALUES ('join_a', $1, '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', now())`, string(w.home))
-			w.fix.Exec(`INSERT INTO `+w.fix.Ident("pool_stores")+` (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at)
-				SELECT $1, 'brk_pool', 'app_one', $2::text, CASE WHEN bound THEN 'enr_a' END, CASE WHEN bound THEN 'brk_a' END, CASE WHEN bound THEN '\x00'::bytea END,
-				now(), now() FROM (SELECT $2::text <> 'wanted' AS bound) x`, string(a), state)
+			a := w.workspace("alice")
+			w.used(a)
+			for _, sql := range c.set {
+				w.fix.Exec(strings.NewReplacer("@w", string(a), "@i.", w.db.IdentitySchema+".").Replace(sql))
+			}
 			w.begin(a, 0)
-			w.begin(b, 0)
-			asked := []core.WorkspaceID{}
-			w.outside = func(wsp core.WorkspaceID) (string, error) {
-				asked = append(asked, wsp)
-				return removal.Confirmed, nil
-			}
-			for range 2 {
-				if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "its store in a broker pool") {
-					t.Fatalf("the round said %v", err)
-				}
-			}
-			if !slices.Equal(asked, []core.WorkspaceID{b}) {
-				t.Errorf("asked what is left outside of %v, want only the workspace without a store", asked)
-			}
-			if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NOT NULL
-				AND num_nonnulls(credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, log_checkpoint) = 0`, string(a)); n != 1 {
-				t.Error("the record says more than that the deletion is final")
-			}
-			if n := w.fix.Count(`SELECT count(*) FROM workspace_fences WHERE workspace_id = $1 AND state = 'closed'`, string(a)); n != 1 {
-				t.Error("the workspace isn't closed any more, or sealed")
-			}
-			if got := w.events(a); strings.Contains(got, removal.EventSealed) || strings.Contains(got, removal.EventRemoved) {
-				t.Errorf("told the home workspace's log %q", got)
-			}
-			if got := w.events(b); !strings.Contains(got, removal.EventSealed) {
-				t.Errorf("the other deletion didn't go on: %q", got)
+			w.round(week-time.Hour, week)
+			if got := w.credentials(a); got != c.want {
+				t.Errorf("the record and the home log say %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// The pool is revoked and the operator settles the store. The deletion goes on, and doesn't say that the credentials are gone.
+func TestASettledStoreIsNotADestroyedOne(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.pool = func(core.WorkspaceID) (bool, error) { return false, nil }
+	w.begin(a, 0)
+	w.round(-1, -1)
+	w.fix.Exec(`UPDATE ` + w.fix.Ident("broker_pools") + ` SET status = 'revoked'`)
+	w.must(w.pools.Settle(t.Context(), a, time.Now()))
+	w.round(week-time.Hour, week)
+	if got := w.credentials(a); got != "not_confirmed/false/0/0" {
+		t.Errorf("the record and the home log say %s", got)
+	}
+}
+
+// Whatever the job believes, the database refuses to go on before the store has ended.
+func TestTheDatabaseLooksForTheStore(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.begin(a, 0)
+	w.cfg.EndStore = func(context.Context, core.WorkspaceID) (bool, error) { return true, nil }
+	if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "its store in a broker pool hasn't ended") {
+		t.Fatalf("the round said %v", err)
+	}
+	if got := w.says(a); !strings.HasPrefix(got, "closed/1 closed/1") {
+		t.Errorf("after it: %s", got)
+	}
+}
+
+// The profiles on a browser host of the workspace's own are on its disk, and kelso can't have them deleted there yet. So the
+// deletion stops, with the host's name, until somebody has said that the host is gone for good. The credentials are gone by then.
+func TestProfilesOnABrowserHostHoldTheDeletion(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	w.fix.Exec(`INSERT INTO browser_hosts SELECT (jsonb_populate_record(NULL::browser_hosts, jsonb_build_object('workspace_id', $1::text, 'id', 'brh_a', 'name', 'a',
+		'status', 'active', 'scope', 'shared', 'key_id', 'brk_host', 'identity_pub', '\x' || repeat('00', 32), 'join_token_id', 'join_b', 'join_gid', '\x00', 'sas', 's', 'version', 'v', 'registered_from', '',
+		'connection', 0, 'events_stored', 0, 'created_at', now()))).*`, string(a))
+	w.fix.Exec(`UPDATE connections SET broker_group_id = NULL, connector = 'browser', browser_host_id = 'brh_a' WHERE workspace_id = $1 AND id = 'con_active'`, string(a))
+	w.fix.Exec(`INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes) VALUES ($1, 'con_active', '{example.test}', 0)`, string(a))
+	w.begin(a, 0)
+	if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "1 browser profiles are on hosts of its own, the first is brh_a") {
+		t.Fatalf("the round said %v", err)
+	}
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("pool_stores")+` WHERE workspace_id = $1 AND state = 'removed'`, string(a)); n != 1 || !strings.HasPrefix(w.says(a), "closed/1 closed/1") {
+		t.Errorf("%d stores removed, %s", n, w.says(a))
+	}
+	w.fix.Exec(`UPDATE browser_hosts SET status = 'gone', withdrawn_by = 'Olga', withdrawn_at = now()`)
+	w.round(week-time.Hour, week)
+	if got := w.credentials(a); got != "not_confirmed/false/0/0/1" {
+		t.Errorf("the record and the home log say %s", got)
 	}
 }
 
@@ -792,10 +943,10 @@ func TestBrowsersEndBeforeTheirProvidersKeyGoes(t *testing.T) {
 			w.fix.Exec(`UPDATE browser_runs SET ` + c.set)
 			w.fix.Exec(`ALTER TABLE browser_runs ENABLE TRIGGER USER`)
 			asked, connections := 0, ""
-			w.outside = func(core.WorkspaceID) (string, error) {
+			w.pool = func(core.WorkspaceID) (bool, error) {
 				asked++
 				connections = w.connections(a) // the rows go right after this
-				return removal.Confirmed, nil
+				return true, nil
 			}
 			const kept = "active active 0 -1, disabled disabled 1 0, pending disabled 1 1"
 			w.order(removal.Order{Workspace: a, By: "app_one", Kid: "k1"})
@@ -812,13 +963,13 @@ func TestBrowsersEndBeforeTheirProvidersKeyGoes(t *testing.T) {
 					}
 				}
 				if asked != 0 || w.says(a) != "closed/1 closed/1 deleting/by_app/1/restorable" {
-					t.Fatalf("asked outside %d times, %s", asked, w.says(a))
+					t.Fatalf("asked the pool %d times, %s", asked, w.says(a))
 				}
 				w.fix.Exec(`UPDATE browser_runs SET gone_by = 'Olga'`)
 			}
 			w.round(week-time.Hour, week) // for its log
 			if asked != 1 || connections != stopped || !strings.HasPrefix(w.says(a), "sealed/1 sealed/1") {
-				t.Errorf("asked outside %d times with %q, now %s", asked, connections, w.says(a))
+				t.Errorf("asked the pool %d times with %q, now %s", asked, connections, w.says(a))
 			}
 		})
 	}
@@ -829,8 +980,8 @@ func TestABrowserThatIsFoundLate(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
 	w.used(a)
-	asked, confirmed := 0, ""
-	w.outside = func(core.WorkspaceID) (string, error) {
+	asked, confirmed := 0, false
+	w.pool = func(core.WorkspaceID) (bool, error) {
 		asked++
 		return confirmed, nil
 	}
@@ -838,9 +989,9 @@ func TestABrowserThatIsFoundLate(t *testing.T) {
 	w.round(-1, -1) // nobody has confirmed yet
 	w.fix.Exec(`INSERT INTO browser_runs (workspace_id, id, provider_id, root, external_id, state, holds, sent_at)
 		VALUES ($1, 'brr_late', 'con_active', 'usr_a', 'b1', 'ending', false, now())`, string(a))
-	confirmed = removal.Confirmed
+	confirmed = true
 	w.over(a, 24*time.Hour)
 	if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "brr_late") || asked != 1 {
-		t.Fatalf("asked outside %d times: %v", asked, err)
+		t.Fatalf("asked the pool %d times: %v", asked, err)
 	}
 }

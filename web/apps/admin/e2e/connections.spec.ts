@@ -839,10 +839,23 @@ test("disabling says how many drafts wait; removing names the one that is left",
   await axe(page, "drafts left");
 });
 
+test("a draft that waits because the workspace rests isn't called one that failed", async ({ signedIn: page }) => {
+  await go(page, "/connections");
+  await page.evaluate(async (id) => {
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", drafts_tried: "workspace_deleting", drafts: { waiting: 1, first_posts_at: "2031-03-04T05:06:07Z" } }) });
+  }, github);
+  await go(page, `/connections/${github}`);
+  await page.getByRole("button", { name: "Remove with passkey" }).click();
+  await confirmStepUp(page, "Remove a connection");
+  await expect(page.getByTestId("drafts-left")).toContainText("kelso can't delete it now and does it later");
+  await expect(page.getByTestId("drafts-left")).toContainText("once the workspace's deletion is final, or after a restore");
+  await expect(page.getByTestId("drafts-left")).not.toContainText("could not be deleted");
+});
+
 test("while drafts are still deleted, removing says that the broker hasn't stopped the connection, and offers to", async ({ signedIn: page }) => {
   await go(page, "/connections");
   await page.evaluate(async (id) => {
-    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", drafts_tried: true, drafts: { waiting: 1, first_posts_at: "2031-03-04T05:06:07Z" } }) });
+    await fetch("/__mock/connection", { method: "POST", body: JSON.stringify({ id, health: "ok", drafts_tried: "timeout", drafts: { waiting: 1, first_posts_at: "2031-03-04T05:06:07Z" } }) });
   }, github);
   await go(page, `/connections/${github}`);
   await expect(page.getByText("Disable the connection: its broker stops it at once")).toBeVisible();

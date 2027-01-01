@@ -14,6 +14,19 @@ import (
 	"viakelso.com/kelso/sdk/go/dpop"
 )
 
+// connectSlack creates a Slack connection that may read and write with token, and returns its id.
+func (w *world) connectSlack(b *browser, h *brokerHost, label, shortcut, token string) string {
+	w.t.Helper()
+	c := w.createAtGateway(b, "slack", label, shortcut)
+	w.sealCredential(b, c.ID, h.sas, token)
+	cj, _ := json.Marshal(readWriteCeiling())
+	h.cmd(string(cj), "ceiling", "apply", "--connection", c.ID)
+	w.waitConnection(b, c.ID, "read_write", func(c connection) bool {
+		return c.StoredCeiling != nil && c.StoredCeiling.Access == "read_write"
+	})
+	return c.ID
+}
+
 // TestAgentReadsOneSlackAndWritesTheOther: through the real gateway, one agent's login reads on one Slack account and writes on
 // another. The first is refused every change although its policy allows everything, the catalog offers none there, and Slack
 // hears nothing of it. A change that waits for a person when the login it was lent from is tightened isn't made, whatever the
@@ -31,17 +44,7 @@ func TestAgentReadsOneSlackAndWritesTheOther(t *testing.T) {
 	// slack-a holds a person's token: without this kelso refuses it as shared, whatever the agent's login may do.
 	b.must(http.StatusOK, request{method: "POST", route: "/v1/admin/workspace-settings", stepUp: true,
 		body: map[string]any{"shared_person_accounts": true}})
-	connect := func(label, shortcut, token string) string {
-		c := w.createAtGateway(b, "slack", label, shortcut)
-		w.sealCredential(b, c.ID, h.sas, token)
-		cj, _ := json.Marshal(readWriteCeiling())
-		h.cmd(string(cj), "ceiling", "apply", "--connection", c.ID)
-		w.waitConnection(b, c.ID, "read_write", func(c connection) bool {
-			return c.StoredCeiling != nil && c.StoredCeiling.Access == "read_write"
-		})
-		return c.ID
-	}
-	reads, writes := connect("slack-a", "full-access", fakes.SlackUserViewToken), connect("slack-b", "approve-writes", fakes.SlackBotToken)
+	reads, writes := w.connectSlack(b, h, "slack-a", "full-access", fakes.SlackUserViewToken), w.connectSlack(b, h, "slack-b", "approve-writes", fakes.SlackBotToken)
 
 	cli := w.newCLI("cli")
 	cli.login(b)

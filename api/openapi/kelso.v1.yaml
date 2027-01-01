@@ -8429,8 +8429,9 @@ components:
           description: >-
             Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said
             whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a
-            renewal had it. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a
-            broker's refusal code otherwise.
+            renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore.
+            workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never
+            comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
         retrying:
           type: boolean
           description: >-
@@ -11932,7 +11933,7 @@ components:
         suspended_by: { type: string, enum: [by_app, by_operator], description: "In suspended. by_operator also when both did." }
         deleted_by: { type: string, enum: [by_app, by_operator], description: In deleting and deleted. }
         restorable_until: { $ref: "#/components/schemas/Time", description: "In deleting: the end of the grace period. Absent without one, and once the rows are being removed." }
-        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "In deleting and deleted: when the broker had confirmed all destructions. Absent until then, and so during the whole grace period." }
+        credentials_destroyed_at: { $ref: "#/components/schemas/Time", description: "In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing." }
         rows_removed_at: { $ref: "#/components/schemas/Time", description: In deleted. }
         backups_until: { $ref: "#/components/schemas/Time", description: "In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing." }

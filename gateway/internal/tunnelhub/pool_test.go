@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/api/gen/kelso/broker/v1/brokerv1connect"
 	"viakelso.com/kelso/api/problem"
 	poolcases "viakelso.com/kelso/conformance/pool"
+	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -751,11 +752,9 @@ func TestNoStoreForAWorkspaceBeingDeleted(t *testing.T) {
 	if err := p.hub.WantStore(p.ctx, late, core.BrokerID(p.pool)); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("a closed workspace: %v, want a conflict", err)
 	}
-	if err := errors.Join(p.idn.NoteRemoval(p.ctx, ids.WorkspaceID(workspace), 1, store.RemovalNote{Step: store.StepFinal}),
-		p.idn.NoteRemoval(p.ctx, ids.WorkspaceID(workspace), 1, store.RemovalNote{Step: store.StepOutside}),
-		p.idn.SealRemoval(p.ctx, ids.WorkspaceID(workspace), 1)); err != nil {
-		t.Fatal(err)
-	}
+	// A deletion orders the store away before it seals the workspace. This is what happens if one ever doesn't.
+	fix := team.New(t, p.db)
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, workspace)
 	c.offer(newBroker(t).poolKeys(t), enrolment, workspace, app)
 	c.refused(brokerv1.StoreRefusal_CODE_UNAVAILABLE)
 	if st, err := p.pools().Store(p.ctx, core.WorkspaceID(workspace)); err != nil || st == nil || st.State != brokerpools.StoreWanted || st.EnrolmentID != nil {
