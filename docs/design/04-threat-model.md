@@ -303,19 +303,15 @@ before issuing a token. New assertions keep separate reader and agent work and n
 A copied database backup still forgets later replay records and state: the restore barrier is required before the first
 customer-connect release, as design 37 states.
 
+Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
+only a request to recheck readiness: activation still verifies the committed pool store and every background job.
+Periodic discovery recovers a lost wake after a gateway stops.
+
 Managed client approvals use the same statement and decision checks as ordinary client approvals
 ([35](35-client-approvals.md#in-a-managed-workspace)). The operator's approval scope and live act keys replace a
 workspace registration's setting and keys. Global replay is spent before the workspace commit, which also keeps its
 own replay check: failure can require a fresh signature, but cannot approve a call twice. No transaction or role spans
 the identity and workspace sides. A stop or narrowing continues to invalidate held calls before execution.
-
-Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
-only a request to recheck readiness: activation still verifies the committed pool store and every background job.
-Periodic discovery recovers a lost wake after a gateway stops.
-
-Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
-only a request to recheck readiness: activation still verifies the committed pool store and every background job.
-Periodic discovery recovers a lost wake after a gateway stops.
 
 | Attacker | Can | Can't |
 |---|---|---|
@@ -712,6 +708,15 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
 | A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |
 
+
+### Pool sign-in offers
+
+A pool's existing consent report can describe OAuth sign-in availability even without a credential. App choice follows
+the immutable enrolment and the host's list/permissions, never a gateway-supplied product or client. The snapshot
+contains only connector/authorization identifiers and product/shared availability, without client ids, product names
+or secrets; building it never opens a secret or contacts a provider. Unknown state is explicit. Host app changes notify
+open stores, and health reports detect changes independently. The report does not authorize an exchange or a call:
+those still check the current host state themselves.
 
 ### Staged pool sign-in orders
 
