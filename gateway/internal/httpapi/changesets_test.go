@@ -814,7 +814,7 @@ func TestChangeSetSettingsThatLoosenAreMarked(t *testing.T) {
 	agent := c.agentP(c.agent)
 	for _, it := range []map[string]any{
 		item("POST", "/v1/admin/workspace-settings", map[string]any{"shared_person_accounts": true}),
-		item("POST", "/v1/admin/broker-groups/grp_x/settings", map[string]any{"required_assurance": "none"}),
+		item("POST", "/v1/admin/broker-groups/"+testGroup+"/settings", map[string]any{"required_assurance": "none"}),
 	} {
 		v := c.proposed(agent, it)
 		if !v.Loosens || !strings.HasPrefix(v.Summary, "Widens") {
@@ -823,7 +823,7 @@ func TestChangeSetSettingsThatLoosenAreMarked(t *testing.T) {
 	}
 	for _, it := range []map[string]any{
 		item("POST", "/v1/admin/workspace-settings", map[string]any{"shared_person_accounts": false}),
-		item("POST", "/v1/admin/broker-groups/grp_x/settings", map[string]any{"required_assurance": "platform-attested"}),
+		item("POST", "/v1/admin/broker-groups/"+testGroup+"/settings", map[string]any{"required_assurance": "platform-attested"}),
 	} {
 		if v := c.proposed(agent, it); v.Loosens {
 			t.Fatalf("%v: loosens, summary %q", it, v.Summary)
@@ -924,7 +924,7 @@ func TestChangeSetRefusesAPolicyItemAfterAConnectionWritesThePolicy(t *testing.T
 	c, adm := newRenameWorld(t)
 	agent := c.agentP(c.agent)
 	rename := item("POST", "/v1/admin/connections/"+adm.id+"/rename", map[string]any{"label": "home"})
-	create := item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh"})
+	create := item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": testGroup})
 	adopt := item("POST", "/v1/admin/connections/"+adm.id+"/adopt", map[string]any{"label": "gh"})
 	pol := item("POST", "/v1/admin/policies", map[string]any{"source": "connection: work\nmore: true"})
 	act := item("POST", "/v1/admin/policies/1/activate", nil)

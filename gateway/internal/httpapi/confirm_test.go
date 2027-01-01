@@ -52,7 +52,7 @@ func TestConfirmRoutesNeedASameOriginPost(t *testing.T) {
 	f := &fakeConfirmations{}
 	w := newWorld(t, func(c *httpapi.Config) { c.Confirmations = f })
 	req := core.StepUpRequest{Workspace: string(w.wsp), Method: "POST", Route: "/v1/admin/connections/{connection}/adopt",
-		Params: map[string]string{"connection": "con_a"}}
+		Params: map[string]string{"connection": "con_" + strings.Repeat("a", 26)}}
 	h, err := authn.StepUpRequestHash(req)
 	if err != nil {
 		t.Fatal(err)

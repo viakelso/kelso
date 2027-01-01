@@ -3,91 +3,4295 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/oapi-codegen/runtime"
 )
 
-// ListBrowserHostsWithResponse Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/browser-hosts (the `ListBrowserHosts` operationId).
-func (c *ClientWithResponses) ListBrowserHostsWithResponse(ctx context.Context, params *ListBrowserHostsParams, reqEditors ...RequestEditorFn) (*ListBrowserHostsResponse, error) {
-	rsp, err := c.ListBrowserHosts(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
+// Creates a new Client, with reasonable defaults
+func NewClient(server string, opts ...ClientOption) (*Client, error) {
+	// create a client with sane default values
+	client := Client{
+		Server: server,
 	}
-	return ParseListBrowserHostsResponse(rsp)
+	// mutate client and add all optional params
+	for _, o := range opts {
+		if err := o(&client); err != nil {
+			return nil, err
+		}
+	}
+	// ensure the server URL always has a trailing slash
+	if !strings.HasSuffix(client.Server, "/") {
+		client.Server += "/"
+	}
+	// create httpClient, if not already present
+	if client.Client == nil {
+		client.Client = &http.Client{}
+	}
+	return &client, nil
 }
 
-// GetBrowserHostWithResponse One browser host, for whoever may manage it.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
-func (c *ClientWithResponses) GetBrowserHostWithResponse(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*GetBrowserHostResponse, error) {
-	rsp, err := c.GetBrowserHost(ctx, host, reqEditors...)
-	if err != nil {
-		return nil, err
+// WithHTTPClient allows overriding the default Doer, which is
+// automatically created using http.Client. This is useful for tests.
+func WithHTTPClient(doer HttpRequestDoer) ClientOption {
+	return func(c *Client) error {
+		c.Client = doer
+		return nil
 	}
-	return ParseGetBrowserHostResponse(rsp)
 }
 
-// GiveUpBrowserHostWithResponse Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+// GetHealth The process is up. Answers a status only, never secrets or workspace data.
 //
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
-func (c *ClientWithResponses) GiveUpBrowserHostWithResponse(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*GiveUpBrowserHostResponse, error) {
-	rsp, err := c.GiveUpBrowserHost(ctx, host, params, reqEditors...)
+// Corresponds with GET /healthz (the `GetHealth` operationId).
+func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetHealthRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
-	return ParseGiveUpBrowserHostResponse(rsp)
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
-// PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+// OauthAuthorize Authorization endpoint (code + PKCE S256; resource required).
 //
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/browser-hosts/{host}/pause (the `PauseBrowserHost` operationId).
-func (c *ClientWithResponses) PauseBrowserHostWithResponse(ctx context.Context, host string, params *PauseBrowserHostParams, reqEditors ...RequestEditorFn) (*PauseBrowserHostResponse, error) {
-	rsp, err := c.PauseBrowserHost(ctx, host, params, reqEditors...)
+// Corresponds with GET /oauth2/authorize (the `OauthAuthorize` operationId).
+func (c *Client) OauthAuthorize(ctx context.Context, params *OauthAuthorizeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOauthAuthorizeRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
-	return ParsePauseBrowserHostResponse(rsp)
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
-// ResumeBrowserHostWithResponse Let a paused browser host in again (step-up).
+// UndoChangeSetWithBody Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
 //
-// Returns a wrapper object for the known response body format(s).
+// Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
+// their label back, connections it created are disabled, join tokens it created are revoked, and then the
+// policy goes back to the version active before the set (change_set_stale when someone changed it since).
+// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+// setup mode's set, a change logged but never
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
-// Corresponds with POST /v1/admin/browser-hosts/{host}/resume (the `ResumeBrowserHost` operationId).
-func (c *ClientWithResponses) ResumeBrowserHostWithResponse(ctx context.Context, host string, params *ResumeBrowserHostParams, reqEditors ...RequestEditorFn) (*ResumeBrowserHostResponse, error) {
-	rsp, err := c.ResumeBrowserHost(ctx, host, params, reqEditors...)
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/change-sets/{id}/undo (the `UndoChangeSet` operationId).
+func (c *Client) UndoChangeSetWithBody(ctx context.Context, id string, params *UndoChangeSetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUndoChangeSetRequestWithBody(c.Server, id, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
-	return ParseResumeBrowserHostResponse(rsp)
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
-// WithdrawBrowserHostWithResponse Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
+// UndoChangeSet Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
 //
-// Returns a wrapper object for the known response body format(s).
+// Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
+// their label back, connections it created are disabled, join tokens it created are revoked, and then the
+// policy goes back to the version active before the set (change_set_stale when someone changed it since).
+// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
+// setup mode's set, a change logged but never
+// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
+// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
+// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
+// refused in any case when such a change wasn't recorded.
 //
-// Corresponds with POST /v1/admin/browser-hosts/{host}/withdraw (the `WithdrawBrowserHost` operationId).
-func (c *ClientWithResponses) WithdrawBrowserHostWithResponse(ctx context.Context, host string, params *WithdrawBrowserHostParams, reqEditors ...RequestEditorFn) (*WithdrawBrowserHostResponse, error) {
-	rsp, err := c.WithdrawBrowserHost(ctx, host, params, reqEditors...)
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/change-sets/{id}/undo (the `UndoChangeSet` operationId).
+func (c *Client) UndoChangeSet(ctx context.Context, id string, params *UndoChangeSetParams, body UndoChangeSetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUndoChangeSetRequest(c.Server, id, params, body)
 	if err != nil {
 		return nil, err
 	}
-	return ParseWithdrawBrowserHostResponse(rsp)
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NarrowConnectionCeilingWithBody Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
+func (c *Client) NarrowConnectionCeilingWithBody(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNarrowConnectionCeilingRequestWithBody(c.Server, connection, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NarrowConnectionCeiling Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
+func (c *Client) NarrowConnectionCeiling(ctx context.Context, connection ConnectionIdPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNarrowConnectionCeilingRequest(c.Server, connection, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetConnectionHealth One connection's health report (see listConnectionHealth), by id or label.
+//
+// Corresponds with GET /v1/admin/connections/{connection}/health (the `GetConnectionHealth` operationId).
+func (c *Client) GetConnectionHealth(ctx context.Context, connection ConnectionPath, params *GetConnectionHealthParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetConnectionHealthRequest(c.Server, connection, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreatePolicyVersionWithBody Create a new policy version from a YAML document; does not activate it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/policies (the `CreatePolicyVersion` operationId).
+func (c *Client) CreatePolicyVersionWithBody(ctx context.Context, params *CreatePolicyVersionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreatePolicyVersionRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreatePolicyVersion Create a new policy version from a YAML document; does not activate it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/policies (the `CreatePolicyVersion` operationId).
+func (c *Client) CreatePolicyVersion(ctx context.Context, params *CreatePolicyVersionParams, body CreatePolicyVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreatePolicyVersionRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckPolicyWithBody Check a draft policy document without storing it - the first error with its line, or the lint findings.
+//
+// For an editor: a draft that doesn't parse comes back with valid false and the first problem (parsing stops
+// there), with its path and line; a valid one with its lint findings (rules that save but may not do what
+// their author meant, such as principal.kind [app] or an app's name in principal.app), and the results of the
+// test fixtures sent with it. Nothing is stored, and no recorded decision is read: the replay against recent
+// decisions is POST /v1/policy/test.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/policies/check (the `CheckPolicy` operationId).
+func (c *Client) CheckPolicyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckPolicyRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckPolicy Check a draft policy document without storing it - the first error with its line, or the lint findings.
+//
+// For an editor: a draft that doesn't parse comes back with valid false and the first problem (parsing stops
+// there), with its path and line; a valid one with its lint findings (rules that save but may not do what
+// their author meant, such as principal.kind [app] or an app's name in principal.app), and the results of the
+// test fixtures sent with it. Nothing is stored, and no recorded decision is read: the replay against recent
+// decisions is POST /v1/policy/test.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/policies/check (the `CheckPolicy` operationId).
+func (c *Client) CheckPolicy(ctx context.Context, body CheckPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckPolicyRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetPolicyVersion One policy version.
+//
+// Corresponds with GET /v1/admin/policies/{version} (the `GetPolicyVersion` operationId).
+func (c *Client) GetPolicyVersion(ctx context.Context, version int, params *GetPolicyVersionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetPolicyVersionRequest(c.Server, version, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetRecoveryKey Whether the gateway has a recovery key, and its fingerprint (the owner).
+//
+// The recovery key opens keyring exports (`kelso-gateway keys export --to-recovery-key`, 16 Backup and
+// restore). The gateway keeps only its public half; this says whether one is set, its fingerprint and when it
+// was set. Owner only (ADR-0045).
+//
+// Corresponds with GET /v1/admin/recovery-key (the `GetRecoveryKey` operationId).
+func (c *Client) GetRecoveryKey(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetRecoveryKeyRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAccessLimits The longest times that this workspace sets for the access of agents, apps and devices.
+//
+// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
+func (c *Client) GetAccessLimits(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAccessLimitsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewAccessLimitsWithBody Whom these limits would reach, without storing them.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *Client) PreviewAccessLimitsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAccessLimitsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewAccessLimits Whom these limits would reach, without storing them.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
+func (c *Client) PreviewAccessLimits(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewAccessLimitsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenSetupModeWithBody Open setup mode for one named agent, with a passkey touch in the browser.
+//
+// For minutes (15, 30 or 60) the agent's token family and its descendants apply admin changes on the
+// allowlist directly, as the person who opened it, every change logged in the mode's change set. Never: a
+// token, login, device, consent, passkey or member; trust changes or turning the protection against steering
+// off; approval decisions; change sets or setup mode. Only from a web session (an agent on the same machine
+// can't open it through the CLI); conflict when a mode is already open.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/setup-mode (the `OpenSetupMode` operationId).
+func (c *Client) OpenSetupModeWithBody(ctx context.Context, params *OpenSetupModeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenSetupModeRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenSetupMode Open setup mode for one named agent, with a passkey touch in the browser.
+//
+// For minutes (15, 30 or 60) the agent's token family and its descendants apply admin changes on the
+// allowlist directly, as the person who opened it, every change logged in the mode's change set. Never: a
+// token, login, device, consent, passkey or member; trust changes or turning the protection against steering
+// off; approval decisions; change sets or setup mode. Only from a web session (an agent on the same machine
+// can't open it through the CLI); conflict when a mode is already open.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/setup-mode (the `OpenSetupMode` operationId).
+func (c *Client) OpenSetupMode(ctx context.Context, params *OpenSetupModeParams, body OpenSetupModeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenSetupModeRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExtendSetupModeWithBody Set the open mode's end to minutes from now, with a new touch in the browser.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/setup-mode/extend (the `ExtendSetupMode` operationId).
+func (c *Client) ExtendSetupModeWithBody(ctx context.Context, params *ExtendSetupModeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExtendSetupModeRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExtendSetupMode Set the open mode's end to minutes from now, with a new touch in the browser.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/setup-mode/extend (the `ExtendSetupMode` operationId).
+func (c *Client) ExtendSetupMode(ctx context.Context, params *ExtendSetupModeParams, body ExtendSetupModeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExtendSetupModeRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
+//
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
+// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
+// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
+// may give an agent) and the connection constraint asked for, and the end asked for. The answer
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
+func (c *Client) CreateAgentLoginWithBody(ctx context.Context, agent string, params *CreateAgentLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAgentLoginRequestWithBody(c.Server, agent, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
+//
+// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
+// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
+// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
+// end it. The
+// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
+// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
+// may give an agent) and the connection constraint asked for, and the end asked for. The answer
+// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
+// import`, and `kelso agent token` keeps them in the agent's directory.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
+func (c *Client) CreateAgentLogin(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAgentLoginRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// WaitApproval Long-poll until the approval is terminal (or timeout); returns the call result once executed.
+//
+// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
+// with unauthenticated, get a new token and ask again.
+//
+// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
+// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
+// the service's HTTP status beside it.
+//
+// Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
+func (c *Client) WaitApproval(ctx context.Context, approval ApprovalPath, params *WaitApprovalParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewWaitApprovalRequest(c.Server, approval, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetApprovalEvidence Everything needed to re-verify an approval offline (kelso audit verify-approval).
+//
+// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export. The statement of an approval that binds a repository file's blob sha is for a person with audit:read and for whoever may decide the approval: anyone else, its requester too, gets that decision with an empty `statement` and `evidence` and a redacted `entry`.
+//
+// Corresponds with GET /v1/audit/approvals/{approval} (the `GetApprovalEvidence` operationId).
+func (c *Client) GetApprovalEvidence(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetApprovalEvidenceRequest(c.Server, approval)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DescribeAuthorizationWithBody What the consent page shows of an /oauth2/authorize request (a signed-in user's web session only).
+//
+// The body is the authorization request's parameters as /oauth2/authorize received them. A request that can't
+// be sent back to the client (unknown client, redirect URI not registered) is invalid_input; any other refusal
+// comes back as `error`, and the page sends the user back with it (decideAuthorization).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/auth/authorize/describe (the `DescribeAuthorization` operationId).
+func (c *Client) DescribeAuthorizationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDescribeAuthorizationRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DescribeAuthorization What the consent page shows of an /oauth2/authorize request (a signed-in user's web session only).
+//
+// The body is the authorization request's parameters as /oauth2/authorize received them. A request that can't
+// be sent back to the client (unknown client, redirect URI not registered) is invalid_input; any other refusal
+// comes back as `error`, and the page sends the user back with it (decideAuthorization).
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/auth/authorize/describe (the `DescribeAuthorization` operationId).
+func (c *Client) DescribeAuthorization(ctx context.Context, body DescribeAuthorizationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDescribeAuthorizationRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompleteConnectionConfirmationWithBody Deposit the owner's assertion for a connection confirmation handed off by the CLI.
+//
+// Web sessions of the same root user only. The gateway verifies the assertion (origin, RP ID, user
+// verification, signature, the user's own passkey, the statement's challenge) and keeps it for the hand-off's
+// creator until the hand-off expires. Rate-limited.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/auth/connection-confirmations/{challenge_id} (the `CompleteConnectionConfirmation` operationId).
+func (c *Client) CompleteConnectionConfirmationWithBody(ctx context.Context, challengeId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteConnectionConfirmationRequestWithBody(c.Server, challengeId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompleteConnectionConfirmation Deposit the owner's assertion for a connection confirmation handed off by the CLI.
+//
+// Web sessions of the same root user only. The gateway verifies the assertion (origin, RP ID, user
+// verification, signature, the user's own passkey, the statement's challenge) and keeps it for the hand-off's
+// creator until the hand-off expires. Rate-limited.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/auth/connection-confirmations/{challenge_id} (the `CompleteConnectionConfirmation` operationId).
+func (c *Client) CompleteConnectionConfirmation(ctx context.Context, challengeId string, body CompleteConnectionConfirmationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteConnectionConfirmationRequest(c.Server, challengeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SignInWithBody Finish a passkey sign-in and start a web session.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/auth/sign-in (the `SignIn` operationId).
+func (c *Client) SignInWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSignInRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SignIn Finish a passkey sign-in and start a web session.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/auth/sign-in (the `SignIn` operationId).
+func (c *Client) SignIn(ctx context.Context, body SignInJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSignInRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InviteRegisterOptionsWithBody Start creating an account by invite with its first passkey.
+//
+// Checks the invite without spending it and answers creation options for the new account (29 Invitations,
+// step 3). A workspace whose confirmation method is upstream answers confirmation_method_mismatch.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
+func (c *Client) InviteRegisterOptionsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInviteRegisterOptionsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InviteRegisterOptions Start creating an account by invite with its first passkey.
+//
+// Checks the invite without spending it and answers creation options for the new account (29 Invitations,
+// step 3). A workspace whose confirmation method is upstream answers confirmation_method_mismatch.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
+func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInviteRegisterOptionsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetMe The calling principal, its workspace, roles, level and scopes.
+//
+// Corresponds with GET /v1/me (the `GetMe` operationId).
+func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSignedInDevices The caller's signed-in CLI devices and agents, with what each may do and when it was last used.
+//
+// A user's web session, or the top level of one of the user's devices (kelso login --admin); an ordinary
+// device or agent token may not. Lists the devices the user approved (kelso login) and the agents registered under
+// the user or the user's devices, with the scopes, level, connections and expiry of their live token families,
+// the client that signed in, and the time and address of the last sign-in or token refresh (access tokens live
+// 10 minutes, so "last used" is accurate to about that). Revoked principals and principals without a live
+// family are left out.
+//
+// Corresponds with GET /v1/me/devices (the `ListSignedInDevices` operationId).
+func (c *Client) ListSignedInDevices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSignedInDevicesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListIdentities The caller's links to the workspace's upstream provider.
+//
+// Corresponds with GET /v1/me/identities (the `ListIdentities` operationId).
+func (c *Client) ListIdentities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListIdentitiesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateStageWithBody Stage a file for an upload op (docs/design/25-files.md, Uploads).
+//
+// The body is the file's bytes, streamed (chunked or with a Content-Length); Content-Type is the declared type
+// and Kelso-File-Name the name (RFC 8187 UTF-8”… encoding, or plain ASCII). kelso seals the bytes in 256 KiB
+// chunks under a per-stage key, computes the size and SHA-256, sniffs the type, scans text-like files up to
+// 2 MiB for secrets and builds a safe preview, then answers the stage's facts. An upload op names the stage in
+// its `file` input ({"stage": "stg_…"}); the approver sees these facts, and the broker sends exactly these
+// bytes. A file carrying one of kelso's own tokens is refused (invalid_input); other secrets are findings, which
+// make the call ask. A stage lives 30 minutes unused, serves one call, is deleted when that call or its
+// approval ends, and is visible only to the chain (and DPoP key) that staged it. Nothing reads staged bytes
+// back. Caps: the connection's files.max_bytes (default 25 MiB, at most 100 MiB) per file (file_too_large), 1 GiB staged
+// per workspace, each stage counting at least 256 KiB (rate_limited).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/stages (the `CreateStage` operationId).
+func (c *Client) CreateStageWithBody(ctx context.Context, params *CreateStageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateStageRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteWatch Delete a watch; its source goes when its last watch does (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
+//
+// Corresponds with DELETE /v1/watches/{watch} (the `DeleteWatch` operationId).
+func (c *Client) DeleteWatch(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteWatchRequest(c.Server, watch)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+//
+// Corresponds with POST /v1/watches/{watch}/resume (the `ResumeWatch` operationId).
+func (c *Client) ResumeWatch(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeWatchRequest(c.Server, watch)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NewGetHealthRequest constructs an http.Request for the GetHealth method
+func NewGetHealthRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/healthz"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewOauthTokenRequestWithBody constructs an http.Request for the OauthToken method, with any body, and a specified content type
+func NewOauthTokenRequestWithBody(server string, params *OauthTokenParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/oauth2/token"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.DPoP != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "DPoP", *params.DPoP, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("DPoP", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewListAppsRequest constructs an http.Request for the ListApps method
+func NewListAppsRequest(server string, params *ListAppsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/apps"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListBrokersRequest constructs an http.Request for the ListBrokers method
+func NewListBrokersRequest(server string, params *ListBrokersParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/brokers"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPauseBrowserHostRequest constructs an http.Request for the PauseBrowserHost method
+func NewPauseBrowserHostRequest(server string, host string, params *PauseBrowserHostParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "host", host, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/browser-hosts/" + pathParam0 + "/pause"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetChangeSetRequest constructs an http.Request for the GetChangeSet method
+func NewGetChangeSetRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/change-sets/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewConfirmChangeSetRequest calls the generic ConfirmChangeSet builder with application/json body
+func NewConfirmChangeSetRequest(server string, id string, params *ConfirmChangeSetParams, body ConfirmChangeSetJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewConfirmChangeSetRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewConfirmChangeSetRequestWithBody constructs an http.Request for the ConfirmChangeSet method, with any body, and a specified content type
+func NewConfirmChangeSetRequestWithBody(server string, id string, params *ConfirmChangeSetParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/change-sets/" + pathParam0 + "/confirm"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDenyChangeSetRequest constructs an http.Request for the DenyChangeSet method
+func NewDenyChangeSetRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/change-sets/" + pathParam0 + "/deny"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUndoChangeSetRequest calls the generic UndoChangeSet builder with application/json body
+func NewUndoChangeSetRequest(server string, id string, params *UndoChangeSetParams, body UndoChangeSetJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUndoChangeSetRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewUndoChangeSetRequestWithBody constructs an http.Request for the UndoChangeSet method, with any body, and a specified content type
+func NewUndoChangeSetRequestWithBody(server string, id string, params *UndoChangeSetParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/change-sets/" + pathParam0 + "/undo"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewCreateConnectionRequest calls the generic CreateConnection builder with application/json body
+func NewCreateConnectionRequest(server string, params *CreateConnectionParams, body CreateConnectionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateConnectionRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateConnectionRequestWithBody constructs an http.Request for the CreateConnection method, with any body, and a specified content type
+func NewCreateConnectionRequestWithBody(server string, params *CreateConnectionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/connections"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		if params.KelsoStepUp != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewPrepareConnectionConfirmationRequest calls the generic PrepareConnectionConfirmation builder with application/json body
+func NewPrepareConnectionConfirmationRequest(server string, body PrepareConnectionConfirmationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPrepareConnectionConfirmationRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPrepareConnectionConfirmationRequestWithBody constructs an http.Request for the PrepareConnectionConfirmation method, with any body, and a specified content type
+func NewPrepareConnectionConfirmationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/connections/confirmation"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetConnectionHealthRequest constructs an http.Request for the GetConnectionHealth method
+func NewGetConnectionHealthRequest(server string, connection ConnectionPath, params *GetConnectionHealthParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/connections/" + pathParam0 + "/health"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Locale != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "locale", *params.Locale, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListHeldMailRequest calls the generic ListHeldMail builder with application/json body
+func NewListHeldMailRequest(server string, connection ConnectionIdPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewListHeldMailRequestWithBody(server, connection, params, "application/json", bodyReader)
+}
+
+// NewListHeldMailRequestWithBody constructs an http.Request for the ListHeldMail method, with any body, and a specified content type
+func NewListHeldMailRequestWithBody(server string, connection ConnectionIdPath, params *ListHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/connections/" + pathParam0 + "/held-mail"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewOpenHeldMailRequest calls the generic OpenHeldMail builder with application/json body
+func NewOpenHeldMailRequest(server string, connection ConnectionIdPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewOpenHeldMailRequestWithBody(server, connection, params, "application/json", bodyReader)
+}
+
+// NewOpenHeldMailRequestWithBody constructs an http.Request for the OpenHeldMail method, with any body, and a specified content type
+func NewOpenHeldMailRequestWithBody(server string, connection ConnectionIdPath, params *OpenHeldMailParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/connections/" + pathParam0 + "/held-mail/open"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewBeginConnectionOAuthRequest calls the generic BeginConnectionOAuth builder with application/json body
+func NewBeginConnectionOAuthRequest(server string, connection ConnectionIdPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBeginConnectionOAuthRequestWithBody(server, connection, params, "application/json", bodyReader)
+}
+
+// NewBeginConnectionOAuthRequestWithBody constructs an http.Request for the BeginConnectionOAuth method, with any body, and a specified content type
+func NewBeginConnectionOAuthRequestWithBody(server string, connection ConnectionIdPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/connections/" + pathParam0 + "/oauth"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewRemoveConnectionRequest constructs an http.Request for the RemoveConnection method
+func NewRemoveConnectionRequest(server string, connection ConnectionIdPath, params *RemoveConnectionParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/connections/" + pathParam0 + "/remove"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetPermissionsRequest constructs an http.Request for the GetPermissions method
+func NewGetPermissionsRequest(server string, params *GetPermissionsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/permissions"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Locale != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "locale", *params.Locale, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPreviewPermissionsRequest calls the generic PreviewPermissions builder with application/json body
+func NewPreviewPermissionsRequest(server string, params *PreviewPermissionsParams, body PreviewPermissionsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPreviewPermissionsRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPreviewPermissionsRequestWithBody constructs an http.Request for the PreviewPermissions method, with any body, and a specified content type
+func NewPreviewPermissionsRequestWithBody(server string, params *PreviewPermissionsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/permissions/preview"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Locale != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "locale", *params.Locale, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCreatePolicyVersionRequest calls the generic CreatePolicyVersion builder with application/json body
+func NewCreatePolicyVersionRequest(server string, params *CreatePolicyVersionParams, body CreatePolicyVersionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreatePolicyVersionRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreatePolicyVersionRequestWithBody constructs an http.Request for the CreatePolicyVersion method, with any body, and a specified content type
+func NewCreatePolicyVersionRequestWithBody(server string, params *CreatePolicyVersionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/policies"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewCheckPolicyRequest calls the generic CheckPolicy builder with application/json body
+func NewCheckPolicyRequest(server string, body CheckPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckPolicyRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCheckPolicyRequestWithBody constructs an http.Request for the CheckPolicy method, with any body, and a specified content type
+func NewCheckPolicyRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/policies/check"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewPolicyCoverageRequest calls the generic PolicyCoverage builder with application/json body
+func NewPolicyCoverageRequest(server string, body PolicyCoverageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPolicyCoverageRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPolicyCoverageRequestWithBody constructs an http.Request for the PolicyCoverage method, with any body, and a specified content type
+func NewPolicyCoverageRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/policies/coverage"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewOpenSetupModeRequest calls the generic OpenSetupMode builder with application/json body
+func NewOpenSetupModeRequest(server string, params *OpenSetupModeParams, body OpenSetupModeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewOpenSetupModeRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewOpenSetupModeRequestWithBody constructs an http.Request for the OpenSetupMode method, with any body, and a specified content type
+func NewOpenSetupModeRequestWithBody(server string, params *OpenSetupModeParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/setup-mode"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewExtendSetupModeRequest calls the generic ExtendSetupMode builder with application/json body
+func NewExtendSetupModeRequest(server string, params *ExtendSetupModeParams, body ExtendSetupModeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewExtendSetupModeRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewExtendSetupModeRequestWithBody constructs an http.Request for the ExtendSetupMode method, with any body, and a specified content type
+func NewExtendSetupModeRequestWithBody(server string, params *ExtendSetupModeParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/setup-mode/extend"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetWorkspaceSettingsRequest constructs an http.Request for the GetWorkspaceSettings method
+func NewGetWorkspaceSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/workspace-settings"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetApprovalEvidenceRequest constructs an http.Request for the GetApprovalEvidence method
+func NewGetApprovalEvidenceRequest(server string, approval ApprovalPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "approval", approval, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/audit/approvals/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDescribeAuthorizationRequest calls the generic DescribeAuthorization builder with application/json body
+func NewDescribeAuthorizationRequest(server string, body DescribeAuthorizationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDescribeAuthorizationRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewDescribeAuthorizationRequestWithBody constructs an http.Request for the DescribeAuthorization method, with any body, and a specified content type
+func NewDescribeAuthorizationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/auth/authorize/describe"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewConfirmWithPasskeyRequest calls the generic ConfirmWithPasskey builder with application/json body
+func NewConfirmWithPasskeyRequest(server string, challengeId string, body ConfirmWithPasskeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewConfirmWithPasskeyRequestWithBody(server, challengeId, "application/json", bodyReader)
+}
+
+// NewConfirmWithPasskeyRequestWithBody constructs an http.Request for the ConfirmWithPasskey method, with any body, and a specified content type
+func NewConfirmWithPasskeyRequestWithBody(server string, challengeId string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "challenge_id", challengeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/confirm/" + pathParam0 + "/passkey"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCallHTTPRequest calls the generic CallHTTP builder with application/json body
+func NewCallHTTPRequest(server string, connection ConnectionPath, params *CallHTTPParams, body CallHTTPJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCallHTTPRequestWithBody(server, connection, params, "application/json", bodyReader)
+}
+
+// NewCallHTTPRequestWithBody constructs an http.Request for the CallHTTP method, with any body, and a specified content type
+func NewCallHTTPRequestWithBody(server string, connection ConnectionPath, params *CallHTTPParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/connections/" + pathParam0 + "/http"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoDryRun != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Dry-Run", *params.KelsoDryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "boolean", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Dry-Run", headerParam0)
+		}
+
+		if params.KelsoView != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Kelso-View", *params.KelsoView, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-View", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewCallMCPToolRequest calls the generic CallMCPTool builder with application/json body
+func NewCallMCPToolRequest(server string, connection ConnectionPath, params *CallMCPToolParams, body CallMCPToolJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCallMCPToolRequestWithBody(server, connection, params, "application/json", bodyReader)
+}
+
+// NewCallMCPToolRequestWithBody constructs an http.Request for the CallMCPTool method, with any body, and a specified content type
+func NewCallMCPToolRequestWithBody(server string, connection ConnectionPath, params *CallMCPToolParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/connections/" + pathParam0 + "/mcp"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoDryRun != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Dry-Run", *params.KelsoDryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "boolean", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Dry-Run", headerParam0)
+		}
+
+		if params.KelsoView != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Kelso-View", *params.KelsoView, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-View", headerParam1)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetPersonalPolicyRequest constructs an http.Request for the GetPersonalPolicy method
+func NewGetPersonalPolicyRequest(server string, connection ConnectionPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/connections/" + pathParam0 + "/policy"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewInviteRegisterRequest calls the generic InviteRegister builder with application/json body
+func NewInviteRegisterRequest(server string, body InviteRegisterJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewInviteRegisterRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewInviteRegisterRequestWithBody constructs an http.Request for the InviteRegister method, with any body, and a specified content type
+func NewInviteRegisterRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/invites/register"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewInviteRegisterOptionsRequest calls the generic InviteRegisterOptions builder with application/json body
+func NewInviteRegisterOptionsRequest(server string, body InviteRegisterOptionsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewInviteRegisterOptionsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewInviteRegisterOptionsRequestWithBody constructs an http.Request for the InviteRegisterOptions method, with any body, and a specified content type
+func NewInviteRegisterOptionsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/invites/register/options"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetManagedWorkspaceRequest constructs an http.Request for the GetManagedWorkspace method
+func NewGetManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetMeRequest constructs an http.Request for the GetMe method
+func NewGetMeRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddMyAppConnectionRequest constructs an http.Request for the AddMyAppConnection method
+func NewAddMyAppConnectionRequest(server string, app AppPath, connection string, params *AddMyAppConnectionParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "app", app, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "connection", connection, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/apps/" + pathParam0 + "/connections/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewGetSessionRequest constructs an http.Request for the GetSession method
+func NewGetSessionRequest(server string, session string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "session", session, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sessions/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListSubscriptionsRequest constructs an http.Request for the ListSubscriptions method
+func NewListSubscriptionsRequest(server string, params *ListSubscriptionsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/subscriptions"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListSubscriptionEventsRequest constructs an http.Request for the ListSubscriptionEvents method
+func NewListSubscriptionEventsRequest(server string, subscription SubscriptionPath, params *ListSubscriptionEventsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "subscription", subscription, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/subscriptions/" + pathParam0 + "/events"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.After != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Wait != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "wait", *params.Wait, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteWatchRequest constructs an http.Request for the DeleteWatch method
+func NewDeleteWatchRequest(server string, watch WatchPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "watch", watch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/watches/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResumeWatchRequest constructs an http.Request for the ResumeWatch method
+func NewResumeWatchRequest(server string, watch WatchPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "watch", watch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/watches/" + pathParam0 + "/resume"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
+	for _, r := range c.RequestEditors {
+		if err := r(ctx, req); err != nil {
+			return err
+		}
+	}
+	for _, r := range additionalEditors {
+		if err := r(ctx, req); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ClientWithResponses builds on ClientInterface to offer response payloads
+type ClientWithResponses struct {
+	ClientInterface
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetDiscoveryResponse) GetJSON200() *Discovery {
+	return r.JSON200
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAuthorizationServerMetadataResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetProtectedResourceMetadataResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// UpstreamCallbackResponse303Headers the declared response headers of an HTTP 303 response for UpstreamCallback
+type UpstreamCallbackResponse303Headers struct {
+	Location *string
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpstreamCallbackResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpstreamCallbackResponse) GetBody() []byte {
+	return r.Body
+}
+
+type GetHealthResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Health
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r OauthDeviceAuthorizationResponse) GetJSON200() *DeviceAuthorizationResponse {
+	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r OauthJWKSResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r OauthRevokeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type OauthTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TokenResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *OAuthError
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *OAuthError
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *OAuthError
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *OAuthError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *OAuthError
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r OauthTokenResponse) GetJSON400() *OAuthError {
+	return r.JSON400
+}
+
+// Status returns HTTPResponse.Status
+func (r GetReadinessResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type ListAppsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AppPage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RegisterAppResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RegisterAppResponse) GetBody() []byte {
+	return r.Body
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DisableAppResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAppResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateAppResponse) GetJSON200() *App {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateJoinTokenResponse) GetJSON201() *JoinToken {
+	return r.JSON201
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateJoinTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListBrokersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrokerPage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBrokerResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveBrokerResponse) GetJSON200() *Broker {
+	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r MoveBrokerResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RenameBrokerResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeBrokerResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r NarrowBrokerSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListBrowserHostsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBrowserHostResponse) GetJSON200() *BrowserHost {
+	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r GiveUpBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type PauseBrowserHostResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserHostCut
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r WithdrawBrowserHostResponse) GetJSON200() *BrowserHostCut {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ProposeChangeSetResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ProposeChangeSetResponse) GetBody() []byte {
+	return r.Body
+}
+
+type GetChangeSetResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ChangeSet
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type ConfirmChangeSetResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ChangeSetApplied
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type DenyChangeSetResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ChangeSet
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r NarrowChangeSetResponse) GetJSON201() *ChangeSet {
+	return r.JSON201
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r NarrowChangeSetResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UndoChangeSetResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ChangeSet
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListConnectionHealthResponse) GetJSON200() *ConnectionHealthReportList {
+	return r.JSON200
+}
+
+type CreateConnectionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Connection
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type PrepareConnectionConfirmationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ConnectionConfirmation
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r OpenConnectionConfirmationHandOffResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// Status returns HTTPResponse.Status
+func (r AdoptConnectionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// Status returns HTTPResponse.Status
+func (r NarrowConnectionCeilingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckConnectionResponse) GetJSON200() *Connection {
+	return r.JSON200
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutConnectionCredentialResponse) GetJSON200() *CredentialMetadata {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DisableConnectionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DisableConnectionResponse) GetBody() []byte {
+	return r.Body
+}
+
+type GetConnectionHealthResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ConnectionHealthReport
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type ListHeldMailResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *HeldMailList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type OpenHeldMailResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *HeldMailMessage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReleaseHeldMailResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetConnectionMembersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// Status returns HTTPResponse.Status
+func (r PutConnectionMembersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type BeginConnectionOAuthResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
+		AsksMore     *bool   `json:"asks_more,omitempty"`
+		AuthorizeUrl string  `json:"authorize_url"`
+		Broker       string  `json:"broker"`
+		ClientId     *string `json:"client_id,omitempty"`
+
+		// ExpiresAt When the sign-in's state expires (10 minutes); the sign-in must finish before.
+		ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+		// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
+		Flow *string `json:"flow,omitempty"`
+
+		// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
+		Variant *string `json:"variant,omitempty"`
+	}
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetConnectionOAuthFlowResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetConnectionRefreshResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PrepareConnectionRefreshConfirmationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type RemoveConnectionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Connection
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RenameConnectionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RenameConnectionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSealTargetResponse) GetJSON200() *SealTarget {
+	return r.JSON200
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListIdentityProvidersResponse) GetJSON200() *IdentityProviderPage {
+	return r.JSON200
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateIdentityProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteIdentityProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpdateIdentityProviderResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateIdentityProviderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListInvitesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeInviteResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetPermissionsResponse200Headers the declared response headers of an HTTP 200 response for GetPermissions
+type GetPermissionsResponse200Headers struct {
+	ETag *string
+}
+
+type GetPermissionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PermissionsView
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetPermissionsResponse200Headers
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutPermissionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PreviewPermissionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PermissionsPreview
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPolicyVersionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CreatePolicyVersionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *PolicyVersion
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetActivePolicyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetActivePolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+type CheckPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PolicyCheck
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type PolicyCoverageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PolicyCoverage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetPolicyVersionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetPolicyVersionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ActivatePolicyVersionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetRecoveryKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetRecoveryKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetRecoveryKeyResponse) GetJSON200() *RecoveryKey {
+	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccessLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// Status returns HTTPResponse.Status
+func (r PreviewAccessLimitsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetConfirmationSettingsResponse) GetJSON200() *ConfirmationSettings {
+	return r.JSON200
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutConfirmationSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetTeamSettingsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTeamSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutTeamSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetSetupModeResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSetupModeResponse) GetBody() []byte {
+	return r.Body
+}
+
+type OpenSetupModeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *SetupMode
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type ExtendSetupModeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SetupMode
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListUsersResponse) GetJSON200() *TeamUserPage {
+	return r.JSON200
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateUserResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveUserResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateUserResponse) GetJSON200() *TeamUser {
+	return r.JSON200
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GrantUserRoleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetWorkspaceSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WorkspaceSettings
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListAgentsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAgentsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateAgentResponse) GetJSON201() *Agent {
+	return r.JSON201
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BindAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateAgentLoginResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateAgentLoginResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListApprovalsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListApprovalsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DecideApprovalBatchResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// Status returns HTTPResponse.Status
+func (r BuildApprovalStatementResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DecideApprovalResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckApprovalReturnResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r WaitApprovalResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r WaitApprovalResponse) GetBody() []byte {
+	return r.Body
+}
+
+type GetApprovalEvidenceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ApprovalEvidence
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetLatestCheckpointResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// Status returns HTTPResponse.Status
+func (r GetConsistencyProofResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetInclusionProofResponse) GetJSON200() *Proof {
+	return r.JSON200
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DecideAuthorizationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DescribeAuthorizationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AuthorizationConsent
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetConnectionConfirmationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EnrolOptionsResponse) GetJSON200() *WebAuthnCreation {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r StartRemoteSignInResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r StartRemoteSignInResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r SignInResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SignInResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SignInOptionsResponse) GetJSON200() *WebAuthnRequest {
+	return r.JSON200
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DenyStepUpHandOffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetStepUpHandOffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// Status returns HTTPResponse.Status
+func (r CompleteStepUpHandOffResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BeginUpstreamResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginUpstreamResponse) GetBody() []byte {
+	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCatalogResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// Status returns HTTPResponse.Status
+func (r ListConnectorsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetConfirmationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type ConfirmWithPasskeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ConfirmStatus
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListConnectionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetConnectionResponse) GetJSON200() *Connection {
+	return r.JSON200
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CallGraphQLResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CallHTTPResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CallResult
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ApprovalRequired
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type CallMCPToolResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CallResult
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ApprovalRequired
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListMCPToolsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CallOpResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetPersonalPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PersonalPolicy
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FollowWorkspacePolicyResponse) GetJSON200() *PersonalPolicy {
+	return r.JSON200
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListWatchKindsResponse) GetJSON200() *WatchKindList {
+	return r.JSON200
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetDeviceAuthorizationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListCLIDownloadsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// Status returns HTTPResponse.Status
+func (r FetchFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetIdempotencyKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetIdempotencyKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r LookupInviteResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// InviteRegisterResponse200Headers the declared response headers of an HTTP 200 response for InviteRegister
+type InviteRegisterResponse200Headers struct {
+	SetCookie *string
+}
+
+type InviteRegisterResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Me
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *InviteRegisterResponse200Headers
+}
+
+type InviteRegisterOptionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WebAuthnCreation
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CreateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+type GetManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RestoreManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RestoreManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SuspendManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type GetMeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Me
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SeeEndedAccessResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r KeepAccessResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r KeepAccessWhileUsedResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r KeepAccessUntilEndedResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListMyAppsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListMyAppsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveMyAppConnectionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type AddMyAppConnectionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ConnectedApp
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r AddMyAppRuleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddMyAppRuleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSignedInDevicesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeSignedInDeviceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// Status returns HTTPResponse.Status
+func (r StateDeviceWithoutAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListIdentitiesResponse) GetJSON200() *LinkedIdentityPage {
+	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r LeaveWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// Status returns HTTPResponse.Status
+func (r GetNotificationSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StageNotificationDestinationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestNotificationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddPasskeyOptionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ExplainPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestPolicyResponse) GetJSON200() *PolicyTestResult {
+	return r.JSON200
+}
+
+type GetSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WorkSession
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r CloseSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateStageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type ListSubscriptionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SubscriptionPage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSubscriptionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSubscriptionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+type ListSubscriptionEventsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EventPage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTokenFamiliesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type DeleteWatchResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetWatchResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateWatchResponse) GetJSON200() *Watch {
+	return r.JSON200
+}
+
+type ResumeWatchResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Watch
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// OauthRevokeWithBodyWithResponse RFC 7009 token revocation.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /oauth2/revoke (the `OauthRevoke` operationId).
+func (c *ClientWithResponses) OauthRevokeWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OauthRevokeResponse, error) {
+	rsp, err := c.OauthRevokeWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOauthRevokeResponse(rsp)
+}
+
+// ListBrokerGroupsWithResponse Broker groups.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/admin/broker-groups (the `ListBrokerGroups` operationId).
+func (c *ClientWithResponses) ListBrokerGroupsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListBrokerGroupsResponse, error) {
+	rsp, err := c.ListBrokerGroups(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListBrokerGroupsResponse(rsp)
+}
+
+// CreateJoinTokenWithResponse Create a single-use join token for the group (step-up). The secret is shown once.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/broker-groups/{group}/join-tokens (the `CreateJoinToken` operationId).
+func (c *ClientWithResponses) CreateJoinTokenWithResponse(ctx context.Context, group string, params *CreateJoinTokenParams, body CreateJoinTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateJoinTokenResponse, error) {
+	rsp, err := c.CreateJoinToken(ctx, group, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateJoinTokenResponse(rsp)
 }
 
 // ListChangeSetsWithResponse Proposed change sets and setup modes' logs (design 30 Agent-driven setup), newest first.
@@ -107,134 +4311,6 @@ func (c *ClientWithResponses) ListChangeSetsWithResponse(ctx context.Context, pa
 	return ParseListChangeSetsResponse(rsp)
 }
 
-// ProposeChangeSetWithBodyWithResponse Propose a set of admin changes for the owner to confirm with one touch (admin:propose).
-//
-// Each item names an admin request by method and concrete path. Every item must be on the allowlist (policy
-// versions, permission settings, connections and their settings, workspace settings, broker groups and join
-// tokens, watches), else change_set_not_allowed names the item: no item mints or widens a token, login,
-// device, app consent, passkey or member, decides an approval, or touches change sets or setup mode. base,
-// when sent, must be the active policy version's ETag (change_set_stale otherwise); left out, it is that ETag
-// now. Policy documents are checked and permission settings previewed now; the gateway stores the set with
-// its own diff and summary, and title and notes are kept as the proposer's words. A set expires after 24 hours.
-// Proposing grants nothing: nothing is applied before the owner confirms.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets (the `ProposeChangeSet` operationId).
-func (c *ClientWithResponses) ProposeChangeSetWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProposeChangeSetResponse, error) {
-	rsp, err := c.ProposeChangeSetWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProposeChangeSetResponse(rsp)
-}
-
-// ProposeChangeSetWithResponse Propose a set of admin changes for the owner to confirm with one touch (admin:propose).
-//
-// Each item names an admin request by method and concrete path. Every item must be on the allowlist (policy
-// versions, permission settings, connections and their settings, workspace settings, broker groups and join
-// tokens, watches), else change_set_not_allowed names the item: no item mints or widens a token, login,
-// device, app consent, passkey or member, decides an approval, or touches change sets or setup mode. base,
-// when sent, must be the active policy version's ETag (change_set_stale otherwise); left out, it is that ETag
-// now. Policy documents are checked and permission settings previewed now; the gateway stores the set with
-// its own diff and summary, and title and notes are kept as the proposer's words. A set expires after 24 hours.
-// Proposing grants nothing: nothing is applied before the owner confirms.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets (the `ProposeChangeSet` operationId).
-func (c *ClientWithResponses) ProposeChangeSetWithResponse(ctx context.Context, body ProposeChangeSetJSONRequestBody, reqEditors ...RequestEditorFn) (*ProposeChangeSetResponse, error) {
-	rsp, err := c.ProposeChangeSet(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseProposeChangeSetResponse(rsp)
-}
-
-// GetChangeSetWithResponse One change set, with its diff, items, status and follow-ups.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/change-sets/{id} (the `GetChangeSet` operationId).
-func (c *ClientWithResponses) GetChangeSetWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetChangeSetResponse, error) {
-	rsp, err := c.GetChangeSet(ctx, id, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetChangeSetResponse(rsp)
-}
-
-// ConfirmChangeSetWithBodyWithResponse Confirm and apply the whole set with one passkey touch bound to its digest.
-//
-// Only from the person's own web session or CLI (the CLI hands the step-up to the browser); an agent's token
-// can't make a step-up. digest must be the set's: the touch covers exactly the set the page showed. The items
-// are applied in order as the confirming person, who needs the scopes each item needs; the first item that
-// fails stops the set (status failed, the item's problem kept), and the items before it stay applied and can
-// be undone. change_set_stale when the active policy is no longer the set's base; conflict when the set isn't
-// proposed any more, has expired, or the digest differs. A broker join token made by the set is in this
-// response only (join_tokens), never stored.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets/{id}/confirm (the `ConfirmChangeSet` operationId).
-func (c *ClientWithResponses) ConfirmChangeSetWithBodyWithResponse(ctx context.Context, id string, params *ConfirmChangeSetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConfirmChangeSetResponse, error) {
-	rsp, err := c.ConfirmChangeSetWithBody(ctx, id, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseConfirmChangeSetResponse(rsp)
-}
-
-// ConfirmChangeSetWithResponse Confirm and apply the whole set with one passkey touch bound to its digest.
-//
-// Only from the person's own web session or CLI (the CLI hands the step-up to the browser); an agent's token
-// can't make a step-up. digest must be the set's: the touch covers exactly the set the page showed. The items
-// are applied in order as the confirming person, who needs the scopes each item needs; the first item that
-// fails stops the set (status failed, the item's problem kept), and the items before it stay applied and can
-// be undone. change_set_stale when the active policy is no longer the set's base; conflict when the set isn't
-// proposed any more, has expired, or the digest differs. A broker join token made by the set is in this
-// response only (join_tokens), never stored.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets/{id}/confirm (the `ConfirmChangeSet` operationId).
-func (c *ClientWithResponses) ConfirmChangeSetWithResponse(ctx context.Context, id string, params *ConfirmChangeSetParams, body ConfirmChangeSetJSONRequestBody, reqEditors ...RequestEditorFn) (*ConfirmChangeSetResponse, error) {
-	rsp, err := c.ConfirmChangeSet(ctx, id, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseConfirmChangeSetResponse(rsp)
-}
-
-// DenyChangeSetWithResponse Deny a proposed set (the person's own session; no touch, as denying an approval).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets/{id}/deny (the `DenyChangeSet` operationId).
-func (c *ClientWithResponses) DenyChangeSetWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*DenyChangeSetResponse, error) {
-	rsp, err := c.DenyChangeSet(ctx, id, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDenyChangeSetResponse(rsp)
-}
-
-// NarrowChangeSetWithBodyWithResponse Keep only some items of a proposed set (the owner unticked the rest) as a new set to confirm.
-//
-// The new set holds the kept items, in their order, with the same proposer, title and base; the old set is
-// superseded. The person's own session only.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets/{id}/narrow (the `NarrowChangeSet` operationId).
-func (c *ClientWithResponses) NarrowChangeSetWithBodyWithResponse(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NarrowChangeSetResponse, error) {
-	rsp, err := c.NarrowChangeSetWithBody(ctx, id, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseNarrowChangeSetResponse(rsp)
-}
-
 // NarrowChangeSetWithResponse Keep only some items of a proposed set (the owner unticked the rest) as a new set to confirm.
 //
 // The new set holds the kept items, in their order, with the same proposer, title and base; the old set is
@@ -251,170 +4327,6 @@ func (c *ClientWithResponses) NarrowChangeSetWithResponse(ctx context.Context, i
 	return ParseNarrowChangeSetResponse(rsp)
 }
 
-// UndoChangeSetWithBodyWithResponse Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
-//
-// Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
-// their label back, connections it created are disabled, join tokens it created are revoked, and then the
-// policy goes back to the version active before the set (change_set_stale when someone changed it since).
-// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
-// setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
-// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
-// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
-// refused in any case when such a change wasn't recorded.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets/{id}/undo (the `UndoChangeSet` operationId).
-func (c *ClientWithResponses) UndoChangeSetWithBodyWithResponse(ctx context.Context, id string, params *UndoChangeSetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UndoChangeSetResponse, error) {
-	rsp, err := c.UndoChangeSetWithBody(ctx, id, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUndoChangeSetResponse(rsp)
-}
-
-// UndoChangeSetWithResponse Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
-//
-// Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
-// their label back, connections it created are disabled, join tokens it created are revoked, and then the
-// policy goes back to the version active before the set (change_set_stale when someone changed it since).
-// Policy items are undone together: undoing one of them undoes all of them. A rename is undone on its own. In a
-// setup mode's set, a change logged but never
-// recorded as made is undone too. Items whose undo is manual are listed and left as they are. When the
-// policy was also changed outside a setup mode while it was open (policy_changes_by_others of the set), the undo is
-// refused (change_set_stale) and names those changes, until undo_others says that they are to be undone too. It is
-// refused in any case when such a change wasn't recorded.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/change-sets/{id}/undo (the `UndoChangeSet` operationId).
-func (c *ClientWithResponses) UndoChangeSetWithResponse(ctx context.Context, id string, params *UndoChangeSetParams, body UndoChangeSetJSONRequestBody, reqEditors ...RequestEditorFn) (*UndoChangeSetResponse, error) {
-	rsp, err := c.UndoChangeSet(ctx, id, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUndoChangeSetResponse(rsp)
-}
-
-// ListConnectionHealthWithResponse The health of every connection the caller can see, with what to do about each problem.
-//
-// One report per visible connection that isn't removed (22 Screens: Connections, Health). It joins what the
-// gateway already records: the broker's last identity probe (health), the broker's tunnel, the last call that
-// worked and the last that failed (the call's audit entry holds the same outcome: last_error.call names it),
-// a rate limit still in force, how the credential was set and its reported expiry, and the connection's
-// watches. Each issue carries one fix. Nothing here is secret or service content: codes, safe details (a
-// rule, a refusal code; never values), op names and times. Reading it probes nothing; POST
-// /v1/admin/connections/{connection}/check does.
-// Each issue's summary and fix label come in the locale parameter's language, else the first language of
-// Accept-Language (en; others give English), and so does its help where the connector's setup guide has
-// that language; codes, actions and commands stay as they are.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/connection-health (the `ListConnectionHealth` operationId).
-func (c *ClientWithResponses) ListConnectionHealthWithResponse(ctx context.Context, params *ListConnectionHealthParams, reqEditors ...RequestEditorFn) (*ListConnectionHealthResponse, error) {
-	rsp, err := c.ListConnectionHealth(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListConnectionHealthResponse(rsp)
-}
-
-// CreateConnectionWithBodyWithResponse Create a connection over the tunnel (step-up, or an owner confirmation); the broker clips the ceiling to its cap.
-//
-// A connector whose fence takes config (a host) is created here when every config value the fence uses matches
-// a well-known host pattern of the manifest (a site the provider runs, such as Jira Cloud or GitLab.com), with
-// the usual step-up; any other host needs `confirmation`: an owner's passkey assertion over the statement from
-// POST /v1/admin/connections/confirmation, which the broker verifies against the owner passkeys it pinned
-// (docs/design/26-owner-confirmed-connections.md). The confirmation is then the request's step-up. A broker
-// that can't accept it answers fence_requires_local, approvers_unpinned or confirmation_invalid. A broker whose
-// host set the management mode confirmed needs `confirmation` for every connector (refusal
-// confirmation_required without one); one set to local creates nothing over the tunnel (mode_local;
-// docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections (the `CreateConnection` operationId).
-func (c *ClientWithResponses) CreateConnectionWithBodyWithResponse(ctx context.Context, params *CreateConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateConnectionResponse, error) {
-	rsp, err := c.CreateConnectionWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateConnectionResponse(rsp)
-}
-
-// CreateConnectionWithResponse Create a connection over the tunnel (step-up, or an owner confirmation); the broker clips the ceiling to its cap.
-//
-// A connector whose fence takes config (a host) is created here when every config value the fence uses matches
-// a well-known host pattern of the manifest (a site the provider runs, such as Jira Cloud or GitLab.com), with
-// the usual step-up; any other host needs `confirmation`: an owner's passkey assertion over the statement from
-// POST /v1/admin/connections/confirmation, which the broker verifies against the owner passkeys it pinned
-// (docs/design/26-owner-confirmed-connections.md). The confirmation is then the request's step-up. A broker
-// that can't accept it answers fence_requires_local, approvers_unpinned or confirmation_invalid. A broker whose
-// host set the management mode confirmed needs `confirmation` for every connector (refusal
-// confirmation_required without one); one set to local creates nothing over the tunnel (mode_local;
-// docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections (the `CreateConnection` operationId).
-func (c *ClientWithResponses) CreateConnectionWithResponse(ctx context.Context, params *CreateConnectionParams, body CreateConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateConnectionResponse, error) {
-	rsp, err := c.CreateConnection(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateConnectionResponse(rsp)
-}
-
-// PrepareConnectionConfirmationWithBodyWithResponse Build the statement an owner confirms with a passkey to create a connection on a self-hosted host.
-//
-// Takes the body of a create and answers the statement over the exact connection record (connector, major,
-// config, resolved fence, scope, owner, requested ceiling) for a connected broker of the group that pins one
-// of the caller's passkeys, with WebAuthn request options whose challenge is
-// SHA-256("kelso-connection-v1" || statement). The client decodes the statement itself, shows the host and
-// the fence from its bytes, checks the challenge, asks for the passkey and sends the assertion with the
-// create. Owners only; nothing is stored. It also serves any connector when a broker of the group is
-// confirmed (docs/design/27-platforms-and-tenancy.md). Refusals: invalid input when the connector
-// takes no config or the host is well-known and no broker requires a confirmation (create it directly),
-// approvers_unpinned when no broker of the group pins one of the caller's passkeys, mode_local when
-// every connected broker of the group is managed on its host.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/confirmation (the `PrepareConnectionConfirmation` operationId).
-func (c *ClientWithResponses) PrepareConnectionConfirmationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareConnectionConfirmationResponse, error) {
-	rsp, err := c.PrepareConnectionConfirmationWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePrepareConnectionConfirmationResponse(rsp)
-}
-
-// PrepareConnectionConfirmationWithResponse Build the statement an owner confirms with a passkey to create a connection on a self-hosted host.
-//
-// Takes the body of a create and answers the statement over the exact connection record (connector, major,
-// config, resolved fence, scope, owner, requested ceiling) for a connected broker of the group that pins one
-// of the caller's passkeys, with WebAuthn request options whose challenge is
-// SHA-256("kelso-connection-v1" || statement). The client decodes the statement itself, shows the host and
-// the fence from its bytes, checks the challenge, asks for the passkey and sends the assertion with the
-// create. Owners only; nothing is stored. It also serves any connector when a broker of the group is
-// confirmed (docs/design/27-platforms-and-tenancy.md). Refusals: invalid input when the connector
-// takes no config or the host is well-known and no broker requires a confirmation (create it directly),
-// approvers_unpinned when no broker of the group pins one of the caller's passkeys, mode_local when
-// every connected broker of the group is managed on its host.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/confirmation (the `PrepareConnectionConfirmation` operationId).
-func (c *ClientWithResponses) PrepareConnectionConfirmationWithResponse(ctx context.Context, body PrepareConnectionConfirmationJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareConnectionConfirmationResponse, error) {
-	rsp, err := c.PrepareConnectionConfirmation(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePrepareConnectionConfirmationResponse(rsp)
-}
-
 // OpenConnectionConfirmationHandOffWithBodyWithResponse Hand an owner confirmation to a browser where the owner is signed in (the CLI's side).
 //
 // Takes a statement from POST /v1/admin/connections/confirmation and keeps it as a hand-off the owner
@@ -428,25 +4340,6 @@ func (c *ClientWithResponses) PrepareConnectionConfirmationWithResponse(ctx cont
 // Corresponds with POST /v1/admin/connections/confirmation/hand-off (the `OpenConnectionConfirmationHandOff` operationId).
 func (c *ClientWithResponses) OpenConnectionConfirmationHandOffWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenConnectionConfirmationHandOffResponse, error) {
 	rsp, err := c.OpenConnectionConfirmationHandOffWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseOpenConnectionConfirmationHandOffResponse(rsp)
-}
-
-// OpenConnectionConfirmationHandOffWithResponse Hand an owner confirmation to a browser where the owner is signed in (the CLI's side).
-//
-// Takes a statement from POST /v1/admin/connections/confirmation and keeps it as a hand-off the owner
-// completes in a browser at <base>/confirm-connection/{challenge_id}
-// (docs/design/28-cli-owner-confirmations.md). The statement must be for this workspace, unexpired and name an
-// active broker. Owners acting as themselves only, with a token that may open a step-up (a web session or the
-// CLI's top-level token). The hand-off expires with the statement, at most 5 minutes from now.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/confirmation/hand-off (the `OpenConnectionConfirmationHandOff` operationId).
-func (c *ClientWithResponses) OpenConnectionConfirmationHandOffWithResponse(ctx context.Context, body OpenConnectionConfirmationHandOffJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenConnectionConfirmationHandOffResponse, error) {
-	rsp, err := c.OpenConnectionConfirmationHandOff(ctx, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -470,246 +4363,12 @@ func (c *ClientWithResponses) GetConnectionConfirmationHandOffWithResponse(ctx c
 	return ParseGetConnectionConfirmationHandOffResponse(rsp)
 }
 
-// AdoptConnectionWithBodyWithResponse Adopt a pending connection a broker's local operator created (step-up). Never changes its ceiling or fence.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-func (c *ClientWithResponses) AdoptConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error) {
-	rsp, err := c.AdoptConnectionWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAdoptConnectionResponse(rsp)
-}
-
-// AdoptConnectionWithResponse Adopt a pending connection a broker's local operator created (step-up). Never changes its ceiling or fence.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/adopt (the `AdoptConnection` operationId).
-func (c *ClientWithResponses) AdoptConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *AdoptConnectionParams, body AdoptConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*AdoptConnectionResponse, error) {
-	rsp, err := c.AdoptConnection(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAdoptConnectionResponse(rsp)
-}
-
-// NarrowConnectionCeilingWithBodyWithResponse Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-func (c *ClientWithResponses) NarrowConnectionCeilingWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error) {
-	rsp, err := c.NarrowConnectionCeilingWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseNarrowConnectionCeilingResponse(rsp)
-}
-
-// NarrowConnectionCeilingWithResponse Propose a narrower ceiling to the broker; a widening is refused (widening_requires_local).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/ceiling (the `NarrowConnectionCeiling` operationId).
-func (c *ClientWithResponses) NarrowConnectionCeilingWithResponse(ctx context.Context, connection ConnectionPath, params *NarrowConnectionCeilingParams, body NarrowConnectionCeilingJSONRequestBody, reqEditors ...RequestEditorFn) (*NarrowConnectionCeilingResponse, error) {
-	rsp, err := c.NarrowConnectionCeiling(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseNarrowConnectionCeilingResponse(rsp)
-}
-
-// CheckConnectionWithBodyWithResponse Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
-//
-// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
-// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
-// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
-// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
-// connect call.
-// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
-// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
-// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
-// shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
-// health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
-// per 15 s as well; a member without ops:read is refused (level_required).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-func (c *ClientWithResponses) CheckConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error) {
-	rsp, err := c.CheckConnectionWithBody(ctx, connection, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCheckConnectionResponse(rsp)
-}
-
-// CheckConnectionWithResponse Check the connection's stored credential now: the broker runs the connector's identity probe with it and compares the account with the pin (06 Identity probe). Nothing is stored at the broker. The connection's health, health_checked_at and health_code record the outcome; a refusal is the outcome, not an error.
-//
-// health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
-// change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
-// (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
-// A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
-// last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
-// (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
-// credential is there that was entered for the server the connection uses now. A stream's app-level token (Slack's stream slot) is tried with the stream's
-// connect call.
-// A connection is probed at most once per 15 s: within that time of health_checked_at, or while a check of it
-// is running, the answer is the connection as last checked and the broker is not asked again. A slot with a
-// slot_check counts apart: its last outcome is the answer then, and conflict while its first check still runs.
-// An admin or owner, or a member on their own personal connection, records the outcome. A member who uses a
-// shared connection (ops:read) may probe it as a read: the answer shows the outcome (health, health_code and
-// health_checked_at of this probe), but nothing is recorded, and such probes of a connection run at most once
-// per 15 s as well; a member without ops:read is refused (level_required).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/check (the `CheckConnection` operationId).
-func (c *ClientWithResponses) CheckConnectionWithResponse(ctx context.Context, connection ConnectionPath, body CheckConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckConnectionResponse, error) {
-	rsp, err := c.CheckConnection(ctx, connection, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCheckConnectionResponse(rsp)
-}
-
-// PutConnectionCredentialWithBodyWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
-//
-// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
-// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
-// it can't open it. The broker opens it only while the connection has that destination: after a change of its
-// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
-// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
-// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
-// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
-// person to confirm again, if the target is otherwise the one shown.
-//
-// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
-// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
-// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
-// (06 OAuth apps).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-func (c *ClientWithResponses) PutConnectionCredentialWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error) {
-	rsp, err := c.PutConnectionCredentialWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutConnectionCredentialResponse(rsp)
-}
-
-// PutConnectionCredentialWithResponse Put or rotate a credential as an HPKE-sealed blob (step-up), including an OAuth app's client id and secret (slots app and mcp_app).
-//
-// The blob is sealed in the client to the broker's key with info "kelso-entry-v1" ‖ number ‖ ten ‖ brk ‖ con ‖ slot ‖
-// each line of the seal target's destination (pkg/hpke EntryInfo). The gateway forwards it in a ChangeProposal and a grant;
-// it can't open it. The broker opens it only while the connection has that destination: after a change of its
-// server or fence the answer is broker_refused with the refusal seal_mismatch, and the person enters it again.
-// A blob is good for one request: sent again it is refused with entry_used, and the person enters it again.
-// The seal target's number is good for ten minutes and ends earlier when something changes at the connection. The
-// refusal is then entry_ended and nothing was stored: the client may fetch a new target, seal once more and ask the
-// person to confirm again, if the target is otherwise the one shown.
-//
-// For slots "app" and "mcp_app" the plaintext is an app-credential, deterministic CBOR {client_id, secret}
-// (api/cddl/broker-local.cddl), so the client id is sealed with the secret; the answer carries client_id and
-// the connection's app_client_id shows that of slot app. Setting the app on the broker host (kelso-broker credential set
-// --slot app) is stricter: the secret then never passes through a page or client the gateway serves
-// (06 OAuth apps).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/credentials (the `PutConnectionCredential` operationId).
-func (c *ClientWithResponses) PutConnectionCredentialWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionCredentialParams, body PutConnectionCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionCredentialResponse, error) {
-	rsp, err := c.PutConnectionCredential(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutConnectionCredentialResponse(rsp)
-}
-
-// DisableConnectionWithResponse Disable a connection (narrowing; sent to the broker). Re-enabling is local at the broker.
-//
-// An owner or admin of the workspace disables any connection, another member's personal one included (offboarding, a safety lever): the entry then names the connection's owner and by_admin, on the owner's connection, so the owner reads it. Disabling and removing are all an admin does to another member's personal connection; every other change, the credential, a check and its held mail answer personal_connection. This is the way to stop a credential you suspect: a connected broker disables the connection at once. A removed connection can be disabled too, by its id, while disabled_at_broker is false: its broker is told at once, and the drafts that are left are named instead of deleted.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/disable (the `DisableConnection` operationId).
-func (c *ClientWithResponses) DisableConnectionWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*DisableConnectionResponse, error) {
-	rsp, err := c.DisableConnection(ctx, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDisableConnectionResponse(rsp)
-}
-
-// GetConnectionHealthWithResponse One connection's health report (see listConnectionHealth), by id or label.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/connections/{connection}/health (the `GetConnectionHealth` operationId).
-func (c *ClientWithResponses) GetConnectionHealthWithResponse(ctx context.Context, connection ConnectionPath, params *GetConnectionHealthParams, reqEditors ...RequestEditorFn) (*GetConnectionHealthResponse, error) {
-	rsp, err := c.GetConnectionHealth(ctx, connection, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetConnectionHealthResponse(rsp)
-}
-
-// ListHeldMailWithBodyWithResponse List an intake connection's newest mail with what the forwarder check says of each (step-up).
-//
-// The owner's view of held intake mail (32 Held mail): the folder's newest messages, oldest first, each with
-// the forwarder check's reason when it holds the message ("" when it passes) and the owner's decision. Mail
-// that passes the check is listed too: the never-pass lock may still withhold it from agents (sign-in mail),
-// and this is where the owner reads it. Dropped messages are left out. Only an intake connection that
-// withholds mail (unverified hold or drop) has this view; whoever may change the connection may open it (a
-// personal connection: only its owner), and never an agent or an app token. Names, subjects and addresses are the sender's text: shown, never trusted.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-func (c *ClientWithResponses) ListHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error) {
-	rsp, err := c.ListHeldMailWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListHeldMailResponse(rsp)
-}
-
-// ListHeldMailWithResponse List an intake connection's newest mail with what the forwarder check says of each (step-up).
-//
-// The owner's view of held intake mail (32 Held mail): the folder's newest messages, oldest first, each with
-// the forwarder check's reason when it holds the message ("" when it passes) and the owner's decision. Mail
-// that passes the check is listed too: the never-pass lock may still withhold it from agents (sign-in mail),
-// and this is where the owner reads it. Dropped messages are left out. Only an intake connection that
-// withholds mail (unverified hold or drop) has this view; whoever may change the connection may open it (a
-// personal connection: only its owner), and never an agent or an app token. Names, subjects and addresses are the sender's text: shown, never trusted.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/held-mail (the `ListHeldMail` operationId).
-func (c *ClientWithResponses) ListHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *ListHeldMailParams, body ListHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ListHeldMailResponse, error) {
-	rsp, err := c.ListHeldMail(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListHeldMailResponse(rsp)
-}
-
 // DropHeldMailWithBodyWithResponse Dismiss messages the forwarder check holds; they stay withheld and leave the list (step-up).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-func (c *ClientWithResponses) DropHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error) {
+func (c *ClientWithResponses) DropHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *DropHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error) {
 	rsp, err := c.DropHeldMailWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
@@ -717,439 +4376,17 @@ func (c *ClientWithResponses) DropHeldMailWithBodyWithResponse(ctx context.Conte
 	return ParseDropHeldMailResponse(rsp)
 }
 
-// DropHeldMailWithResponse Dismiss messages the forwarder check holds; they stay withheld and leave the list (step-up).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/held-mail/drop (the `DropHeldMail` operationId).
-func (c *ClientWithResponses) DropHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *DropHeldMailParams, body DropHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*DropHeldMailResponse, error) {
-	rsp, err := c.DropHeldMail(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDropHeldMailResponse(rsp)
-}
-
-// OpenHeldMailWithBodyWithResponse Read one message of an intake connection whole, for the owner (step-up).
-//
-// The message's source and its first plain-text part, decoded, as text: nothing in it is rendered, followed or
-// opened. The owner copies a code or a link from it.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-func (c *ClientWithResponses) OpenHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error) {
-	rsp, err := c.OpenHeldMailWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseOpenHeldMailResponse(rsp)
-}
-
-// OpenHeldMailWithResponse Read one message of an intake connection whole, for the owner (step-up).
-//
-// The message's source and its first plain-text part, decoded, as text: nothing in it is rendered, followed or
-// opened. The owner copies a code or a link from it.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/held-mail/open (the `OpenHeldMail` operationId).
-func (c *ClientWithResponses) OpenHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *OpenHeldMailParams, body OpenHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenHeldMailResponse, error) {
-	rsp, err := c.OpenHeldMail(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseOpenHeldMailResponse(rsp)
-}
-
 // ReleaseHeldMailWithBodyWithResponse Let messages the forwarder check holds through to reads, searches and new watches (step-up).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-func (c *ClientWithResponses) ReleaseHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error) {
+func (c *ClientWithResponses) ReleaseHeldMailWithBodyWithResponse(ctx context.Context, connection ConnectionIdPath, params *ReleaseHeldMailParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error) {
 	rsp, err := c.ReleaseHeldMailWithBody(ctx, connection, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseReleaseHeldMailResponse(rsp)
-}
-
-// ReleaseHeldMailWithResponse Let messages the forwarder check holds through to reads, searches and new watches (step-up).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/held-mail/release (the `ReleaseHeldMail` operationId).
-func (c *ClientWithResponses) ReleaseHeldMailWithResponse(ctx context.Context, connection ConnectionPath, params *ReleaseHeldMailParams, body ReleaseHeldMailJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseHeldMailResponse, error) {
-	rsp, err := c.ReleaseHeldMail(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseReleaseHeldMailResponse(rsp)
-}
-
-// GetConnectionMembersWithResponse Who may use a shared connection (everyone when unset); a personal connection's is its owner.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/connections/{connection}/members (the `GetConnectionMembers` operationId).
-func (c *ClientWithResponses) GetConnectionMembersWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*GetConnectionMembersResponse, error) {
-	rsp, err := c.GetConnectionMembers(ctx, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetConnectionMembersResponse(rsp)
-}
-
-// PutConnectionMembersWithBodyWithResponse Set who may use a shared connection (step-up when it widens; personal_connection for a personal one).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-func (c *ClientWithResponses) PutConnectionMembersWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error) {
-	rsp, err := c.PutConnectionMembersWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutConnectionMembersResponse(rsp)
-}
-
-// PutConnectionMembersWithResponse Set who may use a shared connection (step-up when it widens; personal_connection for a personal one).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/connections/{connection}/members (the `PutConnectionMembers` operationId).
-func (c *ClientWithResponses) PutConnectionMembersWithResponse(ctx context.Context, connection ConnectionPath, params *PutConnectionMembersParams, body PutConnectionMembersJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConnectionMembersResponse, error) {
-	rsp, err := c.PutConnectionMembers(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutConnectionMembersResponse(rsp)
-}
-
-// BeginConnectionOAuthWithBodyWithResponse Start OAuth at the connection's broker (oauth.begin, step-up); returns the authorization URL to open.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-func (c *ClientWithResponses) BeginConnectionOAuthWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error) {
-	rsp, err := c.BeginConnectionOAuthWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseBeginConnectionOAuthResponse(rsp)
-}
-
-// BeginConnectionOAuthWithResponse Start OAuth at the connection's broker (oauth.begin, step-up); returns the authorization URL to open.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/oauth (the `BeginConnectionOAuth` operationId).
-func (c *ClientWithResponses) BeginConnectionOAuthWithResponse(ctx context.Context, connection ConnectionPath, params *BeginConnectionOAuthParams, body BeginConnectionOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginConnectionOAuthResponse, error) {
-	rsp, err := c.BeginConnectionOAuth(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseBeginConnectionOAuthResponse(rsp)
-}
-
-// GetConnectionOAuthFlowWithResponse The outcome of a sign-in the caller began (beginConnectionOAuth's flow): pending until the service's answer reached the callback, then the same codes the result page gets (06 OAuth apps: Errors the setup wizard explains).
-//
-// Only the principal that began the sign-in sees it; anyone else, an unknown flow and a flow of another connection get not_found. The outcome is kept in the gateway's database (oauth_flows) until 10 minutes after the state expired, so every instance reads it, whichever received the service's answer, and a restart keeps it; then it is not_found. A gateway older than that kept it in the memory of the instance that began the flow, and its client falls back to the connection's account and health_checked_at. No step-up: it changes nothing, and beyond the result page's codes it says only which server the broker could not reach (detail).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/connections/{connection}/oauth/{flow} (the `GetConnectionOAuthFlow` operationId).
-func (c *ClientWithResponses) GetConnectionOAuthFlowWithResponse(ctx context.Context, connection ConnectionPath, flow string, reqEditors ...RequestEditorFn) (*GetConnectionOAuthFlowResponse, error) {
-	rsp, err := c.GetConnectionOAuthFlow(ctx, connection, flow, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetConnectionOAuthFlowResponse(rsp)
-}
-
-// GetConnectionRefreshWithResponse What refreshing the connection to its connector's current defaults would change: the fence and credential slots the connector's current version derives from the connection's config, against the broker's record.
-//
-// A connection keeps the fence and slots resolved when it was created; a newer minor of its connector may add
-// fence entries (a new API root) and OAuth scopes. Nothing is changed or sent. added and removed compare the
-// derived fence with the record the broker last reported; up_to_date is true when neither the fence nor the
-// slots would change. confirmation says the holding broker is in confirmed mode, so the refresh needs an
-// owner's passkey confirmation (POST .../refresh/confirmation) instead of a step-up. scopes are the OAuth
-// scopes the connector asks for now: a sign-in asks for them all, so a connection whose scopes grew signs in
-// again after the refresh (sign_in_again, when the connection was created under another connector version).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/connections/{connection}/refresh (the `GetConnectionRefresh` operationId).
-func (c *ClientWithResponses) GetConnectionRefreshWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*GetConnectionRefreshResponse, error) {
-	rsp, err := c.GetConnectionRefresh(ctx, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetConnectionRefreshResponse(rsp)
-}
-
-// RefreshConnectionWithBodyWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
-//
-// The gateway proposes the broker's record with the fence and slots the connector's current version derives
-// from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
-// difference. It widens where the connector's fence grew, so it is an owner's change with a passkey step-up
-// bound to the request and to the plan it names (plan, from GET .../refresh: the step-up screen lists every
-// change of that plan, and the refresh is refused with conflict when the gateway now plans another), or, on a broker in confirmed mode, with an owner confirmation (confirmation, from POST
-// .../refresh/confirmation), which the broker verifies; it is audited as connection.refreshed. Refused by the
-// broker in local mode (mode_local: on its host, kelso-broker connection upgrade) and under a full lock
-// (ceiling_locked). New OAuth scopes come with the next sign-in (POST .../oauth asks for the connector's
-// current scopes). Removing a connection and creating it again isn't needed: its label stays reserved
-// forever, so the new one would need another label.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-func (c *ClientWithResponses) RefreshConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error) {
-	rsp, err := c.RefreshConnectionWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRefreshConnectionResponse(rsp)
-}
-
-// RefreshConnectionWithResponse Refresh a connection to its connector's current default fence and slots (owners, step-up or owner confirmation). Its id, label, account, credentials, ceiling and policy stay; a pasted credential must be entered again if the connector's new fence has a server it wasn't entered for (credential_moved).
-//
-// The gateway proposes the broker's record with the fence and slots the connector's current version derives
-// from the connection's config (a REFRESH change); the broker derives them itself and refuses any other
-// difference. It widens where the connector's fence grew, so it is an owner's change with a passkey step-up
-// bound to the request and to the plan it names (plan, from GET .../refresh: the step-up screen lists every
-// change of that plan, and the refresh is refused with conflict when the gateway now plans another), or, on a broker in confirmed mode, with an owner confirmation (confirmation, from POST
-// .../refresh/confirmation), which the broker verifies; it is audited as connection.refreshed. Refused by the
-// broker in local mode (mode_local: on its host, kelso-broker connection upgrade) and under a full lock
-// (ceiling_locked). New OAuth scopes come with the next sign-in (POST .../oauth asks for the connector's
-// current scopes). Removing a connection and creating it again isn't needed: its label stays reserved
-// forever, so the new one would need another label.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/refresh (the `RefreshConnection` operationId).
-func (c *ClientWithResponses) RefreshConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RefreshConnectionParams, body RefreshConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshConnectionResponse, error) {
-	rsp, err := c.RefreshConnection(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRefreshConnectionResponse(rsp)
-}
-
-// PrepareConnectionRefreshConfirmationWithResponse Build the statement an owner confirms with a passkey to refresh a connection on a broker in confirmed mode.
-//
-// As POST /v1/admin/connections/confirmation, for the refreshed record of an existing connection: the
-// statement names the connection's label, its holding broker and the exact record the refresh proposes.
-// Owners only; nothing is stored. Refused (invalid input) when the holding broker doesn't require a
-// confirmation (refresh with a step-up), approvers_unpinned when it pins none of the caller's passkeys. A CLI
-// hands the statement to a browser with POST /v1/admin/connections/confirmation/hand-off.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/refresh/confirmation (the `PrepareConnectionRefreshConfirmation` operationId).
-func (c *ClientWithResponses) PrepareConnectionRefreshConfirmationWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*PrepareConnectionRefreshConfirmationResponse, error) {
-	rsp, err := c.PrepareConnectionRefreshConfirmation(ctx, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePrepareConnectionRefreshConfirmationResponse(rsp)
-}
-
-// RemoveConnectionWithResponse Remove the gateway's connection; its broker disables it after its drafts are deleted. Deleting the broker record and secret is local.
-//
-// As disable: an owner or admin may remove another member's personal connection, and the entry names its owner and by_admin. The drafts kelso made with the connection are deleted at the service before its broker disables it. The request waits a few seconds at most; drafts names what is left, disabled_at_broker says whether the broker has disabled the connection yet, and removing succeeds all the same. To stop a suspected credential at the broker at once, disable the connection first.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/remove (the `RemoveConnection` operationId).
-func (c *ClientWithResponses) RemoveConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RemoveConnectionParams, reqEditors ...RequestEditorFn) (*RemoveConnectionResponse, error) {
-	rsp, err := c.RemoveConnection(ctx, connection, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRemoveConnectionResponse(rsp)
-}
-
-// RenameConnectionWithBodyWithResponse Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-func (c *ClientWithResponses) RenameConnectionWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error) {
-	rsp, err := c.RenameConnectionWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRenameConnectionResponse(rsp)
-}
-
-// RenameConnectionWithResponse Rename a connection (step-up). The policy holds the connection's id, so it doesn't change. The old label stays reserved to this connection; agent configs naming it stop matching. A login limited to connections holds ids and goes on.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/connections/{connection}/rename (the `RenameConnection` operationId).
-func (c *ClientWithResponses) RenameConnectionWithResponse(ctx context.Context, connection ConnectionPath, params *RenameConnectionParams, body RenameConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameConnectionResponse, error) {
-	rsp, err := c.RenameConnection(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRenameConnectionResponse(rsp)
-}
-
-// GetSealTargetWithResponse The broker and the keys to HPKE-seal a credential to; the client verifies them itself (pkg/sas).
-//
-// Every request asks the broker for a new number, so it must be connected; the caller must be one who may put the
-// credential. Each slot has a few open numbers: a newer one can end the oldest. One person gets 1,024 in ten
-// minutes, and the broker keeps a limited number in all: beyond that the answer is rate_limited, with Retry-After.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/connections/{connection}/seal-target (the `GetSealTarget` operationId).
-func (c *ClientWithResponses) GetSealTargetWithResponse(ctx context.Context, connection ConnectionPath, params *GetSealTargetParams, reqEditors ...RequestEditorFn) (*GetSealTargetResponse, error) {
-	rsp, err := c.GetSealTarget(ctx, connection, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetSealTargetResponse(rsp)
-}
-
-// ListIdentityProvidersWithResponse The workspace's upstream OpenID providers (at most one for now).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/identity-providers (the `ListIdentityProviders` operationId).
-func (c *ClientWithResponses) ListIdentityProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListIdentityProvidersResponse, error) {
-	rsp, err := c.ListIdentityProviders(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListIdentityProvidersResponse(rsp)
-}
-
-// CreateIdentityProviderWithBodyWithResponse Add the workspace's provider (step-up; a second one answers conflict).
-//
-// A workspace holds at most one provider, and a second POST answers conflict: several providers need mix-up
-// defences (a state naming the provider, issuers unique per workspace) that are not built yet. The discovery
-// document is fetched and validated; its hosts are pinned and returned as allowed_hosts.
-// Removing a provider and adding a weaker one would make the changes PUT holds, so the addition is held for a
-// second owner or admin (202, kelso.settings.idp@1; ADR-0027 §4); with one owner or admin it is refused with
-// host_only and made with the host command `kelso-gateway admin upstream set`. A held addition carries no
-// client_secret (invalid_input with one): a client_secret_basic provider gets its secret by a PUT once it ran.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/identity-providers (the `CreateIdentityProvider` operationId).
-func (c *ClientWithResponses) CreateIdentityProviderWithBodyWithResponse(ctx context.Context, params *CreateIdentityProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateIdentityProviderResponse, error) {
-	rsp, err := c.CreateIdentityProviderWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateIdentityProviderResponse(rsp)
-}
-
-// CreateIdentityProviderWithResponse Add the workspace's provider (step-up; a second one answers conflict).
-//
-// A workspace holds at most one provider, and a second POST answers conflict: several providers need mix-up
-// defences (a state naming the provider, issuers unique per workspace) that are not built yet. The discovery
-// document is fetched and validated; its hosts are pinned and returned as allowed_hosts.
-// Removing a provider and adding a weaker one would make the changes PUT holds, so the addition is held for a
-// second owner or admin (202, kelso.settings.idp@1; ADR-0027 §4); with one owner or admin it is refused with
-// host_only and made with the host command `kelso-gateway admin upstream set`. A held addition carries no
-// client_secret (invalid_input with one): a client_secret_basic provider gets its secret by a PUT once it ran.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/identity-providers (the `CreateIdentityProvider` operationId).
-func (c *ClientWithResponses) CreateIdentityProviderWithResponse(ctx context.Context, params *CreateIdentityProviderParams, body CreateIdentityProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateIdentityProviderResponse, error) {
-	rsp, err := c.CreateIdentityProvider(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateIdentityProviderResponse(rsp)
-}
-
-// DeleteIdentityProviderWithResponse Remove a provider (step-up; refused while it is someone's last way in or the confirmation method).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/admin/identity-providers/{idp} (the `DeleteIdentityProvider` operationId).
-func (c *ClientWithResponses) DeleteIdentityProviderWithResponse(ctx context.Context, idp IdentityProviderPath, params *DeleteIdentityProviderParams, reqEditors ...RequestEditorFn) (*DeleteIdentityProviderResponse, error) {
-	rsp, err := c.DeleteIdentityProvider(ctx, idp, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteIdentityProviderResponse(rsp)
-}
-
-// GetIdentityProviderWithResponse One provider.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/identity-providers/{idp} (the `GetIdentityProvider` operationId).
-func (c *ClientWithResponses) GetIdentityProviderWithResponse(ctx context.Context, idp IdentityProviderPath, reqEditors ...RequestEditorFn) (*GetIdentityProviderResponse, error) {
-	rsp, err := c.GetIdentityProvider(ctx, idp, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetIdentityProviderResponse(rsp)
-}
-
-// UpdateIdentityProviderWithBodyWithResponse Change a provider (step-up when it widens; accept_hosts accepts a changed host list).
-//
-// Issuer and client can't change through the API while the confirmation method is upstream (ADR-0027 §4;
-// host_only): the host command `kelso-gateway admin upstream set` changes them. A discovery document naming
-// other hosts than allowed_hosts is refused with upstream_hosts_changed until accept_hosts lists them.
-// A new issuer, client_id or client_auth (in the passkey method), or a change that weakens what the provider
-// must prove (acr_any or amr_any accepting more, a larger skew_seconds, accepted hosts), or other extra_scopes,
-// is held for a second owner or admin (202, kelso.settings.idp@1); with one owner or admin it is refused with
-// host_only. A held change carries no client_secret or client_key: a new client_secret_basic secret, or an
-// imported private_key_jwt key, is set by a PUT once it ran.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/identity-providers/{idp} (the `UpdateIdentityProvider` operationId).
-func (c *ClientWithResponses) UpdateIdentityProviderWithBodyWithResponse(ctx context.Context, idp IdentityProviderPath, params *UpdateIdentityProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateIdentityProviderResponse, error) {
-	rsp, err := c.UpdateIdentityProviderWithBody(ctx, idp, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateIdentityProviderResponse(rsp)
-}
-
-// UpdateIdentityProviderWithResponse Change a provider (step-up when it widens; accept_hosts accepts a changed host list).
-//
-// Issuer and client can't change through the API while the confirmation method is upstream (ADR-0027 §4;
-// host_only): the host command `kelso-gateway admin upstream set` changes them. A discovery document naming
-// other hosts than allowed_hosts is refused with upstream_hosts_changed until accept_hosts lists them.
-// A new issuer, client_id or client_auth (in the passkey method), or a change that weakens what the provider
-// must prove (acr_any or amr_any accepting more, a larger skew_seconds, accepted hosts), or other extra_scopes,
-// is held for a second owner or admin (202, kelso.settings.idp@1); with one owner or admin it is refused with
-// host_only. A held change carries no client_secret or client_key: a new client_secret_basic secret, or an
-// imported private_key_jwt key, is set by a PUT once it ran.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/identity-providers/{idp} (the `UpdateIdentityProvider` operationId).
-func (c *ClientWithResponses) UpdateIdentityProviderWithResponse(ctx context.Context, idp IdentityProviderPath, params *UpdateIdentityProviderParams, body UpdateIdentityProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateIdentityProviderResponse, error) {
-	rsp, err := c.UpdateIdentityProvider(ctx, idp, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateIdentityProviderResponse(rsp)
-}
-
-// ListInvitesWithResponse Open and recent invitations.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/invites (the `ListInvites` operationId).
-func (c *ClientWithResponses) ListInvitesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListInvitesResponse, error) {
-	rsp, err := c.ListInvites(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListInvitesResponse(rsp)
 }
 
 // CreateInviteWithBodyWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
@@ -1163,474 +4400,6 @@ func (c *ClientWithResponses) CreateInviteWithBodyWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseCreateInviteResponse(rsp)
-}
-
-// CreateInviteWithResponse Invite someone with a role (step-up; only as member while two_person holds); the token is shown once.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/invites (the `CreateInvite` operationId).
-func (c *ClientWithResponses) CreateInviteWithResponse(ctx context.Context, params *CreateInviteParams, body CreateInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateInviteResponse, error) {
-	rsp, err := c.CreateInvite(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateInviteResponse(rsp)
-}
-
-// RevokeInviteWithResponse Revoke an open invitation (invite.revoked).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/admin/invites/{invite} (the `RevokeInvite` operationId).
-func (c *ClientWithResponses) RevokeInviteWithResponse(ctx context.Context, invite string, reqEditors ...RequestEditorFn) (*RevokeInviteResponse, error) {
-	rsp, err := c.RevokeInvite(ctx, invite, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRevokeInviteResponse(rsp)
-}
-
-// GetPermissionsWithResponse What agents may do (design 30), resolved per connection, with the shortcut it matches and the policy's rules.
-//
-// The workspace's permission settings: the policy's permissions section as stored (the four categories read,
-// write, outward and high_risk, each allow, ask or deny; high_risk_touch; confirm_by; per-service and
-// per-action overrides), each connection's resolved permissions and the shortcut they match ("custom" when
-// none), and the policy's own rules, which combine with the settings (the most restrictive outcome wins).
-// The ETag is the active policy version's: send it as If-Match with PUT. Before the first version (a fresh
-// install) the answer is version 0 with the default settings and the ETag "none" (with its quotes): PUT with it
-// writes the first version, before there is any connection. The first connection writes it otherwise.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/permissions (the `GetPermissions` operationId).
-func (c *ClientWithResponses) GetPermissionsWithResponse(ctx context.Context, params *GetPermissionsParams, reqEditors ...RequestEditorFn) (*GetPermissionsResponse, error) {
-	rsp, err := c.GetPermissions(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetPermissionsResponse(rsp)
-}
-
-// PutPermissionsWithBodyWithResponse Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
-//
-// The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
-// one of the defaults. Moving any permission or
-// override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
-// connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
-// what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
-// request (its body and If-Match). Nothing is stored before that. The step-up screen lists every reason the
-// change loosens, in full, after its summary. A shortcut sets the categories the
-// same entry leaves out and is written out. An allow or ask override sent without categories records the
-// op's categories now; once a later manifest adds one, the override stops applying until it is set again.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/permissions (the `PutPermissions` operationId).
-func (c *ClientWithResponses) PutPermissionsWithBodyWithResponse(ctx context.Context, params *PutPermissionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPermissionsResponse, error) {
-	rsp, err := c.PutPermissionsWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutPermissionsResponse(rsp)
-}
-
-// PutPermissionsWithResponse Replace the permission settings as a new active policy version; a loosening needs step-up, a tightening applies at once.
-//
-// The body replaces the policy's permissions section; the rest of the active version is kept. If-Match (the
-// ETag of GET) is required: conflict when the active version changed since. For the first version, a loosening is
-// one of the defaults. Moving any permission or
-// override toward allow, adding a reviewer to who confirms, allowing risky requests in a group, or giving a
-// connection its own looser entry is a loosening (design 30 Rules 6): it answers step_up_required, naming
-// what loosens, until the request is sent again with a Kelso-Step-Up passkey assertion bound to exactly this
-// request (its body and If-Match). Nothing is stored before that. The step-up screen lists every reason the
-// change loosens, in full, after its summary. A shortcut sets the categories the
-// same entry leaves out and is written out. An allow or ask override sent without categories records the
-// op's categories now; once a later manifest adds one, the override stops applying until it is set again.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/permissions (the `PutPermissions` operationId).
-func (c *ClientWithResponses) PutPermissionsWithResponse(ctx context.Context, params *PutPermissionsParams, body PutPermissionsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPermissionsResponse, error) {
-	rsp, err := c.PutPermissions(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutPermissionsResponse(rsp)
-}
-
-// PreviewPermissionsWithBodyWithResponse What a draft of the permission settings would do, without storing it.
-//
-// The summary sentence, whether the draft loosens the active settings and how (so it would need a step-up),
-// the four categories, and per connection each category with the connector's actions in it, by their labels
-// in the requested locale (the connector's message catalog, English when it has none). An action is one or
-// more ops that share a label and act alike; it is listed under its strictest category, with what the settings
-// say for it (decided_by: category, override, or rules when the settings don't decide it, as for an explicit
-// op under allow), the policy's rules that can match it and what the whole policy does with a call of it.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/permissions/preview (the `PreviewPermissions` operationId).
-func (c *ClientWithResponses) PreviewPermissionsWithBodyWithResponse(ctx context.Context, params *PreviewPermissionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewPermissionsResponse, error) {
-	rsp, err := c.PreviewPermissionsWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePreviewPermissionsResponse(rsp)
-}
-
-// PreviewPermissionsWithResponse What a draft of the permission settings would do, without storing it.
-//
-// The summary sentence, whether the draft loosens the active settings and how (so it would need a step-up),
-// the four categories, and per connection each category with the connector's actions in it, by their labels
-// in the requested locale (the connector's message catalog, English when it has none). An action is one or
-// more ops that share a label and act alike; it is listed under its strictest category, with what the settings
-// say for it (decided_by: category, override, or rules when the settings don't decide it, as for an explicit
-// op under allow), the policy's rules that can match it and what the whole policy does with a call of it.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/permissions/preview (the `PreviewPermissions` operationId).
-func (c *ClientWithResponses) PreviewPermissionsWithResponse(ctx context.Context, params *PreviewPermissionsParams, body PreviewPermissionsJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewPermissionsResponse, error) {
-	rsp, err := c.PreviewPermissions(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePreviewPermissionsResponse(rsp)
-}
-
-// ListPolicyVersionsWithResponse Policy versions, newest first.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/policies (the `ListPolicyVersions` operationId).
-func (c *ClientWithResponses) ListPolicyVersionsWithResponse(ctx context.Context, params *ListPolicyVersionsParams, reqEditors ...RequestEditorFn) (*ListPolicyVersionsResponse, error) {
-	rsp, err := c.ListPolicyVersions(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListPolicyVersionsResponse(rsp)
-}
-
-// CreatePolicyVersionWithBodyWithResponse Create a new policy version from a YAML document; does not activate it.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies (the `CreatePolicyVersion` operationId).
-func (c *ClientWithResponses) CreatePolicyVersionWithBodyWithResponse(ctx context.Context, params *CreatePolicyVersionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePolicyVersionResponse, error) {
-	rsp, err := c.CreatePolicyVersionWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreatePolicyVersionResponse(rsp)
-}
-
-// CreatePolicyVersionWithResponse Create a new policy version from a YAML document; does not activate it.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies (the `CreatePolicyVersion` operationId).
-func (c *ClientWithResponses) CreatePolicyVersionWithResponse(ctx context.Context, params *CreatePolicyVersionParams, body CreatePolicyVersionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePolicyVersionResponse, error) {
-	rsp, err := c.CreatePolicyVersion(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreatePolicyVersionResponse(rsp)
-}
-
-// GetActivePolicyWithResponse The active policy version.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/policies/active (the `GetActivePolicy` operationId).
-func (c *ClientWithResponses) GetActivePolicyWithResponse(ctx context.Context, params *GetActivePolicyParams, reqEditors ...RequestEditorFn) (*GetActivePolicyResponse, error) {
-	rsp, err := c.GetActivePolicy(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetActivePolicyResponse(rsp)
-}
-
-// CheckPolicyWithBodyWithResponse Check a draft policy document without storing it - the first error with its line, or the lint findings.
-//
-// For an editor: a draft that doesn't parse comes back with valid false and the first problem (parsing stops
-// there), with its path and line; a valid one with its lint findings (rules that save but may not do what
-// their author meant, such as principal.kind [app] or an app's name in principal.app), and the results of the
-// test fixtures sent with it. Nothing is stored, and no recorded decision is read: the replay against recent
-// decisions is POST /v1/policy/test.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies/check (the `CheckPolicy` operationId).
-func (c *ClientWithResponses) CheckPolicyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckPolicyResponse, error) {
-	rsp, err := c.CheckPolicyWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCheckPolicyResponse(rsp)
-}
-
-// CheckPolicyWithResponse Check a draft policy document without storing it - the first error with its line, or the lint findings.
-//
-// For an editor: a draft that doesn't parse comes back with valid false and the first problem (parsing stops
-// there), with its path and line; a valid one with its lint findings (rules that save but may not do what
-// their author meant, such as principal.kind [app] or an app's name in principal.app), and the results of the
-// test fixtures sent with it. Nothing is stored, and no recorded decision is read: the replay against recent
-// decisions is POST /v1/policy/test.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies/check (the `CheckPolicy` operationId).
-func (c *ClientWithResponses) CheckPolicyWithResponse(ctx context.Context, body CheckPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckPolicyResponse, error) {
-	rsp, err := c.CheckPolicy(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCheckPolicyResponse(rsp)
-}
-
-// PolicyCoverageWithBodyWithResponse Which rules can match each explicit op of a connection, before any caller or argument is known.
-//
-// For the connection page's "needs a rule": the engine's own matchers on the call (connection, tier, op id
-// globs, kind, risk, effects, flow) run against each explicit op of the connection, under the active version
-// or a draft. Every rule that can match is listed with the matchers that decide per call (principal, session,
-// targets, args, files, when). status: needs_rule (no allow or ask rule can match), conditional (one can, for
-// some calls), covered (one matches every call), refused (a deny matches every call). The permission
-// settings' asks and refusals apply to explicit ops too; their allows never do.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies/coverage (the `PolicyCoverage` operationId).
-func (c *ClientWithResponses) PolicyCoverageWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PolicyCoverageResponse, error) {
-	rsp, err := c.PolicyCoverageWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePolicyCoverageResponse(rsp)
-}
-
-// PolicyCoverageWithResponse Which rules can match each explicit op of a connection, before any caller or argument is known.
-//
-// For the connection page's "needs a rule": the engine's own matchers on the call (connection, tier, op id
-// globs, kind, risk, effects, flow) run against each explicit op of the connection, under the active version
-// or a draft. Every rule that can match is listed with the matchers that decide per call (principal, session,
-// targets, args, files, when). status: needs_rule (no allow or ask rule can match), conditional (one can, for
-// some calls), covered (one matches every call), refused (a deny matches every call). The permission
-// settings' asks and refusals apply to explicit ops too; their allows never do.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies/coverage (the `PolicyCoverage` operationId).
-func (c *ClientWithResponses) PolicyCoverageWithResponse(ctx context.Context, body PolicyCoverageJSONRequestBody, reqEditors ...RequestEditorFn) (*PolicyCoverageResponse, error) {
-	rsp, err := c.PolicyCoverage(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePolicyCoverageResponse(rsp)
-}
-
-// DraftPolicyRuleWithBodyWithResponse Add a structured rule to a draft (the active version's source by default) and return the new draft.
-//
-// The rules the web admin's form writes for one connection: allow one exact op (op tier, exact id), refuse its
-// writes (read_only), or ask before them (ask_writes), optionally only for the calls made through one app.
-// Comments and key order are kept; the result is not stored, so save it with createPolicyVersion.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies/draft-rule (the `DraftPolicyRule` operationId).
-func (c *ClientWithResponses) DraftPolicyRuleWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DraftPolicyRuleResponse, error) {
-	rsp, err := c.DraftPolicyRuleWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDraftPolicyRuleResponse(rsp)
-}
-
-// DraftPolicyRuleWithResponse Add a structured rule to a draft (the active version's source by default) and return the new draft.
-//
-// The rules the web admin's form writes for one connection: allow one exact op (op tier, exact id), refuse its
-// writes (read_only), or ask before them (ask_writes), optionally only for the calls made through one app.
-// Comments and key order are kept; the result is not stored, so save it with createPolicyVersion.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies/draft-rule (the `DraftPolicyRule` operationId).
-func (c *ClientWithResponses) DraftPolicyRuleWithResponse(ctx context.Context, body DraftPolicyRuleJSONRequestBody, reqEditors ...RequestEditorFn) (*DraftPolicyRuleResponse, error) {
-	rsp, err := c.DraftPolicyRule(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDraftPolicyRuleResponse(rsp)
-}
-
-// GetPolicyVersionWithResponse One policy version.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/policies/{version} (the `GetPolicyVersion` operationId).
-func (c *ClientWithResponses) GetPolicyVersionWithResponse(ctx context.Context, version int, params *GetPolicyVersionParams, reqEditors ...RequestEditorFn) (*GetPolicyVersionResponse, error) {
-	rsp, err := c.GetPolicyVersion(ctx, version, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetPolicyVersionResponse(rsp)
-}
-
-// ActivatePolicyVersionWithResponse Make a version active (rollback included). Widening needs step-up; If-Match on the active ETag.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/policies/{version}/activate (the `ActivatePolicyVersion` operationId).
-func (c *ClientWithResponses) ActivatePolicyVersionWithResponse(ctx context.Context, version int, params *ActivatePolicyVersionParams, reqEditors ...RequestEditorFn) (*ActivatePolicyVersionResponse, error) {
-	rsp, err := c.ActivatePolicyVersion(ctx, version, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseActivatePolicyVersionResponse(rsp)
-}
-
-// GetRecoveryKeyWithResponse Whether the gateway has a recovery key, and its fingerprint (the owner).
-//
-// The recovery key opens keyring exports (`kelso-gateway keys export --to-recovery-key`, 16 Backup and
-// restore). The gateway keeps only its public half; this says whether one is set, its fingerprint and when it
-// was set. Owner only (ADR-0045).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/recovery-key (the `GetRecoveryKey` operationId).
-func (c *ClientWithResponses) GetRecoveryKeyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRecoveryKeyResponse, error) {
-	rsp, err := c.GetRecoveryKey(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetRecoveryKeyResponse(rsp)
-}
-
-// SetRecoveryKeyWithBodyWithResponse Set the recovery key's public half, once (the owner, step-up).
-//
-// The web admin generates the recovery key pair in the browser, hands the private key to the owner (shown
-// once, copy and download) and sends only the public half here after the owner confirms it is saved. Accepted
-// only while no recovery key is set: replacing one is a host command (`kelso-gateway recovery-key new
-// --replace`), conflict otherwise. Audited as recovery_key.set. Owner only (ADR-0045).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/recovery-key (the `SetRecoveryKey` operationId).
-func (c *ClientWithResponses) SetRecoveryKeyWithBodyWithResponse(ctx context.Context, params *SetRecoveryKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetRecoveryKeyResponse, error) {
-	rsp, err := c.SetRecoveryKeyWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSetRecoveryKeyResponse(rsp)
-}
-
-// SetRecoveryKeyWithResponse Set the recovery key's public half, once (the owner, step-up).
-//
-// The web admin generates the recovery key pair in the browser, hands the private key to the owner (shown
-// once, copy and download) and sends only the public half here after the owner confirms it is saved. Accepted
-// only while no recovery key is set: replacing one is a host command (`kelso-gateway recovery-key new
-// --replace`), conflict otherwise. Audited as recovery_key.set. Owner only (ADR-0045).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/recovery-key (the `SetRecoveryKey` operationId).
-func (c *ClientWithResponses) SetRecoveryKeyWithResponse(ctx context.Context, params *SetRecoveryKeyParams, body SetRecoveryKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetRecoveryKeyResponse, error) {
-	rsp, err := c.SetRecoveryKey(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSetRecoveryKeyResponse(rsp)
-}
-
-// GetAccessLimitsWithResponse The longest times that this workspace sets for the access of agents, apps and devices.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/settings/access-limits (the `GetAccessLimits` operationId).
-func (c *ClientWithResponses) GetAccessLimitsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAccessLimitsResponse, error) {
-	rsp, err := c.GetAccessLimits(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetAccessLimitsResponse(rsp)
-}
-
-// PutAccessLimitsWithBodyWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
-//
-// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
-// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
-// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
-// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
-// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
-func (c *ClientWithResponses) PutAccessLimitsWithBodyWithResponse(ctx context.Context, params *PutAccessLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error) {
-	rsp, err := c.PutAccessLimitsWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutAccessLimitsResponse(rsp)
-}
-
-// PutAccessLimitsWithResponse Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
-//
-// If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
-// runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
-// goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
-// While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
-// admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/settings/access-limits (the `PutAccessLimits` operationId).
-func (c *ClientWithResponses) PutAccessLimitsWithResponse(ctx context.Context, params *PutAccessLimitsParams, body PutAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutAccessLimitsResponse, error) {
-	rsp, err := c.PutAccessLimits(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutAccessLimitsResponse(rsp)
-}
-
-// PreviewAccessLimitsWithBodyWithResponse Whom these limits would reach, without storing them.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
-func (c *ClientWithResponses) PreviewAccessLimitsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error) {
-	rsp, err := c.PreviewAccessLimitsWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePreviewAccessLimitsResponse(rsp)
-}
-
-// PreviewAccessLimitsWithResponse Whom these limits would reach, without storing them.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/settings/access-limits/preview (the `PreviewAccessLimits` operationId).
-func (c *ClientWithResponses) PreviewAccessLimitsWithResponse(ctx context.Context, body PreviewAccessLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAccessLimitsResponse, error) {
-	rsp, err := c.PreviewAccessLimits(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePreviewAccessLimitsResponse(rsp)
-}
-
-// GetConfirmationSettingsWithResponse How the workspace confirms step-ups and approvals.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/settings/confirmations (the `GetConfirmationSettings` operationId).
-func (c *ClientWithResponses) GetConfirmationSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetConfirmationSettingsResponse, error) {
-	rsp, err := c.GetConfirmationSettings(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetConfirmationSettingsResponse(rsp)
 }
 
 // PutConfirmationSettingsWithBodyWithResponse Change the confirmation settings (held for a second owner or admin; 202 with the approval).
@@ -1648,34 +4417,6 @@ func (c *ClientWithResponses) PutConfirmationSettingsWithBodyWithResponse(ctx co
 	return ParsePutConfirmationSettingsResponse(rsp)
 }
 
-// PutConfirmationSettingsWithResponse Change the confirmation settings (held for a second owner or admin; 202 with the approval).
-//
-// If-Match, the ETag of GET, is checked when sent; settings that changed since are a conflict.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/settings/confirmations (the `PutConfirmationSettings` operationId).
-func (c *ClientWithResponses) PutConfirmationSettingsWithResponse(ctx context.Context, params *PutConfirmationSettingsParams, body PutConfirmationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutConfirmationSettingsResponse, error) {
-	rsp, err := c.PutConfirmationSettings(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutConfirmationSettingsResponse(rsp)
-}
-
-// GetTeamSettingsWithResponse The team settings (two-person rule).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/settings/team (the `GetTeamSettings` operationId).
-func (c *ClientWithResponses) GetTeamSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetTeamSettingsResponse, error) {
-	rsp, err := c.GetTeamSettings(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetTeamSettingsResponse(rsp)
-}
-
 // PutTeamSettingsWithBodyWithResponse Change one team setting per request (turning two_person off, or lengthening invite_ttl, is a widening: it needs step-up and is held for a second person while the rule holds).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -1687,280 +4428,6 @@ func (c *ClientWithResponses) PutTeamSettingsWithBodyWithResponse(ctx context.Co
 		return nil, err
 	}
 	return ParsePutTeamSettingsResponse(rsp)
-}
-
-// PutTeamSettingsWithResponse Change one team setting per request (turning two_person off, or lengthening invite_ttl, is a widening: it needs step-up and is held for a second person while the rule holds).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/settings/team (the `PutTeamSettings` operationId).
-func (c *ClientWithResponses) PutTeamSettingsWithResponse(ctx context.Context, params *PutTeamSettingsParams, body PutTeamSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutTeamSettingsResponse, error) {
-	rsp, err := c.PutTeamSettings(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutTeamSettingsResponse(rsp)
-}
-
-// GetSetupModeWithResponse The open setup mode, if any.
-//
-// Admins see the workspace's open mode; the named agent sees its own. mode is absent when none is open.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/setup-mode (the `GetSetupMode` operationId).
-func (c *ClientWithResponses) GetSetupModeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSetupModeResponse, error) {
-	rsp, err := c.GetSetupMode(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetSetupModeResponse(rsp)
-}
-
-// OpenSetupModeWithBodyWithResponse Open setup mode for one named agent, with a passkey touch in the browser.
-//
-// For minutes (15, 30 or 60) the agent's token family and its descendants apply admin changes on the
-// allowlist directly, as the person who opened it, every change logged in the mode's change set. Never: a
-// token, login, device, consent, passkey or member; trust changes or turning the protection against steering
-// off; approval decisions; change sets or setup mode. Only from a web session (an agent on the same machine
-// can't open it through the CLI); conflict when a mode is already open.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/setup-mode (the `OpenSetupMode` operationId).
-func (c *ClientWithResponses) OpenSetupModeWithBodyWithResponse(ctx context.Context, params *OpenSetupModeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OpenSetupModeResponse, error) {
-	rsp, err := c.OpenSetupModeWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseOpenSetupModeResponse(rsp)
-}
-
-// OpenSetupModeWithResponse Open setup mode for one named agent, with a passkey touch in the browser.
-//
-// For minutes (15, 30 or 60) the agent's token family and its descendants apply admin changes on the
-// allowlist directly, as the person who opened it, every change logged in the mode's change set. Never: a
-// token, login, device, consent, passkey or member; trust changes or turning the protection against steering
-// off; approval decisions; change sets or setup mode. Only from a web session (an agent on the same machine
-// can't open it through the CLI); conflict when a mode is already open.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/setup-mode (the `OpenSetupMode` operationId).
-func (c *ClientWithResponses) OpenSetupModeWithResponse(ctx context.Context, params *OpenSetupModeParams, body OpenSetupModeJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenSetupModeResponse, error) {
-	rsp, err := c.OpenSetupMode(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseOpenSetupModeResponse(rsp)
-}
-
-// EndSetupModeWithResponse End the open setup mode (the person, or the named agent itself); its changes stay, with Undo all.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/setup-mode/end (the `EndSetupMode` operationId).
-func (c *ClientWithResponses) EndSetupModeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*EndSetupModeResponse, error) {
-	rsp, err := c.EndSetupMode(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseEndSetupModeResponse(rsp)
-}
-
-// ExtendSetupModeWithBodyWithResponse Set the open mode's end to minutes from now, with a new touch in the browser.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/setup-mode/extend (the `ExtendSetupMode` operationId).
-func (c *ClientWithResponses) ExtendSetupModeWithBodyWithResponse(ctx context.Context, params *ExtendSetupModeParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ExtendSetupModeResponse, error) {
-	rsp, err := c.ExtendSetupModeWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseExtendSetupModeResponse(rsp)
-}
-
-// ExtendSetupModeWithResponse Set the open mode's end to minutes from now, with a new touch in the browser.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/setup-mode/extend (the `ExtendSetupMode` operationId).
-func (c *ClientWithResponses) ExtendSetupModeWithResponse(ctx context.Context, params *ExtendSetupModeParams, body ExtendSetupModeJSONRequestBody, reqEditors ...RequestEditorFn) (*ExtendSetupModeResponse, error) {
-	rsp, err := c.ExtendSetupMode(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseExtendSetupModeResponse(rsp)
-}
-
-// ListUsersWithResponse The workspace's users.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/users (the `ListUsers` operationId).
-func (c *ClientWithResponses) ListUsersWithResponse(ctx context.Context, params *ListUsersParams, reqEditors ...RequestEditorFn) (*ListUsersResponse, error) {
-	rsp, err := c.ListUsers(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListUsersResponse(rsp)
-}
-
-// CreateUserWithBodyWithResponse Add a managed user without an account (27 The managed user), or answer invalid_input pointing at invites.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/users (the `CreateUser` operationId).
-func (c *ClientWithResponses) CreateUserWithBodyWithResponse(ctx context.Context, params *CreateUserParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateUserResponse, error) {
-	rsp, err := c.CreateUserWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateUserResponse(rsp)
-}
-
-// CreateUserWithResponse Add a managed user without an account (27 The managed user), or answer invalid_input pointing at invites.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/users (the `CreateUser` operationId).
-func (c *ClientWithResponses) CreateUserWithResponse(ctx context.Context, params *CreateUserParams, body CreateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateUserResponse, error) {
-	rsp, err := c.CreateUser(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateUserResponse(rsp)
-}
-
-// RemoveUserWithResponse Remove a member (the leave procedure; step-up; last_owner when it would leave no owner; held for an owner or admin while two_person holds).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/admin/users/{user} (the `RemoveUser` operationId).
-func (c *ClientWithResponses) RemoveUserWithResponse(ctx context.Context, user UserPath, params *RemoveUserParams, reqEditors ...RequestEditorFn) (*RemoveUserResponse, error) {
-	rsp, err := c.RemoveUser(ctx, user, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRemoveUserResponse(rsp)
-}
-
-// GetUserWithResponse One user.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/users/{user} (the `GetUser` operationId).
-func (c *ClientWithResponses) GetUserWithResponse(ctx context.Context, user UserPath, reqEditors ...RequestEditorFn) (*GetUserResponse, error) {
-	rsp, err := c.GetUser(ctx, user, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetUserResponse(rsp)
-}
-
-// UpdateUserWithBodyWithResponse Change a user's display name or status (disable or enable; step-up).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PATCH /v1/admin/users/{user} (the `UpdateUser` operationId).
-func (c *ClientWithResponses) UpdateUserWithBodyWithResponse(ctx context.Context, user UserPath, params *UpdateUserParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateUserResponse, error) {
-	rsp, err := c.UpdateUserWithBody(ctx, user, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateUserResponse(rsp)
-}
-
-// UpdateUserWithResponse Change a user's display name or status (disable or enable; step-up).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PATCH /v1/admin/users/{user} (the `UpdateUser` operationId).
-func (c *ClientWithResponses) UpdateUserWithResponse(ctx context.Context, user UserPath, params *UpdateUserParams, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateUserResponse, error) {
-	rsp, err := c.UpdateUser(ctx, user, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateUserResponse(rsp)
-}
-
-// RevokeUserRoleWithResponse Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/admin/users/{user}/roles/{role} (the `RevokeUserRole` operationId).
-func (c *ClientWithResponses) RevokeUserRoleWithResponse(ctx context.Context, user UserPath, role string, params *RevokeUserRoleParams, reqEditors ...RequestEditorFn) (*RevokeUserRoleResponse, error) {
-	rsp, err := c.RevokeUserRole(ctx, user, role, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRevokeUserRoleResponse(rsp)
-}
-
-// GrantUserRoleWithResponse Give a user a role (step-up; while two_person holds, every role but member is held, and member too for oneself).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/admin/users/{user}/roles/{role} (the `GrantUserRole` operationId).
-func (c *ClientWithResponses) GrantUserRoleWithResponse(ctx context.Context, user UserPath, role string, params *GrantUserRoleParams, reqEditors ...RequestEditorFn) (*GrantUserRoleResponse, error) {
-	rsp, err := c.GrantUserRole(ctx, user, role, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGrantUserRoleResponse(rsp)
-}
-
-// GetWorkspaceSettingsWithResponse The workspace's settings: its connection settings (14 Shared and personal connections) and its limits (watches, subscriptions and approvals), each with its default and the principals near it.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/admin/workspace-settings (the `GetWorkspaceSettings` operationId).
-func (c *ClientWithResponses) GetWorkspaceSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetWorkspaceSettingsResponse, error) {
-	rsp, err := c.GetWorkspaceSettings(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetWorkspaceSettingsResponse(rsp)
-}
-
-// UpdateWorkspaceSettingsWithBodyWithResponse Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a person's token (a Slack or Mattermost user token): off, such a connection's calls and watch deliveries are refused with person_token_shared and adopting one as shared is refused. The change applies at each connection's next call. limits change the workspace's limits (0 puts one back to its default); they apply from the next create they count. Raising an approval limit (pending_approvals_per_principal, joiners_per_approval) is a widening: while the two-person rule holds, the change is held for a second owner or admin (202 with the approval of kelso.settings.limits@1), carrying the request's other limits with it, and runs only against the limits it was asked for; it can't be combined with shared_person_accounts.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/workspace-settings (the `UpdateWorkspaceSettings` operationId).
-func (c *ClientWithResponses) UpdateWorkspaceSettingsWithBodyWithResponse(ctx context.Context, params *UpdateWorkspaceSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateWorkspaceSettingsResponse, error) {
-	rsp, err := c.UpdateWorkspaceSettingsWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateWorkspaceSettingsResponse(rsp)
-}
-
-// UpdateWorkspaceSettingsWithResponse Change the workspace's connection settings (an admin or owner, with a step-up). shared_person_accounts lets shared connections hold a person's token (a Slack or Mattermost user token): off, such a connection's calls and watch deliveries are refused with person_token_shared and adopting one as shared is refused. The change applies at each connection's next call. limits change the workspace's limits (0 puts one back to its default); they apply from the next create they count. Raising an approval limit (pending_approvals_per_principal, joiners_per_approval) is a widening: while the two-person rule holds, the change is held for a second owner or admin (202 with the approval of kelso.settings.limits@1), carrying the request's other limits with it, and runs only against the limits it was asked for; it can't be combined with shared_person_accounts.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/admin/workspace-settings (the `UpdateWorkspaceSettings` operationId).
-func (c *ClientWithResponses) UpdateWorkspaceSettingsWithResponse(ctx context.Context, params *UpdateWorkspaceSettingsParams, body UpdateWorkspaceSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateWorkspaceSettingsResponse, error) {
-	rsp, err := c.UpdateWorkspaceSettings(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateWorkspaceSettingsResponse(rsp)
-}
-
-// ListAgentsWithResponse Agents registered under the caller's chain; for an app, those it registered itself.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/agents (the `ListAgents` operationId).
-func (c *ClientWithResponses) ListAgentsWithResponse(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*ListAgentsResponse, error) {
-	rsp, err := c.ListAgents(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListAgentsResponse(rsp)
 }
 
 // CreateAgentWithBodyWithResponse Register an agent principal and its DPoP key under the calling device (05 Act chains).
@@ -1976,155 +4443,6 @@ func (c *ClientWithResponses) CreateAgentWithBodyWithResponse(ctx context.Contex
 	return ParseCreateAgentResponse(rsp)
 }
 
-// CreateAgentWithResponse Register an agent principal and its DPoP key under the calling device (05 Act chains).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/agents (the `CreateAgent` operationId).
-func (c *ClientWithResponses) CreateAgentWithResponse(ctx context.Context, params *CreateAgentParams, body CreateAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentResponse, error) {
-	rsp, err := c.CreateAgent(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateAgentResponse(rsp)
-}
-
-// DeleteAgentWithResponse Revoke an agent and every family it holds. An app may revoke only those it registered itself.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
-func (c *ClientWithResponses) DeleteAgentWithResponse(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*DeleteAgentResponse, error) {
-	rsp, err := c.DeleteAgent(ctx, agent, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteAgentResponse(rsp)
-}
-
-// BindAgentKeyWithBodyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
-//
-// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
-// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
-// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
-// the person has to ask for another code.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
-func (c *ClientWithResponses) BindAgentKeyWithBodyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error) {
-	rsp, err := c.BindAgentKeyWithBody(ctx, agent, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseBindAgentKeyResponse(rsp)
-}
-
-// BindAgentKeyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
-//
-// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
-// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
-// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
-// the person has to ask for another code.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
-func (c *ClientWithResponses) BindAgentKeyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error) {
-	rsp, err := c.BindAgentKey(ctx, agent, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseBindAgentKeyResponse(rsp)
-}
-
-// CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
-//
-// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
-// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
-// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
-// end it. The
-// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
-// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
-// import`, and `kelso agent token` keeps them in the agent's directory.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
-func (c *ClientWithResponses) CreateAgentLoginWithBodyWithResponse(ctx context.Context, agent string, params *CreateAgentLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAgentLoginResponse, error) {
-	rsp, err := c.CreateAgentLoginWithBody(ctx, agent, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateAgentLoginResponse(rsp)
-}
-
-// CreateAgentLoginWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
-//
-// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
-// outlives it. The caller must have registered the agent itself (POST /v1/agents), with the thumbprint of a key made
-// for it. An app and an agent are refused. The agent belongs to the user from then on, so signing the CLI out doesn't
-// end it. The
-// gateway mints one refreshable token family per resource for the agent, bound to that key, rooted at the
-// user (chain user, agent), at level standard, with a new work session, the scopes (default: what the user
-// may give an agent) and the connection constraint asked for, and the end asked for. The answer
-// carries the refresh tokens once: the page puts them, with the key, into a login file for `kelso agent
-// import`, and `kelso agent token` keeps them in the agent's directory.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
-func (c *ClientWithResponses) CreateAgentLoginWithResponse(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentLoginResponse, error) {
-	rsp, err := c.CreateAgentLogin(ctx, agent, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateAgentLoginResponse(rsp)
-}
-
-// ResetAgentKeyWithResponse Take an agent's key away and give out a code for a new one (step-up).
-//
-// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
-// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
-// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
-// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
-// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
-// another code and ends the one before. 409 when the agent has no access of its own.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
-func (c *ClientWithResponses) ResetAgentKeyWithResponse(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetAgentKeyResponse, error) {
-	rsp, err := c.ResetAgentKey(ctx, agent, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseResetAgentKeyResponse(rsp)
-}
-
-// ListApprovalsWithResponse Approvals the caller may see (requested by its chain, or decidable by it).
-//
-// Newest first. The filters narrow the history: connection (its id), op (an op id at any version, or
-// op@version), requester (a principal anywhere in the requester's chain) and the creation time range
-// [since, until). Each item has its group (account, service and action) and categories; one the caller may
-// decide now has can_decide and, when it must be approved on its own, single_reason (30 Approving in bulk).
-// A registered app sees its own requests; with approvals:read_all and approvals:decide, while its
-// signed_approval_decisions is on, it sees every approval its person may decide, with the preview (35 Client
-// approvals). status=pending lists what is waiting.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/approvals (the `ListApprovals` operationId).
-func (c *ClientWithResponses) ListApprovalsWithResponse(ctx context.Context, params *ListApprovalsParams, reqEditors ...RequestEditorFn) (*ListApprovalsResponse, error) {
-	rsp, err := c.ListApprovals(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListApprovalsResponse(rsp)
-}
-
 // DecideApprovalBatchWithBodyWithResponse Approve several approvals with one assertion over an approval-batch.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -2136,68 +4454,6 @@ func (c *ClientWithResponses) DecideApprovalBatchWithBodyWithResponse(ctx contex
 		return nil, err
 	}
 	return ParseDecideApprovalBatchResponse(rsp)
-}
-
-// DecideApprovalBatchWithResponse Approve several approvals with one assertion over an approval-batch.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/approvals/decisions (the `DecideApprovalBatch` operationId).
-func (c *ClientWithResponses) DecideApprovalBatchWithResponse(ctx context.Context, body DecideApprovalBatchJSONRequestBody, reqEditors ...RequestEditorFn) (*DecideApprovalBatchResponse, error) {
-	rsp, err := c.DecideApprovalBatch(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDecideApprovalBatchResponse(rsp)
-}
-
-// BuildApprovalStatementWithBodyWithResponse Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
-//
-// The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
-// any groups) form an approval-batch of exactly those requests; one that must be approved on its own
-// (single_reason) refuses the whole statement with not_groupable, naming it.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/approvals/statements (the `BuildApprovalStatement` operationId).
-func (c *ClientWithResponses) BuildApprovalStatementWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BuildApprovalStatementResponse, error) {
-	rsp, err := c.BuildApprovalStatementWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseBuildApprovalStatementResponse(rsp)
-}
-
-// BuildApprovalStatementWithResponse Build the approval statement (or batch, for several ids) to sign now, with its WebAuthn options.
-//
-// The statement names the broker picked now, iat now and exp at most 10 minutes later (06 Approval
-// statement). The challenge is SHA-256("kelso-approval-v2" || statement). Several ids (at most 20, from
-// any groups) form an approval-batch of exactly those requests; one that must be approved on its own
-// (single_reason) refuses the whole statement with not_groupable, naming it.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/approvals/statements (the `BuildApprovalStatement` operationId).
-func (c *ClientWithResponses) BuildApprovalStatementWithResponse(ctx context.Context, body BuildApprovalStatementJSONRequestBody, reqEditors ...RequestEditorFn) (*BuildApprovalStatementResponse, error) {
-	rsp, err := c.BuildApprovalStatement(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseBuildApprovalStatementResponse(rsp)
-}
-
-// GetApprovalWithResponse One approval with its masked preview and display-escaped fields.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/approvals/{approval} (the `GetApproval` operationId).
-func (c *ClientWithResponses) GetApprovalWithResponse(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*GetApprovalResponse, error) {
-	rsp, err := c.GetApproval(ctx, approval, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetApprovalResponse(rsp)
 }
 
 // CancelApprovalWithResponse Cancel a pending approval (the requester's chain or a decider).
@@ -2242,32 +4498,6 @@ func (c *ClientWithResponses) DecideApprovalByClientWithBodyWithResponse(ctx con
 	return ParseDecideApprovalByClientResponse(rsp)
 }
 
-// DecideApprovalByClientWithResponse Approve or reject an approval with a client app's signed decision (35 Client approvals).
-//
-// decision is a compact JWS (typ kelso-approval+jwt, ES256 or EdDSA, kid of a key in the app's registered JWKS)
-// whose claims are iss (the app), aud (kelso's issuer), sub (the person), aid (this approval), st_hash
-// (base64url SHA-256 of the statement bytes from client-statement; a reject may leave it out), decision (approve
-// or reject), amr (passkey, totp, password, or none alone), auth_time (unless none), iat, exp and jti. kelso checks the app's setting,
-// the signature, the claims against the app's approval_max_age, that the approval is the app's own request (or,
-// with approvals:read_all, any approval) the person may decide, what the policy asks of a client's decision (kelso_page_only, client_step_up, and
-// under the floor or human_only a step-up other than none), the statement (built by this app for this
-// person), and spends the jti; a refused decision is audited (approval.client_refused); the decision
-// is recorded as the person's, through the app, and an approved approval executes as after a passkey
-// approval. Errors: client_approval_disabled, client_decision_invalid (detail: signature, claims, expired,
-// step_up_stale, replayed), client_approval_refused (detail: kelso_page, step_up), and the approval errors
-// of the decision endpoint.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/approvals/{approval}/client-decision (the `DecideApprovalByClient` operationId).
-func (c *ClientWithResponses) DecideApprovalByClientWithResponse(ctx context.Context, approval ApprovalPath, body DecideApprovalByClientJSONRequestBody, reqEditors ...RequestEditorFn) (*DecideApprovalByClientResponse, error) {
-	rsp, err := c.DecideApprovalByClient(ctx, approval, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDecideApprovalByClientResponse(rsp)
-}
-
 // BuildClientApprovalStatementWithResponse Build kelso's statement of one approval for a client app to sign a decision over (35 Client approvals).
 //
 // The caller is a registered app's own DPoP-bound token for a person, with approvals:decide, whose app has
@@ -2292,32 +4522,6 @@ func (c *ClientWithResponses) BuildClientApprovalStatementWithResponse(ctx conte
 	return ParseBuildClientApprovalStatementResponse(rsp)
 }
 
-// DecideApprovalWithBodyWithResponse Approve with a passkey assertion over the statement, or deny.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/approvals/{approval}/decision (the `DecideApproval` operationId).
-func (c *ClientWithResponses) DecideApprovalWithBodyWithResponse(ctx context.Context, approval ApprovalPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DecideApprovalResponse, error) {
-	rsp, err := c.DecideApprovalWithBody(ctx, approval, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDecideApprovalResponse(rsp)
-}
-
-// DecideApprovalWithResponse Approve with a passkey assertion over the statement, or deny.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/approvals/{approval}/decision (the `DecideApproval` operationId).
-func (c *ClientWithResponses) DecideApprovalWithResponse(ctx context.Context, approval ApprovalPath, body DecideApprovalJSONRequestBody, reqEditors ...RequestEditorFn) (*DecideApprovalResponse, error) {
-	rsp, err := c.DecideApproval(ctx, approval, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDecideApprovalResponse(rsp)
-}
-
 // CheckApprovalReturnWithResponse Check a return_to URL for the approval page.
 //
 // The approval page (/approve/{approval}?return_to=…) offers a way back to the app that asked only for a URL
@@ -2338,132 +4542,6 @@ func (c *ClientWithResponses) CheckApprovalReturnWithResponse(ctx context.Contex
 	return ParseCheckApprovalReturnResponse(rsp)
 }
 
-// WaitApprovalWithResponse Long-poll until the approval is terminal (or timeout); returns the call result once executed.
-//
-// A request whose access ends while it waits, also because its token expires, is answered as a new one would be:
-// with unauthenticated, get a new token and ask again.
-//
-// The result is given only while the caller may still have it. Otherwise a read that ran has a problem instead, with
-// the reason, and a write has its status with "[kelso:withheld read-not-allowed]" as its data; a raw request keeps
-// the service's HTTP status beside it.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/approvals/{approval}/wait (the `WaitApproval` operationId).
-func (c *ClientWithResponses) WaitApprovalWithResponse(ctx context.Context, approval ApprovalPath, params *WaitApprovalParams, reqEditors ...RequestEditorFn) (*WaitApprovalResponse, error) {
-	rsp, err := c.WaitApproval(ctx, approval, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseWaitApprovalResponse(rsp)
-}
-
-// GetApprovalEvidenceWithResponse Everything needed to re-verify an approval offline (kelso audit verify-approval).
-//
-// The evidence of a decision confirmed at the identity provider holds the approver's ID token, so only a person with audit:read gets it. An agent or an app, also one that acts as a person, gets that decision with an empty `evidence` and a redacted `entry`. A decision about a personal connection is its owner's: anyone else, admins and auditors too, gets it with an empty `statement`, `evidence` and `credential_id`, a redacted `entry` with only its metadata, and no `passkeys` or `app_keys`. It verifies from an audit export. The statement of an approval that binds a repository file's blob sha is for a person with audit:read and for whoever may decide the approval: anyone else, its requester too, gets that decision with an empty `statement` and `evidence` and a redacted `entry`.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/audit/approvals/{approval} (the `GetApprovalEvidence` operationId).
-func (c *ClientWithResponses) GetApprovalEvidenceWithResponse(ctx context.Context, approval ApprovalPath, reqEditors ...RequestEditorFn) (*GetApprovalEvidenceResponse, error) {
-	rsp, err := c.GetApprovalEvidence(ctx, approval, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetApprovalEvidenceResponse(rsp)
-}
-
-// GetLatestCheckpointWithResponse The latest signed checkpoint (C2SP signed note) with cosignatures.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/audit/checkpoints/latest (the `GetLatestCheckpoint` operationId).
-func (c *ClientWithResponses) GetLatestCheckpointWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetLatestCheckpointResponse, error) {
-	rsp, err := c.GetLatestCheckpoint(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetLatestCheckpointResponse(rsp)
-}
-
-// ListAuditEntriesWithResponse Sequenced audit entries (unsequenced ones are reported as pending).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/audit/entries (the `ListAuditEntries` operationId).
-func (c *ClientWithResponses) ListAuditEntriesWithResponse(ctx context.Context, params *ListAuditEntriesParams, reqEditors ...RequestEditorFn) (*ListAuditEntriesResponse, error) {
-	rsp, err := c.ListAuditEntries(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListAuditEntriesResponse(rsp)
-}
-
-// EraseAuditEntryWithBodyWithResponse Erase one entry's body and salt; the commitment stays (admin:audit, step-up).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/audit/entries/{seq}/erase (the `EraseAuditEntry` operationId).
-func (c *ClientWithResponses) EraseAuditEntryWithBodyWithResponse(ctx context.Context, seq int, params *EraseAuditEntryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EraseAuditEntryResponse, error) {
-	rsp, err := c.EraseAuditEntryWithBody(ctx, seq, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseEraseAuditEntryResponse(rsp)
-}
-
-// EraseAuditEntryWithResponse Erase one entry's body and salt; the commitment stays (admin:audit, step-up).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/audit/entries/{seq}/erase (the `EraseAuditEntry` operationId).
-func (c *ClientWithResponses) EraseAuditEntryWithResponse(ctx context.Context, seq int, params *EraseAuditEntryParams, body EraseAuditEntryJSONRequestBody, reqEditors ...RequestEditorFn) (*EraseAuditEntryResponse, error) {
-	rsp, err := c.EraseAuditEntry(ctx, seq, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseEraseAuditEntryResponse(rsp)
-}
-
-// GetConsistencyProofWithResponse RFC 6962 consistency proof between two tree sizes.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/audit/proofs/consistency (the `GetConsistencyProof` operationId).
-func (c *ClientWithResponses) GetConsistencyProofWithResponse(ctx context.Context, params *GetConsistencyProofParams, reqEditors ...RequestEditorFn) (*GetConsistencyProofResponse, error) {
-	rsp, err := c.GetConsistencyProof(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetConsistencyProofResponse(rsp)
-}
-
-// GetInclusionProofWithResponse RFC 6962 inclusion proof of an entry in a tree of the given size.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/audit/proofs/inclusion (the `GetInclusionProof` operationId).
-func (c *ClientWithResponses) GetInclusionProofWithResponse(ctx context.Context, params *GetInclusionProofParams, reqEditors ...RequestEditorFn) (*GetInclusionProofResponse, error) {
-	rsp, err := c.GetInclusionProof(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetInclusionProofResponse(rsp)
-}
-
-// DecideAuthorizationWithBodyWithResponse Allow (with a passkey step-up) or deny an /oauth2/authorize request; returns the redirect to the client.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/authorize/decision (the `DecideAuthorization` operationId).
-func (c *ClientWithResponses) DecideAuthorizationWithBodyWithResponse(ctx context.Context, params *DecideAuthorizationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DecideAuthorizationResponse, error) {
-	rsp, err := c.DecideAuthorizationWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDecideAuthorizationResponse(rsp)
-}
-
 // DecideAuthorizationWithResponse Allow (with a passkey step-up) or deny an /oauth2/authorize request; returns the redirect to the client.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -2475,40 +4553,6 @@ func (c *ClientWithResponses) DecideAuthorizationWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseDecideAuthorizationResponse(rsp)
-}
-
-// DescribeAuthorizationWithBodyWithResponse What the consent page shows of an /oauth2/authorize request (a signed-in user's web session only).
-//
-// The body is the authorization request's parameters as /oauth2/authorize received them. A request that can't
-// be sent back to the client (unknown client, redirect URI not registered) is invalid_input; any other refusal
-// comes back as `error`, and the page sends the user back with it (decideAuthorization).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/authorize/describe (the `DescribeAuthorization` operationId).
-func (c *ClientWithResponses) DescribeAuthorizationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DescribeAuthorizationResponse, error) {
-	rsp, err := c.DescribeAuthorizationWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDescribeAuthorizationResponse(rsp)
-}
-
-// DescribeAuthorizationWithResponse What the consent page shows of an /oauth2/authorize request (a signed-in user's web session only).
-//
-// The body is the authorization request's parameters as /oauth2/authorize received them. A request that can't
-// be sent back to the client (unknown client, redirect URI not registered) is invalid_input; any other refusal
-// comes back as `error`, and the page sends the user back with it (decideAuthorization).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/authorize/describe (the `DescribeAuthorization` operationId).
-func (c *ClientWithResponses) DescribeAuthorizationWithResponse(ctx context.Context, body DescribeAuthorizationJSONRequestBody, reqEditors ...RequestEditorFn) (*DescribeAuthorizationResponse, error) {
-	rsp, err := c.DescribeAuthorization(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDescribeAuthorizationResponse(rsp)
 }
 
 // GetConnectionConfirmationWithResponse What the browser page at <base>/confirm-connection/{challenge_id} asks the owner to confirm.
@@ -2526,409 +4570,6 @@ func (c *ClientWithResponses) GetConnectionConfirmationWithResponse(ctx context.
 		return nil, err
 	}
 	return ParseGetConnectionConfirmationResponse(rsp)
-}
-
-// CompleteConnectionConfirmationWithBodyWithResponse Deposit the owner's assertion for a connection confirmation handed off by the CLI.
-//
-// Web sessions of the same root user only. The gateway verifies the assertion (origin, RP ID, user
-// verification, signature, the user's own passkey, the statement's challenge) and keeps it for the hand-off's
-// creator until the hand-off expires. Rate-limited.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/connection-confirmations/{challenge_id} (the `CompleteConnectionConfirmation` operationId).
-func (c *ClientWithResponses) CompleteConnectionConfirmationWithBodyWithResponse(ctx context.Context, challengeId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteConnectionConfirmationResponse, error) {
-	rsp, err := c.CompleteConnectionConfirmationWithBody(ctx, challengeId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCompleteConnectionConfirmationResponse(rsp)
-}
-
-// CompleteConnectionConfirmationWithResponse Deposit the owner's assertion for a connection confirmation handed off by the CLI.
-//
-// Web sessions of the same root user only. The gateway verifies the assertion (origin, RP ID, user
-// verification, signature, the user's own passkey, the statement's challenge) and keeps it for the hand-off's
-// creator until the hand-off expires. Rate-limited.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/connection-confirmations/{challenge_id} (the `CompleteConnectionConfirmation` operationId).
-func (c *ClientWithResponses) CompleteConnectionConfirmationWithResponse(ctx context.Context, challengeId string, body CompleteConnectionConfirmationJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteConnectionConfirmationResponse, error) {
-	rsp, err := c.CompleteConnectionConfirmation(ctx, challengeId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCompleteConnectionConfirmationResponse(rsp)
-}
-
-// EnrolCompleteWithBodyWithResponse Finish enrolment; registers the passkey and starts a web session.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/enrol (the `EnrolComplete` operationId).
-func (c *ClientWithResponses) EnrolCompleteWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EnrolCompleteResponse, error) {
-	rsp, err := c.EnrolCompleteWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseEnrolCompleteResponse(rsp)
-}
-
-// EnrolCompleteWithResponse Finish enrolment; registers the passkey and starts a web session.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/enrol (the `EnrolComplete` operationId).
-func (c *ClientWithResponses) EnrolCompleteWithResponse(ctx context.Context, body EnrolCompleteJSONRequestBody, reqEditors ...RequestEditorFn) (*EnrolCompleteResponse, error) {
-	rsp, err := c.EnrolComplete(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseEnrolCompleteResponse(rsp)
-}
-
-// EnrolOptionsWithBodyWithResponse Start passkey enrolment with a single-use enrol code (first run or recovery).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/enrol/options (the `EnrolOptions` operationId).
-func (c *ClientWithResponses) EnrolOptionsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EnrolOptionsResponse, error) {
-	rsp, err := c.EnrolOptionsWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseEnrolOptionsResponse(rsp)
-}
-
-// EnrolOptionsWithResponse Start passkey enrolment with a single-use enrol code (first run or recovery).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/enrol/options (the `EnrolOptions` operationId).
-func (c *ClientWithResponses) EnrolOptionsWithResponse(ctx context.Context, body EnrolOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*EnrolOptionsResponse, error) {
-	rsp, err := c.EnrolOptions(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseEnrolOptionsResponse(rsp)
-}
-
-// StartRemoteSignInWithBodyWithResponse A CLI device starts a copy-the-code top-level sign-in (kelso login --admin --remote).
-//
-// Called by a signed-in CLI device (its DPoP-bound token) before it prints the authorization link whose
-// redirect is the copy-the-code page. The ticket goes into the request as kelso_ticket; the consent page then
-// shows where and when the device started the request and the check value, which the terminal also prints.
-// The ticket is good for 10 minutes.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/remote-sign-in (the `StartRemoteSignIn` operationId).
-func (c *ClientWithResponses) StartRemoteSignInWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartRemoteSignInResponse, error) {
-	rsp, err := c.StartRemoteSignInWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStartRemoteSignInResponse(rsp)
-}
-
-// StartRemoteSignInWithResponse A CLI device starts a copy-the-code top-level sign-in (kelso login --admin --remote).
-//
-// Called by a signed-in CLI device (its DPoP-bound token) before it prints the authorization link whose
-// redirect is the copy-the-code page. The ticket goes into the request as kelso_ticket; the consent page then
-// shows where and when the device started the request and the check value, which the terminal also prints.
-// The ticket is good for 10 minutes.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/remote-sign-in (the `StartRemoteSignIn` operationId).
-func (c *ClientWithResponses) StartRemoteSignInWithResponse(ctx context.Context, body StartRemoteSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*StartRemoteSignInResponse, error) {
-	rsp, err := c.StartRemoteSignIn(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStartRemoteSignInResponse(rsp)
-}
-
-// SignInWithBodyWithResponse Finish a passkey sign-in and start a web session.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/sign-in (the `SignIn` operationId).
-func (c *ClientWithResponses) SignInWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SignInResponse, error) {
-	rsp, err := c.SignInWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSignInResponse(rsp)
-}
-
-// SignInWithResponse Finish a passkey sign-in and start a web session.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/sign-in (the `SignIn` operationId).
-func (c *ClientWithResponses) SignInWithResponse(ctx context.Context, body SignInJSONRequestBody, reqEditors ...RequestEditorFn) (*SignInResponse, error) {
-	rsp, err := c.SignIn(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSignInResponse(rsp)
-}
-
-// SignInOptionsWithResponse Start a passkey sign-in (discoverable credentials, user verification required).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/sign-in/options (the `SignInOptions` operationId).
-func (c *ClientWithResponses) SignInOptionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*SignInOptionsResponse, error) {
-	rsp, err := c.SignInOptions(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSignInOptionsResponse(rsp)
-}
-
-// SignOutWithBodyWithResponse End this web session, or every session of the user with everywhere=true.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/sign-out (the `SignOut` operationId).
-func (c *ClientWithResponses) SignOutWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SignOutResponse, error) {
-	rsp, err := c.SignOutWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSignOutResponse(rsp)
-}
-
-// SignOutWithResponse End this web session, or every session of the user with everywhere=true.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/sign-out (the `SignOut` operationId).
-func (c *ClientWithResponses) SignOutWithResponse(ctx context.Context, body SignOutJSONRequestBody, reqEditors ...RequestEditorFn) (*SignOutResponse, error) {
-	rsp, err := c.SignOut(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSignOutResponse(rsp)
-}
-
-// StepUpOptionsWithBodyWithResponse Get a single-use challenge bound to the exact request about to be sent.
-//
-// request is the exact request about to be sent (its workspace, route template, path and query parameters,
-// full JSON body, If-Match value). The gateway hashes it itself, SHA-256(JCS({workspace, method, route, params,
-// body, expected_version})) as in api/testvectors/stepup.json, and request_hash must equal that hash. Only routes
-// with x-kelso-step-up take a step-up. The gateway writes the summary the user is shown and that is logged
-// with the step-up from the route's x-kelso-step-up metadata and the request; the summary field is ignored.
-// Only a user's own web session or a CLI device token may open a step-up, never an agent or app token. The
-// client then sends that request with the Kelso-Step-Up header carrying the assertion. details lists, whole,
-// what the summary can't hold and what the request widens, in the locale asked for: each item of a listed field
-// that carries a list, a field value too long for the summary, and what the gateway's state derives (where a
-// connection's credentials go, a refresh's plan, a loosening); a client shows them before the passkey prompt.
-// When the request is sent, the gateway works the statement out again and refuses it (conflict) if it changed.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/step-up/options (the `StepUpOptions` operationId).
-func (c *ClientWithResponses) StepUpOptionsWithBodyWithResponse(ctx context.Context, params *StepUpOptionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StepUpOptionsResponse, error) {
-	rsp, err := c.StepUpOptionsWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStepUpOptionsResponse(rsp)
-}
-
-// StepUpOptionsWithResponse Get a single-use challenge bound to the exact request about to be sent.
-//
-// request is the exact request about to be sent (its workspace, route template, path and query parameters,
-// full JSON body, If-Match value). The gateway hashes it itself, SHA-256(JCS({workspace, method, route, params,
-// body, expected_version})) as in api/testvectors/stepup.json, and request_hash must equal that hash. Only routes
-// with x-kelso-step-up take a step-up. The gateway writes the summary the user is shown and that is logged
-// with the step-up from the route's x-kelso-step-up metadata and the request; the summary field is ignored.
-// Only a user's own web session or a CLI device token may open a step-up, never an agent or app token. The
-// client then sends that request with the Kelso-Step-Up header carrying the assertion. details lists, whole,
-// what the summary can't hold and what the request widens, in the locale asked for: each item of a listed field
-// that carries a list, a field value too long for the summary, and what the gateway's state derives (where a
-// connection's credentials go, a refresh's plan, a loosening); a client shows them before the passkey prompt.
-// When the request is sent, the gateway works the statement out again and refuses it (conflict) if it changed.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/step-up/options (the `StepUpOptions` operationId).
-func (c *ClientWithResponses) StepUpOptionsWithResponse(ctx context.Context, params *StepUpOptionsParams, body StepUpOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*StepUpOptionsResponse, error) {
-	rsp, err := c.StepUpOptions(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStepUpOptionsResponse(rsp)
-}
-
-// GetStepUpWithResponse Poll a step-up handed off to the browser (the CLI's side of the hand-off).
-//
-// Only the principal that created the challenge with stepUpOptions sees it; anyone else gets not_found. The
-// user confirms in the browser at <base>/step-up/{challenge_id}; once the browser deposited its assertion the
-// status is completed and assertion is set. The caller then sends the bound request with the Kelso-Step-Up
-// header carrying base64url(JSON assertion), which consumes it. A step-up the user denied on that page answers
-// step_up_denied (403).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/auth/step-up/{challenge_id} (the `GetStepUp` operationId).
-func (c *ClientWithResponses) GetStepUpWithResponse(ctx context.Context, challengeId string, reqEditors ...RequestEditorFn) (*GetStepUpResponse, error) {
-	rsp, err := c.GetStepUp(ctx, challengeId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetStepUpResponse(rsp)
-}
-
-// DenyStepUpHandOffWithResponse Deny a step-up handed off to the browser (the page at <base>/step-up/{challenge_id}).
-//
-// Web sessions of the same root user as the challenge's creator only, while the step-up is pending (not
-// confirmed, used or expired); not_found otherwise. The challenge ends: it can't be confirmed or used
-// afterwards, the creator's poll answers step_up_denied, and the denial is a stepup.denied audit entry.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/step-up/{challenge_id}/deny (the `DenyStepUpHandOff` operationId).
-func (c *ClientWithResponses) DenyStepUpHandOffWithResponse(ctx context.Context, challengeId string, reqEditors ...RequestEditorFn) (*DenyStepUpHandOffResponse, error) {
-	rsp, err := c.DenyStepUpHandOff(ctx, challengeId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDenyStepUpHandOffResponse(rsp)
-}
-
-// GetStepUpHandOffWithResponse What the browser page at <base>/step-up/{challenge_id} asks the user to confirm.
-//
-// Web sessions of the same root user as the challenge's creator only; not_found otherwise.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/auth/step-up/{challenge_id}/hand-off (the `GetStepUpHandOff` operationId).
-func (c *ClientWithResponses) GetStepUpHandOffWithResponse(ctx context.Context, challengeId string, reqEditors ...RequestEditorFn) (*GetStepUpHandOffResponse, error) {
-	rsp, err := c.GetStepUpHandOff(ctx, challengeId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetStepUpHandOffResponse(rsp)
-}
-
-// CompleteStepUpHandOffWithBodyWithResponse Deposit the assertion the browser made for a handed-off step-up.
-//
-// Web sessions of the same root user only. The gateway verifies the assertion (origin, RP ID, user
-// verification, signature, the user's own passkey) and keeps it, single-use and bound to the challenge and its
-// request hash, until the creator's request presents it or the challenge expires. Rate-limited.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/step-up/{challenge_id}/hand-off (the `CompleteStepUpHandOff` operationId).
-func (c *ClientWithResponses) CompleteStepUpHandOffWithBodyWithResponse(ctx context.Context, challengeId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteStepUpHandOffResponse, error) {
-	rsp, err := c.CompleteStepUpHandOffWithBody(ctx, challengeId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCompleteStepUpHandOffResponse(rsp)
-}
-
-// CompleteStepUpHandOffWithResponse Deposit the assertion the browser made for a handed-off step-up.
-//
-// Web sessions of the same root user only. The gateway verifies the assertion (origin, RP ID, user
-// verification, signature, the user's own passkey) and keeps it, single-use and bound to the challenge and its
-// request hash, until the creator's request presents it or the challenge expires. Rate-limited.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/step-up/{challenge_id}/hand-off (the `CompleteStepUpHandOff` operationId).
-func (c *ClientWithResponses) CompleteStepUpHandOffWithResponse(ctx context.Context, challengeId string, body CompleteStepUpHandOffJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteStepUpHandOffResponse, error) {
-	rsp, err := c.CompleteStepUpHandOff(ctx, challengeId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCompleteStepUpHandOffResponse(rsp)
-}
-
-// BeginUpstreamWithBodyWithResponse Start a sign-in at the workspace's upstream OpenID provider (sign-in, linking or a confirmation).
-//
-// Returns the provider URL (response_mode=query, state naming the provider, nonce, PKCE S256). Sets the
-// browser's binder cookie `__Host-kelso-upstream` only when it is absent (ADR-0027 §2). For purpose confirm,
-// challenge_id names the confirmation challenge (POST /v1/confirm) the sign-in completes; the provider is
-// asked for prompt=login and max_age=0. idp is required once a workspace has more than one provider (not built yet).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/upstream/begin (the `BeginUpstream` operationId).
-func (c *ClientWithResponses) BeginUpstreamWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginUpstreamResponse, error) {
-	rsp, err := c.BeginUpstreamWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseBeginUpstreamResponse(rsp)
-}
-
-// BeginUpstreamWithResponse Start a sign-in at the workspace's upstream OpenID provider (sign-in, linking or a confirmation).
-//
-// Returns the provider URL (response_mode=query, state naming the provider, nonce, PKCE S256). Sets the
-// browser's binder cookie `__Host-kelso-upstream` only when it is absent (ADR-0027 §2). For purpose confirm,
-// challenge_id names the confirmation challenge (POST /v1/confirm) the sign-in completes; the provider is
-// asked for prompt=login and max_age=0. idp is required once a workspace has more than one provider (not built yet).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/auth/upstream/begin (the `BeginUpstream` operationId).
-func (c *ClientWithResponses) BeginUpstreamWithResponse(ctx context.Context, body BeginUpstreamJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginUpstreamResponse, error) {
-	rsp, err := c.BeginUpstream(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseBeginUpstreamResponse(rsp)
-}
-
-// GetCatalogWithResponse Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
-//
-// With a Kelso-View header (see the API description), only the ops and connections inside the view (24 The view).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/catalog (the `GetCatalog` operationId).
-func (c *ClientWithResponses) GetCatalogWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetCatalogResponse, error) {
-	rsp, err := c.GetCatalog(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetCatalogResponse(rsp)
-}
-
-// ListConnectorsWithResponse Connectors the caller can create a connection for, by broker group, from the active brokers' manifests.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/catalog/connectors (the `ListConnectors` operationId).
-func (c *ClientWithResponses) ListConnectorsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListConnectorsResponse, error) {
-	rsp, err := c.ListConnectors(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListConnectorsResponse(rsp)
-}
-
-// CreateConfirmationWithBodyWithResponse Create a confirmation challenge, by the workspace's method (passkey or upstream).
-//
-// One shape for both methods (ADR-0027). Returns challenge_id, method, and either WebAuthn options whose
-// challenge is the bound value (passkey) or the parameters of POST /v1/auth/upstream/begin (upstream). Under
-// floor_passkey a floor action needs both: the upstream sign-in, then the passkey assertion.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/confirm (the `CreateConfirmation` operationId).
-func (c *ClientWithResponses) CreateConfirmationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateConfirmationResponse, error) {
-	rsp, err := c.CreateConfirmationWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateConfirmationResponse(rsp)
 }
 
 // CreateConfirmationWithResponse Create a confirmation challenge, by the workspace's method (passkey or upstream).
@@ -2961,32 +4602,6 @@ func (c *ClientWithResponses) GetConfirmationWithResponse(ctx context.Context, c
 	return ParseGetConfirmationResponse(rsp)
 }
 
-// ConfirmWithPasskeyWithBodyWithResponse Complete a passkey challenge, or the second half of a floor action, with a passkey assertion.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/confirm/{challenge_id}/passkey (the `ConfirmWithPasskey` operationId).
-func (c *ClientWithResponses) ConfirmWithPasskeyWithBodyWithResponse(ctx context.Context, challengeId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConfirmWithPasskeyResponse, error) {
-	rsp, err := c.ConfirmWithPasskeyWithBody(ctx, challengeId, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseConfirmWithPasskeyResponse(rsp)
-}
-
-// ConfirmWithPasskeyWithResponse Complete a passkey challenge, or the second half of a floor action, with a passkey assertion.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/confirm/{challenge_id}/passkey (the `ConfirmWithPasskey` operationId).
-func (c *ClientWithResponses) ConfirmWithPasskeyWithResponse(ctx context.Context, challengeId string, body ConfirmWithPasskeyJSONRequestBody, reqEditors ...RequestEditorFn) (*ConfirmWithPasskeyResponse, error) {
-	rsp, err := c.ConfirmWithPasskey(ctx, challengeId, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseConfirmWithPasskeyResponse(rsp)
-}
-
 // ListConnectionsWithResponse Visible connections.
 //
 // The connections the caller can see: those their person may use (a shared one that lists members is only theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked on the app's consent page (none without a consent). Each item carries its state (Connection.state), which tells a client app whether the connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed (13 Events) announces each change.
@@ -3000,44 +4615,6 @@ func (c *ClientWithResponses) ListConnectionsWithResponse(ctx context.Context, p
 		return nil, err
 	}
 	return ParseListConnectionsResponse(rsp)
-}
-
-// GetConnectionWithResponse One visible connection, by id or label; a removed one too (read only, with its local_delete_command).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/connections/{connection} (the `GetConnection` operationId).
-func (c *ClientWithResponses) GetConnectionWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*GetConnectionResponse, error) {
-	rsp, err := c.GetConnection(ctx, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetConnectionResponse(rsp)
-}
-
-// CallGraphQLWithBodyWithResponse Send a raw GraphQL request to the connection's service (tier 3, design 09 and 31).
-//
-// The document is parsed without a schema: one operation (or `operation_name` naming one), roots
-// resolved through fragments; subscriptions, batches, persisted-query hashes and parse errors are refused.
-// A document the connector pins is an action (sent as written, and a read the broker accepts under a
-// read-only raw ceiling); otherwise a pattern or the default classifies it (query read unless it selects a
-// sensitive field at any depth, mutation an unknown write), and the gateway re-serialises the document. The
-// broker checks a read itself, without a schema: a document whose definitions are all queries and fragments
-// and that names no sensitive field runs under a read-only raw ceiling; any other unpinned document is a
-// write there. GraphQL is served by the connectors whose manifest declares it (GitHub, GitLab and Linear
-// among the first-party ones). Needs the scope graphql:raw, and ops:write for a
-// document the broker counts as a write (insufficient_scope otherwise). The responses are those of an op call; `data`
-// is a RawHTTPResponse.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/connections/{connection}/graphql (the `CallGraphQL` operationId).
-func (c *ClientWithResponses) CallGraphQLWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *CallGraphQLParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallGraphQLResponse, error) {
-	rsp, err := c.CallGraphQLWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallGraphQLResponse(rsp)
 }
 
 // CallGraphQLWithResponse Send a raw GraphQL request to the connection's service (tier 3, design 09 and 31).
@@ -3065,422 +4642,6 @@ func (c *ClientWithResponses) CallGraphQLWithResponse(ctx context.Context, conne
 	return ParseCallGraphQLResponse(rsp)
 }
 
-// CallHTTPWithBodyWithResponse Send a raw HTTP request to the connection's service (tier 3, design 09 and 31).
-//
-// Design 31 (Classify, Decide). The request is classified by the first of an op route of the connector,
-// a pattern (the manifest's, then the owner's in the permission settings) and the protocol default: GET and
-// HEAD are reads unless the connector says its API writes with GET, anything else is a write. What a default
-// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
-// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
-// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
-// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
-// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
-// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
-// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
-// one; any other answers invalid_input, "the connector has no raw tier".
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/connections/{connection}/http (the `CallHTTP` operationId).
-func (c *ClientWithResponses) CallHTTPWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *CallHTTPParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallHTTPResponse, error) {
-	rsp, err := c.CallHTTPWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallHTTPResponse(rsp)
-}
-
-// CallHTTPWithResponse Send a raw HTTP request to the connection's service (tier 3, design 09 and 31).
-//
-// Design 31 (Classify, Decide). The request is classified by the first of an op route of the connector,
-// a pattern (the manifest's, then the owner's in the permission settings) and the protocol default: GET and
-// HEAD are reads unless the connector says its API writes with GET, anything else is a write. What a default
-// classified is unknown: only the unknown-requests setting reaches it, and an unknown write never runs without
-// a person. A known request is an action its categories and per-action override decide. OPTIONS, TRACE,
-// CONNECT, `_method` overrides, absolute URLs, dot segments, encoded slashes and paths outside the raw
-// prefixes are refused. Only the connector's allowed request headers pass. Needs the scope http:raw, and
-// ops:write for a request that isn't recognised as a read (insufficient_scope otherwise); the broker checks the request against the connection's fence and ceiling again (raw: read runs reads only).
-// The responses are those of an op call; `data` is a RawHTTPResponse, screened like any output. Only a
-// connector whose manifest declares a raw tier takes raw requests: every first-party connector does except
-// Linear, whose API is GraphQL only (callGraphQL), and a third-party connector only when its manifest has
-// one; any other answers invalid_input, "the connector has no raw tier".
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/connections/{connection}/http (the `CallHTTP` operationId).
-func (c *ClientWithResponses) CallHTTPWithResponse(ctx context.Context, connection ConnectionPath, params *CallHTTPParams, body CallHTTPJSONRequestBody, reqEditors ...RequestEditorFn) (*CallHTTPResponse, error) {
-	rsp, err := c.CallHTTP(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallHTTPResponse(rsp)
-}
-
-// CallMCPToolWithBodyWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
-//
-// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
-// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
-// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
-// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
-// server lists right before it. The broker is the MCP client: it checks the definition hash
-// and the class against its own manifest, sends the call with the connection's credential and leak-scans the
-// answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
-// `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/connections/{connection}/mcp (the `CallMCPTool` operationId).
-func (c *ClientWithResponses) CallMCPToolWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *CallMCPToolParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallMCPToolResponse, error) {
-	rsp, err := c.CallMCPToolWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallMCPToolResponse(rsp)
-}
-
-// CallMCPToolWithResponse Call a tool of one of the connection's vendor MCP servers (tier 2r, design 31).
-//
-// Design 31 Custom MCP servers. A tool the owner pinned (`services.<connection id>.tools`) on its pinned definition is
-// an action with the class a manifest or owner pattern gives it, decided by the categories and per-action
-// overrides; any other tool is an unknown write, decided by the unknown-requests setting (deny by default). A
-// pinned tool whose definition changed since is refused (definition_changed) until it is pinned again. Where the
-// settings say tool_definitions any, the patterns classify every tool, and the call runs on the definition the
-// server lists right before it. The broker is the MCP client: it checks the definition hash
-// and the class against its own manifest, sends the call with the connection's credential and leak-scans the
-// answer. The responses are those of an op call; `data` is the server's answer, `{"result": …}` or
-// `{"error": …}`, screened like a raw response. Needs ops:read for a known read tool, else ops:write.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/connections/{connection}/mcp (the `CallMCPTool` operationId).
-func (c *ClientWithResponses) CallMCPToolWithResponse(ctx context.Context, connection ConnectionPath, params *CallMCPToolParams, body CallMCPToolJSONRequestBody, reqEditors ...RequestEditorFn) (*CallMCPToolResponse, error) {
-	rsp, err := c.CallMCPTool(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallMCPToolResponse(rsp)
-}
-
-// ListMCPToolsWithResponse List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
-//
-// Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of each
-// remote MCP server the connector's manifest names; this is a read of its own for each server, decided by the
-// permission settings and logged as a call (it is never held). A server that can't be listed is named in `servers`
-// with its error; the request fails only if none can. Each definition is screened like any output: a
-// description is text the server wrote, so injection in it is marked and filtered content removed. Kelso adds
-// each tool's definition hash, whether the owner pinned it (pinned, changed or unpinned) and the class its
-// calls get once pinned (a manifest or owner pattern, else an unknown write); annotations such as readOnlyHint
-// are the server's hints and decide nothing. An owner pins tools in the permission settings
-// (`services.<connection id>.tools`). Needs ops:read, or admin:connections or admin:personal_connections (a member's,
-// for their own personal connection) for the add-connection review. Only a connector whose manifest names an
-// MCP server answers; any other is not_found.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/connections/{connection}/mcp/tools (the `ListMCPTools` operationId).
-func (c *ClientWithResponses) ListMCPToolsWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*ListMCPToolsResponse, error) {
-	rsp, err := c.ListMCPTools(ctx, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListMCPToolsResponse(rsp)
-}
-
-// CallOpWithBodyWithResponse Call an op ("github.issue.get" or "github.issue.get@1"). The body is the op input.
-//
-// GET is never used, so inputs stay out of URLs and logs. 200 returns the projected, filtered output with
-// the screening block; 202 means the call is held for approval. With Kelso-Dry-Run: true the outcome, the
-// approver spec and the descriptor hash are returned without creating an approval.
-//
-// Idempotency-Key (scoped to the calling principal: its root, app, client and leaf; kept for the gateway's
-// --idempotency-retention, 7 days by default, once its outcome is final): a retry with the same key and
-// the same request (the same principal, connection, op and input, members in any order) runs nothing and returns the
-// request's outcome with `Idempotent-Replayed: true`: the same problem (unknown_outcome included), or for an
-// executed call its call id, status and decision without `data`, which kelso doesn't keep. A held call answers
-// the same approval (202) while the approval is open, and its own outcome once it is settled: the result (with
-// `data` while the approval wait still has it), the problem it ended with (unknown_outcome included),
-// approval_closed when it was denied or cancelled, or approval_expired. The same key with another request is
-// `conflict`; a retry while the first request is in flight is `conflict`, and `unknown_outcome` if it never
-// finished. Any failure before anything was sent (a refusal,
-// internal, transient, the client going away) frees the key, so a retry re-decides the call; once a request
-// may have been sent the key keeps the outcome, whatever its code. A replayed problem has a generic detail.
-// Ignored with Kelso-Dry-Run. GET /v1/idempotency-key says what became of a key's request without repeating it.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/connections/{connection}/ops/{op} (the `CallOp` operationId).
-func (c *ClientWithResponses) CallOpWithBodyWithResponse(ctx context.Context, connection ConnectionPath, op string, params *CallOpParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallOpResponse, error) {
-	rsp, err := c.CallOpWithBody(ctx, connection, op, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallOpResponse(rsp)
-}
-
-// CallOpWithResponse Call an op ("github.issue.get" or "github.issue.get@1"). The body is the op input.
-//
-// GET is never used, so inputs stay out of URLs and logs. 200 returns the projected, filtered output with
-// the screening block; 202 means the call is held for approval. With Kelso-Dry-Run: true the outcome, the
-// approver spec and the descriptor hash are returned without creating an approval.
-//
-// Idempotency-Key (scoped to the calling principal: its root, app, client and leaf; kept for the gateway's
-// --idempotency-retention, 7 days by default, once its outcome is final): a retry with the same key and
-// the same request (the same principal, connection, op and input, members in any order) runs nothing and returns the
-// request's outcome with `Idempotent-Replayed: true`: the same problem (unknown_outcome included), or for an
-// executed call its call id, status and decision without `data`, which kelso doesn't keep. A held call answers
-// the same approval (202) while the approval is open, and its own outcome once it is settled: the result (with
-// `data` while the approval wait still has it), the problem it ended with (unknown_outcome included),
-// approval_closed when it was denied or cancelled, or approval_expired. The same key with another request is
-// `conflict`; a retry while the first request is in flight is `conflict`, and `unknown_outcome` if it never
-// finished. Any failure before anything was sent (a refusal,
-// internal, transient, the client going away) frees the key, so a retry re-decides the call; once a request
-// may have been sent the key keeps the outcome, whatever its code. A replayed problem has a generic detail.
-// Ignored with Kelso-Dry-Run. GET /v1/idempotency-key says what became of a key's request without repeating it.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/connections/{connection}/ops/{op} (the `CallOp` operationId).
-func (c *ClientWithResponses) CallOpWithResponse(ctx context.Context, connection ConnectionPath, op string, params *CallOpParams, body CallOpJSONRequestBody, reqEditors ...RequestEditorFn) (*CallOpResponse, error) {
-	rsp, err := c.CallOp(ctx, connection, op, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallOpResponse(rsp)
-}
-
-// GetPersonalPolicyWithResponse The owner's own policy entry for a personal connection (owner only).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/connections/{connection}/policy (the `GetPersonalPolicy` operationId).
-func (c *ClientWithResponses) GetPersonalPolicyWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*GetPersonalPolicyResponse, error) {
-	rsp, err := c.GetPersonalPolicy(ctx, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetPersonalPolicyResponse(rsp)
-}
-
-// PutPersonalPolicyWithBodyWithResponse Set the owner's entry for a personal connection (owner only; step-up when it widens).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-func (c *ClientWithResponses) PutPersonalPolicyWithBodyWithResponse(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error) {
-	rsp, err := c.PutPersonalPolicyWithBody(ctx, connection, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutPersonalPolicyResponse(rsp)
-}
-
-// PutPersonalPolicyWithResponse Set the owner's entry for a personal connection (owner only; step-up when it widens).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/connections/{connection}/policy (the `PutPersonalPolicy` operationId).
-func (c *ClientWithResponses) PutPersonalPolicyWithResponse(ctx context.Context, connection ConnectionPath, params *PutPersonalPolicyParams, body PutPersonalPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PutPersonalPolicyResponse, error) {
-	rsp, err := c.PutPersonalPolicy(ctx, connection, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutPersonalPolicyResponse(rsp)
-}
-
-// FollowWorkspacePolicyWithResponse Let a personal connection that keeps its settings follow the workspace again (owner only; step-up).
-//
-// When somebody else loosens the workspace, a personal connection keeps the permission settings it had, as rules
-// in its owner's entry whose ids begin with kept- (PersonalPolicy.kept). Here its owner removes those rules, and
-// the notice with them; what the owner set themselves stays. That needs the owner's step-up when it loosens
-// something. A connection that keeps nothing follows already: no step-up is needed.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/connections/{connection}/policy/follow (the `FollowWorkspacePolicy` operationId).
-func (c *ClientWithResponses) FollowWorkspacePolicyWithResponse(ctx context.Context, connection ConnectionPath, params *FollowWorkspacePolicyParams, reqEditors ...RequestEditorFn) (*FollowWorkspacePolicyResponse, error) {
-	rsp, err := c.FollowWorkspacePolicy(ctx, connection, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseFollowWorkspacePolicyResponse(rsp)
-}
-
-// ListWatchKindsWithResponse The watch kinds of a connection's manifest that the caller may watch.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/connections/{connection}/watch-kinds (the `ListWatchKinds` operationId).
-func (c *ClientWithResponses) ListWatchKindsWithResponse(ctx context.Context, connection ConnectionPath, reqEditors ...RequestEditorFn) (*ListWatchKindsResponse, error) {
-	rsp, err := c.ListWatchKinds(ctx, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListWatchKindsResponse(rsp)
-}
-
-// RequestContentReleaseWithBodyWithResponse Ask for a withheld value; creates an approval that a person decides alone.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/content/releases (the `RequestContentRelease` operationId).
-func (c *ClientWithResponses) RequestContentReleaseWithBodyWithResponse(ctx context.Context, params *RequestContentReleaseParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RequestContentReleaseResponse, error) {
-	rsp, err := c.RequestContentReleaseWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRequestContentReleaseResponse(rsp)
-}
-
-// RequestContentReleaseWithResponse Ask for a withheld value; creates an approval that a person decides alone.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/content/releases (the `RequestContentRelease` operationId).
-func (c *ClientWithResponses) RequestContentReleaseWithResponse(ctx context.Context, params *RequestContentReleaseParams, body RequestContentReleaseJSONRequestBody, reqEditors ...RequestEditorFn) (*RequestContentReleaseResponse, error) {
-	rsp, err := c.RequestContentRelease(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRequestContentReleaseResponse(rsp)
-}
-
-// GetDeviceAuthorizationWithResponse Look up a pending device authorization by its user code (the device confirm page).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/device-authorizations/{user_code} (the `GetDeviceAuthorization` operationId).
-func (c *ClientWithResponses) GetDeviceAuthorizationWithResponse(ctx context.Context, userCode string, reqEditors ...RequestEditorFn) (*GetDeviceAuthorizationResponse, error) {
-	rsp, err := c.GetDeviceAuthorization(ctx, userCode, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetDeviceAuthorizationResponse(rsp)
-}
-
-// DecideDeviceAuthorizationWithBodyWithResponse Approve (with a passkey step-up) or deny a device authorization.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/device-authorizations/{user_code}/decision (the `DecideDeviceAuthorization` operationId).
-func (c *ClientWithResponses) DecideDeviceAuthorizationWithBodyWithResponse(ctx context.Context, userCode string, params *DecideDeviceAuthorizationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DecideDeviceAuthorizationResponse, error) {
-	rsp, err := c.DecideDeviceAuthorizationWithBody(ctx, userCode, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDecideDeviceAuthorizationResponse(rsp)
-}
-
-// DecideDeviceAuthorizationWithResponse Approve (with a passkey step-up) or deny a device authorization.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/device-authorizations/{user_code}/decision (the `DecideDeviceAuthorization` operationId).
-func (c *ClientWithResponses) DecideDeviceAuthorizationWithResponse(ctx context.Context, userCode string, params *DecideDeviceAuthorizationParams, body DecideDeviceAuthorizationJSONRequestBody, reqEditors ...RequestEditorFn) (*DecideDeviceAuthorizationResponse, error) {
-	rsp, err := c.DecideDeviceAuthorization(ctx, userCode, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDecideDeviceAuthorizationResponse(rsp)
-}
-
-// ListCLIDownloadsWithResponse The kelso CLI builds this gateway serves, per platform, with their SHA-256 checksums.
-//
-// The files are under /downloads/cli/{os}_{arch}/{file}, served without authentication (they are the public
-// release binaries). The installer copies them from the release it verified (deploy/install.sh); a gateway
-// started without --cli-downloads serves none, and items is empty. The checksums let a person compare the
-// download with the release's SHA256SUMS; the release signature is what proves where a build came from.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/downloads/cli (the `ListCLIDownloads` operationId).
-func (c *ClientWithResponses) ListCLIDownloadsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListCLIDownloadsResponse, error) {
-	rsp, err := c.ListCLIDownloads(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListCLIDownloadsResponse(rsp)
-}
-
-// FetchFileWithResponse The bytes of a file handle a download op returned (deliver handle).
-//
-// A handle is a deferred fetch, not a copy: every fetch re-decides the call on its stored input with the current
-// session, policy, connection and approvals (file_policy_changed, with the outcome), runs the metadata step
-// again and compares the fingerprint (file_changed). Only a token of the chain that created the handle (and its
-// DPoP key, where the token is DPoP-bound) may fetch it; any other caller gets not_found. A handle lives 10
-// minutes (never past its approval statement's exp), allows one successful transfer and at most 3 attempts;
-// after that it is file_handle_gone. The body is streamed with Content-Type from the safe type,
-// Content-Disposition attachment with the sanitised name (RFC 6266), X-Content-Type-Options nosniff,
-// Content-Security-Policy "sandbox; default-src 'none'" and Cache-Control no-store, and ends with a
-// Repr-Digest trailer (RFC 9530, sha-256). The response never carries Content-Length (an HTTP/1.1 response
-// with a length loses its trailers): the body is chunked, and a known size is in Kelso-File-Size, which a
-// client checks the bytes against. A transfer cut by the broker or a cap is reset, never closed as
-// complete. Text-like files are screened first and sent transformed with Kelso-Transformed true. Taint is
-// committed before the first byte. An app that hands the file to an agent names the handle in kelso_taint_from,
-// within 7 days, also when the content was withheld. Kelso-Untrusted says why the content is untrusted beyond the session's
-// taint: injection (the injection screen hit the text), unscreened (binary content sent as it is) or sensitive (either,
-// with a sign-in code, link or key that kelso recognised and the connection lets through); a client
-// that writes the file says so to its user, since the bytes carry no delimiters.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/files/{handle} (the `FetchFile` operationId).
-func (c *ClientWithResponses) FetchFileWithResponse(ctx context.Context, handle FileHandlePath, reqEditors ...RequestEditorFn) (*FetchFileResponse, error) {
-	rsp, err := c.FetchFile(ctx, handle, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseFetchFileResponse(rsp)
-}
-
-// GetIdempotencyKeyWithResponse What became of the caller's request with this Idempotency-Key; never runs or repeats it.
-//
-// For a client that lost the answer to a write: the key alone, without the request. The key is private to the
-// calling principal as on the call (its root, app, client and leaf); another principal's is not_found. So is a
-// key never used, one freed because its request failed before anything was sent (a refusal, for example), and
-// one past the gateway's --idempotency-retention: sending the request with the key then runs it. The retention
-// counts from when the outcome is final, so a key never expires while its call runs or is held.
-//
-// The scopes are those of the request looked up: ops:read or ops:write for a call, events:watch for a created
-// watch, events:read for a created subscription (insufficient_scope otherwise).
-//
-// state in_progress: the request, or the approved call, is running, however long it takes. held: the call
-// waits for `approval`, or was approved and hasn't started. done: `status` says how it ended. unknown_outcome:
-// the request may or may not have taken effect (the service's answer was lost, or the gateway stopped while
-// it ran); check at the service before sending it under another key. A held call is followed to where its approval is now, so a lookup after
-// the decision answers done. A key of a created watch or subscription is done with its id.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/idempotency-key (the `GetIdempotencyKey` operationId).
-func (c *ClientWithResponses) GetIdempotencyKeyWithResponse(ctx context.Context, params *GetIdempotencyKeyParams, reqEditors ...RequestEditorFn) (*GetIdempotencyKeyResponse, error) {
-	rsp, err := c.GetIdempotencyKey(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetIdempotencyKeyResponse(rsp)
-}
-
-// AcceptInviteWithBodyWithResponse Accept an invitation with an existing account, confirmed by one of its passkeys; starts a web session.
-//
-// The assertion answers a sign-in ceremony (POST /v1/auth/sign-in/options) with one of the account's own
-// passkeys: the membership is added to that account and no account is created (29 Invitations, step 2). A
-// workspace whose confirmation method is upstream answers confirmation_method_mismatch: it is joined through
-// its provider (POST /v1/auth/upstream/begin, purpose link, with the invite). The DPoP proof, when sent, names
-// this path.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/invites/accept (the `AcceptInvite` operationId).
-func (c *ClientWithResponses) AcceptInviteWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcceptInviteResponse, error) {
-	rsp, err := c.AcceptInviteWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAcceptInviteResponse(rsp)
-}
-
 // AcceptInviteWithResponse Accept an invitation with an existing account, confirmed by one of its passkeys; starts a web session.
 //
 // The assertion answers a sign-in ceremony (POST /v1/auth/sign-in/options) with one of the account's own
@@ -3500,377 +4661,6 @@ func (c *ClientWithResponses) AcceptInviteWithResponse(ctx context.Context, body
 	return ParseAcceptInviteResponse(rsp)
 }
 
-// LookupInviteWithBodyWithResponse What an invite token offers (workspace name and role), before accepting it.
-//
-// The token travels in the body; the web page carries it in the URL fragment (/invite#kelso_inv_…), so it never
-// reaches logs or Referer. An unknown, used, revoked or expired token answers invite_invalid.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/invites/lookup (the `LookupInvite` operationId).
-func (c *ClientWithResponses) LookupInviteWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*LookupInviteResponse, error) {
-	rsp, err := c.LookupInviteWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseLookupInviteResponse(rsp)
-}
-
-// LookupInviteWithResponse What an invite token offers (workspace name and role), before accepting it.
-//
-// The token travels in the body; the web page carries it in the URL fragment (/invite#kelso_inv_…), so it never
-// reaches logs or Referer. An unknown, used, revoked or expired token answers invite_invalid.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/invites/lookup (the `LookupInvite` operationId).
-func (c *ClientWithResponses) LookupInviteWithResponse(ctx context.Context, body LookupInviteJSONRequestBody, reqEditors ...RequestEditorFn) (*LookupInviteResponse, error) {
-	rsp, err := c.LookupInvite(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseLookupInviteResponse(rsp)
-}
-
-// InviteRegisterWithBodyWithResponse Finish creating an account by invite; registers its passkey and starts a web session.
-//
-// Accepting creates exactly one account and one membership. The ceremony is the invite's: the token must be the
-// one the options were begun with. The DPoP proof, when sent, names this path.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/invites/register (the `InviteRegister` operationId).
-func (c *ClientWithResponses) InviteRegisterWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InviteRegisterResponse, error) {
-	rsp, err := c.InviteRegisterWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseInviteRegisterResponse(rsp)
-}
-
-// InviteRegisterWithResponse Finish creating an account by invite; registers its passkey and starts a web session.
-//
-// Accepting creates exactly one account and one membership. The ceremony is the invite's: the token must be the
-// one the options were begun with. The DPoP proof, when sent, names this path.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/invites/register (the `InviteRegister` operationId).
-func (c *ClientWithResponses) InviteRegisterWithResponse(ctx context.Context, body InviteRegisterJSONRequestBody, reqEditors ...RequestEditorFn) (*InviteRegisterResponse, error) {
-	rsp, err := c.InviteRegister(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseInviteRegisterResponse(rsp)
-}
-
-// InviteRegisterOptionsWithBodyWithResponse Start creating an account by invite with its first passkey.
-//
-// Checks the invite without spending it and answers creation options for the new account (29 Invitations,
-// step 3). A workspace whose confirmation method is upstream answers confirmation_method_mismatch.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
-func (c *ClientWithResponses) InviteRegisterOptionsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InviteRegisterOptionsResponse, error) {
-	rsp, err := c.InviteRegisterOptionsWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseInviteRegisterOptionsResponse(rsp)
-}
-
-// InviteRegisterOptionsWithResponse Start creating an account by invite with its first passkey.
-//
-// Checks the invite without spending it and answers creation options for the new account (29 Invitations,
-// step 3). A workspace whose confirmation method is upstream answers confirmation_method_mismatch.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
-func (c *ClientWithResponses) InviteRegisterOptionsWithResponse(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*InviteRegisterOptionsResponse, error) {
-	rsp, err := c.InviteRegisterOptions(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseInviteRegisterOptionsResponse(rsp)
-}
-
-// ListManagedWorkspacesWithResponse The app's workspaces, or the one of a customer.
-//
-// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
-// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
-// there is nothing to delete, because a create may still be on its way.
-// An empty list is no refusal and ends no access.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
-func (c *ClientWithResponses) ListManagedWorkspacesWithResponse(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*ListManagedWorkspacesResponse, error) {
-	rsp, err := c.ListManagedWorkspaces(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListManagedWorkspacesResponse(rsp)
-}
-
-// CreateManagedWorkspaceWithBodyWithResponse Create a workspace for one customer of the app.
-//
-// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
-// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
-// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
-// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
-//
-// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
-// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
-func (c *ClientWithResponses) CreateManagedWorkspaceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error) {
-	rsp, err := c.CreateManagedWorkspaceWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateManagedWorkspaceResponse(rsp)
-}
-
-// CreateManagedWorkspaceWithResponse Create a workspace for one customer of the app.
-//
-// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
-// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
-// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
-// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
-//
-// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
-// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
-func (c *ClientWithResponses) CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error) {
-	rsp, err := c.CreateManagedWorkspace(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateManagedWorkspaceResponse(rsp)
-}
-
-// DeleteManagedWorkspaceWithResponse Delete a workspace, and its credentials after the grace period.
-//
-// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
-// workspace of a customer who came back.
-//
-// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
-// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
-// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
-// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
-// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
-// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
-// back.
-//
-// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
-// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
-// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
-// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
-func (c *ClientWithResponses) DeleteManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*DeleteManagedWorkspaceResponse, error) {
-	rsp, err := c.DeleteManagedWorkspace(ctx, ws, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteManagedWorkspaceResponse(rsp)
-}
-
-// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
-func (c *ClientWithResponses) GetManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*GetManagedWorkspaceResponse, error) {
-	rsp, err := c.GetManagedWorkspace(ctx, ws, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetManagedWorkspaceResponse(rsp)
-}
-
-// UpdateManagedWorkspaceWithBodyWithResponse Change a workspace's policy.
-//
-// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
-// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
-func (c *ClientWithResponses) UpdateManagedWorkspaceWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error) {
-	rsp, err := c.UpdateManagedWorkspaceWithBody(ctx, ws, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateManagedWorkspaceResponse(rsp)
-}
-
-// UpdateManagedWorkspaceWithResponse Change a workspace's policy.
-//
-// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
-// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
-func (c *ClientWithResponses) UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error) {
-	rsp, err := c.UpdateManagedWorkspace(ctx, ws, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateManagedWorkspaceResponse(rsp)
-}
-
-// RestoreManagedWorkspaceWithResponse Take back the app's own deletion within its grace period.
-//
-// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
-// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
-// watches resumed.
-// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
-// deletion it changes nothing.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
-func (c *ClientWithResponses) RestoreManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*RestoreManagedWorkspaceResponse, error) {
-	rsp, err := c.RestoreManagedWorkspace(ctx, ws, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRestoreManagedWorkspaceResponse(rsp)
-}
-
-// ResumeManagedWorkspaceWithResponse Resume a workspace the app suspended.
-//
-// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
-// workspace it changes nothing.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
-func (c *ClientWithResponses) ResumeManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*ResumeManagedWorkspaceResponse, error) {
-	rsp, err := c.ResumeManagedWorkspace(ctx, ws, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseResumeManagedWorkspaceResponse(rsp)
-}
-
-// SuspendManagedWorkspaceWithResponse Suspend an active workspace; its credentials stay.
-//
-// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
-// nothing. Never counted against an hourly limit.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
-func (c *ClientWithResponses) SuspendManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*SuspendManagedWorkspaceResponse, error) {
-	rsp, err := c.SuspendManagedWorkspace(ctx, ws, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSuspendManagedWorkspaceResponse(rsp)
-}
-
-// ListManagingAppKeysWithResponse The app's own keys, both sets.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
-func (c *ClientWithResponses) ListManagingAppKeysWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListManagingAppKeysResponse, error) {
-	rsp, err := c.ListManagingAppKeys(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListManagingAppKeysResponse(rsp)
-}
-
-// RetireManagingAppKeyWithResponse Retire one of the app's keys for good; only the operator adds keys.
-//
-// Ends every token issued with the key and every token derived from those, the calling one included if it is the key's.
-// Also the last key of a set can be retired. A repeat changes nothing; an unknown kid is not_found.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/managing-app/keys/{kid} (the `RetireManagingAppKey` operationId).
-func (c *ClientWithResponses) RetireManagingAppKeyWithResponse(ctx context.Context, kid string, reqEditors ...RequestEditorFn) (*RetireManagingAppKeyResponse, error) {
-	rsp, err := c.RetireManagingAppKey(ctx, kid, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRetireManagingAppKeyResponse(rsp)
-}
-
-// GetMeWithResponse The calling principal, its workspace, roles, level and scopes.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/me (the `GetMe` operationId).
-func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error) {
-	rsp, err := c.GetMe(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetMeResponse(rsp)
-}
-
-// ListAccessBundlesWithResponse The caller's access bundles, saved selections of connections with a name.
-//
-// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
-// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
-// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
-func (c *ClientWithResponses) ListAccessBundlesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAccessBundlesResponse, error) {
-	rsp, err := c.ListAccessBundles(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListAccessBundlesResponse(rsp)
-}
-
-// CreateAccessBundleWithBodyWithResponse Save a selection of connections under a name.
-//
-// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
-func (c *ClientWithResponses) CreateAccessBundleWithBodyWithResponse(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error) {
-	rsp, err := c.CreateAccessBundleWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateAccessBundleResponse(rsp)
-}
-
-// CreateAccessBundleWithResponse Save a selection of connections under a name.
-//
-// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
-func (c *ClientWithResponses) CreateAccessBundleWithResponse(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error) {
-	rsp, err := c.CreateAccessBundle(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateAccessBundleResponse(rsp)
-}
-
 // DeleteAccessBundleWithResponse Delete an access bundle.
 //
 // The agents authorized from it keep what they have.
@@ -3884,195 +4674,6 @@ func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseDeleteAccessBundleResponse(rsp)
-}
-
-// GetAccessBundleWithResponse One of the caller's access bundles.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
-func (c *ClientWithResponses) GetAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*GetAccessBundleResponse, error) {
-	rsp, err := c.GetAccessBundle(ctx, bundle, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetAccessBundleResponse(rsp)
-}
-
-// UpdateAccessBundleWithBodyWithResponse Replace an access bundle.
-//
-// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
-// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
-func (c *ClientWithResponses) UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
-	rsp, err := c.UpdateAccessBundleWithBody(ctx, bundle, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateAccessBundleResponse(rsp)
-}
-
-// UpdateAccessBundleWithResponse Replace an access bundle.
-//
-// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
-// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
-func (c *ClientWithResponses) UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
-	rsp, err := c.UpdateAccessBundle(ctx, bundle, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateAccessBundleResponse(rsp)
-}
-
-// RemoveChosenEndWithResponse Take the chosen end off an agent's login.
-//
-// For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
-// without an end - until it isn't used for a while, or until the user ends it if they keep the agent. A limit of whoever
-// runs kelso still ends it. What the agent lent for a shorter time keeps its end. 404 when no end was chosen.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/me/accesses/{holder}/chosen_end (the `RemoveChosenEnd` operationId).
-func (c *ClientWithResponses) RemoveChosenEndWithResponse(ctx context.Context, holder HolderPath, params *RemoveChosenEndParams, reqEditors ...RequestEditorFn) (*RemoveChosenEndResponse, error) {
-	rsp, err := c.RemoveChosenEnd(ctx, holder, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRemoveChosenEndResponse(rsp)
-}
-
-// SeeEndedAccessWithResponse The user has seen that an access ended, so GET /v1/me doesn't name it any more.
-//
-// Only the user themselves may, as for keepAccess. It changes nothing else, and nothing for a holder without an ended
-// access.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/accesses/{holder}/end_seen (the `SeeEndedAccess` operationId).
-func (c *ClientWithResponses) SeeEndedAccessWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*SeeEndedAccessResponse, error) {
-	rsp, err := c.SeeEndedAccess(ctx, holder, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseSeeEndedAccessResponse(rsp)
-}
-
-// KeepAccessWithResponse Keep an access that would soon end for lack of use; it counts as used now.
-//
-// An access is what the user gave: to a device by signing in, to an app by connecting it, to an agent by authorizing it.
-// It ends when it isn't used for a while (30 days, unless whoever runs kelso set another limit). A use or this call
-// starts that time again. Only the user themselves may: a web session, or the top level of one of their devices
-// (kelso login --admin), and never the agent or the app. All accesses of the holder are kept. Unknown, ended and
-// lent ones are not_found.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/accesses/{holder}/keep (the `KeepAccess` operationId).
-func (c *ClientWithResponses) KeepAccessWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*KeepAccessResponse, error) {
-	rsp, err := c.KeepAccess(ctx, holder, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseKeepAccessResponse(rsp)
-}
-
-// KeepAccessWhileUsedWithResponse Let an access end again when it isn't used.
-//
-// Takes back keepAccessUntilEnded. The time without use starts now.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/me/accesses/{holder}/until_ended (the `KeepAccessWhileUsed` operationId).
-func (c *ClientWithResponses) KeepAccessWhileUsedWithResponse(ctx context.Context, holder HolderPath, reqEditors ...RequestEditorFn) (*KeepAccessWhileUsedResponse, error) {
-	rsp, err := c.KeepAccessWhileUsed(ctx, holder, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseKeepAccessWhileUsedResponse(rsp)
-}
-
-// KeepAccessUntilEndedWithResponse Keep an access until the user ends it, used or not.
-//
-// As keepAccess, and from now on lack of use doesn't end it. For an agent that works rarely. A chosen end stays, and so
-// does a maximum of whoever runs kelso. A later login of the same agent or app is kept as well, unless an end is chosen
-// for it; a device that signs in again is a new one.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/me/accesses/{holder}/until_ended (the `KeepAccessUntilEnded` operationId).
-func (c *ClientWithResponses) KeepAccessUntilEndedWithResponse(ctx context.Context, holder HolderPath, params *KeepAccessUntilEndedParams, reqEditors ...RequestEditorFn) (*KeepAccessUntilEndedResponse, error) {
-	rsp, err := c.KeepAccessUntilEnded(ctx, holder, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseKeepAccessUntilEndedResponse(rsp)
-}
-
-// ListMyAppsWithResponse Apps the caller has connected (consented to).
-//
-// Only the user's own web session or a token of kelso's own clients (no app in the chain, no agent) may call it; an app's or an agent's token gets forbidden, so an app never lists the user's other consents.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/me/apps (the `ListMyApps` operationId).
-func (c *ClientWithResponses) ListMyAppsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListMyAppsResponse, error) {
-	rsp, err := c.ListMyApps(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListMyAppsResponse(rsp)
-}
-
-// RevokeMyAppWithResponse Revoke the caller's consent; every family of the app for the caller ends, and its subscriptions are deleted with their watches.
-//
-// Only the user's own web session or a token of kelso's own clients (no app in the chain, no agent) may call it; an app's or an agent's token gets forbidden, so an app never revokes another app.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/me/apps/{app} (the `RevokeMyApp` operationId).
-func (c *ClientWithResponses) RevokeMyAppWithResponse(ctx context.Context, app AppPath, reqEditors ...RequestEditorFn) (*RevokeMyAppResponse, error) {
-	rsp, err := c.RevokeMyApp(ctx, app, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRevokeMyAppResponse(rsp)
-}
-
-// RemoveMyAppConnectionWithResponse Take one connection away from an app the caller connected.
-//
-// Only the user themselves, through kelso (as revokeMyApp). It takes effect at once, for the agents the app minted too, and pauses the app's watches on that connection for the caller. A rule stays: it only adds connections the user adds later.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/me/apps/{app}/connections/{connection} (the `RemoveMyAppConnection` operationId).
-func (c *ClientWithResponses) RemoveMyAppConnectionWithResponse(ctx context.Context, app AppPath, connection string, reqEditors ...RequestEditorFn) (*RemoveMyAppConnectionResponse, error) {
-	rsp, err := c.RemoveMyAppConnection(ctx, app, connection, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRemoveMyAppConnectionResponse(rsp)
-}
-
-// AddMyAppConnectionWithResponse Let an app the caller connected use one more connection.
-//
-// Only the user themselves, through kelso (as revokeMyApp). The connection is one the consent page would offer. It joins the consent and the tokens the app holds at once, within the scopes the user consented to; the app's own subscriptions get connection.granted. One the app may use already changes nothing.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/me/apps/{app}/connections/{connection} (the `AddMyAppConnection` operationId).
-func (c *ClientWithResponses) AddMyAppConnectionWithResponse(ctx context.Context, app AppPath, connection string, params *AddMyAppConnectionParams, reqEditors ...RequestEditorFn) (*AddMyAppConnectionResponse, error) {
-	rsp, err := c.AddMyAppConnection(ctx, app, connection, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAddMyAppConnectionResponse(rsp)
 }
 
 // CheckAppReturnWithResponse Check a return_to URL for the add-account link.
@@ -4090,72 +4691,6 @@ func (c *ClientWithResponses) CheckAppReturnWithResponse(ctx context.Context, ap
 	return ParseCheckAppReturnResponse(rsp)
 }
 
-// RemoveMyAppRuleWithResponse Remove a grant rule.
-//
-// Only the user themselves, through kelso (as revokeMyApp). Connections that joined by it stay until they are removed one by one.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/me/apps/{app}/rules/{connector} (the `RemoveMyAppRule` operationId).
-func (c *ClientWithResponses) RemoveMyAppRuleWithResponse(ctx context.Context, app AppPath, connector string, reqEditors ...RequestEditorFn) (*RemoveMyAppRuleResponse, error) {
-	rsp, err := c.RemoveMyAppRule(ctx, app, connector, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRemoveMyAppRuleResponse(rsp)
-}
-
-// AddMyAppRuleWithResponse Let an app the caller connected use the connections of a connector the caller adds later.
-//
-// Only the user themselves, through kelso (as revokeMyApp). Connections that exist already don't join: add those one by one.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/me/apps/{app}/rules/{connector} (the `AddMyAppRule` operationId).
-func (c *ClientWithResponses) AddMyAppRuleWithResponse(ctx context.Context, app AppPath, connector string, params *AddMyAppRuleParams, reqEditors ...RequestEditorFn) (*AddMyAppRuleResponse, error) {
-	rsp, err := c.AddMyAppRule(ctx, app, connector, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAddMyAppRuleResponse(rsp)
-}
-
-// ListSignedInDevicesWithResponse The caller's signed-in CLI devices and agents, with what each may do and when it was last used.
-//
-// A user's web session, or the top level of one of the user's devices (kelso login --admin); an ordinary
-// device or agent token may not. Lists the devices the user approved (kelso login) and the agents registered under
-// the user or the user's devices, with the scopes, level, connections and expiry of their live token families,
-// the client that signed in, and the time and address of the last sign-in or token refresh (access tokens live
-// 10 minutes, so "last used" is accurate to about that). Revoked principals and principals without a live
-// family are left out.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/me/devices (the `ListSignedInDevices` operationId).
-func (c *ClientWithResponses) ListSignedInDevicesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSignedInDevicesResponse, error) {
-	rsp, err := c.ListSignedInDevices(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListSignedInDevicesResponse(rsp)
-}
-
-// RevokeSignedInDeviceWithResponse Sign out a device or remove an agent; every token family it holds and their subtrees are revoked.
-//
-// Narrowing, so a session suffices (05 Step-up): a web session, or the top level of one of the user's devices.
-// Revoking a device also removes its agents.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/devices/{principal}/revoke (the `RevokeSignedInDevice` operationId).
-func (c *ClientWithResponses) RevokeSignedInDeviceWithResponse(ctx context.Context, principal string, reqEditors ...RequestEditorFn) (*RevokeSignedInDeviceResponse, error) {
-	rsp, err := c.RevokeSignedInDevice(ctx, principal, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRevokeSignedInDeviceResponse(rsp)
-}
-
 // WithdrawDeviceWithoutAgentWithResponse Take back that no AI agent is behind a signed-in device.
 //
 // Takes back stateDeviceWithoutAgent. It holds at once.
@@ -4171,38 +4706,6 @@ func (c *ClientWithResponses) WithdrawDeviceWithoutAgentWithResponse(ctx context
 	return ParseWithdrawDeviceWithoutAgentResponse(rsp)
 }
 
-// StateDeviceWithoutAgentWithResponse State that no AI agent or model is behind a signed-in device.
-//
-// For a device that only runs a plain script, for example. Some services let agents in by another way than other
-// programs, and kelso takes every program for an agent's until somebody states otherwise. Only the user themselves
-// may: a web session, or the top level of one of their devices (kelso login --admin). An agent's login can't have it
-// (invalid_input), nor has a token for /mcp. An app has a statement of its own, which an admin makes. A device that
-// signs in again is a new one.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/me/devices/{principal}/without_agent (the `StateDeviceWithoutAgent` operationId).
-func (c *ClientWithResponses) StateDeviceWithoutAgentWithResponse(ctx context.Context, principal string, params *StateDeviceWithoutAgentParams, reqEditors ...RequestEditorFn) (*StateDeviceWithoutAgentResponse, error) {
-	rsp, err := c.StateDeviceWithoutAgent(ctx, principal, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStateDeviceWithoutAgentResponse(rsp)
-}
-
-// ListIdentitiesWithResponse The caller's links to the workspace's upstream provider.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/me/identities (the `ListIdentities` operationId).
-func (c *ClientWithResponses) ListIdentitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListIdentitiesResponse, error) {
-	rsp, err := c.ListIdentities(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListIdentitiesResponse(rsp)
-}
-
 // UnlinkIdentityWithResponse Remove a link (step-up; refused for the last way in).
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4216,22 +4719,6 @@ func (c *ClientWithResponses) UnlinkIdentityWithResponse(ctx context.Context, id
 	return ParseUnlinkIdentityResponse(rsp)
 }
 
-// LeaveWorkspaceWithResponse Leave a workspace (fresh confirmation; last_owner when it would leave no owner).
-//
-// Runs the leave procedure (29 Leaving a workspace) for the caller's own membership. The path form of design
-// 29's `:leave`. workspace is the workspace id or slug.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/memberships/{workspace}/leave (the `LeaveWorkspace` operationId).
-func (c *ClientWithResponses) LeaveWorkspaceWithResponse(ctx context.Context, workspace string, params *LeaveWorkspaceParams, reqEditors ...RequestEditorFn) (*LeaveWorkspaceResponse, error) {
-	rsp, err := c.LeaveWorkspace(ctx, workspace, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseLeaveWorkspaceResponse(rsp)
-}
-
 // DeleteNotificationSettingsWithResponse Turn approval notifications off and forget the destination (narrowing; the session suffices).
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4243,115 +4730,6 @@ func (c *ClientWithResponses) DeleteNotificationSettingsWithResponse(ctx context
 		return nil, err
 	}
 	return ParseDeleteNotificationSettingsResponse(rsp)
-}
-
-// GetNotificationSettingsWithResponse The caller's approval notification settings (ADR-0054); the destination itself is never returned.
-//
-// A web session, or the top level of one of the user's devices (kelso login --admin). Shows the channel kind,
-// a hint of the destination ("Telegram chat …4821"), the content level, the reminder, the follow-up and the
-// last delivery's outcome as a code. configured is false when the user has no settings.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/me/notifications (the `GetNotificationSettings` operationId).
-func (c *ClientWithResponses) GetNotificationSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetNotificationSettingsResponse, error) {
-	rsp, err := c.GetNotificationSettings(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetNotificationSettingsResponse(rsp)
-}
-
-// PutNotificationSettingsWithBodyWithResponse Set where and how the caller is told that approvals wait (step-up).
-//
-// destination, the id of a destination staged by POST /v1/me/notifications/destinations, puts it in use (once,
-// within 15 minutes); without it, the destination stays and only the other fields change (a first call needs
-// one). The request carries no secret, because a step-up keeps the request it approves in the clear; the step-up
-// shows the staged destination's hint. A notification never carries approval content or a decision token:
-// approving stays on the approval page with a passkey.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/me/notifications (the `PutNotificationSettings` operationId).
-func (c *ClientWithResponses) PutNotificationSettingsWithBodyWithResponse(ctx context.Context, params *PutNotificationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutNotificationSettingsResponse, error) {
-	rsp, err := c.PutNotificationSettingsWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutNotificationSettingsResponse(rsp)
-}
-
-// PutNotificationSettingsWithResponse Set where and how the caller is told that approvals wait (step-up).
-//
-// destination, the id of a destination staged by POST /v1/me/notifications/destinations, puts it in use (once,
-// within 15 minutes); without it, the destination stays and only the other fields change (a first call needs
-// one). The request carries no secret, because a step-up keeps the request it approves in the clear; the step-up
-// shows the staged destination's hint. A notification never carries approval content or a decision token:
-// approving stays on the approval page with a passkey.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/me/notifications (the `PutNotificationSettings` operationId).
-func (c *ClientWithResponses) PutNotificationSettingsWithResponse(ctx context.Context, params *PutNotificationSettingsParams, body PutNotificationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*PutNotificationSettingsResponse, error) {
-	rsp, err := c.PutNotificationSettings(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePutNotificationSettingsResponse(rsp)
-}
-
-// StageNotificationDestinationWithBodyWithResponse Stage a notification destination, sealed and inert, for a stepped-up PUT to put in use.
-//
-// Exactly one of telegram, ntfy and webhook, matching kind. kelso validates it, seals it under the workspace data
-// key and keeps it for 15 minutes (one per user; staging again replaces it). Nothing changes until PUT
-// /v1/me/notifications names the returned id, so this needs no step-up. A webhook without a secret gets a new
-// whsec_ secret, returned here once.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/notifications/destinations (the `StageNotificationDestination` operationId).
-func (c *ClientWithResponses) StageNotificationDestinationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StageNotificationDestinationResponse, error) {
-	rsp, err := c.StageNotificationDestinationWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStageNotificationDestinationResponse(rsp)
-}
-
-// StageNotificationDestinationWithResponse Stage a notification destination, sealed and inert, for a stepped-up PUT to put in use.
-//
-// Exactly one of telegram, ntfy and webhook, matching kind. kelso validates it, seals it under the workspace data
-// key and keeps it for 15 minutes (one per user; staging again replaces it). Nothing changes until PUT
-// /v1/me/notifications names the returned id, so this needs no step-up. A webhook without a secret gets a new
-// whsec_ secret, returned here once.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/notifications/destinations (the `StageNotificationDestination` operationId).
-func (c *ClientWithResponses) StageNotificationDestinationWithResponse(ctx context.Context, body StageNotificationDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*StageNotificationDestinationResponse, error) {
-	rsp, err := c.StageNotificationDestination(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseStageNotificationDestinationResponse(rsp)
-}
-
-// TestNotificationWithResponse Send a test notification to the caller's destination now.
-//
-// Works while notifications are turned off, as often as the caller asks. One that gets through clears a failing
-// destination (NotificationSettings.failing), and what waits is sent again. A delivery failure answers upstream_error with the failure code
-// (unauthorized, not_found, rate_limited, rejected, unavailable, timeout, blocked, unreachable, invalid) as the
-// detail, never the destination's response.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/notifications/test (the `TestNotification` operationId).
-func (c *ClientWithResponses) TestNotificationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*TestNotificationResponse, error) {
-	rsp, err := c.TestNotification(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseTestNotificationResponse(rsp)
 }
 
 // ListPasskeysWithResponse The caller's passkeys. Only for the person themselves, never for an app or an agent.
@@ -4380,108 +4758,6 @@ func (c *ClientWithResponses) AddPasskeyWithBodyWithResponse(ctx context.Context
 	return ParseAddPasskeyResponse(rsp)
 }
 
-// AddPasskeyWithResponse Register another passkey for the caller (step-up).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/passkeys (the `AddPasskey` operationId).
-func (c *ClientWithResponses) AddPasskeyWithResponse(ctx context.Context, params *AddPasskeyParams, body AddPasskeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddPasskeyResponse, error) {
-	rsp, err := c.AddPasskey(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAddPasskeyResponse(rsp)
-}
-
-// AddPasskeyOptionsWithResponse WebAuthn creation options for an additional passkey.
-//
-// With floor_passkey on in the upstream method, a user's first passkey is held for a second owner or admin
-// (202 with the approval of kelso.passkey.enrol@1; ADR-0027 §7) unless one approved it in the last 10 minutes,
-// or comes from a host enrol code.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/me/passkeys/options (the `AddPasskeyOptions` operationId).
-func (c *ClientWithResponses) AddPasskeyOptionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*AddPasskeyOptionsResponse, error) {
-	rsp, err := c.AddPasskeyOptions(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAddPasskeyOptionsResponse(rsp)
-}
-
-// RemovePasskeyWithResponse Remove one of the caller's passkeys (step-up; the last one can't be removed).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/me/passkeys/{passkey} (the `RemovePasskey` operationId).
-func (c *ClientWithResponses) RemovePasskeyWithResponse(ctx context.Context, passkey string, params *RemovePasskeyParams, reqEditors ...RequestEditorFn) (*RemovePasskeyResponse, error) {
-	rsp, err := c.RemovePasskey(ctx, passkey, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRemovePasskeyResponse(rsp)
-}
-
-// CallOpAnyWithBodyWithResponse Call an op ("github.issue.get" or "github.issue.get@1") and let the gateway choose the account.
-//
-// 24 Choosing the account for a call, ADR-0035. The same call as POST /v1/connections/{connection}/ops/{op}
-// with the same responses, Idempotency-Key and dry run, but the connection is optional: the gateway applies
-// the account rules in order. 1: `connection` in the body (an id or a label). 2-4: the view's `defaults` for
-// the op's service (Kelso-View; the CLI puts the env, folder and profile defaults there). 5: the only
-// connection of the service that the token can see, whose constraints allow the op and that is inside the
-// view; policy outcomes are never counted. 6: otherwise `account_ambiguous` (409) with `choices`, built from
-// visible connections only. An explicit connection or a default that is not usable fails the call
-// (`account_unknown`, or `outside_focus` outside the view) and never falls back to another account. The
-// result's `account` says which connection ran the call and how it was chosen.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/ops/{op} (the `CallOpAny` operationId).
-func (c *ClientWithResponses) CallOpAnyWithBodyWithResponse(ctx context.Context, op string, params *CallOpAnyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CallOpAnyResponse, error) {
-	rsp, err := c.CallOpAnyWithBody(ctx, op, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallOpAnyResponse(rsp)
-}
-
-// CallOpAnyWithResponse Call an op ("github.issue.get" or "github.issue.get@1") and let the gateway choose the account.
-//
-// 24 Choosing the account for a call, ADR-0035. The same call as POST /v1/connections/{connection}/ops/{op}
-// with the same responses, Idempotency-Key and dry run, but the connection is optional: the gateway applies
-// the account rules in order. 1: `connection` in the body (an id or a label). 2-4: the view's `defaults` for
-// the op's service (Kelso-View; the CLI puts the env, folder and profile defaults there). 5: the only
-// connection of the service that the token can see, whose constraints allow the op and that is inside the
-// view; policy outcomes are never counted. 6: otherwise `account_ambiguous` (409) with `choices`, built from
-// visible connections only. An explicit connection or a default that is not usable fails the call
-// (`account_unknown`, or `outside_focus` outside the view) and never falls back to another account. The
-// result's `account` says which connection ran the call and how it was chosen.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/ops/{op} (the `CallOpAny` operationId).
-func (c *ClientWithResponses) CallOpAnyWithResponse(ctx context.Context, op string, params *CallOpAnyParams, body CallOpAnyJSONRequestBody, reqEditors ...RequestEditorFn) (*CallOpAnyResponse, error) {
-	rsp, err := c.CallOpAny(ctx, op, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCallOpAnyResponse(rsp)
-}
-
-// ExplainPolicyWithBodyWithResponse Explain the decision for a call, optionally as another principal or against a draft document.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/policy/explain (the `ExplainPolicy` operationId).
-func (c *ClientWithResponses) ExplainPolicyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ExplainPolicyResponse, error) {
-	rsp, err := c.ExplainPolicyWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseExplainPolicyResponse(rsp)
-}
-
 // ExplainPolicyWithResponse Explain the decision for a call, optionally as another principal or against a draft document.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -4493,121 +4769,6 @@ func (c *ClientWithResponses) ExplainPolicyWithResponse(ctx context.Context, bod
 		return nil, err
 	}
 	return ParseExplainPolicyResponse(rsp)
-}
-
-// TestPolicyWithBodyWithResponse Replay recent audit descriptors against a draft and list every decision that would change.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/policy/test (the `TestPolicy` operationId).
-func (c *ClientWithResponses) TestPolicyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TestPolicyResponse, error) {
-	rsp, err := c.TestPolicyWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseTestPolicyResponse(rsp)
-}
-
-// TestPolicyWithResponse Replay recent audit descriptors against a draft and list every decision that would change.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/policy/test (the `TestPolicy` operationId).
-func (c *ClientWithResponses) TestPolicyWithResponse(ctx context.Context, body TestPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*TestPolicyResponse, error) {
-	rsp, err := c.TestPolicy(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseTestPolicyResponse(rsp)
-}
-
-// CreateSessionWithBodyWithResponse Create a work session (user or device principals only, not an app).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/sessions (the `CreateSession` operationId).
-func (c *ClientWithResponses) CreateSessionWithBodyWithResponse(ctx context.Context, params *CreateSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSessionResponse, error) {
-	rsp, err := c.CreateSessionWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateSessionResponse(rsp)
-}
-
-// CreateSessionWithResponse Create a work session (user or device principals only, not an app).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/sessions (the `CreateSession` operationId).
-func (c *ClientWithResponses) CreateSessionWithResponse(ctx context.Context, params *CreateSessionParams, body CreateSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSessionResponse, error) {
-	rsp, err := c.CreateSession(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateSessionResponse(rsp)
-}
-
-// GetSessionWithResponse A work session's taint, confidentiality high-water mark and expiry.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/sessions/{session} (the `GetSession` operationId).
-func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*GetSessionResponse, error) {
-	rsp, err := c.GetSession(ctx, session, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetSessionResponse(rsp)
-}
-
-// CloseSessionWithResponse Close a work session.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/sessions/{session}/close (the `CloseSession` operationId).
-func (c *ClientWithResponses) CloseSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*CloseSessionResponse, error) {
-	rsp, err := c.CloseSession(ctx, session, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCloseSessionResponse(rsp)
-}
-
-// CreateStageWithBodyWithResponse Stage a file for an upload op (docs/design/25-files.md, Uploads).
-//
-// The body is the file's bytes, streamed (chunked or with a Content-Length); Content-Type is the declared type
-// and Kelso-File-Name the name (RFC 8187 UTF-8”… encoding, or plain ASCII). kelso seals the bytes in 256 KiB
-// chunks under a per-stage key, computes the size and SHA-256, sniffs the type, scans text-like files up to
-// 2 MiB for secrets and builds a safe preview, then answers the stage's facts. An upload op names the stage in
-// its `file` input ({"stage": "stg_…"}); the approver sees these facts, and the broker sends exactly these
-// bytes. A file carrying one of kelso's own tokens is refused (invalid_input); other secrets are findings, which
-// make the call ask. A stage lives 30 minutes unused, serves one call, is deleted when that call or its
-// approval ends, and is visible only to the chain (and DPoP key) that staged it. Nothing reads staged bytes
-// back. Caps: the connection's files.max_bytes (default 25 MiB, at most 100 MiB) per file (file_too_large), 1 GiB staged
-// per workspace, each stage counting at least 256 KiB (rate_limited).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/stages (the `CreateStage` operationId).
-func (c *ClientWithResponses) CreateStageWithBodyWithResponse(ctx context.Context, params *CreateStageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateStageResponse, error) {
-	rsp, err := c.CreateStageWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateStageResponse(rsp)
-}
-
-// ListSubscriptionsWithResponse Subscriptions of the caller's chain (admins with admin:connections see every subscription's metadata).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/subscriptions (the `ListSubscriptions` operationId).
-func (c *ClientWithResponses) ListSubscriptionsWithResponse(ctx context.Context, params *ListSubscriptionsParams, reqEditors ...RequestEditorFn) (*ListSubscriptionsResponse, error) {
-	rsp, err := c.ListSubscriptions(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListSubscriptionsResponse(rsp)
 }
 
 // CreateSubscriptionWithBodyWithResponse Create a subscription owned by the caller's chain (scope events:read).
@@ -4629,139 +4790,6 @@ func (c *ClientWithResponses) CreateSubscriptionWithBodyWithResponse(ctx context
 		return nil, err
 	}
 	return ParseCreateSubscriptionResponse(rsp)
-}
-
-// CreateSubscriptionWithResponse Create a subscription owned by the caller's chain (scope events:read).
-//
-// content none (thin events: ids, types and subjects) is for admins only. Limits answer limit_exceeded naming
-// subscriptions, with the workspace setting that holds the limit (setting, limit; WorkspaceSettings.limits); a
-// subscription with system types only counts too.
-//
-// Idempotency-Key works as on an op call: a retry with the same key and body creates nothing and returns the
-// same subscription, as it is now, with `Idempotent-Replayed: true` (not_found once it was deleted or expired);
-// the key with another body is `conflict`. A refusal frees the key.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/subscriptions (the `CreateSubscription` operationId).
-func (c *ClientWithResponses) CreateSubscriptionWithResponse(ctx context.Context, params *CreateSubscriptionParams, body CreateSubscriptionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSubscriptionResponse, error) {
-	rsp, err := c.CreateSubscription(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateSubscriptionResponse(rsp)
-}
-
-// DeleteSubscriptionWithResponse Delete a subscription with the watches feeding it and destroy its key, so its queued events are gone at once.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/subscriptions/{subscription} (the `DeleteSubscription` operationId).
-func (c *ClientWithResponses) DeleteSubscriptionWithResponse(ctx context.Context, subscription SubscriptionPath, reqEditors ...RequestEditorFn) (*DeleteSubscriptionResponse, error) {
-	rsp, err := c.DeleteSubscription(ctx, subscription, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteSubscriptionResponse(rsp)
-}
-
-// GetSubscriptionWithResponse One subscription's metadata.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/subscriptions/{subscription} (the `GetSubscription` operationId).
-func (c *ClientWithResponses) GetSubscriptionWithResponse(ctx context.Context, subscription SubscriptionPath, reqEditors ...RequestEditorFn) (*GetSubscriptionResponse, error) {
-	rsp, err := c.GetSubscription(ctx, subscription, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetSubscriptionResponse(rsp)
-}
-
-// UpdateSubscriptionWithBodyWithResponse Change a subscription's system types or TTL.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PATCH /v1/subscriptions/{subscription} (the `UpdateSubscription` operationId).
-func (c *ClientWithResponses) UpdateSubscriptionWithBodyWithResponse(ctx context.Context, subscription SubscriptionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSubscriptionResponse, error) {
-	rsp, err := c.UpdateSubscriptionWithBody(ctx, subscription, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateSubscriptionResponse(rsp)
-}
-
-// UpdateSubscriptionWithResponse Change a subscription's system types or TTL.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PATCH /v1/subscriptions/{subscription} (the `UpdateSubscription` operationId).
-func (c *ClientWithResponses) UpdateSubscriptionWithResponse(ctx context.Context, subscription SubscriptionPath, body UpdateSubscriptionJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSubscriptionResponse, error) {
-	rsp, err := c.UpdateSubscription(ctx, subscription, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateSubscriptionResponse(rsp)
-}
-
-// AckSubscriptionWithBodyWithResponse Acknowledge every event up to a cursor (cumulative); acked events are deleted.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/subscriptions/{subscription}/ack (the `AckSubscription` operationId).
-func (c *ClientWithResponses) AckSubscriptionWithBodyWithResponse(ctx context.Context, subscription SubscriptionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AckSubscriptionResponse, error) {
-	rsp, err := c.AckSubscriptionWithBody(ctx, subscription, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAckSubscriptionResponse(rsp)
-}
-
-// AckSubscriptionWithResponse Acknowledge every event up to a cursor (cumulative); acked events are deleted.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/subscriptions/{subscription}/ack (the `AckSubscription` operationId).
-func (c *ClientWithResponses) AckSubscriptionWithResponse(ctx context.Context, subscription SubscriptionPath, body AckSubscriptionJSONRequestBody, reqEditors ...RequestEditorFn) (*AckSubscriptionResponse, error) {
-	rsp, err := c.AckSubscription(ctx, subscription, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAckSubscriptionResponse(rsp)
-}
-
-// ListDeadLettersWithResponse Events moved out of the queue after 50 deliveries (metadata only).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/subscriptions/{subscription}/dead-letters (the `ListDeadLetters` operationId).
-func (c *ClientWithResponses) ListDeadLettersWithResponse(ctx context.Context, subscription SubscriptionPath, params *ListDeadLettersParams, reqEditors ...RequestEditorFn) (*ListDeadLettersResponse, error) {
-	rsp, err := c.ListDeadLetters(ctx, subscription, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListDeadLettersResponse(rsp)
-}
-
-// ListSubscriptionEventsWithResponse Pull events, oldest unacked first, or after a cursor; wait long-polls until one arrives.
-//
-// Delivery raises the reading token's reader session to the delivered events' taint (23 Taint); a token
-// without a work session is refused (insufficient_scope, detail session). Unacked events
-// are delivered again on the next request without after; an event delivered 50 times moves to the dead
-// letters. A cursor of another subscription, a changed one, or one beyond the last delivered position is
-// cursor_invalid. Concurrent long-polls are limited (limit_exceeded naming long_polls). A request whose access ends
-// while it waits, also because its token expires, is answered as a new one would be: with unauthenticated, get a new
-// token and ask again.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/subscriptions/{subscription}/events (the `ListSubscriptionEvents` operationId).
-func (c *ClientWithResponses) ListSubscriptionEventsWithResponse(ctx context.Context, subscription SubscriptionPath, params *ListSubscriptionEventsParams, reqEditors ...RequestEditorFn) (*ListSubscriptionEventsResponse, error) {
-	rsp, err := c.ListSubscriptionEvents(ctx, subscription, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListSubscriptionEventsResponse(rsp)
 }
 
 // StreamSubscriptionWithResponse The subscription's events as server-sent events, with the subscription cursor as each event's id.
@@ -4787,147 +4815,6 @@ func (c *ClientWithResponses) StreamSubscriptionWithResponse(ctx context.Context
 	return ParseStreamSubscriptionResponse(rsp)
 }
 
-// ListTokenFamiliesWithResponse Token families the caller can see (its own and its delegations).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/tokens (the `ListTokenFamilies` operationId).
-func (c *ClientWithResponses) ListTokenFamiliesWithResponse(ctx context.Context, params *ListTokenFamiliesParams, reqEditors ...RequestEditorFn) (*ListTokenFamiliesResponse, error) {
-	rsp, err := c.ListTokenFamilies(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListTokenFamiliesResponse(rsp)
-}
-
-// RevokeTokenFamilyWithResponse Revoke a token family and its subtree (narrowing; a session suffices).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/tokens/{family}/revoke (the `RevokeTokenFamily` operationId).
-func (c *ClientWithResponses) RevokeTokenFamilyWithResponse(ctx context.Context, family string, reqEditors ...RequestEditorFn) (*RevokeTokenFamilyResponse, error) {
-	rsp, err := c.RevokeTokenFamily(ctx, family, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRevokeTokenFamilyResponse(rsp)
-}
-
-// ListWatchesWithResponse Watches owned by the caller's chain (a user in their web session sees every watch rooted at them; admins with admin:connections see every watch's metadata).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/watches (the `ListWatches` operationId).
-func (c *ClientWithResponses) ListWatchesWithResponse(ctx context.Context, params *ListWatchesParams, reqEditors ...RequestEditorFn) (*ListWatchesResponse, error) {
-	rsp, err := c.ListWatches(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListWatchesResponse(rsp)
-}
-
-// CreateWatchWithBodyWithResponse Create a watch (scope events:watch). Policy must allow the kind's read op with ctx.watch; ask and deny refuse.
-//
-// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
-// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
-// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
-// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
-// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
-// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
-//
-// Idempotency-Key works as on an op call: a retry with the same key and body creates nothing and returns the
-// same watch, as it is now, with `Idempotent-Replayed: true` (not_found once it was deleted); the key with
-// another body is `conflict`. A refusal frees the key.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/watches (the `CreateWatch` operationId).
-func (c *ClientWithResponses) CreateWatchWithBodyWithResponse(ctx context.Context, params *CreateWatchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateWatchResponse, error) {
-	rsp, err := c.CreateWatchWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateWatchResponse(rsp)
-}
-
-// CreateWatchWithResponse Create a watch (scope events:watch). Policy must allow the kind's read op with ctx.watch; ask and deny refuse.
-//
-// The connector canonicalises args; watches of the same chain root with equal canonical arguments share one
-// source. The subscription must belong to the caller's chain (not_found otherwise). A PAT can't own watches
-// (watch_not_allowed). Limits answer limit_exceeded naming watches, sources, watches_per_source,
-// poll_budget or poll_budget_shared (the source's connection shares a poll budget with other connections of the
-// same account or app, whose sources count too); a poll budget refusal names in fit_cap_s the tightest
-// max_latency_s at which the watch would fit. A refusal at the watches per principal or per workspace names the
-// workspace setting that holds it (setting, limit; WorkspaceSettings.limits).
-//
-// Idempotency-Key works as on an op call: a retry with the same key and body creates nothing and returns the
-// same watch, as it is now, with `Idempotent-Replayed: true` (not_found once it was deleted); the key with
-// another body is `conflict`. A refusal frees the key.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/watches (the `CreateWatch` operationId).
-func (c *ClientWithResponses) CreateWatchWithResponse(ctx context.Context, params *CreateWatchParams, body CreateWatchJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateWatchResponse, error) {
-	rsp, err := c.CreateWatch(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateWatchResponse(rsp)
-}
-
-// DeleteWatchWithResponse Delete a watch; its source goes when its last watch does (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/watches/{watch} (the `DeleteWatch` operationId).
-func (c *ClientWithResponses) DeleteWatchWithResponse(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*DeleteWatchResponse, error) {
-	rsp, err := c.DeleteWatch(ctx, watch, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseDeleteWatchResponse(rsp)
-}
-
-// GetWatchWithResponse One watch of the caller's chain.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/watches/{watch} (the `GetWatch` operationId).
-func (c *ClientWithResponses) GetWatchWithResponse(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*GetWatchResponse, error) {
-	rsp, err := c.GetWatch(ctx, watch, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetWatchResponse(rsp)
-}
-
-// UpdateWatchWithBodyWithResponse Change a watch's event types or subscription (re-evaluated by policy like a creation).
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PATCH /v1/watches/{watch} (the `UpdateWatch` operationId).
-func (c *ClientWithResponses) UpdateWatchWithBodyWithResponse(ctx context.Context, watch WatchPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateWatchResponse, error) {
-	rsp, err := c.UpdateWatchWithBody(ctx, watch, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateWatchResponse(rsp)
-}
-
-// UpdateWatchWithResponse Change a watch's event types or subscription (re-evaluated by policy like a creation).
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PATCH /v1/watches/{watch} (the `UpdateWatch` operationId).
-func (c *ClientWithResponses) UpdateWatchWithResponse(ctx context.Context, watch WatchPath, body UpdateWatchJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateWatchResponse, error) {
-	rsp, err := c.UpdateWatch(ctx, watch, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateWatchResponse(rsp)
-}
-
 // PauseWatchWithResponse Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4941,358 +4828,6 @@ func (c *ClientWithResponses) PauseWatchWithResponse(ctx context.Context, watch 
 	return ParsePauseWatchResponse(rsp)
 }
 
-// ResumeWatchWithResponse Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/watches/{watch}/resume (the `ResumeWatch` operationId).
-func (c *ClientWithResponses) ResumeWatchWithResponse(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*ResumeWatchResponse, error) {
-	rsp, err := c.ResumeWatch(ctx, watch, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseResumeWatchResponse(rsp)
-}
-
-// ParseGetDiscoveryResponse parses an HTTP response from a GetDiscoveryWithResponse call
-func ParseGetDiscoveryResponse(rsp *http.Response) (*GetDiscoveryResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetDiscoveryResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Discovery
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetAuthorizationServerMetadataResponse parses an HTTP response from a GetAuthorizationServerMetadataWithResponse call
-func ParseGetAuthorizationServerMetadataResponse(rsp *http.Response) (*GetAuthorizationServerMetadataResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetAuthorizationServerMetadataResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JSONObject
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetProtectedResourceMetadataResponse parses an HTTP response from a GetProtectedResourceMetadataWithResponse call
-func ParseGetProtectedResourceMetadataResponse(rsp *http.Response) (*GetProtectedResourceMetadataResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetProtectedResourceMetadataResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JSONObject
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUpstreamCallbackResponse parses an HTTP response from a UpstreamCallbackWithResponse call
-func ParseUpstreamCallbackResponse(rsp *http.Response) (*UpstreamCallbackResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpstreamCallbackResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 303:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 303:
-		var headers UpstreamCallbackResponse303Headers
-		if values := rsp.Header.Values("Location"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Location", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.Location = &value
-		}
-		response.Headers303 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseUpstreamEventResponse parses an HTTP response from a UpstreamEventWithResponse call
-func ParseUpstreamEventResponse(rsp *http.Response) (*UpstreamEventResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpstreamEventResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 202:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetHealthResponse parses an HTTP response from a GetHealthWithResponse call
-func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetHealthResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Health
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseOauthCallbackResponse parses an HTTP response from a OauthCallbackWithResponse call
-func ParseOauthCallbackResponse(rsp *http.Response) (*OauthCallbackResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &OauthCallbackResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 303:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 303:
-		var headers OauthCallbackResponse303Headers
-		if values := rsp.Header.Values("Location"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Location", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.Location = &value
-		}
-		response.Headers303 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseOauthAuthorizeResponse parses an HTTP response from a OauthAuthorizeWithResponse call
-func ParseOauthAuthorizeResponse(rsp *http.Response) (*OauthAuthorizeResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &OauthAuthorizeResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 302:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest OAuthError
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 302:
-		var headers OauthAuthorizeResponse302Headers
-		if values := rsp.Header.Values("Location"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Location", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.Location = &value
-		}
-		response.Headers302 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseOauthDeviceAuthorizationResponse parses an HTTP response from a OauthDeviceAuthorizationWithResponse call
-func ParseOauthDeviceAuthorizationResponse(rsp *http.Response) (*OauthDeviceAuthorizationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &OauthDeviceAuthorizationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeviceAuthorizationResponse
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest OAuthError
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
-		var dest OAuthError
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON500 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseOauthJWKSResponse parses an HTTP response from a OauthJWKSWithResponse call
-func ParseOauthJWKSResponse(rsp *http.Response) (*OauthJWKSResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &OauthJWKSResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest JSONObject
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseOauthRevokeResponse parses an HTTP response from a OauthRevokeWithResponse call
 func ParseOauthRevokeResponse(rsp *http.Response) (*OauthRevokeResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -5304,446 +4839,6 @@ func ParseOauthRevokeResponse(rsp *http.Response) (*OauthRevokeResponse, error) 
 	response := &OauthRevokeResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
-	}
-
-	return response, nil
-}
-
-// ParseOauthTokenResponse parses an HTTP response from a OauthTokenWithResponse call
-func ParseOauthTokenResponse(rsp *http.Response) (*OauthTokenResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &OauthTokenResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest TokenResponse
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest OAuthError
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest OAuthError
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
-		var dest OAuthError
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON429 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
-		var dest OAuthError
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON500 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
-		var dest OAuthError
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON503 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetReadinessResponse parses an HTTP response from a GetReadinessWithResponse call
-func ParseGetReadinessResponse(rsp *http.Response) (*GetReadinessResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetReadinessResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Health
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
-		var dest Health
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON503 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListAppsResponse parses an HTTP response from a ListAppsWithResponse call
-func ParseListAppsResponse(rsp *http.Response) (*ListAppsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListAppsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AppPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRegisterAppResponse parses an HTTP response from a RegisterAppWithResponse call
-func ParseRegisterAppResponse(rsp *http.Response) (*RegisterAppResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RegisterAppResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest App
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDisableAppResponse parses an HTTP response from a DisableAppWithResponse call
-func ParseDisableAppResponse(rsp *http.Response) (*DisableAppResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DisableAppResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetAppResponse parses an HTTP response from a GetAppWithResponse call
-func ParseGetAppResponse(rsp *http.Response) (*GetAppResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetAppResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest App
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers GetAppResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseUpdateAppResponse parses an HTTP response from a UpdateAppWithResponse call
-func ParseUpdateAppResponse(rsp *http.Response) (*UpdateAppResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateAppResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest App
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListBrokerGroupsResponse parses an HTTP response from a ListBrokerGroupsWithResponse call
-func ParseListBrokerGroupsResponse(rsp *http.Response) (*ListBrokerGroupsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListBrokerGroupsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrokerGroupPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateBrokerGroupResponse parses an HTTP response from a CreateBrokerGroupWithResponse call
-func ParseCreateBrokerGroupResponse(rsp *http.Response) (*CreateBrokerGroupResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateBrokerGroupResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest BrokerGroup
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateJoinTokenResponse parses an HTTP response from a CreateJoinTokenWithResponse call
-func ParseCreateJoinTokenResponse(rsp *http.Response) (*CreateJoinTokenResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateJoinTokenResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest JoinToken
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUpdateBrokerGroupResponse parses an HTTP response from a UpdateBrokerGroupWithResponse call
-func ParseUpdateBrokerGroupResponse(rsp *http.Response) (*UpdateBrokerGroupResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateBrokerGroupResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrokerGroup
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListBrokersResponse parses an HTTP response from a ListBrokersWithResponse call
-func ParseListBrokersResponse(rsp *http.Response) (*ListBrokersResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListBrokersResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrokerPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
 	}
 
 	return response, nil
@@ -5765,699 +4860,6 @@ func ParseGetBrokerResponse(rsp *http.Response) (*GetBrokerResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Broker
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseApproveBrokerResponse parses an HTTP response from a ApproveBrokerWithResponse call
-func ParseApproveBrokerResponse(rsp *http.Response) (*ApproveBrokerResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ApproveBrokerResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Broker
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseMoveBrokerResponse parses an HTTP response from a MoveBrokerWithResponse call
-func ParseMoveBrokerResponse(rsp *http.Response) (*MoveBrokerResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &MoveBrokerResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrokerMoved
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRenameBrokerResponse parses an HTTP response from a RenameBrokerWithResponse call
-func ParseRenameBrokerResponse(rsp *http.Response) (*RenameBrokerResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RenameBrokerResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Broker
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRevokeBrokerResponse parses an HTTP response from a RevokeBrokerWithResponse call
-func ParseRevokeBrokerResponse(rsp *http.Response) (*RevokeBrokerResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RevokeBrokerResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Broker
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseNarrowBrokerSettingsResponse parses an HTTP response from a NarrowBrokerSettingsWithResponse call
-func ParseNarrowBrokerSettingsResponse(rsp *http.Response) (*NarrowBrokerSettingsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &NarrowBrokerSettingsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Broker
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListBrowserHostsResponse parses an HTTP response from a ListBrowserHostsWithResponse call
-func ParseListBrowserHostsResponse(rsp *http.Response) (*ListBrowserHostsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListBrowserHostsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrowserHostPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetBrowserHostResponse parses an HTTP response from a GetBrowserHostWithResponse call
-func ParseGetBrowserHostResponse(rsp *http.Response) (*GetBrowserHostResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetBrowserHostResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrowserHost
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGiveUpBrowserHostResponse parses an HTTP response from a GiveUpBrowserHostWithResponse call
-func ParseGiveUpBrowserHostResponse(rsp *http.Response) (*GiveUpBrowserHostResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GiveUpBrowserHostResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrowserHostCut
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePauseBrowserHostResponse parses an HTTP response from a PauseBrowserHostWithResponse call
-func ParsePauseBrowserHostResponse(rsp *http.Response) (*PauseBrowserHostResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PauseBrowserHostResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrowserHostCut
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseResumeBrowserHostResponse parses an HTTP response from a ResumeBrowserHostWithResponse call
-func ParseResumeBrowserHostResponse(rsp *http.Response) (*ResumeBrowserHostResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ResumeBrowserHostResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrowserHost
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseWithdrawBrowserHostResponse parses an HTTP response from a WithdrawBrowserHostWithResponse call
-func ParseWithdrawBrowserHostResponse(rsp *http.Response) (*WithdrawBrowserHostResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &WithdrawBrowserHostResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrowserHostCut
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListChangeSetsResponse parses an HTTP response from a ListChangeSetsWithResponse call
-func ParseListChangeSetsResponse(rsp *http.Response) (*ListChangeSetsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListChangeSetsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ChangeSetList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseProposeChangeSetResponse parses an HTTP response from a ProposeChangeSetWithResponse call
-func ParseProposeChangeSetResponse(rsp *http.Response) (*ProposeChangeSetResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ProposeChangeSetResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest ChangeSet
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetChangeSetResponse parses an HTTP response from a GetChangeSetWithResponse call
-func ParseGetChangeSetResponse(rsp *http.Response) (*GetChangeSetResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetChangeSetResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ChangeSet
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseConfirmChangeSetResponse parses an HTTP response from a ConfirmChangeSetWithResponse call
-func ParseConfirmChangeSetResponse(rsp *http.Response) (*ConfirmChangeSetResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ConfirmChangeSetResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ChangeSetApplied
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDenyChangeSetResponse parses an HTTP response from a DenyChangeSetWithResponse call
-func ParseDenyChangeSetResponse(rsp *http.Response) (*DenyChangeSetResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DenyChangeSetResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ChangeSet
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseNarrowChangeSetResponse parses an HTTP response from a NarrowChangeSetWithResponse call
-func ParseNarrowChangeSetResponse(rsp *http.Response) (*NarrowChangeSetResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &NarrowChangeSetResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest ChangeSet
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUndoChangeSetResponse parses an HTTP response from a UndoChangeSetWithResponse call
-func ParseUndoChangeSetResponse(rsp *http.Response) (*UndoChangeSetResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UndoChangeSetResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ChangeSet
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListConnectionHealthResponse parses an HTTP response from a ListConnectionHealthWithResponse call
-func ParseListConnectionHealthResponse(rsp *http.Response) (*ListConnectionHealthResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListConnectionHealthResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectionHealthReportList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateConnectionResponse parses an HTTP response from a CreateConnectionWithResponse call
-func ParseCreateConnectionResponse(rsp *http.Response) (*CreateConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePrepareConnectionConfirmationResponse parses an HTTP response from a PrepareConnectionConfirmationWithResponse call
-func ParsePrepareConnectionConfirmationResponse(rsp *http.Response) (*PrepareConnectionConfirmationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PrepareConnectionConfirmationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectionConfirmation
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -6508,270 +4910,6 @@ func ParseOpenConnectionConfirmationHandOffResponse(rsp *http.Response) (*OpenCo
 	return response, nil
 }
 
-// ParseGetConnectionConfirmationHandOffResponse parses an HTTP response from a GetConnectionConfirmationHandOffWithResponse call
-func ParseGetConnectionConfirmationHandOffResponse(rsp *http.Response) (*GetConnectionConfirmationHandOffResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConnectionConfirmationHandOffResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConfirmationHandOffStatus
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseAdoptConnectionResponse parses an HTTP response from a AdoptConnectionWithResponse call
-func ParseAdoptConnectionResponse(rsp *http.Response) (*AdoptConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &AdoptConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseNarrowConnectionCeilingResponse parses an HTTP response from a NarrowConnectionCeilingWithResponse call
-func ParseNarrowConnectionCeilingResponse(rsp *http.Response) (*NarrowConnectionCeilingResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &NarrowConnectionCeilingResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCheckConnectionResponse parses an HTTP response from a CheckConnectionWithResponse call
-func ParseCheckConnectionResponse(rsp *http.Response) (*CheckConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CheckConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePutConnectionCredentialResponse parses an HTTP response from a PutConnectionCredentialWithResponse call
-func ParsePutConnectionCredentialResponse(rsp *http.Response) (*PutConnectionCredentialResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PutConnectionCredentialResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest CredentialMetadata
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDisableConnectionResponse parses an HTTP response from a DisableConnectionWithResponse call
-func ParseDisableConnectionResponse(rsp *http.Response) (*DisableConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DisableConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetConnectionHealthResponse parses an HTTP response from a GetConnectionHealthWithResponse call
-func ParseGetConnectionHealthResponse(rsp *http.Response) (*GetConnectionHealthResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConnectionHealthResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectionHealthReport
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListHeldMailResponse parses an HTTP response from a ListHeldMailWithResponse call
-func ParseListHeldMailResponse(rsp *http.Response) (*ListHeldMailResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListHeldMailResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest HeldMailList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseDropHeldMailResponse parses an HTTP response from a DropHeldMailWithResponse call
 func ParseDropHeldMailResponse(rsp *http.Response) (*DropHeldMailResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -6788,39 +4926,6 @@ func ParseDropHeldMailResponse(rsp *http.Response) (*DropHeldMailResponse, error
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest HeldMailDecided
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseOpenHeldMailResponse parses an HTTP response from a OpenHeldMailWithResponse call
-func ParseOpenHeldMailResponse(rsp *http.Response) (*OpenHeldMailResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &OpenHeldMailResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest HeldMailMessage
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -6871,598 +4976,6 @@ func ParseReleaseHeldMailResponse(rsp *http.Response) (*ReleaseHeldMailResponse,
 	return response, nil
 }
 
-// ParseGetConnectionMembersResponse parses an HTTP response from a GetConnectionMembersWithResponse call
-func ParseGetConnectionMembersResponse(rsp *http.Response) (*GetConnectionMembersResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConnectionMembersResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectionMembers
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePutConnectionMembersResponse parses an HTTP response from a PutConnectionMembersWithResponse call
-func ParsePutConnectionMembersResponse(rsp *http.Response) (*PutConnectionMembersResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PutConnectionMembersResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectionMembers
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseBeginConnectionOAuthResponse parses an HTTP response from a BeginConnectionOAuthWithResponse call
-func ParseBeginConnectionOAuthResponse(rsp *http.Response) (*BeginConnectionOAuthResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &BeginConnectionOAuthResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest struct {
-			// AsksMore True when the sign-in asks for a scope that the present sign-in wasn't granted. Absent otherwise, and when the present one's scopes aren't known.
-			AsksMore     *bool   `json:"asks_more,omitempty"`
-			AuthorizeUrl string  `json:"authorize_url"`
-			Broker       string  `json:"broker"`
-			ClientId     *string `json:"client_id,omitempty"`
-
-			// ExpiresAt When the sign-in's state expires (10 minutes); the sign-in must finish before.
-			ExpiresAt *time.Time `json:"expires_at,omitempty"`
-
-			// Flow This sign-in's id at this gateway instance, for getConnectionOAuthFlow: a client that can't see the browser's answer (the CLI) learns the outcome from it. Not the OAuth state.
-			Flow *string `json:"flow,omitempty"`
-
-			// Variant The kind of sign-in that runs: the manifest's OAuth auth variant. Absent for an MCP server's own sign-in and from an older broker.
-			Variant *string `json:"variant,omitempty"`
-		}
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetConnectionOAuthFlowResponse parses an HTTP response from a GetConnectionOAuthFlowWithResponse call
-func ParseGetConnectionOAuthFlowResponse(rsp *http.Response) (*GetConnectionOAuthFlowResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConnectionOAuthFlowResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest OAuthFlowStatus
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetConnectionRefreshResponse parses an HTTP response from a GetConnectionRefreshWithResponse call
-func ParseGetConnectionRefreshResponse(rsp *http.Response) (*GetConnectionRefreshResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConnectionRefreshResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectionRefreshPlan
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRefreshConnectionResponse parses an HTTP response from a RefreshConnectionWithResponse call
-func ParseRefreshConnectionResponse(rsp *http.Response) (*RefreshConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RefreshConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePrepareConnectionRefreshConfirmationResponse parses an HTTP response from a PrepareConnectionRefreshConfirmationWithResponse call
-func ParsePrepareConnectionRefreshConfirmationResponse(rsp *http.Response) (*PrepareConnectionRefreshConfirmationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PrepareConnectionRefreshConfirmationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectionConfirmation
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRemoveConnectionResponse parses an HTTP response from a RemoveConnectionWithResponse call
-func ParseRemoveConnectionResponse(rsp *http.Response) (*RemoveConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RemoveConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRenameConnectionResponse parses an HTTP response from a RenameConnectionWithResponse call
-func ParseRenameConnectionResponse(rsp *http.Response) (*RenameConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RenameConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetSealTargetResponse parses an HTTP response from a GetSealTargetWithResponse call
-func ParseGetSealTargetResponse(rsp *http.Response) (*GetSealTargetResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetSealTargetResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest SealTarget
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListIdentityProvidersResponse parses an HTTP response from a ListIdentityProvidersWithResponse call
-func ParseListIdentityProvidersResponse(rsp *http.Response) (*ListIdentityProvidersResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListIdentityProvidersResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest IdentityProviderPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateIdentityProviderResponse parses an HTTP response from a CreateIdentityProviderWithResponse call
-func ParseCreateIdentityProviderResponse(rsp *http.Response) (*CreateIdentityProviderResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateIdentityProviderResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest IdentityProvider
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 201:
-		var headers CreateIdentityProviderResponse201Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers201 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseDeleteIdentityProviderResponse parses an HTTP response from a DeleteIdentityProviderWithResponse call
-func ParseDeleteIdentityProviderResponse(rsp *http.Response) (*DeleteIdentityProviderResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DeleteIdentityProviderResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetIdentityProviderResponse parses an HTTP response from a GetIdentityProviderWithResponse call
-func ParseGetIdentityProviderResponse(rsp *http.Response) (*GetIdentityProviderResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetIdentityProviderResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest IdentityProvider
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers GetIdentityProviderResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseUpdateIdentityProviderResponse parses an HTTP response from a UpdateIdentityProviderWithResponse call
-func ParseUpdateIdentityProviderResponse(rsp *http.Response) (*UpdateIdentityProviderResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateIdentityProviderResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest IdentityProvider
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers UpdateIdentityProviderResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseListInvitesResponse parses an HTTP response from a ListInvitesWithResponse call
-func ParseListInvitesResponse(rsp *http.Response) (*ListInvitesResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListInvitesResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest InvitePage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseCreateInviteResponse parses an HTTP response from a CreateInviteWithResponse call
 func ParseCreateInviteResponse(rsp *http.Response) (*CreateInviteResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -7483,411 +4996,6 @@ func ParseCreateInviteResponse(rsp *http.Response) (*CreateInviteResponse, error
 			return nil, err
 		}
 		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRevokeInviteResponse parses an HTTP response from a RevokeInviteWithResponse call
-func ParseRevokeInviteResponse(rsp *http.Response) (*RevokeInviteResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RevokeInviteResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetPermissionsResponse parses an HTTP response from a GetPermissionsWithResponse call
-func ParseGetPermissionsResponse(rsp *http.Response) (*GetPermissionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetPermissionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PermissionsView
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers GetPermissionsResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParsePutPermissionsResponse parses an HTTP response from a PutPermissionsWithResponse call
-func ParsePutPermissionsResponse(rsp *http.Response) (*PutPermissionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PutPermissionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PermissionsView
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers PutPermissionsResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParsePreviewPermissionsResponse parses an HTTP response from a PreviewPermissionsWithResponse call
-func ParsePreviewPermissionsResponse(rsp *http.Response) (*PreviewPermissionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PreviewPermissionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PermissionsPreview
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListPolicyVersionsResponse parses an HTTP response from a ListPolicyVersionsWithResponse call
-func ParseListPolicyVersionsResponse(rsp *http.Response) (*ListPolicyVersionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListPolicyVersionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PolicyVersionPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreatePolicyVersionResponse parses an HTTP response from a CreatePolicyVersionWithResponse call
-func ParseCreatePolicyVersionResponse(rsp *http.Response) (*CreatePolicyVersionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreatePolicyVersionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest PolicyVersion
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetActivePolicyResponse parses an HTTP response from a GetActivePolicyWithResponse call
-func ParseGetActivePolicyResponse(rsp *http.Response) (*GetActivePolicyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetActivePolicyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PolicyVersion
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers GetActivePolicyResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseCheckPolicyResponse parses an HTTP response from a CheckPolicyWithResponse call
-func ParseCheckPolicyResponse(rsp *http.Response) (*CheckPolicyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CheckPolicyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PolicyCheck
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePolicyCoverageResponse parses an HTTP response from a PolicyCoverageWithResponse call
-func ParsePolicyCoverageResponse(rsp *http.Response) (*PolicyCoverageResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PolicyCoverageResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PolicyCoverage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDraftPolicyRuleResponse parses an HTTP response from a DraftPolicyRuleWithResponse call
-func ParseDraftPolicyRuleResponse(rsp *http.Response) (*DraftPolicyRuleResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DraftPolicyRuleResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PolicyDraft
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetPolicyVersionResponse parses an HTTP response from a GetPolicyVersionWithResponse call
-func ParseGetPolicyVersionResponse(rsp *http.Response) (*GetPolicyVersionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetPolicyVersionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PolicyVersion
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -7936,250 +5044,6 @@ func ParseActivatePolicyVersionResponse(rsp *http.Response) (*ActivatePolicyVers
 		}
 		response.ApplicationproblemJSONDefault = &dest
 
-	}
-
-	return response, nil
-}
-
-// ParseGetRecoveryKeyResponse parses an HTTP response from a GetRecoveryKeyWithResponse call
-func ParseGetRecoveryKeyResponse(rsp *http.Response) (*GetRecoveryKeyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetRecoveryKeyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest RecoveryKey
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseSetRecoveryKeyResponse parses an HTTP response from a SetRecoveryKeyWithResponse call
-func ParseSetRecoveryKeyResponse(rsp *http.Response) (*SetRecoveryKeyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &SetRecoveryKeyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest RecoveryKey
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetAccessLimitsResponse parses an HTTP response from a GetAccessLimitsWithResponse call
-func ParseGetAccessLimitsResponse(rsp *http.Response) (*GetAccessLimitsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetAccessLimitsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessLimitsView
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers GetAccessLimitsResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParsePutAccessLimitsResponse parses an HTTP response from a PutAccessLimitsWithResponse call
-func ParsePutAccessLimitsResponse(rsp *http.Response) (*PutAccessLimitsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PutAccessLimitsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessLimitsView
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers PutAccessLimitsResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParsePreviewAccessLimitsResponse parses an HTTP response from a PreviewAccessLimitsWithResponse call
-func ParsePreviewAccessLimitsResponse(rsp *http.Response) (*PreviewAccessLimitsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PreviewAccessLimitsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessLimitsPreview
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetConfirmationSettingsResponse parses an HTTP response from a GetConfirmationSettingsWithResponse call
-func ParseGetConfirmationSettingsResponse(rsp *http.Response) (*GetConfirmationSettingsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConfirmationSettingsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConfirmationSettings
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers GetConfirmationSettingsResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
 	}
 
 	return response, nil
@@ -8238,39 +5102,6 @@ func ParsePutConfirmationSettingsResponse(rsp *http.Response) (*PutConfirmationS
 	return response, nil
 }
 
-// ParseGetTeamSettingsResponse parses an HTTP response from a GetTeamSettingsWithResponse call
-func ParseGetTeamSettingsResponse(rsp *http.Response) (*GetTeamSettingsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetTeamSettingsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest TeamSettings
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParsePutTeamSettingsResponse parses an HTTP response from a PutTeamSettingsWithResponse call
 func ParsePutTeamSettingsResponse(rsp *http.Response) (*PutTeamSettingsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -8311,72 +5142,6 @@ func ParsePutTeamSettingsResponse(rsp *http.Response) (*PutTeamSettingsResponse,
 	return response, nil
 }
 
-// ParseGetSetupModeResponse parses an HTTP response from a GetSetupModeWithResponse call
-func ParseGetSetupModeResponse(rsp *http.Response) (*GetSetupModeResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetSetupModeResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest SetupModeState
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseOpenSetupModeResponse parses an HTTP response from a OpenSetupModeWithResponse call
-func ParseOpenSetupModeResponse(rsp *http.Response) (*OpenSetupModeResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &OpenSetupModeResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest SetupMode
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseEndSetupModeResponse parses an HTTP response from a EndSetupModeWithResponse call
 func ParseEndSetupModeResponse(rsp *http.Response) (*EndSetupModeResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -8397,218 +5162,6 @@ func ParseEndSetupModeResponse(rsp *http.Response) (*EndSetupModeResponse, error
 			return nil, err
 		}
 		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseExtendSetupModeResponse parses an HTTP response from a ExtendSetupModeWithResponse call
-func ParseExtendSetupModeResponse(rsp *http.Response) (*ExtendSetupModeResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ExtendSetupModeResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest SetupMode
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListUsersResponse parses an HTTP response from a ListUsersWithResponse call
-func ParseListUsersResponse(rsp *http.Response) (*ListUsersResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListUsersResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest TeamUserPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateUserResponse parses an HTTP response from a CreateUserWithResponse call
-func ParseCreateUserResponse(rsp *http.Response) (*CreateUserResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateUserResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest TeamUser
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRemoveUserResponse parses an HTTP response from a RemoveUserWithResponse call
-func ParseRemoveUserResponse(rsp *http.Response) (*RemoveUserResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RemoveUserResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest MembershipEnded
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetUserResponse parses an HTTP response from a GetUserWithResponse call
-func ParseGetUserResponse(rsp *http.Response) (*GetUserResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetUserResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest TeamUser
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUpdateUserResponse parses an HTTP response from a UpdateUserWithResponse call
-func ParseUpdateUserResponse(rsp *http.Response) (*UpdateUserResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateUserResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest TeamUser
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -8694,112 +5247,6 @@ func ParseGrantUserRoleResponse(rsp *http.Response) (*GrantUserRoleResponse, err
 	return response, nil
 }
 
-// ParseGetWorkspaceSettingsResponse parses an HTTP response from a GetWorkspaceSettingsWithResponse call
-func ParseGetWorkspaceSettingsResponse(rsp *http.Response) (*GetWorkspaceSettingsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetWorkspaceSettingsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WorkspaceSettings
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUpdateWorkspaceSettingsResponse parses an HTTP response from a UpdateWorkspaceSettingsWithResponse call
-func ParseUpdateWorkspaceSettingsResponse(rsp *http.Response) (*UpdateWorkspaceSettingsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateWorkspaceSettingsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WorkspaceSettings
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListAgentsResponse parses an HTTP response from a ListAgentsWithResponse call
-func ParseListAgentsResponse(rsp *http.Response) (*ListAgentsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListAgentsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AgentPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseCreateAgentResponse parses an HTTP response from a CreateAgentWithResponse call
 func ParseCreateAgentResponse(rsp *http.Response) (*CreateAgentResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -8820,169 +5267,6 @@ func ParseCreateAgentResponse(rsp *http.Response) (*CreateAgentResponse, error) 
 			return nil, err
 		}
 		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDeleteAgentResponse parses an HTTP response from a DeleteAgentWithResponse call
-func ParseDeleteAgentResponse(rsp *http.Response) (*DeleteAgentResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DeleteAgentResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseBindAgentKeyResponse parses an HTTP response from a BindAgentKeyWithResponse call
-func ParseBindAgentKeyResponse(rsp *http.Response) (*BindAgentKeyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &BindAgentKeyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest struct {
-			Logins []AgentLogin `json:"logins"`
-		}
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateAgentLoginResponse parses an HTTP response from a CreateAgentLoginWithResponse call
-func ParseCreateAgentLoginResponse(rsp *http.Response) (*CreateAgentLoginResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateAgentLoginResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest AgentLogin
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseResetAgentKeyResponse parses an HTTP response from a ResetAgentKeyWithResponse call
-func ParseResetAgentKeyResponse(rsp *http.Response) (*ResetAgentKeyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ResetAgentKeyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest AgentKeyCode
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListApprovalsResponse parses an HTTP response from a ListApprovalsWithResponse call
-func ParseListApprovalsResponse(rsp *http.Response) (*ListApprovalsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListApprovalsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ApprovalPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -9029,105 +5313,6 @@ func ParseDecideApprovalBatchResponse(rsp *http.Response) (*DecideApprovalBatchR
 	return response, nil
 }
 
-// ParseBuildApprovalStatementResponse parses an HTTP response from a BuildApprovalStatementWithResponse call
-func ParseBuildApprovalStatementResponse(rsp *http.Response) (*BuildApprovalStatementResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &BuildApprovalStatementResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ApprovalStatement
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetApprovalResponse parses an HTTP response from a GetApprovalWithResponse call
-func ParseGetApprovalResponse(rsp *http.Response) (*GetApprovalResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetApprovalResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCancelApprovalResponse parses an HTTP response from a CancelApprovalWithResponse call
-func ParseCancelApprovalResponse(rsp *http.Response) (*CancelApprovalResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CancelApprovalResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseDecideApprovalByClientResponse parses an HTTP response from a DecideApprovalByClientWithResponse call
 func ParseDecideApprovalByClientResponse(rsp *http.Response) (*DecideApprovalByClientResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -9144,171 +5329,6 @@ func ParseDecideApprovalByClientResponse(rsp *http.Response) (*DecideApprovalByC
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseBuildClientApprovalStatementResponse parses an HTTP response from a BuildClientApprovalStatementWithResponse call
-func ParseBuildClientApprovalStatementResponse(rsp *http.Response) (*BuildClientApprovalStatementResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &BuildClientApprovalStatementResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ClientApprovalStatement
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDecideApprovalResponse parses an HTTP response from a DecideApprovalWithResponse call
-func ParseDecideApprovalResponse(rsp *http.Response) (*DecideApprovalResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DecideApprovalResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Approval
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCheckApprovalReturnResponse parses an HTTP response from a CheckApprovalReturnWithResponse call
-func ParseCheckApprovalReturnResponse(rsp *http.Response) (*CheckApprovalReturnResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CheckApprovalReturnResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ApprovalReturn
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseWaitApprovalResponse parses an HTTP response from a WaitApprovalWithResponse call
-func ParseWaitApprovalResponse(rsp *http.Response) (*WaitApprovalResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &WaitApprovalResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ApprovalWait
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetApprovalEvidenceResponse parses an HTTP response from a GetApprovalEvidenceWithResponse call
-func ParseGetApprovalEvidenceResponse(rsp *http.Response) (*GetApprovalEvidenceResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetApprovalEvidenceResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ApprovalEvidence
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -9392,527 +5412,6 @@ func ParseListAuditEntriesResponse(rsp *http.Response) (*ListAuditEntriesRespons
 	return response, nil
 }
 
-// ParseEraseAuditEntryResponse parses an HTTP response from a EraseAuditEntryWithResponse call
-func ParseEraseAuditEntryResponse(rsp *http.Response) (*EraseAuditEntryResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &EraseAuditEntryResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetConsistencyProofResponse parses an HTTP response from a GetConsistencyProofWithResponse call
-func ParseGetConsistencyProofResponse(rsp *http.Response) (*GetConsistencyProofResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConsistencyProofResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Proof
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetInclusionProofResponse parses an HTTP response from a GetInclusionProofWithResponse call
-func ParseGetInclusionProofResponse(rsp *http.Response) (*GetInclusionProofResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetInclusionProofResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Proof
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDecideAuthorizationResponse parses an HTTP response from a DecideAuthorizationWithResponse call
-func ParseDecideAuthorizationResponse(rsp *http.Response) (*DecideAuthorizationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DecideAuthorizationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest struct {
-			// RedirectUri The client's redirect URI with code (or error), state and iss.
-			RedirectUri string `json:"redirect_uri"`
-		}
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDescribeAuthorizationResponse parses an HTTP response from a DescribeAuthorizationWithResponse call
-func ParseDescribeAuthorizationResponse(rsp *http.Response) (*DescribeAuthorizationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DescribeAuthorizationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AuthorizationConsent
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetConnectionConfirmationResponse parses an HTTP response from a GetConnectionConfirmationWithResponse call
-func ParseGetConnectionConfirmationResponse(rsp *http.Response) (*GetConnectionConfirmationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConnectionConfirmationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConfirmationHandOff
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCompleteConnectionConfirmationResponse parses an HTTP response from a CompleteConnectionConfirmationWithResponse call
-func ParseCompleteConnectionConfirmationResponse(rsp *http.Response) (*CompleteConnectionConfirmationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CompleteConnectionConfirmationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseEnrolCompleteResponse parses an HTTP response from a EnrolCompleteWithResponse call
-func ParseEnrolCompleteResponse(rsp *http.Response) (*EnrolCompleteResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &EnrolCompleteResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Me
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers EnrolCompleteResponse200Headers
-		if values := rsp.Header.Values("Set-Cookie"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Set-Cookie", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.SetCookie = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseEnrolOptionsResponse parses an HTTP response from a EnrolOptionsWithResponse call
-func ParseEnrolOptionsResponse(rsp *http.Response) (*EnrolOptionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &EnrolOptionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WebAuthnCreation
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseStartRemoteSignInResponse parses an HTTP response from a StartRemoteSignInWithResponse call
-func ParseStartRemoteSignInResponse(rsp *http.Response) (*StartRemoteSignInResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &StartRemoteSignInResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest RemoteSignInTicket
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseSignInResponse parses an HTTP response from a SignInWithResponse call
-func ParseSignInResponse(rsp *http.Response) (*SignInResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &SignInResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Me
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers SignInResponse200Headers
-		if values := rsp.Header.Values("Set-Cookie"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Set-Cookie", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.SetCookie = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseSignInOptionsResponse parses an HTTP response from a SignInOptionsWithResponse call
-func ParseSignInOptionsResponse(rsp *http.Response) (*SignInOptionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &SignInOptionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WebAuthnRequest
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseSignOutResponse parses an HTTP response from a SignOutWithResponse call
-func ParseSignOutResponse(rsp *http.Response) (*SignOutResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &SignOutResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest struct {
-			EndSessionUrl string `json:"end_session_url"`
-		}
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseStepUpOptionsResponse parses an HTTP response from a StepUpOptionsWithResponse call
-func ParseStepUpOptionsResponse(rsp *http.Response) (*StepUpOptionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &StepUpOptionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WebAuthnRequest
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetStepUpResponse parses an HTTP response from a GetStepUpWithResponse call
-func ParseGetStepUpResponse(rsp *http.Response) (*GetStepUpResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetStepUpResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest StepUpStatus
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseDenyStepUpHandOffResponse parses an HTTP response from a DenyStepUpHandOffWithResponse call
 func ParseDenyStepUpHandOffResponse(rsp *http.Response) (*DenyStepUpHandOffResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -9929,1154 +5428,6 @@ func ParseDenyStepUpHandOffResponse(rsp *http.Response) (*DenyStepUpHandOffRespo
 	switch {
 	case rsp.StatusCode == 204:
 		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetStepUpHandOffResponse parses an HTTP response from a GetStepUpHandOffWithResponse call
-func ParseGetStepUpHandOffResponse(rsp *http.Response) (*GetStepUpHandOffResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetStepUpHandOffResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest StepUpHandOff
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCompleteStepUpHandOffResponse parses an HTTP response from a CompleteStepUpHandOffWithResponse call
-func ParseCompleteStepUpHandOffResponse(rsp *http.Response) (*CompleteStepUpHandOffResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CompleteStepUpHandOffResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseBeginUpstreamResponse parses an HTTP response from a BeginUpstreamWithResponse call
-func ParseBeginUpstreamResponse(rsp *http.Response) (*BeginUpstreamResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &BeginUpstreamResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest UpstreamBeginResponse
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetCatalogResponse parses an HTTP response from a GetCatalogWithResponse call
-func ParseGetCatalogResponse(rsp *http.Response) (*GetCatalogResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetCatalogResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Catalog
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListConnectorsResponse parses an HTTP response from a ListConnectorsWithResponse call
-func ParseListConnectorsResponse(rsp *http.Response) (*ListConnectorsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListConnectorsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectorList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateConfirmationResponse parses an HTTP response from a CreateConfirmationWithResponse call
-func ParseCreateConfirmationResponse(rsp *http.Response) (*CreateConfirmationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateConfirmationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConfirmChallenge
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetConfirmationResponse parses an HTTP response from a GetConfirmationWithResponse call
-func ParseGetConfirmationResponse(rsp *http.Response) (*GetConfirmationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConfirmationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConfirmStatus
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseConfirmWithPasskeyResponse parses an HTTP response from a ConfirmWithPasskeyWithResponse call
-func ParseConfirmWithPasskeyResponse(rsp *http.Response) (*ConfirmWithPasskeyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ConfirmWithPasskeyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConfirmStatus
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListConnectionsResponse parses an HTTP response from a ListConnectionsWithResponse call
-func ParseListConnectionsResponse(rsp *http.Response) (*ListConnectionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListConnectionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectionPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetConnectionResponse parses an HTTP response from a GetConnectionWithResponse call
-func ParseGetConnectionResponse(rsp *http.Response) (*GetConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Connection
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers GetConnectionResponse200Headers
-		if values := rsp.Header.Values("ETag"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ETag = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseCallGraphQLResponse parses an HTTP response from a CallGraphQLWithResponse call
-func ParseCallGraphQLResponse(rsp *http.Response) (*CallGraphQLResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CallGraphQLResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest CallResult
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest ApprovalRequired
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCallHTTPResponse parses an HTTP response from a CallHTTPWithResponse call
-func ParseCallHTTPResponse(rsp *http.Response) (*CallHTTPResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CallHTTPResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest CallResult
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest ApprovalRequired
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCallMCPToolResponse parses an HTTP response from a CallMCPToolWithResponse call
-func ParseCallMCPToolResponse(rsp *http.Response) (*CallMCPToolResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CallMCPToolResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest CallResult
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest ApprovalRequired
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListMCPToolsResponse parses an HTTP response from a ListMCPToolsWithResponse call
-func ParseListMCPToolsResponse(rsp *http.Response) (*ListMCPToolsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListMCPToolsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest MCPToolList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCallOpResponse parses an HTTP response from a CallOpWithResponse call
-func ParseCallOpResponse(rsp *http.Response) (*CallOpResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CallOpResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest CallResult
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest ApprovalRequired
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetPersonalPolicyResponse parses an HTTP response from a GetPersonalPolicyWithResponse call
-func ParseGetPersonalPolicyResponse(rsp *http.Response) (*GetPersonalPolicyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetPersonalPolicyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PersonalPolicy
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePutPersonalPolicyResponse parses an HTTP response from a PutPersonalPolicyWithResponse call
-func ParsePutPersonalPolicyResponse(rsp *http.Response) (*PutPersonalPolicyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PutPersonalPolicyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PersonalPolicy
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseFollowWorkspacePolicyResponse parses an HTTP response from a FollowWorkspacePolicyWithResponse call
-func ParseFollowWorkspacePolicyResponse(rsp *http.Response) (*FollowWorkspacePolicyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &FollowWorkspacePolicyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PersonalPolicy
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListWatchKindsResponse parses an HTTP response from a ListWatchKindsWithResponse call
-func ParseListWatchKindsResponse(rsp *http.Response) (*ListWatchKindsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListWatchKindsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WatchKindList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRequestContentReleaseResponse parses an HTTP response from a RequestContentReleaseWithResponse call
-func ParseRequestContentReleaseResponse(rsp *http.Response) (*RequestContentReleaseResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RequestContentReleaseResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest ApprovalRequired
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetDeviceAuthorizationResponse parses an HTTP response from a GetDeviceAuthorizationWithResponse call
-func ParseGetDeviceAuthorizationResponse(rsp *http.Response) (*GetDeviceAuthorizationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetDeviceAuthorizationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeviceAuthorization
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDecideDeviceAuthorizationResponse parses an HTTP response from a DecideDeviceAuthorizationWithResponse call
-func ParseDecideDeviceAuthorizationResponse(rsp *http.Response) (*DecideDeviceAuthorizationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DecideDeviceAuthorizationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeviceAuthorization
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListCLIDownloadsResponse parses an HTTP response from a ListCLIDownloadsWithResponse call
-func ParseListCLIDownloadsResponse(rsp *http.Response) (*ListCLIDownloadsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListCLIDownloadsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest CLIDownloadList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseFetchFileResponse parses an HTTP response from a FetchFileWithResponse call
-func ParseFetchFileResponse(rsp *http.Response) (*FetchFileResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &FetchFileResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers FetchFileResponse200Headers
-		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.CacheControl = &value
-		}
-		if values := rsp.Header.Values("Content-Disposition"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Content-Disposition", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ContentDisposition = &value
-		}
-		if values := rsp.Header.Values("Content-Security-Policy"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Content-Security-Policy", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.ContentSecurityPolicy = &value
-		}
-		if values := rsp.Header.Values("Kelso-File-Size"); len(values) > 0 {
-			var value int
-			if err := runtime.BindStyledParameterWithOptions("simple", "Kelso-File-Size", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.KelsoFileSize = &value
-		}
-		if values := rsp.Header.Values("Kelso-Transformed"); len(values) > 0 {
-			var value bool
-			if err := runtime.BindStyledParameterWithOptions("simple", "Kelso-Transformed", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.KelsoTransformed = &value
-		}
-		if values := rsp.Header.Values("Kelso-Untrusted"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Kelso-Untrusted", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.KelsoUntrusted = &value
-		}
-		if values := rsp.Header.Values("Trailer"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Trailer", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.Trailer = &value
-		}
-		if values := rsp.Header.Values("X-Content-Type-Options"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "X-Content-Type-Options", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.XContentTypeOptions = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseGetIdempotencyKeyResponse parses an HTTP response from a GetIdempotencyKeyWithResponse call
-func ParseGetIdempotencyKeyResponse(rsp *http.Response) (*GetIdempotencyKeyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetIdempotencyKeyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest IdempotencyOutcome
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseAcceptInviteResponse parses an HTTP response from a AcceptInviteWithResponse call
-func ParseAcceptInviteResponse(rsp *http.Response) (*AcceptInviteResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &AcceptInviteResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Me
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers AcceptInviteResponse200Headers
-		if values := rsp.Header.Values("Set-Cookie"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Set-Cookie", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.SetCookie = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseLookupInviteResponse parses an HTTP response from a LookupInviteWithResponse call
-func ParseLookupInviteResponse(rsp *http.Response) (*LookupInviteResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &LookupInviteResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest InviteOffer
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseInviteRegisterResponse parses an HTTP response from a InviteRegisterWithResponse call
-func ParseInviteRegisterResponse(rsp *http.Response) (*InviteRegisterResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &InviteRegisterResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Me
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	switch {
-	case rsp.StatusCode == 200:
-		var headers InviteRegisterResponse200Headers
-		if values := rsp.Header.Values("Set-Cookie"); len(values) > 0 {
-			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "Set-Cookie", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			}
-			headers.SetCookie = &value
-		}
-		response.Headers200 = &headers
-	}
-
-	return response, nil
-}
-
-// ParseInviteRegisterOptionsResponse parses an HTTP response from a InviteRegisterOptionsWithResponse call
-func ParseInviteRegisterOptionsResponse(rsp *http.Response) (*InviteRegisterOptionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &InviteRegisterOptionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WebAuthnCreation
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListManagedWorkspacesResponse parses an HTTP response from a ListManagedWorkspacesWithResponse call
-func ParseListManagedWorkspacesResponse(rsp *http.Response) (*ListManagedWorkspacesResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListManagedWorkspacesResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ManagedWorkspacePage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateManagedWorkspaceResponse parses an HTTP response from a CreateManagedWorkspaceWithResponse call
-func ParseCreateManagedWorkspaceResponse(rsp *http.Response) (*CreateManagedWorkspaceResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateManagedWorkspaceResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ManagedWorkspaceAnswer
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest ManagedWorkspaceAnswer
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -11130,105 +5481,6 @@ func ParseDeleteManagedWorkspaceResponse(rsp *http.Response) (*DeleteManagedWork
 	return response, nil
 }
 
-// ParseGetManagedWorkspaceResponse parses an HTTP response from a GetManagedWorkspaceWithResponse call
-func ParseGetManagedWorkspaceResponse(rsp *http.Response) (*GetManagedWorkspaceResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetManagedWorkspaceResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ManagedWorkspaceAnswer
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUpdateManagedWorkspaceResponse parses an HTTP response from a UpdateManagedWorkspaceWithResponse call
-func ParseUpdateManagedWorkspaceResponse(rsp *http.Response) (*UpdateManagedWorkspaceResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateManagedWorkspaceResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ManagedWorkspaceAnswer
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRestoreManagedWorkspaceResponse parses an HTTP response from a RestoreManagedWorkspaceWithResponse call
-func ParseRestoreManagedWorkspaceResponse(rsp *http.Response) (*RestoreManagedWorkspaceResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RestoreManagedWorkspaceResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ManagedWorkspaceAnswer
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseResumeManagedWorkspaceResponse parses an HTTP response from a ResumeManagedWorkspaceWithResponse call
 func ParseResumeManagedWorkspaceResponse(rsp *http.Response) (*ResumeManagedWorkspaceResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -11245,74 +5497,6 @@ func ParseResumeManagedWorkspaceResponse(rsp *http.Response) (*ResumeManagedWork
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ManagedWorkspaceAnswer
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseSuspendManagedWorkspaceResponse parses an HTTP response from a SuspendManagedWorkspaceWithResponse call
-func ParseSuspendManagedWorkspaceResponse(rsp *http.Response) (*SuspendManagedWorkspaceResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &SuspendManagedWorkspaceResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ManagedWorkspaceAnswer
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListManagingAppKeysResponse parses an HTTP response from a ListManagingAppKeysWithResponse call
-func ParseListManagingAppKeysResponse(rsp *http.Response) (*ListManagingAppKeysResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListManagingAppKeysResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest struct {
-			Items []ManagingAppKey `json:"items"`
-		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -11363,295 +5547,6 @@ func ParseRetireManagingAppKeyResponse(rsp *http.Response) (*RetireManagingAppKe
 	return response, nil
 }
 
-// ParseGetMeResponse parses an HTTP response from a GetMeWithResponse call
-func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetMeResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Me
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListAccessBundlesResponse parses an HTTP response from a ListAccessBundlesWithResponse call
-func ParseListAccessBundlesResponse(rsp *http.Response) (*ListAccessBundlesResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListAccessBundlesResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessBundleList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateAccessBundleResponse parses an HTTP response from a CreateAccessBundleWithResponse call
-func ParseCreateAccessBundleResponse(rsp *http.Response) (*CreateAccessBundleResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateAccessBundleResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest AccessBundle
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDeleteAccessBundleResponse parses an HTTP response from a DeleteAccessBundleWithResponse call
-func ParseDeleteAccessBundleResponse(rsp *http.Response) (*DeleteAccessBundleResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DeleteAccessBundleResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetAccessBundleResponse parses an HTTP response from a GetAccessBundleWithResponse call
-func ParseGetAccessBundleResponse(rsp *http.Response) (*GetAccessBundleResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetAccessBundleResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessBundle
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUpdateAccessBundleResponse parses an HTTP response from a UpdateAccessBundleWithResponse call
-func ParseUpdateAccessBundleResponse(rsp *http.Response) (*UpdateAccessBundleResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateAccessBundleResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessBundle
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRemoveChosenEndResponse parses an HTTP response from a RemoveChosenEndWithResponse call
-func ParseRemoveChosenEndResponse(rsp *http.Response) (*RemoveChosenEndResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RemoveChosenEndResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessEnd
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseSeeEndedAccessResponse parses an HTTP response from a SeeEndedAccessWithResponse call
-func ParseSeeEndedAccessResponse(rsp *http.Response) (*SeeEndedAccessResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &SeeEndedAccessResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseKeepAccessResponse parses an HTTP response from a KeepAccessWithResponse call
-func ParseKeepAccessResponse(rsp *http.Response) (*KeepAccessResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &KeepAccessResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessEnd
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseKeepAccessWhileUsedResponse parses an HTTP response from a KeepAccessWhileUsedWithResponse call
 func ParseKeepAccessWhileUsedResponse(rsp *http.Response) (*KeepAccessWhileUsedResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -11685,101 +5580,6 @@ func ParseKeepAccessWhileUsedResponse(rsp *http.Response) (*KeepAccessWhileUsedR
 	return response, nil
 }
 
-// ParseKeepAccessUntilEndedResponse parses an HTTP response from a KeepAccessUntilEndedWithResponse call
-func ParseKeepAccessUntilEndedResponse(rsp *http.Response) (*KeepAccessUntilEndedResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &KeepAccessUntilEndedResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AccessEnd
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListMyAppsResponse parses an HTTP response from a ListMyAppsWithResponse call
-func ParseListMyAppsResponse(rsp *http.Response) (*ListMyAppsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListMyAppsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectedAppPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRevokeMyAppResponse parses an HTTP response from a RevokeMyAppWithResponse call
-func ParseRevokeMyAppResponse(rsp *http.Response) (*RevokeMyAppResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RevokeMyAppResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseRemoveMyAppConnectionResponse parses an HTTP response from a RemoveMyAppConnectionWithResponse call
 func ParseRemoveMyAppConnectionResponse(rsp *http.Response) (*RemoveMyAppConnectionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -11796,543 +5596,6 @@ func ParseRemoveMyAppConnectionResponse(rsp *http.Response) (*RemoveMyAppConnect
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ConnectedApp
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseAddMyAppConnectionResponse parses an HTTP response from a AddMyAppConnectionWithResponse call
-func ParseAddMyAppConnectionResponse(rsp *http.Response) (*AddMyAppConnectionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &AddMyAppConnectionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectedApp
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCheckAppReturnResponse parses an HTTP response from a CheckAppReturnWithResponse call
-func ParseCheckAppReturnResponse(rsp *http.Response) (*CheckAppReturnResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CheckAppReturnResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AppReturn
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRemoveMyAppRuleResponse parses an HTTP response from a RemoveMyAppRuleWithResponse call
-func ParseRemoveMyAppRuleResponse(rsp *http.Response) (*RemoveMyAppRuleResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RemoveMyAppRuleResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectedApp
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseAddMyAppRuleResponse parses an HTTP response from a AddMyAppRuleWithResponse call
-func ParseAddMyAppRuleResponse(rsp *http.Response) (*AddMyAppRuleResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &AddMyAppRuleResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ConnectedApp
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListSignedInDevicesResponse parses an HTTP response from a ListSignedInDevicesWithResponse call
-func ParseListSignedInDevicesResponse(rsp *http.Response) (*ListSignedInDevicesResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListSignedInDevicesResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest SignedInDeviceList
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRevokeSignedInDeviceResponse parses an HTTP response from a RevokeSignedInDeviceWithResponse call
-func ParseRevokeSignedInDeviceResponse(rsp *http.Response) (*RevokeSignedInDeviceResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RevokeSignedInDeviceResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseWithdrawDeviceWithoutAgentResponse parses an HTTP response from a WithdrawDeviceWithoutAgentWithResponse call
-func ParseWithdrawDeviceWithoutAgentResponse(rsp *http.Response) (*WithdrawDeviceWithoutAgentResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &WithdrawDeviceWithoutAgentResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseStateDeviceWithoutAgentResponse parses an HTTP response from a StateDeviceWithoutAgentWithResponse call
-func ParseStateDeviceWithoutAgentResponse(rsp *http.Response) (*StateDeviceWithoutAgentResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &StateDeviceWithoutAgentResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListIdentitiesResponse parses an HTTP response from a ListIdentitiesWithResponse call
-func ParseListIdentitiesResponse(rsp *http.Response) (*ListIdentitiesResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListIdentitiesResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest LinkedIdentityPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUnlinkIdentityResponse parses an HTTP response from a UnlinkIdentityWithResponse call
-func ParseUnlinkIdentityResponse(rsp *http.Response) (*UnlinkIdentityResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UnlinkIdentityResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseLeaveWorkspaceResponse parses an HTTP response from a LeaveWorkspaceWithResponse call
-func ParseLeaveWorkspaceResponse(rsp *http.Response) (*LeaveWorkspaceResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &LeaveWorkspaceResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest MembershipEnded
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDeleteNotificationSettingsResponse parses an HTTP response from a DeleteNotificationSettingsWithResponse call
-func ParseDeleteNotificationSettingsResponse(rsp *http.Response) (*DeleteNotificationSettingsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DeleteNotificationSettingsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetNotificationSettingsResponse parses an HTTP response from a GetNotificationSettingsWithResponse call
-func ParseGetNotificationSettingsResponse(rsp *http.Response) (*GetNotificationSettingsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetNotificationSettingsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest NotificationSettings
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePutNotificationSettingsResponse parses an HTTP response from a PutNotificationSettingsWithResponse call
-func ParsePutNotificationSettingsResponse(rsp *http.Response) (*PutNotificationSettingsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PutNotificationSettingsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest NotificationSettings
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseStageNotificationDestinationResponse parses an HTTP response from a StageNotificationDestinationWithResponse call
-func ParseStageNotificationDestinationResponse(rsp *http.Response) (*StageNotificationDestinationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &StageNotificationDestinationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest StagedNotificationDestination
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseTestNotificationResponse parses an HTTP response from a TestNotificationWithResponse call
-func ParseTestNotificationResponse(rsp *http.Response) (*TestNotificationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &TestNotificationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListPasskeysResponse parses an HTTP response from a ListPasskeysWithResponse call
-func ParseListPasskeysResponse(rsp *http.Response) (*ListPasskeysResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListPasskeysResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PasskeyPage
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -12423,302 +5686,6 @@ func ParseAddPasskeyOptionsResponse(rsp *http.Response) (*AddPasskeyOptionsRespo
 	return response, nil
 }
 
-// ParseRemovePasskeyResponse parses an HTTP response from a RemovePasskeyWithResponse call
-func ParseRemovePasskeyResponse(rsp *http.Response) (*RemovePasskeyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RemovePasskeyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCallOpAnyResponse parses an HTTP response from a CallOpAnyWithResponse call
-func ParseCallOpAnyResponse(rsp *http.Response) (*CallOpAnyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CallOpAnyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest CallResult
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
-		var dest ApprovalRequired
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON202 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseExplainPolicyResponse parses an HTTP response from a ExplainPolicyWithResponse call
-func ParseExplainPolicyResponse(rsp *http.Response) (*ExplainPolicyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ExplainPolicyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Explanation
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseTestPolicyResponse parses an HTTP response from a TestPolicyWithResponse call
-func ParseTestPolicyResponse(rsp *http.Response) (*TestPolicyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &TestPolicyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PolicyTestResult
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateSessionResponse parses an HTTP response from a CreateSessionWithResponse call
-func ParseCreateSessionResponse(rsp *http.Response) (*CreateSessionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateSessionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest WorkSession
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetSessionResponse parses an HTTP response from a GetSessionWithResponse call
-func ParseGetSessionResponse(rsp *http.Response) (*GetSessionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetSessionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WorkSession
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCloseSessionResponse parses an HTTP response from a CloseSessionWithResponse call
-func ParseCloseSessionResponse(rsp *http.Response) (*CloseSessionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CloseSessionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateStageResponse parses an HTTP response from a CreateStageWithResponse call
-func ParseCreateStageResponse(rsp *http.Response) (*CreateStageResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateStageResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest Stage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListSubscriptionsResponse parses an HTTP response from a ListSubscriptionsWithResponse call
-func ParseListSubscriptionsResponse(rsp *http.Response) (*ListSubscriptionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListSubscriptionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest SubscriptionPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseCreateSubscriptionResponse parses an HTTP response from a CreateSubscriptionWithResponse call
 func ParseCreateSubscriptionResponse(rsp *http.Response) (*CreateSubscriptionResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12739,35 +5706,6 @@ func ParseCreateSubscriptionResponse(rsp *http.Response) (*CreateSubscriptionRes
 			return nil, err
 		}
 		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDeleteSubscriptionResponse parses an HTTP response from a DeleteSubscriptionWithResponse call
-func ParseDeleteSubscriptionResponse(rsp *http.Response) (*DeleteSubscriptionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DeleteSubscriptionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -12814,160 +5752,6 @@ func ParseGetSubscriptionResponse(rsp *http.Response) (*GetSubscriptionResponse,
 	return response, nil
 }
 
-// ParseUpdateSubscriptionResponse parses an HTTP response from a UpdateSubscriptionWithResponse call
-func ParseUpdateSubscriptionResponse(rsp *http.Response) (*UpdateSubscriptionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateSubscriptionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Subscription
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseAckSubscriptionResponse parses an HTTP response from a AckSubscriptionWithResponse call
-func ParseAckSubscriptionResponse(rsp *http.Response) (*AckSubscriptionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &AckSubscriptionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListDeadLettersResponse parses an HTTP response from a ListDeadLettersWithResponse call
-func ParseListDeadLettersResponse(rsp *http.Response) (*ListDeadLettersResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListDeadLettersResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeadLetterPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListSubscriptionEventsResponse parses an HTTP response from a ListSubscriptionEventsWithResponse call
-func ParseListSubscriptionEventsResponse(rsp *http.Response) (*ListSubscriptionEventsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListSubscriptionEventsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest EventPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseStreamSubscriptionResponse parses an HTTP response from a StreamSubscriptionWithResponse call
-func ParseStreamSubscriptionResponse(rsp *http.Response) (*StreamSubscriptionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &StreamSubscriptionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseListTokenFamiliesResponse parses an HTTP response from a ListTokenFamiliesWithResponse call
 func ParseListTokenFamiliesResponse(rsp *http.Response) (*ListTokenFamiliesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -12984,262 +5768,6 @@ func ParseListTokenFamiliesResponse(rsp *http.Response) (*ListTokenFamiliesRespo
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest TokenFamilyPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRevokeTokenFamilyResponse parses an HTTP response from a RevokeTokenFamilyWithResponse call
-func ParseRevokeTokenFamilyResponse(rsp *http.Response) (*RevokeTokenFamilyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RevokeTokenFamilyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListWatchesResponse parses an HTTP response from a ListWatchesWithResponse call
-func ParseListWatchesResponse(rsp *http.Response) (*ListWatchesResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListWatchesResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest WatchPage
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseCreateWatchResponse parses an HTTP response from a CreateWatchWithResponse call
-func ParseCreateWatchResponse(rsp *http.Response) (*CreateWatchResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateWatchResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest Watch
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseDeleteWatchResponse parses an HTTP response from a DeleteWatchWithResponse call
-func ParseDeleteWatchResponse(rsp *http.Response) (*DeleteWatchResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &DeleteWatchResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetWatchResponse parses an HTTP response from a GetWatchWithResponse call
-func ParseGetWatchResponse(rsp *http.Response) (*GetWatchResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetWatchResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Watch
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseUpdateWatchResponse parses an HTTP response from a UpdateWatchWithResponse call
-func ParseUpdateWatchResponse(rsp *http.Response) (*UpdateWatchResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &UpdateWatchResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Watch
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParsePauseWatchResponse parses an HTTP response from a PauseWatchWithResponse call
-func ParsePauseWatchResponse(rsp *http.Response) (*PauseWatchResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &PauseWatchResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Watch
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseResumeWatchResponse parses an HTTP response from a ResumeWatchWithResponse call
-func ParseResumeWatchResponse(rsp *http.Response) (*ResumeWatchResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ResumeWatchResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Watch
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

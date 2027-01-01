@@ -31,7 +31,7 @@ func newCreatedWorld(t *testing.T) (c *csWorld, ps *policy.Store, adm *renameAdm
 	}
 	return c, ps, adm, []map[string]any{
 		item("POST", "/v1/admin/policies", map[string]any{"source": "version: 1\nconnections: { github@gh: { shortcut: read-only } }\n"}),
-		item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": "default"}),
+		item("POST", "/v1/admin/connections", map[string]any{"connector": "github", "label": "gh", "broker_group": testGroup}),
 	}
 }
 

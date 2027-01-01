@@ -759,6 +759,47 @@ func (q *Queries) BrowserHostWithdraw(ctx context.Context, by string, now time.T
 	return items, nil
 }
 
+const browserHostsLeft = `-- name: BrowserHostsLeft :many
+SELECT h.id, h.name, h.status, string_agg(c.label, ', ' ORDER BY c.label)::text AS profiles
+FROM browser_profiles p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+WHERE p.workspace_id = $1 AND (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND h.status <> 'gone'
+GROUP BY h.id, h.name, h.status ORDER BY h.id
+`
+
+type BrowserHostsLeftRow struct {
+	ID       string
+	Name     string
+	Status   string
+	Profiles string
+}
+
+// The workers that keep the workspace from being sealed (kelso_seal_browser_profiles), with the profiles that hold it up.
+func (q *Queries) BrowserHostsLeft(ctx context.Context, workspaceID string) ([]BrowserHostsLeftRow, error) {
+	rows, err := q.db.Query(ctx, browserHostsLeft, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserHostsLeftRow{}
+	for rows.Next() {
+		var i BrowserHostsLeftRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.Profiles,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserProfileActivate = `-- name: BrowserProfileActivate :execrows
 UPDATE connections SET status = 'active', updated_at = $1 WHERE workspace_id = $2 AND id = $3 AND status = 'pending'
 `
