@@ -113,6 +113,11 @@ func (a *Admin) GiveUpBrowserHost(ctx context.Context, req gen.GiveUpBrowserHost
 			if err != nil {
 				return err
 			}
+			// Other people's profiles are named to the person before this final change, in a step-up of its own: one
+			// the request carries over a change set or setup mode showed them nothing.
+			if _, shown := core.ShownLines(ctx); !shown && len(lines) > 0 {
+				return kelso.New(problem.StepUpRequired, "the host holds other people's profiles; confirm them in a step-up of its own")
+			}
 			return core.ShownMatches(ctx, lines)
 		})
 	})

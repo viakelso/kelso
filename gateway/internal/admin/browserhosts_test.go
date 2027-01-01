@@ -282,7 +282,11 @@ func TestGivingUpABrowserHost(t *testing.T) {
 		t.Errorf("ann's own host shows %q, %v", lines, err)
 	}
 
-	res, err := w.admin.GiveUpBrowserHost(w.as(), gen.GiveUpBrowserHostRequestObject{Host: office})
+	// A request that carries no step-up of its own (one over a change set or setup mode) has shown nobody the profiles.
+	if _, err := w.admin.GiveUpBrowserHost(w.as(), gen.GiveUpBrowserHostRequestObject{Host: office}); kelso.CodeOf(err) != problem.StepUpRequired {
+		t.Errorf("a give-up that showed nothing: %v", err)
+	}
+	res, err := w.admin.GiveUpBrowserHost(w.steppedGiveUp(office), gen.GiveUpBrowserHostRequestObject{Host: office})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +296,7 @@ func TestGivingUpABrowserHost(t *testing.T) {
 	if len(w.cut) != 1 || w.cut[0].Status != "gone" || w.cut[0].Connection != 1 || !slices.Equal(w.below, []int64{1}) {
 		t.Errorf("the cut saw %+v below %v", w.cut, w.below)
 	}
-	if _, err := w.admin.GiveUpBrowserHost(w.as(), gen.GiveUpBrowserHostRequestObject{Host: office}); err == nil {
+	if _, err := w.admin.GiveUpBrowserHost(w.steppedGiveUp(office), gen.GiveUpBrowserHostRequestObject{Host: office}); err == nil {
 		t.Error("a host given up twice")
 	}
 	if len(w.cut) != 1 {
@@ -307,17 +311,7 @@ func TestAGiveUpComparesWhatWasShown(t *testing.T) {
 	bob, carl := w.join("bob"), w.join("carl")
 	office := w.addHost("office", "")
 	w.addProfile(office, "bobs-shop", bob, "active")
-	stepped := func() context.Context {
-		t.Helper()
-		ctx, _ := core.WithStepUpShown(w.as())
-		p, _ := core.PrincipalFrom(ctx)
-		lines, err := w.admin.GiveUpStepUpDetails(ctx, p, office)
-		if err != nil {
-			t.Fatal(err)
-		}
-		core.VerifiedStepUpShown(ctx, lines)
-		return ctx
-	}
+	stepped := func() context.Context { return w.steppedGiveUp(office) }
 	ctx := stepped()
 	carls := w.addProfile(office, "carls-shop", carl, "pending")
 	if _, err := w.admin.GiveUpBrowserHost(ctx, gen.GiveUpBrowserHostRequestObject{Host: office}); kelso.CodeOf(err) != problem.Conflict {
@@ -341,4 +335,17 @@ func (w *hostsWorld) hostRow(id string) (row store.BrowserHost) {
 		return err
 	})
 	return row
+}
+
+// steppedGiveUp is the owner's context after a step-up over giving host up, which showed what it shows now.
+func (w *hostsWorld) steppedGiveUp(host string) context.Context {
+	w.t.Helper()
+	ctx, _ := core.WithStepUpShown(w.as())
+	p, _ := core.PrincipalFrom(ctx)
+	lines, err := w.admin.GiveUpStepUpDetails(ctx, p, host)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	core.VerifiedStepUpShown(ctx, lines)
+	return ctx
 }

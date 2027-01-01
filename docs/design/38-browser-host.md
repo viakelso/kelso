@@ -118,7 +118,7 @@ browsers comes with the message in which the worker confirms that they ended.
 key is never accepted again, not even to come back. A shared worker that holds other people's personal profiles names them
 first: the step-up of `POST /v1/admin/browser-hosts/{host}/give-up` shows each one with its owner, and it cuts the
 connection like a withdrawal. The change finds that list again under the worker's lock and is refused when it differs,
-to be confirmed again; a profile that is made meanwhile waits for that lock and then finds the worker gone. After it nothing can start in its profiles any more, so their records may be closed and deleted, and the deletion of
+to be confirmed again, or when it names anybody and the request carries no step-up of its own that showed it; a profile that is made meanwhile waits for that lock and then finds the worker gone. After it nothing can start in its profiles any more, so their records may be closed and deleted, and the deletion of
 the workspace takes it as the word that their browsers are gone. The page says that their data may still be on that machine, and that signing out at the
 services is the only sure way. It is how a profile gets free whose worker is lost with its disk or its key.
 
