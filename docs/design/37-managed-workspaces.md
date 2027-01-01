@@ -2097,6 +2097,18 @@ binding and may settle after access ends. Proposed connections stay pending and 
 accepted completion publishes the account in its transaction. A late activation records a fixed destruction boundary,
 without making a standing order that would grow over a newer sign-in.
 
+An accepted activation may fetch the broker's durable decision after its completion deadline; it retains the original
+binding, positive generation and accepted person, and every live manager and user check. The broker still enforces the
+original deadline when it first commits. The gateway writes the proposal's policy entry and connector default locks
+only after a live activation chose that proposal, before publishing the account. A failed policy write leaves it
+pending and is retried against the durable broker outcome. Reconnecting to an existing account adds no proposal entry.
+
+Once an attempt settles, its original still-pending proposal becomes an abandoned, removed row with its label freed
+and gateway account metadata cleared. Reports cannot restore that display metadata. A begin never claimed needs no
+broker call; otherwise the ordinary keeper records and repeats the disabling, independently of the session's seven-day
+retention. An accepted canonical connection is never abandoned. As with ordinary removal, a disabled broker record
+keeps its immutable account pin if activation had committed; late activation also retains fixed-generation retirement.
+
 The public OAuth callback locates a pool workspace by its unique broker id, then verifies state inside that workspace.
 An attempt belonging to a connect session cannot fall through to ordinary OAuth completion. Sign-in offers are kept
 with their ordered consent report and become unknown at a new broker run until it reports again.

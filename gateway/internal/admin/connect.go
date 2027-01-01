@@ -166,7 +166,10 @@ func (p connectPort) held(ctx context.Context, wsp core.WorkspaceID, a managed.S
 		if e != nil {
 			return e
 		}
-		if len(users) != 1 || users[0] != "active" || r.EndedAt != nil || !p.a.now().Before(r.Deadline) {
+		accepted := a.Op == grant.OpStagingActivate && a.Generation > 0 && r.State == "completing" &&
+			r.AcceptedUser != nil && *r.AcceptedUser == r.ExternalUser
+		// The broker alone decides whether an accepted activation committed before its original deadline.
+		if len(users) != 1 || users[0] != "active" || r.EndedAt != nil || !accepted && !p.a.now().Before(r.Deadline) {
 			return kelso.New(problem.Conflict, "connect access ended")
 		}
 		if a.Op == grant.OpStagingBegin && r.State != "started" || a.Op == grant.OpStagingStage && r.State != "started" || a.Op == grant.OpStagingActivate && (r.State != "completing" || r.AcceptedUser == nil || *r.AcceptedUser != r.ExternalUser) {
@@ -195,10 +198,6 @@ func (p connectPort) propose(ctx context.Context, wsp core.WorkspaceID, b manage
 	}
 	s, err := p.spec(ctx, wsp, b, *c.BrokerGroupID)
 	if err != nil {
-		return err
-	}
-	ref := core.ConnectionRef{ID: b.Connection, Label: c.Label, Connector: b.Connector, Scope: brokerlocal.ScopePersonal, Owner: b.Owner}
-	if _, err = p.a.cfg.Policy.EnsureConnection(ctx, wsp, ref, "", defaultLocks(s.m), core.PrincipalID(b.Owner)); err != nil {
 		return err
 	}
 	if len(c.Record) > 0 {
@@ -342,11 +341,53 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 	if res.DeadlineMs > 0 {
 		deadline = time.UnixMilli(res.DeadlineMs)
 	}
+	if (res.Status == "activated" || res.Status == "already_activated") && !res.AccessEnded &&
+		res.Connection == string(a.Binding.Connection) && res.Account != nil {
+		if err = p.ensureActivatedPolicy(ctx, wsp, a.Binding); err != nil {
+			return out, err
+		}
+	}
+
 	out = managed.StagingResult{Session: res.Session, Generation: res.Generation, Status: res.Status, Code: res.Code, FailureClass: res.FailureClass, Deadline: deadline, Connection: core.ConnectionID(res.Connection), Reconnected: res.Reconnected, Limited: res.Limited, AccessEnded: res.AccessEnded, AuthorizeURL: res.GetOauth().GetAuthorizeUrl(), OAuthState: res.GetOauth().GetState()}
 	if ac := res.GetAccount(); ac != nil {
 		out.Account = &managed.StagingAccount{ID: ac.Id, Host: ac.Host, Steady: ac.Steady, Label: ac.Label, Scopes: ac.Scopes, NoScopes: ac.NoScopes}
 	}
 	return out, nil
+}
+
+// A pending proposal cannot run an operation. Its entry and default locks become necessary only when activation
+// chose it; a durable broker outcome lets a failed policy write be retried before the engine publishes the account.
+func (p connectPort) ensureActivatedPolicy(ctx context.Context, wsp core.WorkspaceID, b managed.StagingBinding) error {
+	var c store.Connection
+	var needed bool
+	err := p.a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		r, err := q.ConnectSessionGet(ctx, string(wsp), b.Session)
+		if err != nil {
+			return err
+		}
+		if r.EndedAt != nil {
+			return nil
+		}
+		rows, err := q.ConnectionGet(ctx, string(wsp), string(b.Connection))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].Status != "pending" {
+			return nil
+		}
+		c, needed = rows[0], true
+		return nil
+	})
+	if err != nil || !needed {
+		return err
+	}
+	s, err := p.spec(ctx, wsp, b, *c.BrokerGroupID)
+	if err != nil {
+		return err
+	}
+	ref := core.ConnectionRef{ID: b.Connection, Label: c.Label, Connector: b.Connector, Scope: brokerlocal.ScopePersonal, Owner: b.Owner}
+	_, err = p.a.cfg.Policy.EnsureConnection(ctx, wsp, ref, "", defaultLocks(s.m), core.PrincipalID(b.Owner))
+	return err
 }
 
 func (p connectPort) Activated(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b managed.StagingBinding, r managed.StagingResult) error {

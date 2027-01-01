@@ -90,3 +90,12 @@ SELECT min(at)::timestamptz AS at FROM (
  SELECT greatest(c.ended_at + interval '7 days', c.lease_until) FROM connect_sessions c
  WHERE c.workspace_id = @workspace_id AND c.ended_at IS NOT NULL AND c.action = ''
 ) due HAVING min(at) IS NOT NULL;
+
+-- name: ConnectProposalAbandon :many
+-- Only the original still-pending proposal can be abandoned. A published canonical account is never changed.
+UPDATE connections SET status = 'removed', label = id, updated_at = @now,
+ stops = stops + CASE WHEN @told::boolean THEN 1 ELSE 0 END,
+ account_id = NULL, account_label = NULL, account_kind = NULL, account_context = NULL, account_admin = false,
+ account_acts_as = NULL, account_id_steady = NULL, steady_account_id = NULL, app_client_id = NULL, credential_scopes = NULL
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending'
+RETURNING id;

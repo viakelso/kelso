@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/managed"
 	"viakelso.com/kelso/conformance/testkit/stack"
+	"viakelso.com/kelso/conformance/testkit/team"
 )
 
 // Real pool and gateway processes exercise the entire deletion, including receipt retransmission after either stops.
@@ -105,40 +106,38 @@ func TestWorkspaceDeletionEndsItsIndependentGitHubToken(t *testing.T) {
 			if !strings.HasPrefix(callback, s.Origin+"/oauth/callback?") {
 				return fmt.Errorf("authorization returned an unexpected callback")
 			}
-			// A local sign-in also returns through the public gateway, which locates its pool store.
+			// Wait for the local record's report, rather than spending anonymous callback attempts while it travels.
+			ready := team.New(t, s.DB)
 			until := time.NewTimer(10 * time.Second)
 			defer until.Stop()
 			tick := time.NewTicker(100 * time.Millisecond)
 			defer tick.Stop()
-			for {
-				request, e := http.NewRequestWithContext(t.Context(), http.MethodGet, callback, nil)
-				if e != nil {
-					return e
-				}
-				response, e := target.HTTP.Do(request)
-				if e != nil {
-					return e
-				}
-				_ = response.Body.Close()
-				location, e := url.Parse(response.Header.Get("Location"))
-				if e != nil || response.StatusCode != http.StatusSeeOther {
-					return fmt.Errorf("public callback status %d", response.StatusCode)
-				}
-				if location.Query().Get("result") == "connected" {
-					break
-				}
-				if location.Query().Get("reason") != "oauth_state_unknown" {
-					return fmt.Errorf("public callback refused: %s", location.Query().Get("reason"))
-				}
-				// The local connection's report can follow its immediate authorize answer.
+			for ready.Count(`SELECT count(*) FROM connections c JOIN brokers b ON b.workspace_id=c.workspace_id AND b.id=c.broker_id WHERE c.workspace_id=$1 AND c.id=$2 AND c.status<>'removed' AND b.status='active' AND octet_length(c.record)>0 AND sha256(c.record)=c.record_digest`, workspace, record.ID) != 1 {
 				select {
 				case <-tick.C:
 				case <-until.C:
-					return fmt.Errorf("public callback did not find the pool connection")
+					return fmt.Errorf("local connection report did not reach the gateway")
 				case <-t.Context().Done():
 					return t.Context().Err()
 				}
 			}
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, callback, nil)
+			if err != nil {
+				return err
+			}
+			response, err := target.HTTP.Do(request)
+			if err != nil {
+				return err
+			}
+			_ = response.Body.Close()
+			location, err := url.Parse(response.Header.Get("Location"))
+			if err != nil || response.StatusCode != http.StatusSeeOther {
+				return fmt.Errorf("public callback status %d", response.StatusCode)
+			}
+			if location.Query().Get("result") != "connected" {
+				return fmt.Errorf("public callback refused: %s", location.Query().Get("reason"))
+			}
+
 			return nil
 		}
 		connect := func(workspace string) error {

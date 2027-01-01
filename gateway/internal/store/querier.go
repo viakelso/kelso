@@ -525,6 +525,8 @@ type Querier interface {
 	ConfirmSweepTokens(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// The session and its accepted account become visible in the same transaction. The caller holds its connection lock.
 	ConnectConnectionActivated(ctx context.Context, arg ConnectConnectionActivatedParams) (int64, error)
+	// Only the original still-pending proposal can be abandoned. A published canonical account is never changed.
+	ConnectProposalAbandon(ctx context.Context, now time.Time, told bool, workspaceID string, iD string) ([]string, error)
 	ConnectSessionByBinding(ctx context.Context, workspaceID string, brokerID string, connectionID string) ([]string, error)
 	ConnectSessionDue(ctx context.Context, workspaceID string, now time.Time) ([]string, error)
 	ConnectSessionFailing(ctx context.Context, workspaceID string) (bool, error)
@@ -610,7 +612,7 @@ type Querier interface {
 	// find nothing are :many (zero or one row).
 	// Every connection that isn't removed, by label (a workspace has a bounded number of connections).
 	ConnectionList(ctx context.Context, workspaceID string) ([]Connection, error)
-	// Every connection, removed ones too, by label (GET /v1/connections?include_removed, the state sweep).
+	// Connections, removed ones too, except abandoned proposals that never became accounts (the state sweep too).
 	ConnectionListWithRemoved(ctx context.Context, workspaceID string) ([]Connection, error)
 	// Locks connections before a transaction that writes more than one of them does so. All in one statement and by id: this is
 	// the one order for them (11 Workspace isolation, Order of locks).
@@ -694,7 +696,7 @@ type Querier interface {
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
 	// sources that budget slows (poll_budget_shared). Times are Unix seconds, 0 for none (an aggregate over no value).
 	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error)
-	// Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
+	// Removed ones too, whose access at the service nobody ended; pending and abandoned proposals never became accounts.
 	ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error)
 	// Notes of the ended connections, or the one that is named, that the store has now confirmed everything that is ordered: the first
 	// time stays.

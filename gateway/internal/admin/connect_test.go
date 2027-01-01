@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"reflect"
 	"testing"
 	"time"
 	"viakelso.com/kelso/conformance/testkit/canary"
@@ -24,6 +25,7 @@ import (
 type stagedBroker struct {
 	*fakeBroker
 	result *brokerv1.StagingResult
+	lost   bool
 }
 
 func (b *stagedBroker) StagingProtocol(core.WorkspaceID, core.BrokerID) uint32 { return 1 }
@@ -43,6 +45,10 @@ func (b *stagedBroker) Execute(ctx context.Context, req core.ExecRequest) (core.
 	}
 	b.grants = append(b.grants, g)
 	b.actions = append(b.actions, req.Exec.GetCredential())
+	if b.lost {
+		b.lost = false
+		return core.ExecResult{}, errors.New("lost answer")
+	}
 	return core.ExecResult{Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK, Staging: b.result}}, nil
 }
 
@@ -77,7 +83,9 @@ type portWorld struct {
 	binding managed.StagingBinding
 }
 
-func newPortWorld(t *testing.T) *portWorld {
+func newPortWorld(t *testing.T) *portWorld { return newPortWorldFor(t, "github") }
+
+func newPortWorldFor(t *testing.T, connector string) *portWorld {
 	t.Helper()
 	w := newWorld(t)
 	storetest.ManagingApp(t, w.db, "app_product")
@@ -91,7 +99,7 @@ func newPortWorld(t *testing.T) *portWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := managed.StagingBinding{Session: ids.New(ids.PrefixConnectSession), Connection: core.ConnectionID(ids.New(ids.PrefixConnection)), Slot: "default", Owner: core.UserID(w.owner), Connector: "github", Major: 1, Scopes: []string{}}
+	b := managed.StagingBinding{Session: ids.New(ids.PrefixConnectSession), Connection: core.ConnectionID(ids.New(ids.PrefixConnection)), Slot: "default", Owner: core.UserID(w.owner), Connector: connector, Major: 1, Scopes: []string{}}
 	p := a.ConnectPort()
 	w.q(func(q *store.Queries) error {
 		if err := q.StoreStandingAdd(w.ctx, string(w.wsp), string(w.broker.brk), false); err != nil {
@@ -104,7 +112,7 @@ func newPortWorld(t *testing.T) *portWorld {
 		if err != nil {
 			return err
 		}
-		return q.ConnectSessionInsert(w.ctx, store.ConnectSessionInsertParams{WorkspaceID: string(w.wsp), ID: b.Session, AppID: "app_product", UserID: string(w.owner), ExternalUser: "u1", Connector: "github", Binding: raw, Deadline: w.clock.Now().Add(10 * time.Minute), CreatedAt: w.clock.Now(), Epoch: 7, Narrowings: 3, LinkHash: []byte{1}, PrivateEnc: []byte{1}, PrivateWdek: []byte{1}, PrivateKref: "test"})
+		return q.ConnectSessionInsert(w.ctx, store.ConnectSessionInsertParams{WorkspaceID: string(w.wsp), ID: b.Session, AppID: "app_product", UserID: string(w.owner), ExternalUser: "u1", Connector: connector, Binding: raw, Deadline: w.clock.Now().Add(10 * time.Minute), CreatedAt: w.clock.Now(), Epoch: 7, Narrowings: 3, LinkHash: []byte{1}, PrivateEnc: []byte{1}, PrivateWdek: []byte{1}, PrivateKref: "test"})
 	})
 	if err = storetest.Exec(t, w.db, `UPDATE users SET external_id = 'u1' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), string(w.owner)); err != nil {
 		t.Fatal(err)
@@ -261,6 +269,53 @@ func TestConnectPortRechecksTheUserAndManager(t *testing.T) {
 			if len(w.broker.actions) != 0 {
 				t.Fatal("a refused sign-in reached the broker")
 			}
+		})
+	}
+}
+
+// An accepted activation must recover the broker's durable decision after its deadline and a gateway restart.
+// A new grant repeats the same binding and positive generation; it gives no new deadline to the broker.
+func TestConnectPortRecoversAcceptedActivationAfterDeadline(t *testing.T) {
+	for _, status := range []string{"activated", "expired"} {
+		t.Run(status, func(t *testing.T) {
+			w := newPortWorld(t)
+			deadline := w.clock.Now().Add(5 * time.Minute).Truncate(time.Microsecond)
+			if err := storetest.Exec(t, w.db, `UPDATE connect_sessions SET state='completing', accepted_user='u1', generation='1', action='activate', deadline=$1 WHERE workspace_id=$2 AND id=$3`, deadline, string(w.wsp), w.binding.Session); err != nil {
+				t.Fatal(err)
+			}
+			w.broker.result = &brokerv1.StagingResult{Session: w.binding.Session, Generation: 1, Status: status, Connection: string(w.binding.Connection)}
+			if status == "activated" {
+				w.broker.result.Account = &brokerv1.StagingAccount{Id: "42", Label: "Octocat"}
+			}
+			a := managed.StagingAction{Op: grant.OpStagingActivate, Binding: w.binding, Generation: 1}
+			w.broker.lost = true
+			if _, err := w.port.Action(w.ctx, w.wsp, a); err == nil {
+				t.Fatal("the lost answer was reported as received")
+			}
+			w.clock.Advance(6 * time.Minute)
+			cfg := w.cfg
+			cfg.Hub, cfg.Grants = w.broker, w.signer
+			restarted, err := admin.New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := restarted.ConnectPort().Action(w.ctx, w.wsp, a)
+			if err != nil {
+				t.Fatal("accepted activation cannot recover its decision:", err)
+			}
+			if result.Status != status || result.Generation != 1 || result.Connection != w.binding.Connection {
+				t.Fatalf("different decision: %+v", result)
+			}
+			if len(w.broker.actions) != 2 || !reflect.DeepEqual(w.broker.actions[0], w.broker.actions[1]) {
+				t.Fatal("the retry changed its staging authority")
+			}
+			w.q(func(q *store.Queries) error {
+				r, err := q.ConnectSessionGet(w.ctx, string(w.wsp), w.binding.Session)
+				if !r.Deadline.Equal(deadline) {
+					t.Error("the retry renewed the gateway deadline")
+				}
+				return err
+			})
 		})
 	}
 }

@@ -48,6 +48,41 @@ func (q *Queries) ConnectConnectionActivated(ctx context.Context, arg ConnectCon
 	return result.RowsAffected(), nil
 }
 
+const connectProposalAbandon = `-- name: ConnectProposalAbandon :many
+UPDATE connections SET status = 'removed', label = id, updated_at = $1,
+ stops = stops + CASE WHEN $2::boolean THEN 1 ELSE 0 END,
+ account_id = NULL, account_label = NULL, account_kind = NULL, account_context = NULL, account_admin = false,
+ account_acts_as = NULL, account_id_steady = NULL, steady_account_id = NULL, app_client_id = NULL, credential_scopes = NULL
+WHERE workspace_id = $3 AND id = $4 AND status = 'pending'
+RETURNING id
+`
+
+// Only the original still-pending proposal can be abandoned. A published canonical account is never changed.
+func (q *Queries) ConnectProposalAbandon(ctx context.Context, now time.Time, told bool, workspaceID string, iD string) ([]string, error) {
+	rows, err := q.db.Query(ctx, connectProposalAbandon,
+		now,
+		told,
+		workspaceID,
+		iD,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const connectSessionByBinding = `-- name: ConnectSessionByBinding :many
 SELECT id FROM connect_sessions WHERE workspace_id = $1
  AND binding ->> 'broker' = $2::text AND binding ->> 'connection' = $3::text
