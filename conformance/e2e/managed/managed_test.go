@@ -1,4 +1,4 @@
-package e2e
+package managed_test
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ func TestRealManagedWorkspaces(t *testing.T) {
 	}
 	var log bytes.Buffer
 	s, err := stack.Start(t.Context(), stack.Config{Root: repoRoot, Dir: filepath.Join(t.TempDir(), "s"),
-		DatabaseURL: os.Getenv("KELSO_TEST_PG"), Bins: stack.Bins{Gateway: bins.gateway, Broker: bins.broker},
+		DatabaseURL: os.Getenv("KELSO_TEST_PG"), Bins: stack.Bins{Gateway: bins.Gateway, Broker: bins.Broker},
 		Connectors: []string{"github"}, Log: &log})
 	if err != nil {
 		t.Fatalf("stack: %v", err)
