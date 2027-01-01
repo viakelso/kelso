@@ -10,7 +10,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   revocation page and instructions. The managed workspace API adds `service_access` entries with `service`, `not_ended`,
   `page` and `instructions`; an absent inventory on an older deletion means unknown, not zero. Every service manifest adds
   `end_access.page` and `end_access.instructions`; GitHub alone also declares the single-token recipe in
-  `end_access.single_token`. This change sends no revocation requests and retains no account names.
+  `end_access.single_token`. This change sends no revocation requests and retains no account names. Upgrade brokers before gateways: older manifest decoders
+  reject these new fields; update every gateway of the installation together before the first release.
 
 - Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
   cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
