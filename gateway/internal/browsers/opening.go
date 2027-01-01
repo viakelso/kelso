@@ -578,8 +578,9 @@ type access struct {
 }
 
 // byToken is what a token for the session id opens. Whoever has the token is the agent, so it is refused in one way,
-// whatever is wrong with it, and nobody waits for a profile's lock because of a guess.
-func (s *Service) byToken(ctx context.Context, id, token string) (a access, err error) {
+// whatever is wrong with it, and nobody waits for a profile's lock because of a guess. then, if any, runs with the answer,
+// before anything can change it.
+func (s *Service) byToken(ctx context.Context, id, token string, then func(*profile) error) (a access, err error) {
 	sum := sha256.Sum256([]byte(token))
 	fits := func(b store.BrowserSession) bool { return subtle.ConstantTimeCompare(b.AgentToken, sum[:]) == 1 }
 	no := kelso.New(problem.Unauthenticated, "the token opens no browser; fetch a new one")
@@ -602,8 +603,10 @@ func (s *Service) byToken(ctx context.Context, id, token string) (a access, err 
 			return no
 		}
 		a = access{host: deref(p.con.BrowserHostID), con: con, number: p.row.Number}
-		lost, err = p.agentMay(p.cur)
-		return err
+		if lost, err = p.agentMay(p.cur); err != nil || lost != "" || then == nil {
+			return err
+		}
+		return then(p)
 	}); err != nil {
 		return access{}, err
 	}

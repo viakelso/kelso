@@ -866,7 +866,7 @@ func TestNoTokenWithoutAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.revoke(p)
-	_, err = w.s().byToken(w.ctx, id, tok)
+	_, err = w.s().byToken(w.ctx, id, tok, nil)
 	w.refused(err, problem.Unauthenticated)
 	w.isOver(id, stateEnding, "access_ended")
 }
@@ -886,7 +886,7 @@ func TestAgentsToken(t *testing.T) {
 		return tok
 	}
 	tok := token(p, id)
-	if a, err := w.s().byToken(w.ctx, id, tok); err != nil || a != (access{w.host, con, w.wanted(con).Number}) {
+	if a, err := w.s().byToken(w.ctx, id, tok, nil); err != nil || a != (access{w.host, con, w.wanted(con).Number}) {
 		t.Errorf("%+v, %v", a, err)
 	}
 	if sum := sha256.Sum256([]byte(tok)); !bytes.Equal(w.row(id).AgentToken, sum[:]) || !strings.HasPrefix(tok, TokenPrefix) {
@@ -897,7 +897,7 @@ func TestAgentsToken(t *testing.T) {
 		"none": {id, ""}, "a guess": {id, TokenPrefix + "x"}, "another session's": {id, token(q, second)}, "of no session": {ids.New(ids.PrefixBrowserSession), tok},
 		"the stored hash": {id, string(w.row(id).AgentToken)}, "no session": {"", tok},
 	} {
-		if _, err := w.s().byToken(w.ctx, c[0], c[1]); kelso.CodeOf(err) != want {
+		if _, err := w.s().byToken(w.ctx, c[0], c[1], nil); kelso.CodeOf(err) != want {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -906,14 +906,14 @@ func TestAgentsToken(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.reach(con, 0)
-		_, err := w.s().byToken(w.ctx, id, tok)
+		_, err := w.s().byToken(w.ctx, id, tok, nil)
 		w.refused(err, want)
 	}
 	tok = token(p, id)
 	if err := w.s().Close(w.ctx, p, id); err != nil {
 		t.Fatal(err)
 	}
-	_, err := w.s().byToken(w.ctx, id, tok)
+	_, err := w.s().byToken(w.ctx, id, tok, nil)
 	w.refused(err, want)
 }
 

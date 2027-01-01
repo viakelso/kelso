@@ -814,7 +814,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
 		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Outbound: ownTokens, Audit: alog, Clock: clock, Log: log,
 		Leased: func() { g.jobs.Wake(browsersJob, cfg.Workspace) },
-		Host:   g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost, Instance: files.InstanceName(),
+		Origin: cfg.Origin, Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost, Instance: files.InstanceName(),
 		Instances: func(ctx context.Context, q *store.Queries) ([]string, error) { // those whose word a cut waits for
 			return q.GatewayInstancesSeen(ctx, string(cfg.Workspace), clock.Now().Add(-files.FleetLive))
 		}}); err != nil {
@@ -1058,6 +1058,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			return err
 		}
 	}
+	mux.Handle("GET "+browsers.AgentPath, openapi.WorkspaceHome, g.browsers.AgentHandler())
 	mux.Handle(mcpserver.Path, openapi.WorkspaceHome, srv.WithView(g.mcp.Handler()))
 	admin, err := webadmin.Handler()
 	if err != nil {

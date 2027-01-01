@@ -319,7 +319,7 @@ The worker brings the profile there and answers with the number it has reached.
 | gateway → worker | `Open` | a new stream: the link of this connection, its id, profile and number, CDP or VIEW, and the viewer for VIEW |
 | worker → gateway | `Refused` | the stream id, and why the worker didn't open it |
 | gateway → worker | `EndView` | viewer → its streams close, it never comes back |
-| worker → gateway | `Events` | file sent or received, agent connected or disconnected |
+| worker → gateway | `Events` | file sent or received |
 
 The worker hands out no secret and no link, because nobody connects to it. `View` of the earlier draft is still in the
 contract and goes with the person's way in.
@@ -558,6 +558,15 @@ control changes**. It opens nothing else at the gateway. Fetching a new one repl
 `Authorization` header; Playwright, Puppeteer and Playwright MCP all send one. Tools that take only an address may carry
 it in the query, and the gateway keeps it out of its logs. A request with a foreign `Origin` is refused. The worker never
 sees the token: it gets a stream that the gateway has already checked.
+
+- **The address** is `wss://<gateway>/v1/browser-sessions/<session>/cdp`. The token opens it only while the session's agent has
+  control and its access holds. The gateway checks that before it asks the worker for a stream, and again once it has the
+  stream, because a change in between would have found no stream to end.
+- **A connection that is open stays open when a new token is fetched.** It ends when control changes, the session ends or the
+  worker's connection does, and the agent's tool is told which.
+- **The gateway itself notes when an agent connects and disconnects.** The agent's time starts with the first connection.
+- **With several gateway processes on one database** the agent has to reach the one that the worker is connected to.
+  Another one answers that the worker isn't connected.
 
 ### The CDP relay
 
@@ -816,7 +825,7 @@ for up to 30 seconds). An agent that names no length gets 30 minutes.
 |---|---|---|
 | A page tells the agent what to do | allowed hosts, approval to open, accounts with few rights, a person watching, taint for later connector calls | the agent can do anything the signed-in accounts can. kelso doesn't screen pages |
 | A page or agent waits for a person to type | the warning at take-over, New sign-in with an empty profile | whoever types a secret into a page in use may lose it |
-| A stolen session token | one profile, until control changes; replaced by a new one | until then the thief is the agent |
+| A stolen session token | one profile, until control changes; a new one replaces it, but ends no connection that is open; the audit log has every connection | until then the thief is the agent |
 | A stolen view link | one use, a minute, one viewer who can be ended alone | the thief sees the picture until then |
 | A slow or stuck viewer or agent | stream limits, a connection window larger than all streams, one waiting picture per viewer | fewer pictures for that viewer |
 | The agent copies cookies | allowed hosts limit where they can go | they may work elsewhere until the service ends them |

@@ -120,6 +120,8 @@ type Config struct {
 	Host func(ctx context.Context) (string, error)
 	// Renew renews the certificate of the host at the other end, which it checks itself. Nil: nobody renews.
 	Renew func(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error)
+	// Origin is the gateway's own, the only one from which a page may connect to a browser as its agent.
+	Origin string
 	// Instance is this gateway process's name in gateway_instances, with which it says that it has cut a connection
 	// (CutChannel). Instances returns the processes seen alive, whose word a cut waits for. Without them a cut waits for
 	// nobody.

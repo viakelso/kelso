@@ -69,9 +69,11 @@ func streamsWith(l *v1.Limits) (int, error) {
 // Stream is one Carry of a host, as the side of the agent or the viewer has it.
 type Stream struct {
 	open *v1.Open
-	s    *connect.BidiStream[v1.CarryUp, v1.CarryDown]
-	ctx  context.Context // ends with the stream, its connection or its Carry
-	end  context.CancelCauseFunc
+	// connection is the number of the host's connection that it belongs to.
+	connection int64
+	s          *connect.BidiStream[v1.CarryUp, v1.CarryDown]
+	ctx        context.Context // ends with the stream, its connection or its Carry
+	end        context.CancelCauseFunc
 
 	// Held while the Carry is used. Its handler takes both before it returns: net/http panics over a later use.
 	sending, receiving sync.Mutex
@@ -247,7 +249,7 @@ func (l *line) attach(ctx context.Context, a *v1.Attach, s *connect.BidiStream[v
 		return nil
 	}
 	delete(c.openings, a.GetStreamId())
-	st := &Stream{open: w.open, s: s}
+	st := &Stream{open: w.open, connection: c.from.number, s: s}
 	st.ctx, st.end = context.WithCancelCause(c.ctx)
 	context.AfterFunc(ctx, func() { st.Close(v1.Closed_REASON_ENDED) })
 	c.streams[st] = struct{}{}
