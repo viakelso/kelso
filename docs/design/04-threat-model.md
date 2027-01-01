@@ -317,6 +317,13 @@ the identity and workspace sides. A stop or narrowing continues to invalidate he
 | Whoever restores an old backup, or profits from one | bring back what was destroyed since, if database, stores and store keys are all restored to the same old state | do it with a store alone: a pool opens none before it has [learned what was destroyed](37-managed-workspaces.md#after-a-restore); resume a stopped app |
 | A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials, or a workspace's whole store; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; choose or set the OAuth app that people sign in with; read a credential |
 
+The pool store separates staged ciphertext from live credentials. Calls, checks, refresh and ordinary reports read only
+the live bucket. Stage and activation check ownership and account limits in their committing transactions; cancellation,
+expiry and numbered destruction retire an attempt, and key cleanup covers staged ciphertext too. Durable retry outcomes
+hold no account metadata. A committed activation remains the decision after replacement or destruction, with current
+access reported separately. These are storage primitives: their staged OAuth/tunnel integration and the public Connect
+routes are not exposed yet.
+
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the
 gateway's host.

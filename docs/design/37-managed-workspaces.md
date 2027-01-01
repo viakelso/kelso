@@ -859,6 +859,56 @@ policy, and the session says `reconnected`. If the account's old credential is s
 that first; if it can't, the session fails with `account_busy`. Another user's account is refused, before the credential
 is stored and again at activation, without naming the connection.
 
+#### Durable staging records
+
+The pool store keeps staged ciphertext outside its live credential bucket. Ordinary credential reads and reports have
+no path to it. Its transaction records the session binding before an exchange and keeps a compact secret-free outcome
+for the store's life: session, generation, status, code, canonical connection, whether it reconnected, and a digest of its immutable binding.
+The digest covers workspace, managing app, session, generation, owner, proposed connection, slot, reconnect target and
+authorization; it never includes account data. Every repeated action checks it, including after an attempt ended or a
+restored unknown generation was dropped; different data is `binding_mismatch`. Account id,
+label and scopes are not copied into that outcome. A repeat reads them from the living canonical connection, including
+when its credential has since been replaced. After access ends, it returns no account and says `access_ended`.
+
+A measured batch of 100,000 cancelled-session outcomes, with 30-byte session ids, occupies 63,373,312 bytes (60.4 MiB)
+in the BoltDB store, including page allocation. These small records have no count limit or age-based cleanup. Pending
+bindings and ciphertext, unlike the outcomes, go when the attempt ends.
+
+The store primitives are built; their staged OAuth/tunnel integration is not yet exposed.
+The additive staging protocol will be separately advertised as `staging_v1`. Its signed credential actions are
+`staging.begin`, `staging.stage`, `staging.activate` and `staging.drop`; an unknown action or absent protocol is refused.
+Ordinary OAuth actions do not activate a staged credential. The signed reference binds session, generation, proposed
+connection and slot; begin also fixes personal owner, optional explicit reconnect target and manifest authorization.
+Workspace and managing app follow the authenticated store and immutable enrolment, never request-selected fields.
+The broker chooses the allowed OAuth app. The grant binds all effect-bearing fields by their canonical digest.
+
+The additive message names are `CredentialAction.staging` (`session`, `generation`, `connection`, `slot`) and
+`CredentialAction.staging_begin` (`owner`, `reconnect`, `authorization`); stage uses the existing callback fields.
+The grant's `staging_hash` covers the canonical dCBOR of those fields and the callback issuer, together with the existing
+OAuth state hash. `ExecResult.staging` carries `session`, `generation`, `status`, `code`, `deadline_ms`, `connection`,
+`reconnected`, `limited`, optional private `account` and the computed `access_ended`. Account metadata is read from the
+living credential, not retained in the outcome. It has `id`, `host`, `steady`, plain-text `label` and `scopes`.
+
+| Action | Durable result |
+|---|---|
+| `staging.begin` | `begun`: generation, broker-chosen authorize URL/state, chosen authorization and 10-minute sign-in deadline; an exact repeat reuses the pending authorization |
+| `staging.stage` | `staged`: fixed 5-minute completion deadline, canonical target when known, private account metadata; a repeat never exchanges again |
+| `staging.activate` | `activated`: canonical connection and reconnected; a repeat retains this decision after replacement or destruction |
+| `staging.drop` | `dropped` or `expired`; if activation won, `already_activated` with its activation result |
+
+Final refusal codes are `superseded`, `access_ended`, `other_account`, `already_connected`, `account_busy`,
+`account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `oauth_failed` and `probe_failed`. Bad syntax or
+unknown orders are `invalid_object`; missing staging support is `staging_unsupported`. Transport, unavailable key
+backend and uncommitted transaction failures are retryable and promise no durable success. Each repeat needs a new
+grant, with the same session and generation; it does not reuse a grant nonce. The store methods contain no provider
+exchange, so the exchange uncertainty and usable-begin-URL rules below belong to that later integration.
+
+A repeated begin returns its same usable authorization URL and state, or a final `exchange_lost` if pending OAuth state
+was lost. It never says `begun` without a usable URL. A crash after an exchange started but before its result was stored
+fails closed and requires a new attempt; the broker never repeats an uncertain single-use exchange. Provider and probe
+failures carry only a bounded class (`configuration`, `unavailable`, `rejected`), never provider text. Completion codes
+and browser cookies have no place at the broker. The public Connect routes stay closed until the complete flow is built.
+
 #### An account the operator has limited
 
 If a lock or a limit set on the pool host refuses the sign-in to an account, the session fails with `account_limited`.
