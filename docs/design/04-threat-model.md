@@ -296,8 +296,8 @@ of the design.
 ### An app that runs managed workspaces
 
 Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
-workspaces for customers who have no kelso account. Management and the user assertion grant work; connecting accounts and
-client-signed approvals are not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
+workspaces for customers who have no kelso account. Management, the user assertion grant and client-signed approvals
+work; connecting accounts is not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
 app-wide durable replay records and DPoP. Ownership precedes state, user and ceiling checks; an hourly user place is taken
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
 A copied database backup still forgets later replay records and state: the restore barrier is required before the first
@@ -306,6 +306,12 @@ customer-connect release, as design 37 states.
 Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
 only a request to recheck readiness: activation still verifies the committed pool store and every background job.
 Periodic discovery recovers a lost wake after a gateway stops.
+
+Managed client approvals use the same statement and decision checks as ordinary client approvals
+([35](35-client-approvals.md#in-a-managed-workspace)). The operator's approval scope and live act keys replace a
+workspace registration's setting and keys. Global replay is spent before the workspace commit, which also keeps its
+own replay check: failure can require a fresh signature, but cannot approve a call twice. No transaction or role spans
+the identity and workspace sides. A stop or narrowing continues to invalidate held calls before execution.
 
 | Attacker | Can | Can't |
 |---|---|---|

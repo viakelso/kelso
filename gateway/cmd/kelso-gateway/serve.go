@@ -725,6 +725,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	previews := &laterPreviews{} // the content release renders its previews; set below
 	g.lease = g.idn.NewLease()
 	results := pipeline.NewResults(clock, resultsTTL, 10000)
+	decisionClients, err := managed.NewDecisionClients(managed.DecisionConfig{Registry: managing, Store: st, Live: g.live, Ordinary: appReg, Issuer: cfg.Origin, KeysSeen: appReg.RecordManagedDecisionKeys})
+	if err != nil {
+		return err
+	}
 	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
 		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), append(admin.OpNames(), tokens.LimitOpNames()...)...),
 		RuleOps: ruleOps(), Approvers: approvals.NewResolver(st),
@@ -734,7 +738,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Confirmer: conf, Verifier: conf,
 		Access:    g.events,
 		Recording: results.Recording, Connection: cat.Connection,
-		Clients: appReg}) // 35 Client approvals
+		Clients: decisionClients}) // 35 Client approvals
 	if err != nil {
 		return err
 	}

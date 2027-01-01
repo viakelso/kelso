@@ -86,3 +86,23 @@ func (r *Registry) keysSeen(ctx context.Context, wsp core.WorkspaceID, app core.
 	r.keys.setLogged(k, digest)
 	return nil
 }
+
+// RecordManagedDecisionKeys logs the managing app's act set in its workspace before accepting a decision. It does
+// not change the local authentication keys: those remain on the identity side and are checked without a cache.
+func (r *Registry) RecordManagedDecisionKeys(ctx context.Context, wsp core.WorkspaceID, app core.AppID, keys tokens.ClientKeys) error {
+	return r.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		side, err := q.GetManagedSide(ctx, string(wsp))
+		if err != nil {
+			return core.CheckUnavailable(err)
+		}
+		if side.Manager != string(app) {
+			return core.CheckUnavailable(nil)
+		}
+		a, err := get(ctx, q, wsp, app, lockUpdate)
+		if err != nil {
+			return err
+		}
+		_, err = r.logKeys(ctx, q, wsp, a, "", keys)
+		return err
+	})
+}

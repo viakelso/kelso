@@ -917,6 +917,12 @@ type ClientDecisions interface {
 	InboxClients(ctx context.Context, wsp WorkspaceID) ([]string, error)
 }
 
+// ClientDecisionSnapshotter reads global client settings before a workspace transaction. A snapshot performs only
+// workspace-side reads, so execution never opens an identity transaction while it holds a workspace connection.
+type ClientDecisionSnapshotter interface {
+	Snapshot(ctx context.Context, wsp WorkspaceID) (ClientDecisions, error)
+}
+
 // ClientDecisionWant is what a decision must name.
 type ClientDecisionWant struct {
 	User     UserID     // sub: the person the caller's token acts for
@@ -925,6 +931,9 @@ type ClientDecisionWant struct {
 
 // ClientDecision is a verified signed decision.
 type ClientDecision struct {
+	// Spend, when set, durably spends a managing app's global replay record before the workspace transaction. A failed
+	// last transaction leaves it spent: the product reads the approval and signs anew if it is still pending (35).
+	Spend         func(context.Context) error
 	App           AppID
 	JWS           string    // the compact JWS as received
 	Decision      string    // approve | reject
