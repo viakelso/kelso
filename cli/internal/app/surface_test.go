@@ -20,6 +20,7 @@ var cliOnly = map[string]bool{
 	"mcp pin":         true, // the tool list, then the permission settings (preview, step-up, save)
 	"continue":        true, // the next pages of an op's read
 	"init":            true, // config.toml from the connections and catalog of each profile (34 kelso init)
+	"browser remove":  true, // the worker's containers and volumes on this machine's Docker
 }
 
 // notYet are commands the OpenAPI document annotates (x-kelso-cli) that the CLI doesn't implement yet: tracked as a

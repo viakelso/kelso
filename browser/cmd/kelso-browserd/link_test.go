@@ -214,6 +214,54 @@ func TestARefusedCertificateIsSaidWhenItLasts(t *testing.T) {
 	}
 }
 
+// framing is a stream whose every Receive brings a frame.
+type framing struct{ connect.StreamingClientConn }
+
+func (framing) Receive(any) error { return nil }
+
+// Only the first frame of a Connect forgets a refusal. The answers to the renewals of running browsers come more often
+// than caAfter; if each one forgot it, a worker with a browser running would never say that the CA was replaced.
+func TestOnlyTheFirstFrameOfAConnectForgets(t *testing.T) {
+	was := caAfter
+	caAfter = 100 * time.Millisecond
+	t.Cleanup(func() { caAfter = was })
+	var said syncBuffer
+	_, l, _ := linked(t, time.Hour, slog.New(slog.NewJSONHandler(&said, nil)))
+	refused := connect.NewError(connect.CodeUnauthenticated, errors.New("test-refused"))
+	c := &heardConn{StreamingClientConn: framing{}, k: l, connect: true}
+	if err := c.Receive(nil); err != nil { // the Settings
+		t.Fatal(err)
+	}
+	l.heard(refused, true)
+	time.Sleep(caAfter)
+	if err := c.Receive(nil); err != nil { // an answer to a renewal of a browser
+		t.Fatal(err)
+	}
+	l.heard(refused, true)
+	if n := strings.Count(said.String(), saidCA[:40]); n != 1 {
+		t.Errorf("said %d times, want once", n)
+	}
+}
+
+// A good renewal forgets an earlier refusal: it proves the CA right. A short refusal long after it waits its own time.
+func TestARenewalForgetsARefusal(t *testing.T) {
+	was := caAfter
+	caAfter = 100 * time.Millisecond
+	t.Cleanup(func() { caAfter = was })
+	var said syncBuffer
+	_, l, _ := linked(t, time.Hour, slog.New(slog.NewJSONHandler(&said, nil)))
+	refused := connect.NewError(connect.CodeUnavailable, errors.Join(gatewaydial.ErrCertificateRefused, errors.New("remote error")))
+	l.heard(refused, false)
+	if err := l.renewOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(caAfter)
+	l.heard(refused, false)
+	if strings.Contains(said.String(), saidCA[:40]) {
+		t.Errorf("said at once: %s", said.String())
+	}
+}
+
 // Each kind of error is said once, though the own end of a connection differs with each try.
 func TestAnErrorOfTheOwnPortIsOneKind(t *testing.T) {
 	a := errors.New(`Get "https://127.0.0.1:443/": read tcp 127.0.0.1:41234->127.0.0.1:443: read: connection reset by peer`)

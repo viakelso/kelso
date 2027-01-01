@@ -126,6 +126,38 @@ func (w *world) asMember(id core.PrincipalID) context.Context {
 		Scopes: roleScopes("member"), Chain: core.Chain{IDs: []core.PrincipalID{id}}})
 }
 
+// A cut raises the connection fence but is not evidence that a worker connected with its current certificate.
+func TestBrowserHostReportsOnlyAcceptedConnections(t *testing.T) {
+	w := newHostsWorld(t)
+	id := w.addHost("den", "")
+	last := func() int64 {
+		r, err := w.admin.GetBrowserHost(w.as(), gen.GetBrowserHostRequestObject{Host: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.(gen.GetBrowserHost200JSONResponse).LastConnection
+	}
+	if last() != 0 {
+		t.Fatal("a host that never connected is reported connected")
+	}
+	w.q(func(q *store.Queries) error { _, err := q.BrowserHostConnected(w.ctx, string(w.wsp), id); return err })
+	if last() != 1 {
+		t.Fatal("acceptance not reported")
+	}
+	w.q(func(q *store.Queries) error { _, err := q.BrowserHostPause(w.ctx, true, string(w.wsp), id); return err })
+	if last() != 1 {
+		t.Fatal("pause reported as an acceptance")
+	}
+	w.q(func(q *store.Queries) error {
+		_, err := q.BrowserHostPause(w.ctx, false, string(w.wsp), id)
+		return err
+	})
+	w.q(func(q *store.Queries) error { _, err := q.BrowserHostConnected(w.ctx, string(w.wsp), id); return err })
+	if last() != 3 {
+		t.Fatal("new connection after resume not reported")
+	}
+}
+
 // An owner or admin manages every browser host; a member enrols and manages only their own personal ones, and learns
 // nothing of the others. The code that a waiting host shows is in no answer.
 func TestWhoManagesABrowserHost(t *testing.T) {
