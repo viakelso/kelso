@@ -1825,6 +1825,7 @@ type WorkspaceRemoval struct {
 	UnsignedFrom           *int64
 	ScheduledLeft          *int32
 	ScheduledItems         json.RawMessage
+	ServiceAccess          json.RawMessage
 }
 
 type WriteMark struct {

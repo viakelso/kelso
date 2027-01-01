@@ -527,6 +527,9 @@ say the same before anybody signs in.
 
 ### Four different acts
 
+The whole-authorization choices and separate secret job below describe the later phase; the pooled workspace-deletion
+first step is defined under [Revoking at the service](#revoking-at-the-service).
+
 | Act | What it does | What stays |
 |---|---|---|
 | **Take away** an agent's or app's access | it can't use the connection any more; a product's consent can be withdrawn with it | the connection, for everybody else |
@@ -584,8 +587,50 @@ whatever follows.
 
 ### Revoking at the service
 
+#### First step: pooled workspace deletion
+
+The first delivery records manual revocation guidance and counts; automatic ending follows separately. Only a workspace
+in a broker pool gets an ending order. Ordinary store replacement and standalone brokers keep their existing behavior.
+A pasted credential, an old credential without issuance provenance, or a token with a refresh pair is not revoked.
+Only GitHub's single-token endpoint is eligible, for a token obtained by this broker's exchange for this connection.
+Google and Linear end a wider authorization; Slack may reuse a token. GitLab and Notion do not yet have a sufficiently
+established exclusive-token contract here. They, and every other service, get no request and name their manual page.
+No message depends on whether another workspace uses an app or account, or hints that one does.
+
+Each release manifest has `end_access.page` and `end_access.instructions`, a public page and one plain sentence.
+GitHub alone also has `end_access.single_token`: `kind: github_app_token` and the fixed URL
+`https://api.github.com/applications/{client_id}/token`. This recipe means DELETE, app client Basic authentication,
+a JSON `access_token` body and confirmation only on HTTP 204. It never uses the grant-wide endpoint. The address comes
+from the release, never an order; the broker's ordinary outbound checks still apply.
+
+After calls and drafts settle, the workspace store is marked `ending`, with an absolute deadline. From that mark it
+serves only ending: no calls, reads, watches, late writes or ordinary renewal. The store itself holds the credential
+and the mark; there is no separate secret job, owner register or gateway deadline witness. The broker operator sets
+the time, seven days by default. None means one attempt of at most ten seconds; a crash during it gives `not known`.
+Retries and restarts keep the mark's deadline. A restore from before the mark starts a new time: it can only retain an
+unused, sealed credential longer for the operator who restored it, and cannot affect a newer authorization.
+The store is destroyed when the ending finishes or the time is over; deletion waits at most for that time.
+Existing store confirmations, epochs, former-store handling and lost-pool settlements stay in force.
+
+The terminal result is `ended`, `not ended` or `not known`. Only the service's affirmative confirmation gives `ended`;
+an error or a lost answer never does. Replaying a request is allowed only because this endpoint names the independent
+old token and cannot affect a newer authorization. A new sign-in therefore neither stops this ending nor waits for
+app/account locks; there is no post-sign-in probe or broad-revocation warning for it. No fingerprints or ownership
+registry are needed: proven broker issuance for this connection, without a refresh pair, is the eligibility test.
+
+The deletion's permanent record and the managing app's answer retain `service_access`: counts of accesses not ended,
+grouped by service, with the manifest's page and instructions. They retain no account names or connection ids.
+An absent inventory on an older deletion means unknown, not zero. Destroying a credential never claims that access at
+the service ended. Individual disconnect controls and whole-authorization ending remain later work.
+
+#### Later: ending a whole authorization
+
+The following broader machinery protects other uses and newer authorizations when a request can end more than one
+token. It is not required by the independent-token step above. App ownership and authority must be established before
+such requests are enabled; a broker setting cannot waive another person's protection.
+
 Google's [OAuth policies](https://developers.google.com/identity/protocols/oauth2/policies) ask apps to revoke tokens
-they no longer need and then to delete them. So kelso gets a step for it, for each service that offers one.
+they no longer need and then delete them; that does not authorize ending other clients' access.
 
 - **Out of use at once.** After a removal or a deletion no call, watch or renewal for one can use the credential. If
   the service can't be reached or fails, the broker keeps it, sealed, **for ending the authorization and nothing
@@ -629,7 +674,7 @@ they no longer need and then to delete them. So kelso gets a step for it, for ea
   while another live connection uses the same project and account; at Slack, the same app and account. kelso can't
   know of clients outside the host's list, and says so when an app is added.
 
-### What the person sees
+### What the person sees for a whole authorization (later)
 
 The page, the API and the record show the state as it is:
 

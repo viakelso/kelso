@@ -72,6 +72,10 @@
     }
   ],
   "contract": 1,
+  "end_access": {
+    "instructions": "In Linear settings open Security & Access and revoke the authorized application or personal API key.",
+    "page": "https://linear.app/docs/security-and-access"
+  },
   "fence": {
     "default": [
       "https://api.linear.app/",
@@ -1387,7 +1391,7 @@
     }
   },
   "title": "Linear",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "watches": {
     "linear.comment.created": {
       "cadence": {

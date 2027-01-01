@@ -757,8 +757,12 @@ func TestTheRecordSaysWhatBecameOfTheCredentials(t *testing.T) {
 		"a broker of their own":          {[]string{noStore, strings.ReplaceAll(broker, "@s", "active")}, "not_confirmed/false/0/0"},
 		"one that was revoked":           {[]string{noStore, strings.ReplaceAll(broker, "@s", "revoked")}, "not_confirmed/false/0/0"},
 		"nobody ever had any":            {[]string{noStore}, "none/false/0/0"},
+		"two services": {[]string{strings.ReplaceAll(broker, "@s", "active"),
+			`UPDATE connections SET broker_id = 'brk_own', connector = CASE id WHEN 'con_active' THEN 'github' ELSE 'slack' END WHERE workspace_id = '@w' AND id IN ('con_active', 'con_disabled')`}, "not_confirmed/false/0/2"},
+		"an abandoned creation": {[]string{strings.ReplaceAll(broker, "@s", "active"),
+			`UPDATE connections SET broker_id = 'brk_own', status = 'removed', label = id WHERE workspace_id = '@w' AND id = 'con_pending'`}, "not_confirmed/false/0/0"},
 		"connections, one of them removed": {[]string{strings.ReplaceAll(broker, "@s", "active"),
-			`UPDATE connections SET broker_id = 'brk_own' WHERE workspace_id = '@w' AND id IN ('con_active', 'con_disabled')`,
+			`UPDATE connections SET broker_id = 'brk_own', connector = 'github' WHERE workspace_id = '@w' AND id IN ('con_active', 'con_disabled')`,
 			`UPDATE connections SET status = 'removed' WHERE workspace_id = '@w' AND id = 'con_disabled'`}, "not_confirmed/false/0/2"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -773,6 +777,32 @@ func TestTheRecordSaysWhatBecameOfTheCredentials(t *testing.T) {
 			w.round(week-time.Hour, week)
 			if got := w.credentials(a); got != c.want {
 				t.Errorf("the record and the home log say %q, want %q", got, c.want)
+			}
+			if name == "two services" {
+				n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1
+                    AND jsonb_array_length(service_access) = 2 AND service_access @> '[{"service":"github","not_ended":1},{"service":"slack","not_ended":1}]'`, string(a))
+				if n != 1 {
+					t.Fatal("accesses were not grouped by service")
+				}
+			}
+			if name == "an abandoned creation" {
+				n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND service_access = '[]'`, string(a))
+				if n != 1 {
+					t.Fatal("an abandoned creation became service access")
+				}
+			}
+			if name == "connections, one of them removed" {
+				// The workspace rows have gone; its permanent record and home log still agree without any account identity.
+				n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` r
+                    JOIN `+w.fix.Ident("audit_outbox")+` o ON o.entry->>'event' = $2 AND o.entry->'fields'->>'workspace' = r.workspace_id
+                    WHERE r.workspace_id = $1 AND r.service_access = o.entry->'fields'->'service_access'
+                    AND jsonb_array_length(r.service_access) = 1
+                    AND r.service_access->0->>'service' = 'github' AND r.service_access->0->>'not_ended' = '2'
+                    AND r.service_access->0->>'page' = 'https://github.com/settings/applications'
+                    AND (r.service_access->0) - 'service' - 'not_ended' - 'page' - 'instructions' = '{}'`, string(a), removal.EventCredentials)
+				if n != 1 {
+					t.Fatalf("missing permanent service guidance: %d", n)
+				}
 			}
 		})
 	}

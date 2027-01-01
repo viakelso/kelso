@@ -303,6 +303,14 @@ type ManagedConnection struct {
 	Scheduled       ScheduledLeft
 }
 
+// ServiceAccess is the deletion's count of accesses not ended at one service, without account identities.
+type ServiceAccess struct {
+	Service      string `json:"service"`
+	NotEnded     int64  `json:"not_ended"`
+	Page         string `json:"page"`
+	Instructions string `json:"instructions"`
+}
+
 // ScheduledLeft is what kelso couldn't delete at a service before the credential went, and which the service acts on by itself.
 type ScheduledLeft struct {
 	Count int

@@ -392,8 +392,8 @@ func (i *Identity) HasPoolStore(ctx context.Context, wsp ids.WorkspaceID) (has b
 // NoteOutside records, once, that nothing of the workspace is left outside the database that the deletion waits for. The database
 // refuses it while the workspace's store in a broker pool hasn't ended, and finds out what that says of its credentials:
 // "destroyed", "not_confirmed" or "none" (0074, 0079). unconfirmed: somebody else had some too. hostsConfirmed: when the last of the
-// workspace's browser hosts confirmed that it deleted its profiles, nil if none did. entry is written with it.
-func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, hostsConfirmed *time.Time, entry func(credentials string) (HomeEntry, error)) error {
+// workspace's browser hosts confirmed that it deleted its profiles, nil if none did. serviceAccess and entry are written with it.
+func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int64, unconfirmed bool, hostsConfirmed *time.Time, serviceAccess json.RawMessage, entry func(credentials string) (HomeEntry, error)) error {
 	detail, err := json.Marshal(map[string]any{"unconfirmed": unconfirmed, "confirmed_at": hostsConfirmed})
 	if err != nil {
 		return err
@@ -402,6 +402,11 @@ func (i *Identity) NoteOutside(ctx context.Context, wsp ids.WorkspaceID, gen int
 		var first bool
 		if err := tx.QueryRow(ctx, `SELECT kelso_removal_note($1, $2, $3, $4)`, string(wsp), gen, string(stepOutside), detail).Scan(&first); err != nil || !first {
 			return err
+		}
+		if serviceAccess != nil {
+			if _, err := tx.Exec(ctx, `SELECT kelso_removal_services($1, $2, $3)`, string(wsp), gen, serviceAccess); err != nil {
+				return err
+			}
 		}
 		is, err := identitydb.New(tx).GetWorkspaceRemoval(ctx, string(wsp))
 		if err != nil {

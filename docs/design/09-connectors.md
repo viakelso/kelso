@@ -1806,3 +1806,15 @@ Every connector must pass the kit:
   read routes.
 - **Secrets in errors**: injected canary secrets never appear in outputs, errors or summaries.
 - **Targets**: canonicalisation is idempotent, and all aliases of a target canonicalise to the same value.
+
+## Ending access at a service
+
+`end_access` carries manual guidance in the release manifest: `page` (a public HTTPS settings or help URL) and
+`instructions` (one plain sentence, at most 1024 characters). It contains no account names or workspace-specific URLs.
+Services people host themselves name the page on their own server in the sentence and link public instructions.
+Mail names the provider's account security or app-password controls: there is no universal password-revocation page.
+
+Only GitHub may declare `single_token: {kind: github_app_token, url: "https://api.github.com/applications/{client_id}/token"}`.
+The recipe's exact method, authentication, confirmation and eligibility are in [40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service).
+This metadata grants no callable operation and accepts no destination from an order. The first delivery publishes it
+without sending revocation requests. Unknown connectors still get their count and generic manual instructions.

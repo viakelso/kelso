@@ -8805,6 +8805,8 @@ export interface components {
              * @enum {string}
              */
             credentials?: "destroyed" | "not_confirmed" | "none";
+            /** @description In deleting and deleted, with credentials: counts of accesses not ended at each service and manual guidance, retained after the workspace is gone. An empty array means no known accesses; absent means this older deletion has no service inventory. No account names are retained. */
+            service_access?: components["schemas"]["ServiceAccess"][];
             /** @description With credentials destroyed: when the last of them were gone. */
             credentials_destroyed_at?: components["schemas"]["Time"];
             /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
@@ -8813,6 +8815,19 @@ export interface components {
             rows_removed_at?: components["schemas"]["Time"];
             /** @description In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing. */
             backups_until?: components["schemas"]["Time"];
+        };
+        ServiceAccess: {
+            /** @description Connector id; no account or connection identity is retained. */
+            service: string;
+            /**
+             * Format: int64
+             * @description Accesses kelso did not end at this service; destroying credentials does not end this access.
+             */
+            not_ended: number;
+            /** @description The release manifest's manual revocation page; empty for an unknown connector. */
+            page: string;
+            /** @description How the person can end access at the service; independent of other uses. */
+            instructions: string;
         };
         ManagedWorkspaceAnswer: components["schemas"]["ManagedWorkspace"] & {
             history: components["schemas"]["HistoryId"];

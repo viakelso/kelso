@@ -30,6 +30,10 @@
     "get_reads": false
   },
   "contract": 1,
+  "end_access": {
+    "instructions": "Ask BotFather to revoke the bot token; this ends access for everyone using that bot token.",
+    "page": "https://t.me/BotFather"
+  },
   "fence": {
     "default": [
       "https://api.telegram.org/"
@@ -1521,7 +1525,7 @@
     }
   ],
   "title": "Telegram",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "watches": {
     "telegram.update.membership_changed": {
       "cadence": {

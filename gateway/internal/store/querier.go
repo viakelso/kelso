@@ -1465,6 +1465,8 @@ type Querier interface {
 	RemovalLeftOutside(ctx context.Context, workspaceID string) (RemovalLeftOutsideRow, error)
 	RemovalRevokeFamilies(ctx context.Context, now time.Time, workspaceID string) (int64, error)
 	RemovalRevokePATs(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	// The same inventory as RemovalLeftOutside, grouped without account names or connection ids.
+	RemovalServiceAccess(ctx context.Context, workspaceID string) ([]RemovalServiceAccessRow, error)
 	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
 	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding). Those in but are left out.
 	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string, but []string) ([]string, error)

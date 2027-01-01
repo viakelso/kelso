@@ -155,6 +155,10 @@
       }
     ]
   },
+  "end_access": {
+    "instructions": "In your Google Account connections remove access for the app; this ends its access across the project.",
+    "page": "https://myaccount.google.com/connections"
+  },
   "fence": {
     "default": [
       "https://gmail.googleapis.com/gmail/v1/",
@@ -2374,7 +2378,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.26.0",
+  "version": "1.27.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

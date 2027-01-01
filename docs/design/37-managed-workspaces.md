@@ -1708,6 +1708,11 @@ allow is refused with that state's code:
   `external_id` may say something about a person, so kelso keeps nothing of it then, not even a hash: a deleted workspace
   is known by kelso's id only, and a search by its `external_id` finds nothing. Entries outside the workspace name it by
   kelso's id from the start. Only the operator's backups may still hold the `external_id`, as long as they hold the rows.
+- **Access not ended at services.** `service_access` in the workspace answer and permanent deletion record groups known
+  connections by service: `service`, `not_ended`, `page` and `instructions`. These counts say nothing of which accounts
+  they were; no account or connection identity is retained. The first delivery sends no revocation requests, so all known
+  accesses are counted. The page and sentence come from the release manifest and are the same regardless of other uses.
+  An empty array means no known accesses; absent on an older record means there is no inventory, not that access ended.
 - **What services still do by themselves.** A scheduled draft that couldn't be deleted goes out at its time, when nobody can look into
   the workspace any more. So the same record says how many there are, and of the first 100 the connection and the time
   (`scheduled_left`), for the product to tell its user. It says nothing of what they are. The record is kept for good, and these

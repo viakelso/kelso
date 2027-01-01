@@ -230,6 +230,39 @@ func (q *Queries) RemovalRevokePATs(ctx context.Context, now time.Time, workspac
 	return result.RowsAffected(), nil
 }
 
+const removalServiceAccess = `-- name: RemovalServiceAccess :many
+SELECT connector AS service, count(*)::bigint AS not_ended FROM connections
+WHERE workspace_id = $1 AND broker_id IS NOT NULL
+  AND NOT (status = 'removed' AND label = id)
+GROUP BY connector ORDER BY connector
+`
+
+type RemovalServiceAccessRow struct {
+	Service  string
+	NotEnded int64
+}
+
+// The same inventory as RemovalLeftOutside, grouped without account names or connection ids.
+func (q *Queries) RemovalServiceAccess(ctx context.Context, workspaceID string) ([]RemovalServiceAccessRow, error) {
+	rows, err := q.db.Query(ctx, removalServiceAccess, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RemovalServiceAccessRow{}
+	for rows.Next() {
+		var i RemovalServiceAccessRow
+		if err := rows.Scan(&i.Service, &i.NotEnded); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removalStopConnections = `-- name: RemovalStopConnections :many
 UPDATE connections SET
   status = CASE WHEN status IN ('active', 'pending') THEN 'disabled' ELSE status END,

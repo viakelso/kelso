@@ -83,9 +83,13 @@
 #   1.1.0  Item identities, users, common writes and the stream, as above.
 #   1.0.0  Conversations and messages: list, read, post.
 id: slack
-version: 1.36.0
+version: 1.37.0
 contract: 1
 title: "Slack"
+end_access:
+  page: https://slack.com/help/articles/360003125231-Remove-apps-and-custom-integrations-from-your-workspace
+  instructions: "In Slack Manage apps open the app configuration and revoke its authorization; this can end access beyond this connection."
+
 auth:
   variants:
     # A Slack app installed through the broker's OAuth flow. The bot token (xoxb-) is the one kept.

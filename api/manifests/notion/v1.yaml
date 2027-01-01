@@ -64,9 +64,13 @@
 #   1.5.0  Raw tier (31 Classify).
 #   1.4.0  Uploads: notion.file.upload. Needs the insert content capability, as notion.block.append.
 id: notion
-version: 1.16.0
+version: 1.17.0
 contract: 1
 title: Notion
+
+end_access:
+  page: https://www.notion.com/help/add-and-manage-connections-with-the-api
+  instructions: "In Notion settings open Connections and disconnect the integration, or revoke its token in the developer portal."
 
 auth:
   variants:

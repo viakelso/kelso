@@ -123,7 +123,7 @@ func TestFormerConfirmationAndPoolReconnect(t *testing.T) {
 			}
 			must(t, idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}))
 			must(t, idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}))
-			refusedWith(t, idn.NoteOutside(ctx, wsp, 1, false, nil, func(string) (store.HomeEntry, error) {
+			refusedWith(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(string) (store.HomeEntry, error) {
 				t.Error("an unconfirmed former store reached the outside note")
 				return store.HomeEntry{}, nil
 			}), "hasn't ended")
@@ -134,7 +134,7 @@ func TestFormerConfirmationAndPoolReconnect(t *testing.T) {
 			} else {
 				must(t, pools.FormerGone(ctx, wsp, "enr_a", 2))
 			}
-			must(t, idn.NoteOutside(ctx, wsp, 1, false, nil, func(got string) (store.HomeEntry, error) {
+			must(t, idn.NoteOutside(ctx, wsp, 1, false, nil, nil, func(got string) (store.HomeEntry, error) {
 				if got != word {
 					t.Errorf("the deletion says %s, want %s", got, word)
 				}

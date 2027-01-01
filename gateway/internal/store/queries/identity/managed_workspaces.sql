@@ -149,5 +149,5 @@ UPDATE managed_workspaces SET suspended_by_operator = false, changed_at = @now W
 
 -- name: ManagedRemovals :many
 -- What the records of the deletions of these workspaces say so far. log_after is until when the audit log stays at least.
-SELECT workspace_id, rows_removed_at, log_after, credentials, credentials_destroyed_at, scheduled_left, scheduled_items FROM workspace_removals
+SELECT workspace_id, rows_removed_at, log_after, credentials, credentials_destroyed_at, scheduled_left, scheduled_items, service_access FROM workspace_removals
 WHERE workspace_id = ANY(@workspaces::text[]) AND state <> 'open';

@@ -8692,6 +8692,9 @@ type ManagedWorkspace struct {
 	// RowsRemovedAt In deleted.
 	RowsRemovedAt *Time `json:"rows_removed_at,omitempty"`
 
+	// ServiceAccess In deleting and deleted, with credentials: counts of accesses not ended at each service and manual guidance, retained after the workspace is gone. An empty array means no known accesses; absent means this older deletion has no service inventory. No account names are retained.
+	ServiceAccess *[]ServiceAccess `json:"service_access,omitempty"`
+
 	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
 	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
 	// period. deleted: final; only the proof is left. Take an unknown state as not usable. x-kelso-transitions lists the
@@ -8750,6 +8753,9 @@ type ManagedWorkspaceAnswer struct {
 
 	// ScheduledLeft In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out.
 	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
+	// ServiceAccess In deleting and deleted, with credentials: counts of accesses not ended at each service and manual guidance, retained after the workspace is gone. An empty array means no known accesses; absent means this older deletion has no service inventory. No account names are retained.
+	ServiceAccess *[]ServiceAccess `json:"service_access,omitempty"`
 
 	// State creating: users and connect sessions can be made, nothing can be used. active: in use. suspended: nothing can be used,
 	// the credentials stay. deleting: the credentials are destroyed or about to be; can be restored within the grace
@@ -9977,6 +9983,21 @@ type SealTarget struct {
 
 // SensitiveText Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
 type SensitiveText string
+
+// ServiceAccess defines model for ServiceAccess.
+type ServiceAccess struct {
+	// Instructions How the person can end access at the service; independent of other uses.
+	Instructions string `json:"instructions"`
+
+	// NotEnded Accesses kelso did not end at this service; destroying credentials does not end this access.
+	NotEnded int64 `json:"not_ended"`
+
+	// Page The release manifest's manual revocation page; empty for an unknown connector.
+	Page string `json:"page"`
+
+	// Service Connector id; no account or connection identity is retained.
+	Service string `json:"service"`
+}
 
 // ServicePermissionSettings A connection's own entry; a category it leaves out follows the workspace's.
 type ServicePermissionSettings struct {

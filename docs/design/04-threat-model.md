@@ -658,3 +658,11 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 | In the `upstream` confirmation mode, whoever controls the OIDC provider or a user's provider credentials confirms as that user | accepted by an explicit admin setting; `passkey` mode is the default; `amr`/`acr` requirements narrow it | [ADR-0027](../adr/0027-confirmations-without-passkeys.md) |
 | An agent in a signed-in browser goes around the rules for single operations, and the provider sees everything in it (planned) | **high**; who may open a profile, approval where it is on, time limits, accounts with few rights | [38](38-browser-sessions.md#what-kelso-guarantees-and-what-it-doesnt) |
 | A compromised gateway reads what passes to kelso's own browser worker, typed passwords included (planned) | **high**; nothing is parsed, stored or logged at the gateway; the worker's own limits | [38, annex](38-browser-host.md#threats) |
+
+## Manual service revocation after workspace deletion
+
+The release manifest supplies the public revocation page and instructions; neither a workspace's config nor a broker
+report can substitute a destination in the permanent deletion record. That record holds service counts, not account
+names or connection ids. A missing historical inventory is unknown, and destruction never claims service revocation.
+The GitHub single-token recipe is release metadata only in the first delivery; it grants no operation or new outbound
+request. Its later executor is restricted by [40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service).

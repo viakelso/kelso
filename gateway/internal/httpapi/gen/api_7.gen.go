@@ -1263,6 +1263,21 @@ type RawHTTPRequest struct {
 // RequestPatternMatchGraphqlType defines model for RequestPattern.Match.Graphql.Type.
 type RequestPatternMatchGraphqlType string
 
+// ServiceAccess defines model for ServiceAccess.
+type ServiceAccess struct {
+	// Instructions How the person can end access at the service; independent of other uses.
+	Instructions string `json:"instructions"`
+
+	// NotEnded Accesses kelso did not end at this service; destroying credentials does not end this access.
+	NotEnded int64 `json:"not_ended"`
+
+	// Page The release manifest's manual revocation page; empty for an unknown connector.
+	Page string `json:"page"`
+
+	// Service Connector id; no account or connection identity is retained.
+	Service string `json:"service"`
+}
+
 // ServicePermissionSettings A connection's own entry; a category it leaves out follows the workspace's.
 type ServicePermissionSettings struct {
 	// ConfirmBy Who may decide an ask of write and outward; person is always listed. Risky actions are a person's.

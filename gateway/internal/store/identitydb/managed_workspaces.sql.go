@@ -545,7 +545,7 @@ func (q *Queries) ManagedChanges(ctx context.Context) ([]ManagedChangesRow, erro
 }
 
 const managedRemovals = `-- name: ManagedRemovals :many
-SELECT workspace_id, rows_removed_at, log_after, credentials, credentials_destroyed_at, scheduled_left, scheduled_items FROM workspace_removals
+SELECT workspace_id, rows_removed_at, log_after, credentials, credentials_destroyed_at, scheduled_left, scheduled_items, service_access FROM workspace_removals
 WHERE workspace_id = ANY($1::text[]) AND state <> 'open'
 `
 
@@ -557,6 +557,7 @@ type ManagedRemovalsRow struct {
 	CredentialsDestroyedAt *time.Time
 	ScheduledLeft          *int32
 	ScheduledItems         json.RawMessage
+	ServiceAccess          json.RawMessage
 }
 
 // What the records of the deletions of these workspaces say so far. log_after is until when the audit log stays at least.
@@ -577,6 +578,7 @@ func (q *Queries) ManagedRemovals(ctx context.Context, workspaces []string) ([]M
 			&i.CredentialsDestroyedAt,
 			&i.ScheduledLeft,
 			&i.ScheduledItems,
+			&i.ServiceAccess,
 		); err != nil {
 			return nil, err
 		}

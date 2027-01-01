@@ -180,6 +180,10 @@
     }
   ],
   "contract": 1,
+  "end_access": {
+    "instructions": "In Slack Manage apps open the app configuration and revoke its authorization; this can end access beyond this connection.",
+    "page": "https://slack.com/help/articles/360003125231-Remove-apps-and-custom-integrations-from-your-workspace"
+  },
   "fence": {
     "default": [
       "https://slack.com/api/"
@@ -2320,7 +2324,7 @@
     "history"
   ],
   "title": "Slack",
-  "version": "1.36.0",
+  "version": "1.37.0",
   "watches": {
     "slack.dm.message.created": {
       "cadence": {
