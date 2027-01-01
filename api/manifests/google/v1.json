@@ -158,6 +158,10 @@
       "https://www.googleapis.com/upload/drive/v3/",
       "https://gmail.googleapis.com/upload/gmail/v1/"
     ],
+    "mcp": [
+      "https://drivemcp.googleapis.com/mcp/v1",
+      "https://openidconnect.googleapis.com/v1/userinfo"
+    ],
     "oauth": [
       "https://oauth2.googleapis.com/token"
     ]
@@ -177,6 +181,18 @@
     "max_request_bytes": 1048576,
     "max_response_bytes": 5242880
   },
+  "mcp": [
+    {
+      "client": "own",
+      "daily": {
+        "calls": 5000,
+        "time_zone": "America/Los_Angeles",
+        "url": "https://developers.google.com/workspace/guides/quota-usage-tiers"
+      },
+      "id": "drive",
+      "url": "https://drivemcp.googleapis.com/mcp/v1"
+    }
+  ],
   "ops": [
     {
       "content": {
@@ -837,6 +853,241 @@
       ],
       "version": 1,
       "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].name": "items[*].owner"
+        },
+        "free_text": [
+          "items[*].name"
+        ],
+        "pii": {
+          "items[*].owner": "email"
+        }
+      },
+      "covers": [
+        "google.drive.file.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.drive.file.search",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "google.drive.file"
+      },
+      "kind": "read",
+      "rate_group": "drive",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files"
+        },
+        {
+          "rate_group": "drive_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "drive/search_files",
+            "returns": {
+              "files[*].createdTime": "string",
+              "files[*].fileSize": "string",
+              "files[*].id": "string",
+              "files[*].mimeType": "string",
+              "files[*].modifiedTime": "string",
+              "files[*].owner": "string",
+              "files[*].parentId": "string",
+              "files[*].shortcutDetails.targetFileId": "string",
+              "files[*].shortcutDetails.targetMimeType": "string",
+              "files[*].starred": "boolean",
+              "files[*].title": "string",
+              "files[*].trashed": "boolean",
+              "files[*].viewUrl": "string",
+              "nextPageToken": "string"
+            }
+          }
+        }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive"
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "name": "owner"
+        },
+        "free_text": [
+          "name"
+        ],
+        "pii": {
+          "owner": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.drive.file.get",
+      "identity": {
+        "id": "/id",
+        "type": "google.drive.file"
+      },
+      "kind": "read",
+      "rate_group": "drive",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}",
+          "raw_reads": [
+            "google.drive.file.get",
+            "google.drive.file.text.get"
+          ]
+        },
+        {
+          "rate_group": "drive_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "drive/get_file_metadata",
+            "returns": {
+              "createdTime": "string",
+              "fileSize": "string",
+              "id": "string",
+              "mimeType": "string",
+              "modifiedTime": "string",
+              "owner": "string",
+              "parentId": "string",
+              "shortcutDetails.targetFileId": "string",
+              "shortcutDetails.targetMimeType": "string",
+              "starred": "boolean",
+              "title": "string",
+              "trashed": "boolean",
+              "viewUrl": "string"
+            }
+          }
+        }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive"
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "free_text": [
+          "name",
+          "text"
+        ]
+      },
+      "covers": [
+        "google.drive.file.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "google.drive.file.text.get",
+      "identity": {
+        "id": "/id",
+        "type": "google.drive.file"
+      },
+      "kind": "read",
+      "rate_group": "drive",
+      "risk": 1,
+      "routes": [
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}",
+          "raw_reads": [
+            "google.drive.file.get",
+            "google.drive.file.text.get"
+          ]
+        },
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}/export"
+        },
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}/revisions/{revision}",
+          "raw_reads": [
+            "google.drive.file.get",
+            "google.drive.file.text.get"
+          ]
+        },
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}/comments",
+          "raw_reads": [
+            "google.drive.file.get",
+            "google.drive.file.text.get"
+          ]
+        },
+        {
+          "base": "https://www.googleapis.com/drive/v3/",
+          "method": "GET",
+          "path": "/files/{file}/comments/{comment}",
+          "raw_reads": [
+            "google.drive.file.get",
+            "google.drive.file.text.get"
+          ]
+        },
+        {
+          "rate_group": "drive_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "drive/read_file_content",
+            "returns": {
+              "fileContent": "string",
+              "title": "string"
+            }
+          }
+        },
+        {
+          "rate_group": "drive_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": true
+            },
+            "name": "drive/get_file_metadata",
+            "returns": {
+              "id": "string",
+              "mimeType": "string",
+              "title": "string"
+            }
+          }
+        }
+      ],
+      "scopes": [
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive"
+      ],
+      "version": 1,
+      "wire": "multi"
     },
     {
       "bind": [
@@ -1648,6 +1899,13 @@
       "assumption": "Google Drive API default limit of 12,000 queries per minute per user (200 per second); kelso assumes 5 per second, as for Calendar",
       "rps": 5
     },
+    "drive_tools": {
+      "assumption": "Google states no limit for each minute. About 35 calls of tools within a minute reached the limit of one user at its Gmail server (tried 2026-12); kelso assumes the same here and sends 30 at most",
+      "burst": 15,
+      "poll_share": 0.5,
+      "rps": 0.25,
+      "sources_at_cap": 1
+    },
     "gmail": {
       "assumption": "Gmail API limit of 6,000 quota units a minute for each user and project (Google's quota page, 2026-12). One request of this group's measure is 2 units, what users.history.list costs, so that a poll counts 1; rate_cost is a method's units halved and rounded up",
       "burst": 1500,
@@ -1804,7 +2062,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

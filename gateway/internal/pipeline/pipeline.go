@@ -1014,7 +1014,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	res, err := p.cfg.Runtime.Run(runCtx, rr)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered
 	if err != nil {
-		return CallResponse{}, r.refuseAfterSend(ctx, r.toolChanged(err), res)
+		return CallResponse{}, r.refuseAfterSend(ctx, r.countsAs(r.toolChanged(err)), res)
 	}
 	r.enter(StepShape)
 	out := res.Output

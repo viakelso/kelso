@@ -130,7 +130,13 @@ func TestLintRules(t *testing.T) {
 		{"op_raw_reads", func(m *Manifest) {
 			longList(m, []string{"github.issue.get"}).Covers = []string{"github.issue.get", "github.issue.list"}
 		}}, // one that no route returns
-		{"op_raw_reads", func(m *Manifest) { op(m, "github.issue.get").Routes[0].RawReads = []string{"github.repo.get"} }}, // no long read
+		{"op_raw_reads", func(m *Manifest) { op(m, "github.issue.get").Routes[0].RawReads = []string{"github.repo.get"} }}, // not itself
+		{"op_raw_reads", func(m *Manifest) {
+			op(m, "github.issue.get").Routes[0].RawReads = []string{"github.issue.get", "github.issue.comment.create"}
+		}}, // a write among them
+		{"op_raw_reads", func(m *Manifest) {
+			op(m, "github.issue.comment.create").Routes[0].RawReads = []string{"github.issue.comment.create"}
+		}}, // no read
 		{"op_long_read_account", func(m *Manifest) {
 			o := op(m, "github.issue.get")
 			o.Background, o.LongRead, m.Account = true, true, nil
@@ -443,10 +449,13 @@ func longList(m *Manifest, rawReads []string) *Op {
 	return o
 }
 
-// A long read whose routes name what they return passes.
+// A long read whose routes name what they return passes, and so does another read that names itself and what else a raw request
+// there returns.
 func TestLintRawReads(t *testing.T) {
 	m := load(t, "github")
 	longList(&m, []string{"github.issue.get"})
+	list := slices.IndexFunc(m.Ops, func(o Op) bool { return o.ID == "github.issue.list" })
+	m.Ops[list].Routes[0].RawReads = []string{"github.issue.list", "github.issue.get"}
 	for _, f := range Lint(m) {
 		if f.Code == "op_raw_reads" {
 			t.Errorf("%+v", f)

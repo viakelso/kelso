@@ -1,0 +1,35 @@
+{
+  "args": {
+    "text": "ann's plan"
+  },
+  "input": {
+    "text": "ann's plan"
+  },
+  "op": "google.drive.file.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "created": "2026-01-14T08:30:00Z",
+          "folder": "1FolderProjects00000000000000000",
+          "id": "1DocumentRoadmap0000000000000000",
+          "mime_type": "application/vnd.google-apps.document",
+          "modified": "2026-01-14T08:30:00Z",
+          "name": "Roadmap 2026",
+          "owner": "alice.tester@example.com",
+          "starred": true,
+          "url": "https://drive.google.com/file/d/1DocumentRoadmap0000000000000000/view"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/drive/v3/files?fields=files%28id%2Cname%2CmimeType%2Cparents%2Cowners%28emailAddress%29%2CcreatedTime%2CmodifiedTime%2Csize%2Cstarred%2Ctrashed%2CwebViewLink%2CshortcutDetails%28targetId%2CtargetMimeType%29%29%2CnextPageToken%2CincompleteSearch&includeItemsFromAllDrives=true&pageSize=20&q=trashed+%3D+false+and+fullText+contains+%27ann%5C%27s+plan%27&supportsAllDrives=true"
+    }
+  ],
+  "summary": "Search files in Google Drive in work: ann's plan –"
+}
