@@ -3,6 +3,7 @@
 // A second loopback server plays the workspace's identity provider on another origin, so a popup sent
 // there loses its opener under the admin's COOP as it does at a real provider.
 
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -68,6 +69,19 @@ export async function startMockServer(dist: string, port = 0): Promise<{ server:
   const server = createServer((req, res) => {
     void (async () => {
       const path = (req.url ?? "/").split("?")[0]!;
+      if (path.startsWith("/browser-view/")) {
+        const source = new URL("../../../../gateway/internal/browsers/", import.meta.url);
+        const script = readFileSync(new URL("viewer.js", source), "utf8");
+        const style = readFileSync(new URL("viewer.css", source), "utf8");
+        const socket = ref.origin.replace(/^http/, "ws") + "/v1/browser-viewers/" + path.slice("/browser-view/".length) + "/socket";
+        const hash = (value: string) => createHash("sha256").update(value).digest("base64");
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${hash(script)}'; style-src 'sha256-${hash(style)}'; connect-src ${socket}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+        });
+        res.end(readFileSync(new URL("viewer.html", source), "utf8").replace("{{STYLE}}", style).replace("{{SCRIPT}}", script).replace("{{.Socket}}", socket));
+        return;
+      }
       if (path.startsWith("/v1/") || path.startsWith("/__mock/") || path.startsWith("/auth/upstream/") || path.startsWith("/oauth/") || path.startsWith("/oauth2/") || path.startsWith("/.well-known/")) {
         if (!(await handleNode(req, res, ref.hs!, ref.origin))) {
           res.writeHead(404, { "Content-Type": "application/problem+json" });

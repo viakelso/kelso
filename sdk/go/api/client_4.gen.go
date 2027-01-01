@@ -3776,6 +3776,24 @@ func (r UpdateBrowserProfileResponse) StatusCode() int {
 	return 0
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBrowserProfileSignInResponse) GetJSON200() *BrowserPersonSession {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetBrowserProfileSignInResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EndBrowserProfileSignInResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetBrowserProfileUncertainResponse) StatusCode() int {
 	if r.HTTPResponse != nil {

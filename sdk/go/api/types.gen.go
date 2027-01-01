@@ -6078,6 +6078,17 @@ type BrowserHostTokenRequest struct {
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
 
+// BrowserPersonSession defines model for BrowserPersonSession.
+type BrowserPersonSession struct {
+	// Busy Another browser currently holds the profile.
+	Busy    bool    `json:"busy"`
+	EndsAt  *Time   `json:"ends_at,omitempty"`
+	Profile string  `json:"profile"`
+	Saved   bool    `json:"saved"`
+	Session *string `json:"session,omitempty"`
+	State   *string `json:"state,omitempty"`
+}
+
 // BrowserProfile defines model for BrowserProfile.
 type BrowserProfile struct {
 	CanManage           bool     `json:"can_manage"`
@@ -6175,6 +6186,14 @@ type BrowserSessionState string
 type BrowserSessionAddress struct {
 	// Url A WebSocket address for the Chrome DevTools Protocol, with what opens it.
 	Url string `json:"url"`
+}
+
+// BrowserViewerGrant defines model for BrowserViewerGrant.
+type BrowserViewerGrant struct {
+	// Address One-time secret in the fragment. Open only in the signed-in page, never log or persist.
+	Address   string `json:"address"`
+	ExpiresAt Time   `json:"expires_at"`
+	Viewer    string `json:"viewer"`
 }
 
 // BundleFollower defines model for BundleFollower.
@@ -12090,6 +12109,19 @@ type UpdateBrowserProfileParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// BeginBrowserProfileSignInJSONBody defines body for BeginBrowserProfileSignIn for application/json ContentType.
+type BeginBrowserProfileSignInJSONBody struct {
+	// Clean Start empty instead of keeping the existing sign-ins.
+	Clean   *bool `json:"clean,omitempty"`
+	LengthS *int  `json:"length_s,omitempty"`
+}
+
+// BeginBrowserProfileSignInParams defines parameters for BeginBrowserProfileSignIn.
+type BeginBrowserProfileSignInParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // OpenBrowserSessionJSONBody defines body for OpenBrowserSession for application/json ContentType.
 type OpenBrowserSessionJSONBody struct {
 	// Length How long the agent may use it: a Go duration in whole seconds, from 1m to 4h.
@@ -12667,6 +12699,9 @@ type ReleaseBrowserProfileJSONRequestBody ReleaseBrowserProfileJSONBody
 
 // UpdateBrowserProfileJSONRequestBody defines body for UpdateBrowserProfile for application/json ContentType.
 type UpdateBrowserProfileJSONRequestBody UpdateBrowserProfileJSONBody
+
+// BeginBrowserProfileSignInJSONRequestBody defines body for BeginBrowserProfileSignIn for application/json ContentType.
+type BeginBrowserProfileSignInJSONRequestBody BeginBrowserProfileSignInJSONBody
 
 // OpenBrowserSessionJSONRequestBody defines body for OpenBrowserSession for application/json ContentType.
 type OpenBrowserSessionJSONRequestBody OpenBrowserSessionJSONBody

@@ -281,6 +281,12 @@ type Querier interface {
 	// The workers that hold the workspace's deletion up: all of their profiles until they have confirmed that they deleted them, and those
 	// that may have a browser (open), which also keep the workspace from being sealed (kelso_seal_browser_profiles).
 	BrowserHostsLeft(ctx context.Context, workspaceID string) ([]BrowserHostsLeftRow, error)
+	BrowserPersonLatest(ctx context.Context, workspaceID string, connectionID string, personID string) ([]BrowserSession, error)
+	BrowserPersonRecordInsert(ctx context.Context, arg BrowserPersonRecordInsertParams) error
+	BrowserPersonSessionGet(ctx context.Context, workspaceID string, sessionID string) ([]BrowserPersonSession, error)
+	// A person's session and each viewer are changed only while holding its profile's lock.
+	BrowserPersonSessionInsert(ctx context.Context, arg BrowserPersonSessionInsertParams) error
+	BrowserPersonSessionSaved(ctx context.Context, now time.Time, workspaceID string, sessionID string) error
 	BrowserProfileActivate(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	BrowserProfileAtProvider(ctx context.Context, workspaceID string, providerID string, providerProfile string) ([]string, error)
 	// The profile's connection, the status of its browser host or provider, and whether the workspace is being deleted.
@@ -376,6 +382,11 @@ type Querier interface {
 	BrowserSessionsToEnd(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// What an unclear start does to the profile: its own choice, else the workspace's.
 	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)
+	BrowserViewerEnd(ctx context.Context, now time.Time, workspaceID string, iD string) error
+	BrowserViewerGet(ctx context.Context, workspaceID string, iD string) ([]BrowserViewerGetRow, error)
+	BrowserViewerInsert(ctx context.Context, arg BrowserViewerInsertParams) error
+	BrowserViewerUse(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
+	BrowserViewersEnd(ctx context.Context, now time.Time, workspaceID string, sessionID string) ([]string, error)
 	// KeptHoldsStop for browsers alone.
 	BrowsersHoldStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	BrowsersUnknown(ctx context.Context, workspaceID string, iD string) (int32, error)

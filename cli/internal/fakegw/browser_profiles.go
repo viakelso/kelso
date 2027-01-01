@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -150,4 +151,49 @@ func (g *Gateway) GetBrowserProfileUncertain(_ context.Context, r gen.GetBrowser
 		return gen.GetBrowserProfileUncertain200JSONResponse{Uncertain: append([]gen.BrowserProfileUncertain{}, v.Uncertain...)}, nil
 	}
 	return gen.GetBrowserProfileUncertaindefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, "browser profile"), StatusCode: 404}, nil
+}
+
+func (g *Gateway) GetBrowserProfileSignIn(_ context.Context, r gen.GetBrowserProfileSignInRequestObject) (gen.GetBrowserProfileSignInResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if v := g.profile(r.Profile); v != nil {
+		session := g.PersonSignIns[v.Id]
+		session.Profile = v.Id
+		return gen.GetBrowserProfileSignIn200JSONResponse(session), nil
+	}
+	return gen.GetBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, "browser profile"), StatusCode: 404}, nil
+}
+func (g *Gateway) BeginBrowserProfileSignIn(_ context.Context, r gen.BeginBrowserProfileSignInRequestObject) (gen.BeginBrowserProfileSignInResponseObject, error) {
+	if !g.checkStepUp(r.Params.KelsoStepUp, kelso.StepUpRequest{Method: "POST", Route: "/v1/browser-profiles/{profile}/sign-in", Params: map[string]string{"profile": r.Profile}, Body: r.Body}) {
+		return gen.BeginBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse{Body: Prob("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if v := g.profile(r.Profile); v != nil {
+		if g.PersonSignIns == nil {
+			g.PersonSignIns = map[string]gen.BrowserPersonSession{}
+		}
+		length := 900
+		if r.Body.LengthS != nil {
+			length = *r.Body.LengthS
+		}
+		session := gen.BrowserPersonSession{Profile: v.Id, Session: new("brs_person"), State: new("person"), EndsAt: new(g.now().Add(time.Duration(length) * time.Second))}
+		g.PersonSignIns[v.Id] = session
+		return gen.BeginBrowserProfileSignIn200JSONResponse(session), nil
+	}
+	return gen.BeginBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, "browser profile"), StatusCode: 404}, nil
+}
+func (g *Gateway) EndBrowserProfileSignIn(_ context.Context, r gen.EndBrowserProfileSignInRequestObject) (gen.EndBrowserProfileSignInResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if v := g.profile(r.Profile); v != nil {
+		session := g.PersonSignIns[v.Id]
+		session.Profile = v.Id
+		if session.Session != nil {
+			session.State = new("ending")
+			g.PersonSignIns[v.Id] = session
+		}
+		return gen.EndBrowserProfileSignIn200JSONResponse(session), nil
+	}
+	return gen.EndBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, "browser profile"), StatusCode: 404}, nil
 }

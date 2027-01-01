@@ -95,3 +95,26 @@ test("putting away unconfirmed deletion hides the profile without confirming des
   await expect(page.getByText(/This removed profile was put away/)).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Data deletion is unconfirmed" })).toBeVisible();
 });
+
+
+test("sign in immediately after creating a profile, review destruction once and wait for saved confirmation", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/browser-profiles");
+  await page.getByLabel("Name", { exact: true }).fill("personal");
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await confirmStepUp(page, "Create a browser profile");
+  await expect(page.getByRole("heading", { name: "Sign in to your accounts" })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel("Session length (minutes)").fill("20");
+  await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
+  await expect(page.getByTestId("step-up-review")).toContainText("Destroy existing cookies and site storage");
+  await confirmStepUp(page, "Sign in to browser profile");
+  await expect(page.getByRole("button", { name: "Open live browser", exact: true })).toBeVisible();
+  await expect(page.getByText(/Closing the live view does not end it/)).toBeVisible();
+  await axe(page, "phone sign-in controls");
+  const touches = (await mockLog()).stepUps.length;
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Open live browser", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Finish and save sign-ins", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "The worker confirmed your sign-ins are saved" })).toBeVisible();
+  expect((await mockLog()).stepUps).toHaveLength(touches);
+});

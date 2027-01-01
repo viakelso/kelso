@@ -506,6 +506,14 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
   can run after the profile was given to somebody else. Then two browsers run in one profile until the late one is found and ended, and newer
   sign-ins can be replaced ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
 
+The person's live viewer uses a response-header sandbox with an opaque origin on the gateway's origin; an error has the
+same sandbox. It displays bounded JPEG images through `createImageBitmap` and a canvas, never site HTML. Its first
+WebSocket message consumes a short-lived, profile-bound one-time secret; `Origin: null` alone permits nothing. The viewer
+has no API access, cookies, forms, popups or top navigation, and the gateway checks whether its input may pass.
+Using the gateway origin removes the extra origin boundary if a browser bug breaks the viewer's opaque sandbox. The response-header sandbox and restrictive CSP otherwise isolate its bounded image viewer from gateway storage and APIs.
+Separate viewer origins can be added later. Pictures and keys are not stored or logged; the audit records only the
+person's sign-in to the profile. A viewer lost in a reload or a bad connection can be replaced without ending that session.
+
 [38](38-browser-sessions.md#threats) has the full table. The CLI wrapper gives one live local process ownership of an identical browser request with an operating-system
 lock. Automatic cleanup preserves person control under the gateway's profile lock, and neither an unread output pipe
 nor descendants of a command without a controlling terminal can keep cancellation from reaching session cleanup.

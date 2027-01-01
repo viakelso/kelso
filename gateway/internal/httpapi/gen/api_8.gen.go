@@ -2997,6 +2997,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/settings", wrapper.UpdateBrowserProfile)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-profiles/{profile}/uncertain", wrapper.GetBrowserProfileUncertain)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/release", wrapper.ReleaseBrowserProfile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-profiles/{profile}/sign-in", wrapper.GetBrowserProfileSignIn)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/sign-in", wrapper.BeginBrowserProfileSignIn)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/sign-in/viewer", wrapper.OpenBrowserProfileViewer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/sign-in/end", wrapper.EndBrowserProfileSignIn)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-sessions", wrapper.OpenBrowserSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-sessions/{session}", wrapper.GetBrowserSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-sessions/{session}/address", wrapper.GetBrowserSessionAddress)
@@ -3658,6 +3662,13 @@ type ReleaseBrowserProfileRequestObject struct {
 	Profile string `json:"profile"`
 	Params  ReleaseBrowserProfileParams
 	Body    *ReleaseBrowserProfileJSONRequestBody
+}
+
+type GetBrowserProfileSignIn200JSONResponse BrowserPersonSession
+
+type OpenBrowserProfileViewerdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
 }
 
 type GetBrowserSessionRequestObject struct {

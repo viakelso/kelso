@@ -857,6 +857,17 @@ type BrowserHostToken struct {
 	TrustBundleHash Hash `json:"trust_bundle_hash"`
 }
 
+// BrowserPersonSession defines model for BrowserPersonSession.
+type BrowserPersonSession struct {
+	// Busy Another browser currently holds the profile.
+	Busy    bool    `json:"busy"`
+	EndsAt  *Time   `json:"ends_at,omitempty"`
+	Profile string  `json:"profile"`
+	Saved   bool    `json:"saved"`
+	Session *string `json:"session,omitempty"`
+	State   *string `json:"state,omitempty"`
+}
+
 // BrowserProfileWorker defines model for BrowserProfileWorker.
 type BrowserProfileWorker struct {
 	Id   string `json:"id"`
@@ -4136,6 +4147,31 @@ func (response ReleaseBrowserProfile200JSONResponse) VisitReleaseBrowserProfileR
 	return err
 }
 
+type GetBrowserProfileSignInRequestObject struct {
+	Profile string `json:"profile"`
+}
+
+type BeginBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type OpenBrowserProfileViewerResponseObject interface {
+	VisitOpenBrowserProfileViewerResponse(w http.ResponseWriter) error
+}
+
+func (response OpenBrowserProfileViewerdefaultApplicationProblemPlusJSONResponse) VisitOpenBrowserProfileViewerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
@@ -5336,6 +5372,18 @@ type StrictServerInterface interface {
 	// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 	// (POST /v1/browser-profiles/{profile}/settings)
 	UpdateBrowserProfile(ctx context.Context, request UpdateBrowserProfileRequestObject) (UpdateBrowserProfileResponseObject, error)
+	// GetBrowserProfileSignIn Read your latest sign-in session and save confirmation.
+	// (GET /v1/browser-profiles/{profile}/sign-in)
+	GetBrowserProfileSignIn(ctx context.Context, request GetBrowserProfileSignInRequestObject) (GetBrowserProfileSignInResponseObject, error)
+	// BeginBrowserProfileSignIn Start an exclusive sign-in session on an own worker (person and step-up).
+	// (POST /v1/browser-profiles/{profile}/sign-in)
+	BeginBrowserProfileSignIn(ctx context.Context, request BeginBrowserProfileSignInRequestObject) (BeginBrowserProfileSignInResponseObject, error)
+	// EndBrowserProfileSignIn End your sign-in session and ask the worker to save the profile.
+	// (POST /v1/browser-profiles/{profile}/sign-in/end)
+	EndBrowserProfileSignIn(ctx context.Context, request EndBrowserProfileSignInRequestObject) (EndBrowserProfileSignInResponseObject, error)
+	// OpenBrowserProfileViewer Open a one-time live viewer for your sign-in session.
+	// (POST /v1/browser-profiles/{profile}/sign-in/viewer)
+	OpenBrowserProfileViewer(ctx context.Context, request OpenBrowserProfileViewerRequestObject) (OpenBrowserProfileViewerResponseObject, error)
 	// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
 	// (GET /v1/browser-profiles/{profile}/uncertain)
 	GetBrowserProfileUncertain(ctx context.Context, request GetBrowserProfileUncertainRequestObject) (GetBrowserProfileUncertainResponseObject, error)

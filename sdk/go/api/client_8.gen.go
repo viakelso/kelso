@@ -505,6 +505,36 @@ func (c *Client) GetStepUpHandOff(ctx context.Context, challengeId string, reqEd
 	return c.Client.Do(req)
 }
 
+// GetBrowserProfileSignIn Read your latest sign-in session and save confirmation.
+//
+// Corresponds with GET /v1/browser-profiles/{profile}/sign-in (the `GetBrowserProfileSignIn` operationId).
+func (c *Client) GetBrowserProfileSignIn(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBrowserProfileSignInRequest(c.Server, profile)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OpenBrowserProfileViewer Open a one-time live viewer for your sign-in session.
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/sign-in/viewer (the `OpenBrowserProfileViewer` operationId).
+func (c *Client) OpenBrowserProfileViewer(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOpenBrowserProfileViewerRequest(c.Server, profile)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListMCPTools List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
 //
 // Design 31 Custom MCP servers. The broker, which holds the connection's credential, lists the tools of each
@@ -1943,6 +1973,40 @@ func NewGetBrowserProfileRequest(server string, profile string) (*http.Request, 
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewOpenBrowserProfileViewerRequest constructs an http.Request for the OpenBrowserProfileViewer method
+func NewOpenBrowserProfileViewerRequest(server string, profile string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "profile", profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-profiles/" + pathParam0 + "/sign-in/viewer"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -3545,6 +3609,36 @@ func (r ReleaseBrowserProfileResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+type GetBrowserProfileSignInResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserPersonSession
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BeginBrowserProfileSignInResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetBody returns the raw response body bytes
+func (r OpenBrowserProfileViewerResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r OpenBrowserProfileViewerResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
 }
 
 // StatusCode returns HTTPResponse.StatusCode

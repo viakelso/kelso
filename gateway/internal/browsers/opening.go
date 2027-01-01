@@ -307,7 +307,7 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 		return Opened{}, err
 	}
 	b := store.BrowserSession{WorkspaceID: string(s.cfg.Workspace), ID: ids.New(ids.PrefixBrowserSession), ConnectionID: con.ID,
-		FamilyID: string(p.Family), WorkSessionID: string(p.Session), Purpose: r.Purpose, StartUrl: r.StartURL,
+		FamilyID: new(string(p.Family)), WorkSessionID: new(string(p.Session)), Purpose: r.Purpose, StartUrl: r.StartURL,
 		LengthS: int32(r.Length / time.Second), State: stateAsked} //nolint:gosec // at most MaxLength (check)
 	d := s.descriptor(con, b.Purpose, b.StartUrl, int(b.LengthS))
 	in, err := input(b)
@@ -541,13 +541,13 @@ func (p *profile) open(b *store.BrowserSession, approval string, by core.Princip
 	if len(queue) >= MaxQueue {
 		return kelso.New(problem.Conflict, "too many sessions wait for this browser profile")
 	}
-	if own, err := p.q.BrowserSessionsQueuedBy(p.ctx, b.WorkspaceID, b.ConnectionID, b.FamilyID); err != nil {
+	if own, err := p.q.BrowserSessionsQueuedBy(p.ctx, b.WorkspaceID, b.ConnectionID, deref(b.FamilyID)); err != nil {
 		return err
 	} else if own >= MaxQueueEach {
 		return kelso.New(problem.Conflict, "too many sessions of this person wait for this browser profile")
 	}
 	// It will read pages that kelso never sees.
-	if err := p.s.cfg.Taints.RaiseIn(p.ctx, p.q, p.s.cfg.Workspace, core.SessionID(b.WorkSessionID), core.TaintBase); err != nil {
+	if err := p.s.cfg.Taints.RaiseIn(p.ctx, p.q, p.s.cfg.Workspace, core.SessionID(deref(b.WorkSessionID)), core.TaintBase); err != nil {
 		return err
 	}
 	if n, err := p.q.BrowserSessionQueue(p.ctx, p.now, optional(approval), b.WorkspaceID, b.ID); err != nil {
@@ -598,7 +598,7 @@ func (s *Service) of(ctx context.Context, p core.Principal, id string, fn func(p
 		if err != nil {
 			return err
 		}
-		if len(rows) != 1 || p.Family == "" || rows[0].FamilyID != string(p.Family) || rows[0].WorkSessionID != string(p.Session) {
+		if len(rows) != 1 || p.Family == "" || deref(rows[0].FamilyID) != string(p.Family) || deref(rows[0].WorkSessionID) != string(p.Session) {
 			return notFound("browser session")
 		}
 		return s.changeIn(ctx, q, rows[0].ConnectionID, func(p *profile) error {

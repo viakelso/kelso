@@ -151,7 +151,7 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			round, cancel := context.WithTimeout(ctx, 50*time.Second) // the rest of its minute is for what is due next
 			defer cancel()
 			failed := g.browsers.Sweep(round)
-			next, err := g.nextDue(ctx, wsp, dues{"browser_profiles.lease_end": 0, "browser_sessions.queued_at": browsers.MaxWait})
+			next, err := g.nextDue(ctx, wsp, dues{"browser_profiles.lease_end": 0, "browser_sessions.queued_at": browsers.MaxWait, "browser_person_sessions.ends_at": 0})
 			if failed != nil {
 				return 0, &jobs.Partly{Next: next, Err: errors.Join(failed, err)}
 			}

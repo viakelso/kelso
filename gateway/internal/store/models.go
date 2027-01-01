@@ -483,6 +483,17 @@ type BrowserHost struct {
 	LastConnection    int64
 }
 
+type BrowserPersonSession struct {
+	WorkspaceID string
+	SessionID   string
+	UserID      string
+	WebSession  *string
+	LoginFamily *string
+	Scopes      []string
+	EndsAt      time.Time
+	SavedAt     *time.Time
+}
+
 type BrowserProfile struct {
 	WorkspaceID         string
 	ConnectionID        string
@@ -535,8 +546,8 @@ type BrowserSession struct {
 	ID            string
 	ConnectionID  string
 	Place         int64
-	FamilyID      string
-	WorkSessionID string
+	FamilyID      *string
+	WorkSessionID *string
 	ApprovalID    *string
 	Purpose       string
 	StartUrl      string
@@ -552,6 +563,19 @@ type BrowserSession struct {
 	EndedAt       *time.Time
 	AgentToken    []byte
 	AgentNumber   *int64
+	PersonID      *string
+}
+
+type BrowserViewer struct {
+	WorkspaceID string
+	ID          string
+	SessionID   string
+	UserID      string
+	Control     bool
+	SecretHash  []byte
+	ExpiresAt   time.Time
+	UsedAt      *time.Time
+	EndedAt     *time.Time
 }
 
 type CallStart struct {
