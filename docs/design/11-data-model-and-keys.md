@@ -300,7 +300,7 @@ can't, so a pool's store doesn't open with it.
 
 ## Deletion and crypto-shredding
 
-- **Workspace deletion** (planned; beginning, restoring and the job are built, nothing starts one yet) removes every row of a workspace,
+- **Workspace deletion** (planned; beginning, restoring and the job are built, but no deletion ends yet) removes every row of a workspace,
   the audit log at a time of its own. No single moment ends all writing by itself: a gateway may be off, or hang in the
   middle of a request, and go on later. So the database keeps two marks for each workspace, and its triggers check them
   before every insert and update, on both sides (`workspace_fences`, and `workspace_removals` in the identity schema):
@@ -361,7 +361,10 @@ can't, so a pool's store doesn't open with it.
     time, so it doesn't hold them up. One that fails is tried again after pauses that grow up to 5 minutes, and the others go on
     meanwhile. The job begins within a minute of an order, also of one from another process. The gateway's log names a deletion
     that hangs or fails with the step, and so it does with a deletion that waits
-    for brokers and browser hosts to confirm. The steps after the grace period are:
+    for brokers and browser hosts to confirm.
+    **Today no deletion gets past its grace period:** the gateway holds each one before the first of these steps and says so once
+    in its log, because parts that a deletion needs aren't built yet ([#138](https://github.com/viakelso/kelso/issues/138)). Such a
+    workspace stays closed, and can't be restored any more: a restore goes by the grace period alone. The steps after it are:
     1. **Final:** from here on a restore is refused, and only then is anything ended that can't be given back. Exactly one of the
        two wins when they meet. Before it, the job signs the log to its end once more, and a log for which that fails stops the
        deletion. It does so during the grace period too, at once and then every hour. When that fails, the gateway's log says at

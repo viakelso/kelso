@@ -532,6 +532,13 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
 			return g.keeper.EndAll(ctx, wsp, last)
 		},
+		// No deletion ends before all of these are there. The pull request that brings the last one takes this out, with a test
+		// of a whole deletion from the request to the removed rows (#138):
+		//   - the order to a browser host to delete the workspace's profiles;
+		//   - saying that a browser worker is gone for good, in the API and by the operator for a workspace in deletion;
+		//   - the notice about drafts that nobody could delete;
+		//   - the operator's commands for the pin of the audit log.
+		Hold: true,
 		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
 		Log:  log}); err != nil {
 		return err

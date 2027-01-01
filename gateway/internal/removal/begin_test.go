@@ -611,6 +611,51 @@ func TestNothingEndsBeforeItIsFinal(t *testing.T) {
 	}
 }
 
+// As long as kelso can't finish deletions, one whose grace period is over stays as it is, and the log says so once. What was final
+// before goes on, and so does every one once the hold is gone.
+func TestAHeldDeletionIsNotMadeFinal(t *testing.T) {
+	w := newWorld(t)
+	var log bytes.Buffer
+	w.cfg.Log, w.cfg.Hold = slog.New(slog.NewTextHandler(&log, nil)), true
+	a := w.workspace("alice")
+	w.used(a)
+	w.kept = 1
+	before := w.connections(a)
+	w.order(removal.Order{Workspace: a, By: "app_one", Kid: "k1", NoGrace: true})
+	r := w.remover()
+	for range 2 {
+		next, err := r.Round(t.Context())
+		w.must(err)
+		if next <= 0 || next > removal.LogAgain {
+			t.Errorf("looks again in %v", next)
+		}
+	}
+	stores := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("pool_stores")+` WHERE workspace_id = $1 AND state = 'active'`, string(a))
+	if got := w.connections(a); got != before || !strings.Contains(got, "active active") || w.tries != 0 || stores != 1 {
+		t.Errorf("connections: %s, before: %s; asked %d times to end drafts, %d stores in use", got, before, w.tries, stores)
+	}
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND state = 'closed' AND final_at IS NULL`, string(a)); n != 1 {
+		t.Error("the deletion is final")
+	}
+	if s := log.String(); strings.Count(s, "can't finish deletions yet") != 1 || !strings.Contains(s, "workspace="+string(a)) {
+		t.Errorf("the log says %s", s)
+	}
+	final := w.workspace("bob")
+	w.begin(final, 0)
+	w.must(w.idn.NoteRemoval(t.Context(), final, 1, store.RemovalNote{Step: store.StepFinal}))
+	if _, err := r.Round(t.Context()); err != nil || w.tries != 1 {
+		t.Errorf("the drafts of the one that was final before were to be ended %d times, %v", w.tries, err)
+	}
+	w.cfg.Hold, w.kept = false, 0
+	w.over(a, 10*time.Minute)
+	if _, err := w.remover().Round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NOT NULL`, string(a)); n != 1 {
+		t.Error("without the hold it isn't final either")
+	}
+}
+
 // The workspace's store in a broker pool, and the credentials in it, go before anything of the workspace is sealed, however long the
 // pool is away. Its word counts only at the connection it was given at: a pool that came back from a backup since has the store again.
 func TestTheDeletionWaitsForTheStore(t *testing.T) {
