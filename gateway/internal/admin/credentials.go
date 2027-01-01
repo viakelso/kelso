@@ -119,7 +119,9 @@ func (e execution) fields(f map[string]any) {
 func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, con string, act grant.Action,
 	ca *brokerv1.CredentialAction) (*brokerv1.CredentialResult, execution, error) {
 	wsp := a.cfg.Workspace
-	begins := act.Op == "put" || act.Op == "rotate" || act.Op == "oauth.begin"
+	// A broker-host flow first reaches the gateway at completion. Reserve its slot before the call too,
+	// so a concurrent destruction order covers the result before anybody hears that sign-in succeeded.
+	begins := act.Op == "put" || act.Op == "rotate" || act.Op == "oauth.begin" || act.Op == "oauth.complete"
 	var began *core.SignInStart
 	if begins {
 		start, err := a.cfg.Hub.SignInBegins(ctx, wsp, brk, con, act.Slot)
@@ -136,7 +138,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 			a.cfg.Log.Warn("a refused sign-in still counts as under way", "workspace", string(wsp), "connection", con, "err", serr)
 		}
 	}
-	if err == nil && (begins || act.Op == "oauth.complete") {
+	if err == nil && begins {
 		// Also when the caller has gone: the broker has the sign-in.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialTmo)
 		defer cancel()

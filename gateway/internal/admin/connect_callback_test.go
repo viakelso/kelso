@@ -2,6 +2,9 @@ package admin_test
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,5 +68,42 @@ func TestOAuthCallbackDoesNotCompleteAStagedAttempt(t *testing.T) {
 	}
 	if len(w.broker.actions) != 0 {
 		t.Fatal("staged callback reached ordinary OAuth completion")
+	}
+}
+
+// A flow begun on the broker host has no gateway sign-in reservation until its public callback arrives.
+func TestBrokerHostCallbackReservesItsSignIn(t *testing.T) {
+	for _, noPlace := range []bool{false, true} {
+		t.Run(fmt.Sprint("no place ", noPlace), func(t *testing.T) {
+			w := newWorld(t)
+			con := w.create("work", gen.ShortcutReadOnly, nil).Id
+			state := string(w.broker.brk) + "." + con + "." + base64.RawURLEncoding.EncodeToString([]byte(canary.New("host-state")))
+			w.broker.states[state] = con
+			if noPlace {
+				w.broker.noPlace = kelso.New(problem.Conflict, "no place is left")
+			}
+			code := canary.New("host-callback")
+			out, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: &code}})
+			if noPlace {
+				if kelso.CodeOf(err) != problem.OAuthStateUnknown {
+					t.Fatalf("callback without a place: %s", kelso.CodeOf(err))
+				}
+				if len(w.broker.grants) != 0 {
+					t.Fatal("a callback without a reservation reached the broker")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			location := out.(gen.OauthCallback303Response).Headers.Location
+			if location == nil || !strings.Contains(*location, "result=connected") {
+				t.Fatal("the broker-host callback did not connect")
+			}
+			want := []string{fmt.Sprintf("begins %s default, sent 0", con), fmt.Sprintf("numbered %s default 1 of 1, sent 1", con)}
+			if !slices.Equal(w.broker.signIns, want) {
+				t.Fatalf("sign-in bookkeeping: %q, want %q", w.broker.signIns, want)
+			}
+		})
 	}
 }
