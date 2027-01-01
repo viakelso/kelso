@@ -18,6 +18,7 @@ var cliOnly = map[string]bool{
 	"verify":          true, // a downloaded release, offline (scripts/release/signing.md)
 	"oauth-app setup": true, // prints the setup guide embedded in the CLI; reads discovery and the connection at most
 	"mcp pin":         true, // the tool list, then the permission settings (preview, step-up, save)
+	"continue":        true, // the next pages of an op's read
 	"init":            true, // config.toml from the connections and catalog of each profile (34 kelso init)
 }
 

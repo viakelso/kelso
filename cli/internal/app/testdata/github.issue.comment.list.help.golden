@@ -29,6 +29,7 @@ Flags:
   --name VALUE                Repository name without the owner, in lower case.
   --number N                  Issue or pull request number.
   --owner VALUE               Repository owner: a user or organisation login, in lower case.
+  --all                       read every page: one JSON item a line, waiting when told to; an interrupted read goes on with `kelso continue`
   --input JSON|-|@file        the whole input as a JSON object; fields and flags override its fields
 
 Output: complete, items, next (--fields a,b.c keeps some; --envelope adds screening, decision, account)

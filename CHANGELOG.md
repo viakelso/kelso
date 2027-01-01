@@ -30,6 +30,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - `null` in `truncated` can also mean that the service cuts at this length without saying so: the field may then be whole.
 - Background work, such as a long read, comes after a connection's other requests. When it gets no room for more than a
   minute beyond the wait it was told, its `rate_limited` answer says so in `detail`, with the number of minutes.
+- `--all` on the command line reads every page of an operation that has pages: one JSON item a line on stdout, everything
+  else on stderr. It waits when it is told to. An interrupted read goes on with the short command it prints,
+  `kelso continue <read>`; items may then come twice, but none is left out. An input field named `all`, as of
+  `github.notification.list`, now has the flag `--in-all`.
 - `github.repo.activity.list` reads everything written or changed in a GitHub repository since a time, page by page: issues,
   pull requests with their reviews, comments and review comments. The last page gives a `resume` to read on from later, and
   every page says in `not_covered` what such a read can't show or may have missed, for now also that reviews may be
