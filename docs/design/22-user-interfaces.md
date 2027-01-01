@@ -128,6 +128,10 @@ download.
 | Tier-2 MCP servers | import, classify, accept tools by `tool@hash`, stop | tool descriptions shown as plain text |
 | Settings and health | instance info, build digest, release verification status, plugin endpoints, backups status | read-mostly |
 
+Until they connect their first device or agent, a new member's Home links directly to Connect a CLI or agent and to Team. An approval list offers **View request**
+when the person cannot decide it, and **Review and approve** when they can. A device's address is labelled as what
+reached the gateway; it may belong to a container or proxy and does not identify a computer or person.
+
 ### Agent permissions
 
 Built in the web admin ([30](30-agent-permissions.md#permission-settings),

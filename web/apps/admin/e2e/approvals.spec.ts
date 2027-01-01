@@ -30,6 +30,21 @@ test("approve one approval: the statement is shown, signed and executed", async 
   expect(JSON.parse(decision!.requestBody)).toMatchObject({ verdict: "approve", comment: "ship it", preview_opened: true });
 });
 
+test("a requester gets a view link when somebody else must decide", async ({ signedIn: page }) => {
+  const id = "apr_zzzzzzzzzzzzzzzzzzzzzzzzzz";
+  const who = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+  await page.request.post("/__mock/approval", {
+    headers: { "Kelso-Client": "web-admin" },
+    data: { id, op: "github.issue.update@1", summary: "A request for somebody else to decide", requester: { root: who, leaf: who, chain: [who] }, can_decide: false, can_decide_with_passkey: false },
+  });
+  await go(page, "/approvals");
+  const row = page.getByTestId(`approval-${id}`);
+  await expect(row.getByRole("link", { name: "Review and approve", exact: true })).toHaveCount(0);
+  await row.getByRole("link", { name: "View request", exact: true }).click();
+  await expect(page.getByTestId("approval")).toContainText("A request for somebody else to decide");
+  await expect(page.getByRole("button", { name: "Approve with passkey", exact: true })).toHaveCount(0);
+});
+
 test("deny an approval without a passkey", async ({ signedIn: page }) => {
   await go(page, "/approvals/apr_commentonecommentonecomm");
   await page.getByRole("button", { name: "Deny" }).click();
