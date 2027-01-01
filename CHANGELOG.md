@@ -11,6 +11,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   account, a removed user and a credential out of reach: the person may still need to remove access at the service.
   No compatibility field is retained.
 
+- People connect accounts to a managed workspace: a product sends them to a page on the gateway in its own style, they
+  sign in at the service, and the product completes the session with a one-use code. The five connect-session and
+  connector operations answer, and discovery names `connect_sessions`. `listManagedConnectors` takes an optional `workspace`;
+  without it `offered` is absent where only a workspace's pool knows. A session can fail with `refresh_required`.
+
 - A managed user's token and its derived agents can read their identity and their own accepted personal accounts
   in the authenticated workspace, without what concerns only the operator. Reads follow token constraints and the host's
   connector ceiling; ordinary apps keep their existing consent checks.
@@ -18,8 +23,7 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - The managed Connect engine now uses the real pool staging protocol and schedules its retries and cleanup. Public OAuth
   callbacks find the pool workspace, and accepted completion publishes the account transactionally. Accepted activation
   retries recover after a lost answer without extending deadlines. Settled unused proposals follow ordinary removal,
-  and policy entries and default locks are written only for a newly activated account. Connect API routes
-  remain unavailable while their browser adapter and managed-user integration are completed.
+  and policy entries and default locks are written only for a newly activated account.
 
 - A managed sign-in can be cancelled even when its begin answer was lost, without reopening sign-in after access ends.
   The broker accepts an unknown-number drop with the original binding and expires cancellations for never-begun attempts.
@@ -28,8 +32,7 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   text is refused explicitly before sending any of it, instead of silently changing or dropping characters.
 
 - The managed-account session engine now keeps repeatable broker orders and transactional cleanup, with host-controlled
-  return addresses and branding (`admin managing-apps connect-settings`). The public Connect routes remain unavailable
-  until the browser and pool integration is complete. Ended attempts discard callback and unaccepted account data
+  return addresses and branding (`admin managing-apps connect-settings`). Ended attempts discard callback and unaccepted account data
   immediately; broker retries run concurrently after local deadlines, and an explicit same-browser retry can replace
   an unaccepted return code without extending its deadline. Unchanged polls do not rewrite stored data.
 
@@ -54,11 +57,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
 
-- Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
+- Discovery now advertises `managed_workspaces` with a stable database `history`.
 
 - Pool brokers offer Slack OAuth with shared app/workspace rate limits, staged activation and rotating tokens.
   A read-only connection can retain accumulated Slack rights while the broker still refuses writes; ending one
-  store leaves other stores using the same installation intact. Customer Connect routes are unchanged.
+  store leaves other stores using the same installation intact.
 
 - Pool brokers can stage sealed mail passwords with editable per-try servers and one login/password for IMAP and
   optional SMTP. Activation makes them usable; probes send no test message. Offers include local provider defaults,
@@ -764,13 +767,12 @@ This will be the first public release. **There is no upgrade path from an instal
   to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
 - The README distinguishes registered apps that work with existing kelso accounts from managed customer-account
-  connections, which still need the fake. The sample guide names the source SDK, TypeScript runner, store and HTTPS
+  connections. The sample guide names the source SDK, TypeScript runner, store and HTTPS
   return handler it needs; design 37 labels its implemented parts accurately.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
-  document. A gateway serves only its first part: an app's own token and its keys, and creating, reading, listing,
-  suspending, deleting and restoring its workspaces, setting their policy, adding and removing their users, and asking what
-  became of a request. The other operations answer 501
-  `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
+  document. A gateway serves an app's own token and its keys, and creating, reading, listing, suspending, deleting and
+  restoring its workspaces, setting their policy, adding and removing their users, and asking what became of a request.
+  A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
   suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). A deleted one goes

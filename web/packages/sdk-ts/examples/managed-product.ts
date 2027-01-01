@@ -1,5 +1,5 @@
 // The smallest product built on managed workspaces (docs/design/37-managed-workspaces.md): one workspace per customer,
-// accounts connected on kelso's page, calls in a user's name. Not built yet: a gateway answers 501 not_implemented.
+// accounts connected on kelso's page, calls in a user's name.
 //
 // It runs on the product's server. The act key, the user tokens and the DPoP keys stay here: an agent must not be able to
 // read them, and gets no tool that sends requests of its choice with them, because kelso can't tell its calls from the
