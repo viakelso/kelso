@@ -1,5 +1,5 @@
-// Package loginstate changes a login in the gateway's database in a way no request does, so end-to-end tests need no SQL of
-// their own. It lives under testkit, the one surface outside the store allowed to touch SQL.
+// Package loginstate changes a login, or the name of a connection that logins hold, in the gateway's database in a way no request
+// does, so end-to-end tests need no SQL of their own. It lives under testkit, the one surface outside the store allowed to touch SQL.
 package loginstate
 
 import (
@@ -31,6 +31,18 @@ func LimitLender(ctx context.Context, db *testkit.DB, agent string, connections 
 	}
 	if n := tag.RowsAffected(); n != 1 {
 		return fmt.Errorf("%d logins changed, want 1", n)
+	}
+	return nil
+}
+
+// NameConnection gives a connection a name that another one had before, which kelso refuses. It fails unless the connection exists.
+func NameConnection(ctx context.Context, db *testkit.DB, id, name string) error {
+	tag, err := db.Admin.Exec(ctx, `UPDATE connections SET label = $1 WHERE id = $2`, name, id)
+	if err != nil {
+		return err
+	}
+	if n := tag.RowsAffected(); n != 1 {
+		return fmt.Errorf("%d connections renamed, want 1", n)
 	}
 	return nil
 }
