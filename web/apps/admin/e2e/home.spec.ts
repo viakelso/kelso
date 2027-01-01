@@ -147,13 +147,13 @@ test("home on a fresh install: the setup steps lead, each linking to where it is
   const setup = page.getByTestId("home-setup");
   await expect(setup).toBeVisible();
   await expect(page.getByTestId("home-verdict")).toHaveCount(0);
-  // Every step, from the gateway's state: the recovery key leads, and the banner that otherwise asks for it stays away.
-  for (const id of ["recovery", "broker", "connection", "credential", "permissions", "agent"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "todo");
-  await expect(setup.getByTestId("setup-recovery")).toHaveAttribute("aria-current", "step");
+  // Recovery is available on Account, but is not offered before a connection works.
+  for (const id of ["broker", "connection", "credential", "permissions", "agent"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "todo");
+  await expect(setup.getByTestId("setup-broker")).toHaveAttribute("aria-current", "step");
   // The choice comes before the first connection, which would complete it.
-  expect(await setup.getByRole("listitem").evaluateAll((xs) => xs.map((x) => x.getAttribute("data-testid")))).toEqual(["recovery", "broker", "permissions", "connection", "credential", "agent"].map((id) => `setup-${id}`));
+  expect(await setup.getByRole("listitem").evaluateAll((xs) => xs.map((x) => x.getAttribute("data-testid")))).toEqual(["broker", "permissions", "connection", "credential", "agent"].map((id) => `setup-${id}`));
   await expect(page.getByTestId("home-recovery-key")).toHaveCount(0);
-  await expect(setup).toContainText("0 of 6 steps done");
+  await expect(setup).toContainText("0 of 5 steps done");
   await axe(page, "home with the setup steps");
   // A step that isn't the current one links to its page by its title.
   await expect(setup.getByRole("link", { name: "Choose what agents may do" })).toHaveAttribute("href", "/settings/permissions");
@@ -203,21 +203,27 @@ test("home: a pending connection waits for review and still needs somebody", asy
 });
 
 test("home: the setup steps follow the gateway, can be hidden in this browser and shown again", async ({ signedIn: page }) => {
-  // The seeded world: a broker, working connections and a signed-in CLI; only the recovery key is missing.
+  // Keep the first-client step open while working connections trigger the separate recovery reminder.
+  await page.route((u) => ["/v1/me/devices", "/v1/admin/apps"].includes(u.pathname), (route) => route.fulfill({ json: { items: [] } }));
+  await page.route((u) => u.pathname === "/v1/admin/connection-health", async (route) => {
+    const response = await route.fetch();
+    const data = await response.json() as { items: { credential: { state: string } }[] };
+    await route.fulfill({ response, json: { ...data, items: data.items.slice(0, 1).map((r) => ({ ...r, state: "ok", credential: { ...r.credential, state: "ok" }, issues: [] })) } });
+  });
+  await page.reload();
   const setup = page.getByTestId("home-setup");
-  await expect(setup.getByTestId("setup-recovery")).toHaveAttribute("aria-current", "step");
-  for (const id of ["broker", "connection", "credential", "permissions", "agent"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "done");
+  await expect(setup.getByTestId("setup-agent")).toHaveAttribute("aria-current", "step");
+  for (const id of ["broker", "connection", "credential", "permissions"]) await expect(setup.getByTestId(`setup-${id}`)).toHaveAttribute("data-state", "done");
   await expect(setup.getByTestId("setup-permissions")).toContainText("Choose what agents may do");
-  await expect(setup).toContainText("5 of 6 steps done");
-  // With the core steps done, the verdict shows as well.
+  await expect(setup).toContainText("4 of 5 steps done");
   await expect(page.getByTestId("home-verdict")).toBeVisible();
-  await setup.getByRole("link", { name: "Save the recovery key" }).click();
+  await page.getByTestId("home-recovery-key").getByRole("link", { name: "Save the recovery key" }).click();
   await expect(page).toHaveURL(/\/account#recovery-key$/);
 
   await go(page, "/");
   await setup.getByTestId("home-setup-hide").click();
   await expect(setup).toHaveCount(0);
-  // Hidden, the recovery key's own banner asks for it again.
+  // Hiding setup does not dismiss the independent recovery reminder.
   await expect(page.getByTestId("home-recovery-key")).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
@@ -323,4 +329,45 @@ test("home: an end that comes near while the page is open is named, with what to
   await go(page, "/");
   await soon.getByRole("link", { name: "Make a new login for the agent." }).click();
   await expect(page).toHaveURL(/\/connect$/);
+});
+
+
+test("recovery is offered after a connection works, then persists until its owner puts it away", async ({ signedIn: page, violations }) => {
+  let working = false;
+  let unavailable = false;
+  await page.route((u) => u.pathname === "/v1/admin/connection-health", async (route) => {
+    if (unavailable) return route.fulfill({ status: 503, json: { code: "unavailable", title: "Unavailable" } });
+    const response = await route.fetch();
+    const data = await response.json() as { items: { state: string; issues: unknown[] }[] };
+    await route.fulfill({ response, json: { ...data, items: data.items.slice(0, 1).map((r) => ({ ...r, state: working ? "ok" : "failing", issues: [] })) } });
+  });
+  await go(page, "/account");
+  await expect(page.getByTestId("recovery-key").getByRole("button", { name: "Make a recovery key" })).toBeVisible();
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith("kelso.recovery-reminder.")) localStorage.removeItem(key);
+  });
+  await go(page, "/");
+  const reminder = page.getByTestId("home-recovery-key");
+  await expect(reminder).toHaveCount(0);
+  await expect(page.getByTestId("setup-recovery")).toHaveCount(0);
+  working = true;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(reminder).toBeVisible();
+  await expect(reminder).toContainText("Without it, a lost gateway host can't be restored from backup.");
+  await axe(page, "recovery reminder after the first working connection");
+  working = false;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(reminder).toBeVisible();
+  unavailable = true;
+  await go(page, "/approvals");
+  await expect(reminder).toBeVisible();
+  await page.reload();
+  await expect(reminder).toBeVisible();
+  await reminder.getByRole("button", { name: "Put this reminder away", exact: true }).click();
+  await expect(reminder).toHaveCount(0);
+  await page.reload();
+  await expect(reminder).toHaveCount(0);
+  await go(page, "/account");
+  await expect(page.getByTestId("recovery-key").getByRole("button", { name: "Make a recovery key" })).toBeVisible();
+  expect(new Set(violations.splice(0))).toEqual(new Set(["console: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"]));
 });

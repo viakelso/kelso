@@ -27,9 +27,10 @@ test("enrolling at /enrol, the URL init prints, lands on the inbox", async ({ pa
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(page).toHaveURL(/\/approvals$/);
   await expect(page.getByText("There is no page here.")).toHaveCount(0);
-  // The installer says the admin asks for the recovery key next: the inbox it lands on leads there too (ADR-0045).
-  await page.getByTestId("home-recovery-key").getByRole("link", { name: "Save the recovery key" }).click();
-  await expect(page).toHaveURL(/\/account#recovery-key$/);
+  await expect(page.getByTestId("home-recovery-key")).toHaveCount(0);
+  // Account still offers recovery for a person who wants it before connecting a service.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account", exact: true }).click();
+  await expect(page.getByTestId("recovery-key")).toBeVisible();
 });
 
 test("an enrol code works once", async ({ page, violations, authenticator }) => {

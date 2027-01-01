@@ -624,6 +624,9 @@ case "$*" in
 	exit 0 ;;
 *' stop -t 60 gateway') [ -z "${FAKE_STOP_FAILS:-}" ] || exit 1; : >"$log.stopped"; exit 0 ;;
 *' up -d gateway') rm -f "$log.stopped"; exit 0 ;;
+*' run --rm -T broker manage set confirmed')
+	[ -z "${FAKE_MANAGE_FAILS:-}" ] || exit 1
+	: >"$log.confirmed"; exit 0 ;;
 *' up -d broker') : >"$log.asked"; exit 0 ;;
 *' exec -T broker /usr/local/bin/kelso connection list') printf '%s\n' "${FAKE_CONNECTIONS:-[]}"; exit 0 ;;
 *' exec -T broker /usr/local/bin/kelso status')
@@ -729,7 +732,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 		}
 		calls := readLog(t, log)
 		if !strings.Contains(calls, "broker join --gateway "+origin+" --gateway-identity "+fakeGID+
-			" --trust-bundle-hash sha256:0123abcd --ca-file /run/secrets/kelso_ca\n") {
+			" --trust-bundle-hash sha256:0123abcd --ca-file /run/secrets/kelso_ca --allow-changes\n") {
 			t.Fatalf("the broker wasn't joined with the CA mounted in its container:\n%s", calls)
 		}
 		// It waited for the broker it installed: a status without a running broker (the first answer) isn't enough, nor
@@ -745,7 +748,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 		// The broker registered, the installer waited for the owner's enrolment (the first check fails), approved that
 		// broker with its own SAS, and only then the join went on.
 		if order := regexp.MustCompile(`(?s)broker join [^\n]* --register-only\n.*enrol-code --check\n.*enrol-code --check\n` +
-			`.*admin approve-broker --broker brk_fake --sas AAAAA-BBBBB-CCCCC-DDDDD\n.*broker join [^\n]* /run/secrets/kelso_ca\n.*up -d broker\n`); !order.MatchString(calls) {
+			`.*admin approve-broker --broker brk_fake --sas AAAAA-BBBBB-CCCCC-DDDDD\n.*broker join [^\n]* /run/secrets/kelso_ca --allow-changes\n.*broker manage set confirmed\n.*up -d broker\n`); !order.MatchString(calls) {
 			t.Fatalf("the installer didn't register, wait, approve its broker and join, in this order:\n%s", calls)
 		}
 		// The token init minted reached the broker as a file mounted for each run of the join, removed afterwards.
@@ -756,7 +759,7 @@ func TestInstallerComposeFlow(t *testing.T) {
 			t.Error("the join token was left in secrets/")
 		}
 		// The recovery key is handed over in the web admin (ADR-0045): the installer points there and prints none.
-		if !strings.Contains(out, "save the recovery key") || strings.Contains(out, "kelso-recovery") || strings.Contains(out, "Join command") {
+		if !strings.Contains(out, "Account always offers the recovery key") || strings.Contains(out, "kelso-recovery") || strings.Contains(out, "Join command") {
 			t.Fatalf("the installer didn't point at the recovery key, printed one, or asked for a join command:\n%s", out)
 		}
 		want, _ := os.ReadFile(filepath.Join(composeDir, "compose.yaml"))
@@ -1334,7 +1337,8 @@ func TestInstallBinaryMode(t *testing.T) {
 		"chown root:kelso-gateway " + filepath.Join(dir, "etc", "gateway", "tls_cert.pem"),
 		"runuser -u kelso-gateway -- " + filepath.Join(prefix, "kelso-gateway") + " init --json --origin " + w.origin + "\n",
 		"runuser -u kelso-broker -- " + filepath.Join(prefix, "kelso-broker") + " join --gateway " + w.origin,
-		" --binding-only\n",
+		" --binding-only --allow-changes\n",
+		"runuser -u kelso-broker -- " + filepath.Join(prefix, "kelso-broker") + " manage set confirmed\n",
 	} {
 		if !bytes.Contains(rl, []byte(want)) {
 			t.Errorf("as root, the installer didn't %q:\n%s", want, rl)

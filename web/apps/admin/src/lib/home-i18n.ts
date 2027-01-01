@@ -16,8 +16,9 @@ const en = {
   refresh: "Refresh",
   recovery: {
     title: "Save the gateway's recovery key",
-    body: "Without it, a lost gateway host can't be restored from backup. It takes a minute, and it is shown only once.",
+    body: "Without it, a lost gateway host can't be restored from backup.",
     action: "Save the recovery key",
+    dismiss: "Put this reminder away",
   },
   verdict: {
     needs: (n: number) => `${n} ${n === 1 ? "thing needs" : "things need"} you`,

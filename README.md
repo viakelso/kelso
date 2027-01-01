@@ -43,14 +43,22 @@ export PATH="$PWD/dist/bin:$PATH"
 sh deploy/install.sh --mode binary --release-url "file://$PWD/dist/release" --insecure-skip-verify
 ```
 
-At a terminal the installer asks who will open kelso: only this computer, or others too. It keeps the chosen address;
-changing it today takes a fresh installation. `--origin` gives that address without the question. Passkeys belong to
-that address. Without a certificate of your own the installer makes a local CA: trust it in your browser first
-([how to trust it](deploy/README.md#trusting-the-local-ca)). Passkeys cannot work through a certificate error.
+A plain install stays on this computer at `https://localhost:8443`. `--origin` gives an address for others;
+`--interactive` asks the configuration questions. The chosen address is kept: changing it today takes a fresh
+installation, and passkeys belong to that address.
 
-Open the printed address, enrol with the code it gives, and keep the recovery key that Home offers once. The installer
-starts the broker on the same host and approves it after you enrol. Its final lines give the address and the CLI login
-command, including the gateway identity. [Deployment](deploy/README.md) covers the install folder and host commands.
+Without a certificate of your own the installer makes a local CA. It shows the exact trust commands and asks for
+one yes before using macOS's system keychain, or Linux's NSS database and system store. System tools handle any
+administrator password. `--no-prompts` or no terminal prints the manual commands without changing trust;
+`--trust-ca` supplies consent in advance. [Deployment](deploy/README.md#trusting-the-local-ca) explains the stores,
+manual import and removal. Passkeys cannot work through a certificate error.
+
+Open the printed address and enrol with its code. The installer starts and approves the broker on this host.
+For a default local passkey install, the broker checks your confirmation of each new connection's exact record;
+you choose its access on that connection's first page. Existing installations keep their limits.
+The final lines give the address and CLI login command. Account always offers the recovery key; Home reminds you
+once a connection works, until you save the key or put the reminder away.
+[Deployment](deploy/README.md) covers the install folder and host commands.
 
 ## Connect one account
 

@@ -729,14 +729,20 @@ This will be the first public release. **There is no upgrade path from an instal
   list` and `show` quote each name with its kind outside the quotes and keep each ID separately, also with `--plain`.
   Agents and apps don't get the names.
 - Approval lists at a terminal leave out columns that are empty in every row. `--plain` keeps its fixed columns.
-- The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
+- A plain local passkey install asks no configuration questions. Its new broker verifies the owner's exact connection
+  record before it can be used; choose its access on the first connection page. Existing installs keep their limits.
+  Local CA trust has a command preview and one explicit consent, with manual commands when declined or unattended.
+  `--trust-ca` supplies consent in advance; `--untrust-ca` previews removal of only this install's recorded additions.
+  The recovery-key reminder starts after a connection works and can be put away; Account always offers the key.
+- With `--interactive`, an address for other computers or sign-in without passkey confirmations, the installer asks
+  whether connections added in the browser may also change things. Yes lets new connections write,
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
-  No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
+  No, no answer and an unattended install in those modes keep them read-only. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
 - The pages give a host's commands in the form that works there: with Docker Compose, the scripts in the install folder. The
   CLI's sign-in line on the Connect page has `--tls-binding-only` where the gateway's certificate is from a private CA.
   Invites and the page for a new member warn while kelso runs at an address that only its own computer reaches.
-- At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address.
+- With `--interactive` the installer asks who will open kelso: only this computer, or others too, and then under which address.
   `--origin` answers it. It no longer asks about a first connection: add it in the browser. Every run, an upgrade too,
   ends with the address to open and the CLI's sign-in line. The address is kept for good; a different `--origin` is
   refused before files are written. A resumed setup repeats CA trust instructions while the owner has no way in.
