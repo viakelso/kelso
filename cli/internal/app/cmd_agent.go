@@ -87,11 +87,14 @@ func init() {
 		examples: []string{
 			"kelso agent limits triage",
 			"kelso agent limits triage --connections slack:read,github",
+			"kelso agent limits triage --add linear:read --remove github",
 			"kelso agent limits triage --read-only",
 			"kelso agent limits triage --connections all --read-write",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "agent", Required: true}}, Flags: []argv.Flag{
 			{Name: "connections", Kind: argv.String, Help: "the whole new list, as for `kelso agent token`: slack:read limits the agent to reading there, and `all` is every connection you can use, later ones too"},
+			{Name: "add", Kind: argv.String, Help: "connections to add to what it has, comma-separated, each with a limit if you want one (slack:read); the rest stays"},
+			{Name: "remove", Kind: argv.String, Help: "connections to take away, comma-separated; the rest stays"},
 			{Name: "read-only", Kind: argv.Bool, Help: "the agent may only read, on every connection"},
 			{Name: "read-write", Kind: argv.Bool, Help: "take --read-only back: the agent may change things where its connections allow it"},
 		}},
@@ -167,36 +170,36 @@ func sayLimit(name string, limit []api.ActionCategory) string {
 	return name + " (only " + strings.Join(words, ", ") + ")"
 }
 
-// splitLimits takes the limits off the connections of --connections (slack:read+write). What the gateway would refuse is refused
+// splitLimits takes the limits off the connections of a flag such as --connections (slack:read+write). What the gateway would refuse is refused
 // here, before an agent is registered.
-func splitLimits(items []string) ([]string, api.ConnectionRights, error) {
+func splitLimits(flag string, items []string) ([]string, api.ConnectionRights, error) {
 	var conns []string
 	may, named := api.ConnectionRights{}, map[string]bool{}
 	for _, item := range items {
 		ref, words, limited := strings.Cut(item, ":")
 		ref = strings.TrimSpace(ref)
 		if ref == "" {
-			return nil, nil, clierr.Usage("--connections: " + output.Clean(item) + " names no connection")
+			return nil, nil, clierr.Usage(flag + ": " + output.Clean(item) + " names no connection")
 		}
 		if _, before := may[ref]; named[ref] && (limited || before) {
-			return nil, nil, clierr.Usage("--connections names " + output.Clean(ref) + " twice, with a limit")
+			return nil, nil, clierr.Usage(flag + " names " + output.Clean(ref) + " twice, with a limit")
 		}
 		conns, named[ref] = append(conns, ref), true
 		if !limited {
 			continue
 		}
 		if ref == "all" {
-			return nil, nil, clierr.Usage("--connections all takes no limit: name the connections, or give --read-only, which holds on every one")
+			return nil, nil, clierr.Usage(flag + " all takes no limit: name the connections, or give --read-only, which holds on every one")
 		}
 		for _, w := range strings.Split(words, "+") {
 			c := api.ActionCategory(strings.TrimSpace(w))
 			if !c.Valid() {
-				return nil, nil, clierr.Usage("--connections " + output.Clean(item) + ": after the colon come read, write, outward and high_risk, joined by +")
+				return nil, nil, clierr.Usage(flag + " " + output.Clean(item) + ": after the colon come read, write, outward and high_risk, joined by +")
 			}
 			may[ref] = append(may[ref], c)
 		}
 		if !slices.Contains(may[ref], api.ActionCategoryRead) {
-			return nil, nil, clierr.Usage("--connections " + output.Clean(item) + ": add read, since most changes read their target first")
+			return nil, nil, clierr.Usage(flag + " " + output.Clean(item) + ": add read, since most changes read their target first")
 		}
 	}
 	return conns, may, nil
@@ -205,7 +208,7 @@ func splitLimits(items []string) ([]string, api.ConnectionRights, error) {
 // agentConnections are the connections of --connections, nil for all, and the limits of some of them. With bundles there may be
 // none beside them.
 func agentConnections(inv *invocation, bundles []string) ([]string, api.ConnectionRights, error) {
-	conns, may, err := splitLimits(splitList(inv.str("connections")))
+	conns, may, err := splitLimits("--connections", splitList(inv.str("connections")))
 	switch {
 	case err != nil:
 		return nil, nil, err
@@ -660,7 +663,7 @@ func agentsNamed(s *session) named[api.Agent] {
 }
 
 // limitsByID are conns and may with each connection by its id: a change of an agent's limits takes no names.
-func limitsByID(ctx context.Context, inv *invocation, s *session, conns []string, may api.ConnectionRights) ([]string, api.ConnectionRights, error) {
+func limitsByID(ctx context.Context, inv *invocation, s *session, flag string, conns []string, may api.ConnectionRights) ([]string, api.ConnectionRights, error) {
 	if conns == nil {
 		return nil, may, nil
 	}
@@ -672,7 +675,7 @@ func limitsByID(ctx context.Context, inv *invocation, s *session, conns []string
 		}
 		limit, limited := may[ref]
 		if _, before := limits[id]; slices.Contains(out, id) && (limited || before) {
-			return nil, nil, clierr.Usage("--connections names " + output.Clean(ref) + " twice, with a limit")
+			return nil, nil, clierr.Usage(flag + " names " + output.Clean(ref) + " twice, with a limit")
 		}
 		if limited {
 			limits[id] = limit
@@ -688,11 +691,19 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 	if inv.flag("read_only") && inv.flag("read_write") {
 		return clierr.Usage("give one of --read-only and --read-write")
 	}
+	edit, err := limitsEditOf(inv)
+	if err != nil {
+		return err
+	}
+	if inv.flag("read_only") {
+		if err := onlyReads(edit.may); err != nil {
+			return err
+		}
+	}
 	var conns []string
 	var may api.ConnectionRights
 	listed := inv.res.Set["connections"]
 	if listed {
-		var err error
 		if conns, may, err = agentConnections(inv, nil); err != nil {
 			return err
 		}
@@ -706,7 +717,7 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	if conns, may, err = limitsByID(ctx, inv, s, conns, may); err != nil {
+	if conns, may, err = limitsByID(ctx, inv, s, "--connections", conns, may); err != nil {
 		return err
 	}
 	ref := inv.str("agent")
@@ -719,7 +730,8 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	now := *cur.JSON200
-	if !listed && !inv.flag("read_only") && !inv.flag("read_write") {
+	rights := inv.flag("read_only") || inv.flag("read_write")
+	if !listed && edit.empty() && !rights {
 		if now.Differ {
 			inv.note("Its logins have different limits; this is what they may do together.")
 		}
@@ -728,7 +740,16 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 		}
 		return inv.print(now, nil)
 	}
-	rights := inv.flag("read_only") || inv.flag("read_write")
+	if !edit.empty() {
+		if conns, may, err = edit.apply(ctx, inv, s, now); err != nil {
+			return err
+		}
+		if !rights && !changes(now, conns, may) {
+			inv.note("The agent has that already; nothing changes.")
+			return inv.print(now, nil)
+		}
+		listed = true
+	}
 	switch {
 	case now.Following && now.Differ && inv.flag("read_write") && !now.ReadOnly: // each login keeps its own right
 		inv.note("--read-write changes nothing: one of the agent's logins may change things already, and a login that only reads stays that way. " +

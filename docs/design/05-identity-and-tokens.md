@@ -477,7 +477,8 @@ is for an agent with a login of its own, whose key and login stay; what was [len
 - Only its person, on the web or after `kelso login --admin`. An agent can't change its own limits today.
 - The request carries the whole: the list, the rights on each connection, whether it only reads, and the version it was made from
   (`If-Match`). It names connections by their ids, since a name can lead to another one by the time the change is made; the CLI
-  takes names and looks them up. Of two windows the second gets a conflict. Operations, addresses and the end of the login aren't touched.
+  takes names and looks them up. `--add` and `--remove` there name single connections: the CLI reads the list, changes it and sends the
+  whole with that version. Of two windows the second gets a conflict. Operations, addresses and the end of the login aren't touched.
 - The gateway compares every login of the agent before and after. **If each loses or keeps, it holds at once,** without a confirmation: whoever
   takes something away shouldn't be held up. **If any gains anything,** also when the same change takes something else away, it needs a
   [confirmation](#confirmations) that shows before and after, and it can't give more than the person's own login has: its scopes, the raw doors'

@@ -442,7 +442,8 @@ This will be the first public release. **There is no upgrade path from an instal
   `GET` and `PUT /v1/agents/{agent}/limits`. It keeps its key and login. Taking something away holds at once; anything more takes
   your passkey and can take up to 10 minutes. What the agent lent to others loses with it, and gets back no more than it was lent.
   From a login that follows access bundles you can take connections this way, for good, and it goes on following; more comes from
-  the bundle or a new login.
+  the bundle or a new login. `kelso agent limits <agent> --add slack:read --remove github` changes single connections and leaves
+  the rest.
 - A login whose stored limits a gateway can't read, for example after going back to an older version, is refused. The Devices page,
   `kelso devices list` and the API (`limits_unreadable`) say so, and don't show it as a login without a limit.
 - The CLI and the Go SDK keep an agent's login for `/mcp` when the gateway refuses it for a while, for example while it is
