@@ -1,0 +1,42 @@
+{
+  "args": {
+    "text": "ann's plan"
+  },
+  "input": {
+    "text": "ann's plan"
+  },
+  "op": "google.drive.file.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "created": "2026-01-14T08:30:00Z",
+          "folder": "1FolderProjects00000000000000000",
+          "id": "1DocumentRoadmap0000000000000000",
+          "mime_type": "application/vnd.google-apps.document",
+          "modified": "2026-01-14T08:30:00Z",
+          "name": "Roadmap 2026",
+          "owner": "alice.tester@example.com",
+          "starred": true,
+          "url": "https://drive.google.com/file/d/1DocumentRoadmap0000000000000000/view"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "arguments": {
+          "excludeContentSnippets": true,
+          "pageSize": 20,
+          "query": "trashed = false and fullText contains 'ann\\'s plan'"
+        },
+        "tool": "search_files"
+      },
+      "method": "TOOL",
+      "url": "https://drivemcp.googleapis.com/mcp/v1"
+    }
+  ],
+  "summary": "Search files in Google Drive in work: ann's plan –"
+}

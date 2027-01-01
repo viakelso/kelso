@@ -1,0 +1,23 @@
+{
+  "args": {
+    "id": "nosuchfile"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "service",
+    "message": "File not found: nosuchfile.",
+    "status": 404
+  },
+  "input": {
+    "id": "nosuchfile"
+  },
+  "op": "google.drive.file.text.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 404,
+      "url": "https://www.googleapis.com/drive/v3/files/nosuchfile?fields=id%2Cname%2CmimeType%2Cparents%2Cowners%28emailAddress%29%2CcreatedTime%2CmodifiedTime%2Csize%2Cstarred%2Ctrashed%2CwebViewLink%2CshortcutDetails%28targetId%2CtargetMimeType%29&supportsAllDrives=true"
+    }
+  ],
+  "summary": "Read the text of Google Drive file nosuchfile in work"
+}

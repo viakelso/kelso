@@ -75,8 +75,11 @@ ORDER BY p.connection_id;
 -- name: BrowserHostGet :many
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id;
 
--- name: BrowserHostConnected :one
-UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = @workspace_id AND id = @id RETURNING connection;
+-- name: BrowserHostConnected :many
+-- A new connection's number, for an active host only. A pause or a withdrawal raises the number under the same row
+-- lock, so a connection either gets its number before it, and counts for nothing after it, or gets none.
+UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
+RETURNING connection;
 
 -- name: BrowserHostLock :many
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
@@ -92,7 +95,22 @@ SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND key_id = @key
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND name = @name AND status <> 'gone';
 
 -- name: BrowserHostList :many
-SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id ORDER BY name, id LIMIT 1000;
+-- Hosts with the machine that their local token named, if any. pick, if given, picks one; owner, if given, keeps only
+-- that user's personal hosts. Withdrawn hosts and those that don't come back only with removed.
+SELECT sqlc.embed(h), t.local_machine FROM browser_hosts h
+  LEFT JOIN broker_join_tokens t ON t.workspace_id = h.workspace_id AND t.id = h.join_token_id
+WHERE h.workspace_id = @workspace_id AND (sqlc.narg(pick)::text IS NULL OR h.id = sqlc.narg(pick))
+  AND (sqlc.narg(owner)::text IS NULL OR h.scope = 'personal' AND h.owner_user_id = sqlc.narg(owner))
+  AND (@removed::boolean OR h.status NOT IN ('removed', 'gone'))
+ORDER BY h.name, h.id LIMIT @max;
+
+-- name: BrowserHostCutNotify :exec
+-- Tells every gateway process on the database to cut a host's connection, or that one has, at the commit
+-- (browsers.CutChannel).
+SELECT pg_notify('browser_host_cut', @kind::text || ' ' || @workspace_id::text || ' ' || @rest::text);
+
+-- name: GatewayInstancesSeen :many
+SELECT instance FROM gateway_instances WHERE workspace_id = @workspace_id AND seen_at >= @since ORDER BY instance;
 
 -- name: BrowserHostInsert :one
 INSERT INTO browser_hosts (workspace_id, id, name, status, scope, owner_user_id, key_id, identity_pub, join_token_id, join_gid,
@@ -117,20 +135,23 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'pending' AND sas =
 RETURNING *;
 
 -- name: BrowserHostPause :many
--- Pausing and resuming change nothing but whether the host is let in.
-UPDATE browser_hosts SET status = CASE WHEN @pause::boolean THEN 'paused' ELSE 'active' END
+-- Pausing and resuming change nothing but whether the host is let in. A pause, a withdrawal and giving up raise the
+-- number of the host's connection, so that whatever its connection of before says counts for nothing on any gateway.
+UPDATE browser_hosts SET status = CASE WHEN @pause::boolean THEN 'paused' ELSE 'active' END,
+  connection = connection + CASE WHEN @pause::boolean THEN 1 ELSE 0 END
 WHERE workspace_id = @workspace_id AND id = @id AND status IN ('active', 'paused')
 RETURNING *;
 
 -- name: BrowserHostWithdraw :many
 -- Its certificates and renewals are refused from now on. Its row and its profiles stay.
-UPDATE browser_hosts SET status = 'removed', withdrawn_by = @by::text, withdrawn_at = @now::timestamptz
+UPDATE browser_hosts SET status = 'removed', withdrawn_by = @by::text, withdrawn_at = @now::timestamptz,
+  connection = connection + 1
 WHERE workspace_id = @workspace_id AND id = @id AND status NOT IN ('removed', 'gone')
 RETURNING *;
 
 -- name: BrowserHostGiveUp :many
 -- Final: the host doesn't come back. Its key is never let in again.
-UPDATE browser_hosts SET status = 'gone', withdrawn_by = COALESCE(withdrawn_by, @by::text),
+UPDATE browser_hosts SET status = 'gone', connection = connection + 1, withdrawn_by = COALESCE(withdrawn_by, @by::text),
   withdrawn_at = COALESCE(withdrawn_at, @now::timestamptz)
 WHERE workspace_id = @workspace_id AND id = @id AND status <> 'gone'
 RETURNING *;

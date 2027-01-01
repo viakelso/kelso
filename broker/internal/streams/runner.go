@@ -45,8 +45,11 @@ type runner struct {
 	srcs   []source
 	isUp   bool            // the stream is up (socket streams: StreamState told)
 	upSent map[string]bool // sources told StreamState up
-	status map[string]bool // sources with a StreamStatus set
-	gap    map[string]bool // sources whose next stream batch reports a gap
+	// covering says that the stream stands: every source on it is told StreamCovers, always under mu, so that a source
+	// taken on while the stream goes down isn't left covered.
+	covering bool
+	status   map[string]bool // sources with a StreamStatus set
+	gap      map[string]bool // sources whose next stream batch reports a gap
 	// joinGap is the empty batch that reports a gap to a source added while the stream is up; nil while it is down,
 	// and on a stream with a resume point, which replays what it kept instead (replay.go).
 	joinGap *delivery
@@ -204,6 +207,11 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 			added = append(added, s)
 		}
 	}
+	for _, o := range r.srcs {
+		if !slices.ContainsFunc(srcs, func(s source) bool { return s.rec.ID == o.rec.ID }) {
+			r.h.c.Scheduler.StreamCovers(o.rec.ID, false)
+		}
+	}
 	r.srcs = srcs
 	var jobs []replayJob
 	var lost []string
@@ -230,6 +238,11 @@ func (r *runner) setSources(recs []brokerlocal.SourceRecord) {
 		// Marked before r.mu is released, so a message the source gets from now on already carries the gap.
 		for _, s := range added {
 			r.gap[s.rec.ID] = true
+		}
+	}
+	if r.covering {
+		for _, s := range added {
+			r.h.c.Scheduler.StreamCovers(s.rec.ID, true)
 		}
 	}
 	var tell, left []string
@@ -380,9 +393,26 @@ func (r *runner) up(gap *delivery) {
 			tell = append(tell, s.rec.ID)
 		}
 	}
+	if gap != nil {
+		r.coverLocked()
+	}
 	r.mu.Unlock()
 	for _, id := range tell {
 		r.h.c.Scheduler.StreamState(id, true)
+	}
+}
+
+// coverLocked tells every source on the stream that it stands. A socket does once it is up, a long poll once the
+// service has answered it: before that, another program may be reading the bot's updates. Callers hold r.mu.
+func (r *runner) coverLocked() {
+	if r.covering {
+		return
+	}
+	r.covering = true
+	for _, s := range r.srcs {
+		if !r.unnamed[s.rec.ID] {
+			r.h.c.Scheduler.StreamCovers(s.rec.ID, true)
+		}
 	}
 }
 
@@ -392,6 +422,10 @@ func (r *runner) down(final bool) {
 	r.mu.Lock()
 	r.isUp = false
 	r.joinGap = nil
+	r.covering = false
+	for _, s := range r.srcs {
+		r.h.c.Scheduler.StreamCovers(s.rec.ID, false)
+	}
 	ups := r.upSent
 	r.upSent = map[string]bool{}
 	r.unnamed = map[string]bool{}
@@ -607,6 +641,7 @@ func (r *runner) notNamed(srcs []source, acct string, status int, t0 time.Time) 
 		wasUp := r.upSent[s.rec.ID]
 		delete(r.upSent, s.rec.ID)
 		r.gap[s.rec.ID] = true
+		r.h.c.Scheduler.StreamCovers(s.rec.ID, false)
 		if s.streamOnly {
 			r.status[s.rec.ID] = true
 		}

@@ -65,7 +65,11 @@ This will be the first public release. **There is no upgrade path from an instal
   (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
 - Where a service allows only a number of calls a day on its MCP server, the health of a connection says about how much of it is
-  used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). No connector has such a limit yet.
+  used today, by whom, and warns from 80 percent on (Health, `kelso connections status`). Google's Drive server has such a limit.
+- Agents can find files in Google Drive (`google.drive.file.search`), see their details (`google.drive.file.get`) and read the text of a
+  document (`google.drive.file.text.get`). Raw requests to a file, its content, its revisions, its comments and the file list now count as these
+  operations; before, they counted as unknown reads. The three operations can also go through Google's Drive MCP server, with an OAuth app marked for AI agents and a
+  sign-in of its own; no call takes that way yet.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -166,6 +170,9 @@ This will be the first public release. **There is no upgrade path from an instal
   page shows a watch that falls behind as degraded. Remove watches you don't need, or give them a longer
   `max_latency_s`. A Slack app used in several workspaces now has a budget in each. kelso no longer refuses a call because
   another connection of the same Slack app was busy.
+- A watch shows `covering_since`: from then on each change reaches it as an event or shows as a gap, so a client knows
+  when a read of the past and the watch meet. It is absent until the watch's source has polled once or its stream is up,
+  and with a broker of an earlier release: update the brokers to get it.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket
   Mode and need the `reactions:read` scope for reactions; the setup guides say what is lost when a stream is down.
 - Slack drafts no longer post by themselves after their connection is removed or the member who made them leaves: kelso

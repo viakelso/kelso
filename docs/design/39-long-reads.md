@@ -493,9 +493,12 @@ A watch says soon that something happened, a long read says what was written. **
 service. A client also reads again from `resume` at intervals, for example every few minutes to every hour:
 
 1. Create the watch.
-2. Wait until it shows `covering_since`: its source has polled once and, for a kind with a stream, the stream is up.
-3. Read from the wanted time to the end. The hand-over is done when `covered_until` is later than `covering_since`. If
-   it isn't, read once more from `resume`.
+2. Wait until it shows [`covering_since`](23-events-and-watches.md#covering), and note that time. A polled kind has it
+   once its source has polled, whether or not its stream is up. A kind that only a stream brings has it once the stream
+   is up.
+3. Read from the wanted time to the end. The hand-over is done when `covered_until` is later than the noted time. If it
+   isn't, read once more from `resume`. Don't compare with a newer `covering_since`: a gap moves it, and what the gap
+   left out is step 5.
 4. Handle the events. One with an `id` and `version` already read is probably a repeat. An equal version is no proof of
    equal content, so take what was read last for an item, and
    [compare versions](23-events-and-watches.md#item-versions) only where they can be ordered.

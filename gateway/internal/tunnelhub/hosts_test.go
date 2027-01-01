@@ -220,7 +220,7 @@ func TestAWaitingHostComesWithANewToken(t *testing.T) {
 	if got, err := w.in(b.tlsCert()); err != nil || got != id {
 		t.Errorf("the Link lets in %q, %v", got, err)
 	}
-	if _, err := w.hub.PauseHost(w.ctx, w.wsp, id, true); err != nil {
+	if _, err := w.hub.PauseHost(w.ctx, w.wsp, id, true, w.owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.registerHost(b, w.hostToken(tunnelhub.HostToken{Name: "attic"})); connect.CodeOf(err) != connect.CodePermissionDenied {
@@ -329,7 +329,7 @@ func TestPausingAndWithdrawingAHost(t *testing.T) {
 	w := newHostWorld(t)
 	b := newBroker(t)
 	id := w.enrolHost(b, "den")
-	if _, err := w.hub.PauseHost(w.ctx, w.wsp, id, true); err != nil {
+	if _, err := w.hub.PauseHost(w.ctx, w.wsp, id, true, w.owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.in(b.tlsCert()); connect.CodeOf(err) != connect.CodePermissionDenied {
@@ -338,7 +338,7 @@ func TestPausingAndWithdrawingAHost(t *testing.T) {
 	if _, err := w.renewHost(b.tlsCert(), b.csr(t)); err != nil {
 		t.Errorf("paused, it can't renew: %v", err)
 	}
-	if _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false); err != nil {
+	if _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false, w.owner); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := w.in(b.tlsCert()); err != nil || got != id {
@@ -355,7 +355,7 @@ func TestPausingAndWithdrawingAHost(t *testing.T) {
 	}
 	for _, again := range []func() error{
 		func() error { _, err := w.hub.WithdrawHost(w.ctx, w.wsp, id, w.owner); return err },
-		func() error { _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false); return err },
+		func() error { _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false, w.owner); return err },
 		func() error { _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.host(id).Sas, w.owner); return err },
 	} {
 		if err := again(); kelso.CodeOf(err) != problem.Conflict {
@@ -398,7 +398,7 @@ func TestAHostThatDoesntComeBack(t *testing.T) {
 	for _, again := range []func() error{
 		func() error { _, err := w.hub.GiveUpHost(w.ctx, w.wsp, id, w.owner); return err },
 		func() error { _, err := w.hub.WithdrawHost(w.ctx, w.wsp, id, w.owner); return err },
-		func() error { _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false); return err },
+		func() error { _, err := w.hub.PauseHost(w.ctx, w.wsp, id, false, w.owner); return err },
 		func() error { _, err := w.hub.ApproveHost(w.ctx, w.wsp, id, w.host(id).Sas, w.owner); return err },
 	} {
 		if err := again(); kelso.CodeOf(err) != problem.Conflict {

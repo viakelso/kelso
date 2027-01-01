@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/reach"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen/detectors"
 	"viakelso.com/kelso/screen/markers"
@@ -133,7 +135,7 @@ func (r *run) raw1to6(ctx context.Context, req RawCallRequest) (*CallResponse, e
 	case core.OutcomeAsk, core.OutcomeAskJudge:
 		r.decision.Outcome = core.OutcomeAsk
 	default:
-		return nil, core.Denial(r.decision)
+		return nil, r.countsAs(core.Denial(r.decision))
 	}
 	r.enter(StepApprove)
 	h := core.HoldRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, DH: r.dh, Summary: r.summary,
@@ -193,6 +195,25 @@ func (r *run) rawScope() error {
 		return core.RawNeedsWrite(r.pr)
 	}
 	return nil
+}
+
+// countsAs adds to a refusal of a raw request that counts as several operations, by the policy or a ceiling, which they are. Who may
+// do one of them learns that way what to call instead: the path is refused for the sake of another. Not where the login's own limit
+// on the connection refuses (core.RuleMay): that is about what kind of action the request is, whichever operation it is called as.
+func (r *run) countsAs(err error) error {
+	var ke *kelso.Error
+	if !isRaw(r.desc.Tier) || r.desc.Op == nil || len(r.desc.Op.Candidates) < 2 || !errors.As(err, &ke) || ke.Rule == core.RuleMay ||
+		ke.Code != problem.PolicyDenied && ke.Code != problem.CeilingDenied && ke.Refusal != grant.RefusalCeilingDenied {
+		return err
+	}
+	ops := make([]string, len(r.desc.Op.Candidates))
+	for i, ref := range r.desc.Op.Candidates {
+		ops[i], _, _ = strings.Cut(ref, "@")
+	}
+	c := *ke
+	c.Detail = strings.TrimPrefix(c.Detail+"; ", "; ") + "a raw request here counts as " + strings.Join(ops, " and ") +
+		" together; if you need only one of them, call that operation"
+	return &c
 }
 
 // rawSummary names a raw request without its content, made safe (SafeSummary): the operation type and roots of a
@@ -283,7 +304,7 @@ func (r *run) approvedRaw(ctx context.Context, cl core.Claimed) (core.RunRequest
 	}
 	r.desc, r.summary = cl.Descriptor, cl.Approval.Summary
 	if cl.Decision.Outcome != core.OutcomeAllow {
-		return core.RunRequest{}, core.Denial(cl.Decision)
+		return core.RunRequest{}, r.countsAs(core.Denial(cl.Decision))
 	}
 	return core.RunRequest{Call: r.call, Descriptor: cl.Descriptor, Decision: cl.Decision, Def: r.def,
 		Input: cl.Input, DH: r.dh, Approval: r.approval, Raw: r.raw}, nil

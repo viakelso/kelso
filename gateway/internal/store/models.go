@@ -1399,6 +1399,8 @@ type Source struct {
 	LastBatchAt      *time.Time
 	LastGapAt        *time.Time
 	Consumer         string
+	CoveringSince    *time.Time
+	CoveringBy       *string
 }
 
 type StoreStanding struct {
@@ -1581,6 +1583,7 @@ type Watch struct {
 	MaxLatencyS      int32
 	ManagedEpoch     int64
 	BeforeReset      bool
+	ActiveSince      *time.Time
 }
 
 type WatchBatch struct {

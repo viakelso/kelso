@@ -152,8 +152,13 @@ var (
 )
 
 func (c *Calendar) auth(scopes []string, next func(http.ResponseWriter, *http.Request, Grant)) http.HandlerFunc {
+	return googleAuth(c.tokens, scopes, next)
+}
+
+// googleAuth lets a request with a token for one of scopes through, as Google's Calendar and Drive APIs do.
+func googleAuth(tokens *Tokens, scopes []string, next func(http.ResponseWriter, *http.Request, Grant)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		grant, ok := c.tokens.Lookup(ServiceGoogle, bearer(r))
+		grant, ok := tokens.Lookup(ServiceGoogle, bearer(r))
 		if !ok {
 			googleErr(w, http.StatusUnauthorized, "authError", "Request had invalid authentication credentials.")
 			return

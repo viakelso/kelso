@@ -59,6 +59,18 @@
     "label": "Write drafts",
     "description": "Save new mail drafts or change them; nothing is sent."
   },
+  "google.drive.file.get": {
+    "label": "Find files",
+    "description": "Search Google Drive and read the details of files."
+  },
+  "google.drive.file.search": {
+    "label": "Find files",
+    "description": "Search Google Drive and read the details of files."
+  },
+  "google.drive.file.text.get": {
+    "label": "Read files",
+    "description": "Read the text of documents in Google Drive."
+  },
   "google.history.list": {
     "label": "Read mail",
     "description": "List, search and read mail and its threads."

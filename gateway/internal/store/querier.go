@@ -239,14 +239,22 @@ type Querier interface {
 	BrowserHostByKey(ctx context.Context, workspaceID string, keyID string) ([]BrowserHost, error)
 	BrowserHostByName(ctx context.Context, workspaceID string, name string) ([]BrowserHost, error)
 	BrowserHostCertificateIssued(ctx context.Context, certNotAfter time.Time, workspaceID string, iD string) error
-	BrowserHostConnected(ctx context.Context, workspaceID string, iD string) (int64, error)
+	// A new connection's number, for an active host only. A pause or a withdrawal raises the number under the same row
+	// lock, so a connection either gets its number before it, and counts for nothing after it, or gets none.
+	BrowserHostConnected(ctx context.Context, workspaceID string, iD string) ([]int64, error)
+	// Tells every gateway process on the database to cut a host's connection, or that one has, at the commit
+	// (browsers.CutChannel).
+	BrowserHostCutNotify(ctx context.Context, kind string, workspaceID string, rest string) error
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	// Final: the host doesn't come back. Its key is never let in again.
 	BrowserHostGiveUp(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostInsert(ctx context.Context, arg BrowserHostInsertParams) (BrowserHost, error)
-	BrowserHostList(ctx context.Context, workspaceID string) ([]BrowserHost, error)
+	// Hosts with the machine that their local token named, if any. pick, if given, picks one; owner, if given, keeps only
+	// that user's personal hosts. Withdrawn hosts and those that don't come back only with removed.
+	BrowserHostList(ctx context.Context, arg BrowserHostListParams) ([]BrowserHostListRow, error)
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
-	// Pausing and resuming change nothing but whether the host is let in.
+	// Pausing and resuming change nothing but whether the host is let in. A pause, a withdrawal and giving up raise the
+	// number of the host's connection, so that whatever its connection of before says counts for nothing on any gateway.
 	BrowserHostPause(ctx context.Context, pause bool, workspaceID string, iD string) ([]BrowserHost, error)
 	// A host that waits for its code, or never got its certificate, comes with a new token: the record takes what the token
 	// says, and its code.
@@ -802,6 +810,7 @@ type Querier interface {
 	GatewayInstanceSweep(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// Records this gateway instance's release and file protocol (at start, then on every heartbeat).
 	GatewayInstanceUpsert(ctx context.Context, arg GatewayInstanceUpsertParams) error
+	GatewayInstancesSeen(ctx context.Context, workspaceID string, since time.Time) ([]string, error)
 	GetAccessBundle(ctx context.Context, workspaceID string, owner string, iD string) (AccessBundle, error)
 	// The active users with this e-mail address (case-insensitive), for `kelso-gateway admin enrol-code --account`.
 	GetActiveUserByEmail(ctx context.Context, workspaceID string, email string) ([]User, error)
@@ -1484,13 +1493,18 @@ type Querier interface {
 	SourceRenewed(ctx context.Context, exp time.Time, now time.Time, workspaceID string, iD string) error
 	// A source's cap and cadence after its watches changed; the brokers are told again.
 	SourceSetCadence(ctx context.Context, arg SourceSetCadenceParams) error
+	// Since when the source finds every change, and the broker that said so (SourceStatus.covering); NULL both: it doesn't.
+	// updated_at stays, or a proposal on its way would be made again.
+	SourceSetCovering(ctx context.Context, since *time.Time, brokerID *string, workspaceID string, iD string) error
 	// The broker epoch of the newest batch accepted (never moves back), and when the newest batch and, for a gap batch, the
-	// newest gap were accepted.
+	// newest gap were accepted. A gap moves the time since when the source covers.
 	SourceSetEpoch(ctx context.Context, arg SourceSetEpochParams) error
-	// The state a broker reported for a source (SourceStatus): status, reason code, expected latency.
+	// The state a broker reported for a source (SourceStatus): status, reason code, expected latency. A source that lapsed
+	// (pending) covers nothing.
 	SourceSetState(ctx context.Context, arg SourceSetStateParams) error
 	// A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
-	// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again.
+	// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. The broker starts the
+	// source over unless it had it, so what another one said of covering goes.
 	SourceSynced(ctx context.Context, arg SourceSyncedParams) error
 	// Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
 	SourceUnnamedAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error)
@@ -1813,7 +1827,8 @@ type Querier interface {
 	// the start: a weaker lock made stronger by the enqueue would deadlock two sources that feed one subscription.
 	WatchSubscriptionsLock(ctx context.Context, workspaceID string, ids []string) ([]WatchSubscriptionsLockRow, error)
 	// A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
-	// it was evaluated under. None from before a reset, which may have come since the caller looked.
+	// it was evaluated under. None from before a reset, which may have come since the caller looked. @anew says that it gets
+	// something else from now on, so WatchesTakeUp sets its time again.
 	WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64, error)
 	// Deletes the watches feeding a subscription about to be deleted, paused ones too, and returns them with their sources,
 	// so the sources can be released (its foreign key would delete them, but release and audit nothing).
@@ -1845,10 +1860,17 @@ type Querier interface {
 	WatchesOnFailingSources(ctx context.Context, workspaceID string, before time.Time) ([]string, error)
 	// Active watches whose connection is disabled or removed.
 	WatchesOnInactiveConnections(ctx context.Context, workspaceID string) ([]string, error)
+	// Active watches get what their sources find from @now on: the ids are WatchesToTakeUp's, @now is read after them.
+	// updated_at stays, for whoever is changing the watch.
+	WatchesTakeUp(ctx context.Context, now time.Time, workspaceID string, ids []string) error
 	// Watches whose owner's token family is over (WatchesOfRevokedFamilies) and whose subscription another living one read last:
 	// the active ones, and those paused for that or by the policy, which may say yes to the other. None
 	// from before a reset: whoever had the old key may have made it.
 	WatchesToHandOver(ctx context.Context, workspaceID string) ([]WatchesToHandOverRow, error)
+	// The active watches whose time isn't set, locked. Only a watch whose own change is committed is here, and a batch taken in
+	// before that commit has passed it by, so the time to set is one after this read. A row someone else is changing waits for
+	// the next round.
+	WatchesToTakeUp(ctx context.Context, workspaceID string) ([]string, error)
 	WithheldDelete(ctx context.Context, workspaceID string, iD string) (int64, error)
 	// One withheld item with the owner of its subscription (event items), locked for the rest of the transaction.
 	WithheldGet(ctx context.Context, workspaceID string, iD string) ([]WithheldGetRow, error)

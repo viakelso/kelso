@@ -630,9 +630,29 @@ func (s *Watches) Create(ctx context.Context, p core.Principal, req core.WatchRe
 	if err != nil {
 		return core.Watch{}, err
 	}
+	s.takeUp(ctx, p.Workspace)
 	s.recheck(ctx, p.Workspace, id, pl.under)
 	s.syncSources(ctx, p.Workspace)
 	return s.Get(ctx, p, id)
+}
+
+// takeUp notes since when the workspace's new, resumed and changed watches get what their sources find. It has a transaction
+// of its own, after theirs: a batch that was taken in before a watch's commit has passed it by. A failure leaves it to the
+// next round.
+func (s *Watches) takeUp(ctx context.Context, wsp core.WorkspaceID) {
+	if err := s.takeUpNow(ctx, wsp); err != nil {
+		s.cfg.Log.WarnContext(ctx, "watch take-up", "err", err.Error())
+	}
+}
+
+func (s *Watches) takeUpNow(ctx context.Context, wsp core.WorkspaceID) error {
+	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		ids, err := q.WatchesToTakeUp(ctx, string(wsp))
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		return q.WatchesTakeUp(ctx, s.cfg.Clock.Now(), string(wsp), ids)
+	})
 }
 
 // recheck closes the window between a watch's evaluation and its commit: if another policy version became active or the
@@ -853,6 +873,12 @@ func watchOf(ctx context.Context, q *store.Queries, r store.Watch, cache map[str
 			w.CadenceMinS, w.CadenceMaxS = v.minS, v.maxS
 			w.ExpectedLatencyS, w.SourceReason = v.latencyS, v.reason
 			w.LastBatchAt, w.LastGapAt = v.lastBatch, v.lastGap
+			if r.ActiveSince != nil && !v.covering.IsZero() {
+				w.CoveringSince = v.covering
+				if t := r.ActiveSince.UTC(); t.After(v.covering) {
+					w.CoveringSince = t
+				}
+			}
 			w.BudgetSharedConnections = v.shared
 		}
 	}
@@ -866,6 +892,7 @@ type sourceView struct {
 	latencyS           int
 	reason             string
 	lastBatch, lastGap time.Time
+	covering           time.Time
 	shared             int // connections sharing the source's poll budget (0: its connection's own)
 }
 
@@ -891,6 +918,9 @@ func loadSourceView(ctx context.Context, q *store.Queries, wsp, id string) (sour
 	}
 	if s.LastGapAt != nil {
 		v.lastGap = s.LastGapAt.UTC()
+	}
+	if s.CoveringSince != nil {
+		v.covering = s.CoveringSince.UTC()
 	}
 	return v, nil
 }
@@ -1028,7 +1058,8 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 			SourceID: srcID, CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 			Principal: snapshot(p), PolicyDecision: decision,
 			PolicyVersion: version, ManagedEpoch: row.ManagedEpoch, // only a resume takes up a watch from before a stop
-			Now: now, WorkspaceID: string(p.Workspace), ID: string(id)}); err != nil {
+			Anew: string(sub) != row.SubscriptionID || srcID != row.SourceID || !slices.Equal(pl.events, row.Events),
+			Now:  now, WorkspaceID: string(p.Workspace), ID: string(id)}); err != nil {
 			return err
 		}
 		if row.Status == string(core.WatchActive) {
@@ -1050,6 +1081,7 @@ func (s *Watches) Update(ctx context.Context, p core.Principal, id core.WatchID,
 	}
 	if changed {
 		accessuse.Count(ctx)
+		s.takeUp(ctx, p.Workspace)
 	}
 	if active {
 		s.recheck(ctx, p.Workspace, id, pl.under)
@@ -1190,6 +1222,7 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 	}
 	if resumed {
 		accessuse.Count(ctx)
+		s.takeUp(ctx, p.Workspace)
 		s.notify(ctx, p.Workspace, row, "watch.resumed", "")
 		s.recheck(ctx, p.Workspace, id, pl.under)
 		s.syncSources(ctx, p.Workspace)
@@ -1207,7 +1240,7 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 	if err := change(ctx, q, store.WatchUpdateParams{Events: row.Events, SubscriptionID: row.SubscriptionID, SourceID: string(src.ID),
 		CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 		Principal: snapshot(p), PolicyDecision: decisionJSON(pl.decision),
-		PolicyVersion: pl.under, ManagedEpoch: p.ManagedEpoch, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {
+		PolicyVersion: pl.under, ManagedEpoch: p.ManagedEpoch, Anew: true, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {
 		return err
 	}
 	if err := q.WatchSetStatus(ctx, store.WatchSetStatusParams{Status: string(core.WatchActive), Now: now,

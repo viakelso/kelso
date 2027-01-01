@@ -115,6 +115,7 @@ const (
 // Scheduler is what the host tells the poll scheduler (watch.PollScheduler).
 type Scheduler interface {
 	StreamState(sourceID string, up bool)
+	StreamCovers(sourceID string, up bool)
 	StreamStatus(sourceID, state, reason string, expected time.Duration)
 	StreamApp(ctx context.Context, con string, by ratekey.Token, app string)
 }

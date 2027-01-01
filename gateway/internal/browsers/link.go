@@ -35,14 +35,16 @@ type line struct {
 
 	mu      sync.Mutex // never held for longer than a few lines
 	conn    *conn      // the newest
+	below   int64      // a cut ended every connection numbered below it, also those that get their number after it
 	asked   uint64     // rises for as long as the gateway runs
 	pending map[uint64]*question
 }
 
 type conn struct {
-	from from // set before line.conn is
-	out  chan *v1.GatewayFrame
-	end  context.CancelFunc
+	from  from // set before line.conn is
+	out   chan *v1.GatewayFrame
+	end   func()        // ends the connection, also while a frame is being sent
+	again chan struct{} // look at once whether the host is still let in on it
 }
 
 type question struct {
@@ -61,11 +63,23 @@ func (s *Service) line(host string) *line {
 	return l
 }
 
-// replace puts c in place of the connection there is, nil for none.
-func (l *line) replace(c *conn) {
+// replace puts c in place of the connection there is. A c that a cut has ended already is ended and put nowhere.
+func (l *line) replace(c *conn) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if c.from.number < l.below {
+		c.end()
+		return false
+	}
 	l.replaceLocked(c)
+	return true
+}
+
+// numberOf is c's number, if c is the host's connection.
+func (l *line) numberOf(c *conn) (int64, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return c.from.number, l.conn == c
 }
 
 func (l *line) replaceLocked(c *conn) {
@@ -183,9 +197,16 @@ func (ls linkService) RenewCertificate(ctx context.Context, req *connect.Request
 	return ls.s.cfg.Renew(ctx, req)
 }
 
-// Cut ends the connection of a host, if it has one here: after it was paused or withdrawn, so that it is let in no more.
-func (s *Service) Cut(host string) {
-	s.line(host).cut()
+// cutBelow ends the connection of a host here if its number is below n, and every one that gets such a number later: after
+// the host was paused or withdrawn, which raised the number to n. A connection that comes after a resume is spared.
+func (s *Service) cutBelow(host string, n int64) {
+	l := s.line(host)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.below = max(l.below, n)
+	if l.conn != nil && l.conn.from.number < n {
+		l.conn.end()
+	}
 }
 
 // cut ends the connection there is. The host connects again.
@@ -231,13 +252,58 @@ func (ls linkService) Connect(ctx context.Context, st *stream) error {
 		}
 		return connect.NewError(connect.CodeUnauthenticated, errors.New("no browser host"))
 	}
-	if err := s.admitted(ctx, host); err != nil {
+	if err := s.stillIn(ctx, nil, host, nil); err != nil {
 		return err
 	}
 	reqbody.Stream(ctx) // an active host with its certificate: from here on the connection has no end
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	l, c := s.line(host), &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), end: cancel}
+	l, c := s.line(host), &conn{out: make(chan *v1.GatewayFrame, maxOutgoing), again: make(chan struct{}, 1)}
+	// The deadline in the past breaks off a frame that is being sent. The response controller can't be used after
+	// Connect returns, nor be given a deadline for the next frame after the connection has ended.
+	var sending sync.Mutex
+	done := false
+	c.end = func() {
+		cancel()
+		sending.Lock()
+		defer sending.Unlock()
+		if !done {
+			_ = rc.SetWriteDeadline(time.Now())
+		}
+	}
+	send := func(f *v1.GatewayFrame) error {
+		sending.Lock()
+		err := ctx.Err()
+		if err == nil {
+			err = rc.SetWriteDeadline(time.Now().Add(sendTimeout))
+		}
+		sending.Unlock()
+		if err != nil {
+			return err
+		}
+		if err := st.Send(f); err != nil {
+			return err
+		}
+		sending.Lock()
+		defer sending.Unlock()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return rc.SetWriteDeadline(time.Time{})
+	}
+	defer func() {
+		sending.Lock()
+		done = true
+		sending.Unlock()
+	}()
+	s.mu.Lock()
+	s.conns[c] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.conns, c)
+		s.mu.Unlock()
+	}()
 	ended := make(chan error, 1)
 	go func() {
 		// A panic over what a host sent ends its connection, never the gateway.
@@ -253,6 +319,7 @@ func (ls linkService) Connect(ctx context.Context, st *stream) error {
 		cancel()
 		l.gone(c)
 	}()
+	go s.watch(ctx, l, host, c)
 	for {
 		select {
 		case <-ctx.Done():
@@ -260,7 +327,7 @@ func (ls linkService) Connect(ctx context.Context, st *stream) error {
 		case err := <-ended:
 			return err
 		case f := <-c.out:
-			if err := errors.Join(rc.SetWriteDeadline(time.Now().Add(sendTimeout)), st.Send(f), rc.SetWriteDeadline(time.Time{})); err != nil {
+			if err := send(f); err != nil {
 				return connect.NewError(connect.CodeUnavailable, errors.New("the host doesn't take what is sent"))
 			}
 		}
@@ -276,19 +343,107 @@ func (l *line) gone(c *conn) {
 	}
 }
 
-func (s *Service) admitted(ctx context.Context, host string) error {
-	active := false
-	if err := s.tx(ctx, func(q *store.Queries) error {
-		rows, err := q.BrowserHostGet(ctx, string(s.cfg.Workspace), host)
-		active = len(rows) == 1 && rows[0].Status == "active"
+var (
+	errNotLetIn    = connect.NewError(connect.CodePermissionDenied, errors.New("the browser host isn't active"))
+	errUnconfirmed = connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
+)
+
+// stillIn looks, within lookLimit, whether host is let in: active, and, for its connection c (if it has its number), c
+// still its newest. errUnconfirmed when the store couldn't say.
+func (s *Service) stillIn(ctx context.Context, l *line, host string, c *conn) error {
+	ctx, cancel := context.WithTimeout(ctx, s.lookLimit)
+	defer cancel()
+	var rows []store.BrowserHost
+	if err := s.tx(ctx, func(q *store.Queries) (err error) {
+		rows, err = q.BrowserHostGet(ctx, string(s.cfg.Workspace), host)
 		return err
 	}); err != nil {
-		return connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
+		return errUnconfirmed
 	}
-	if !active {
-		return connect.NewError(connect.CodePermissionDenied, errors.New("the browser host isn't active"))
+	if len(rows) != 1 || rows[0].Status != "active" {
+		return errNotLetIn
+	}
+	if c != nil {
+		if n, ok := l.numberOf(c); ok && n != rows[0].Connection {
+			return errNotLetIn
+		}
 	}
 	return nil
+}
+
+// watch ends c once it can't confirm that its host is still let in on it: at once when the store says it isn't, and
+// confirmWithin after the start of the last look that confirmed it when the store can't say. A look runs beside the
+// timer, so a look that hangs doesn't hold up the end, and an answer that comes after the end counts for nothing. After a
+// look that failed the next one comes after retryEvery. So a host that is paused or withdrawn while this process misses the
+// cut is cut off within confirmWithin, and a short outage of the store ends nothing (cut.go).
+func (s *Service) watch(ctx context.Context, l *line, host string, c *conn) {
+	deadline := time.Now().Add(s.confirmWithin) // Connect looked just before
+	dead := time.NewTimer(s.confirmWithin)
+	defer dead.Stop()
+	next := time.NewTimer(s.recheck)
+	defer next.Stop()
+	type look struct {
+		began time.Time
+		err   error
+	}
+	looked := make(chan look, 1) // one look at a time: its goroutine never waits
+	looking, again := false, false
+	start := func() {
+		if looking {
+			again = true // what made it look again may have come after this look began
+			return
+		}
+		looking, again = true, false
+		began := time.Now()
+		go func() { looked <- look{began, s.stillIn(ctx, l, host, c)} }()
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-dead.C:
+			s.cfg.Log.Warn("browser host: its connection can't be confirmed, and ends", "host", host)
+			c.end()
+			return
+		case <-next.C:
+			start()
+		case <-c.again:
+			start()
+		case r := <-looked:
+			looking = false
+			switch {
+			case !time.Now().Before(deadline):
+				s.cfg.Log.Warn("browser host: its connection can't be confirmed, and ends", "host", host)
+				c.end()
+				return
+			case r.err == nil:
+				deadline = r.began.Add(s.confirmWithin)
+				dead.Reset(time.Until(deadline))
+				next.Reset(s.recheck - time.Since(r.began))
+			case errors.Is(r.err, errNotLetIn):
+				c.end()
+				return
+			default:
+				next.Reset(s.retry)
+			}
+			if again {
+				start()
+			}
+		}
+	}
+}
+
+// lookAgain has every connection look at once whether its host is still let in: after the listener for cuts was away,
+// when a cut may have been missed.
+func (s *Service) lookAgain() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.conns {
+		select {
+		case c.again <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // receive handles what a host says, frame by frame.
@@ -298,17 +453,24 @@ func (s *Service) receive(ctx context.Context, l *line, c *conn, host string, st
 	if !late.Stop() || err != nil || f.GetHello() == nil {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("no Hello"))
 	}
+	if s.afterLook != nil {
+		s.afterLook()
+	}
 	if err := func() error {
 		l.turn.Lock()
 		defer l.turn.Unlock()
 		if c.from, err = s.connected(ctx, host); err != nil {
 			return err
 		}
-		l.replace(c)
+		if !l.replace(c) {
+			return errNotLetIn
+		}
 		return s.hello(ctx, c.from, f.GetHello())
-	}(); err != nil {
+	}(); errors.Is(err, errNotLetIn) {
+		return errNotLetIn
+	} else if err != nil {
 		s.cfg.Log.ErrorContext(ctx, "browser host: hello", "host", host, "err", err.Error())
-		return connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
+		return errUnconfirmed
 	}
 	for {
 		f, err := st.Receive()

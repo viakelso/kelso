@@ -7,7 +7,7 @@ import (
 
 	"viakelso.com/kelso/api/openapi"
 	"viakelso.com/kelso/gateway/internal/core/ids"
-	"viakelso.com/kelso/gateway/internal/httpapi/routes"
+	"viakelso.com/kelso/gateway/internal/routes"
 )
 
 // A management route added later writes no name of the product's either: its path is under one that logPath knows, and a parameter

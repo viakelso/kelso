@@ -9,8 +9,8 @@ import (
 )
 
 // TestGeneratedUpToDate regenerates the client from the OpenAPI document with the pinned oapi-codegen (built into
-// .bin by `make tools`) and compares it with the committed file. `make generate` (gen-sdk)
-// regenerates it; this test catches a stale file in a plain `go test` too.
+// .bin by `make tools`) and compares it with the committed files, a left-over one included. `make generate` (gen-sdk)
+// regenerates them; this test catches a stale file in a plain `go test` too.
 func TestGeneratedUpToDate(t *testing.T) {
 	tool, err := filepath.Abs("../../../.bin/oapi-codegen")
 	if err != nil {
@@ -43,16 +43,35 @@ func TestGeneratedUpToDate(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("oapi-codegen %s: %v\n%s", c.config, err, out)
 		}
-		want, err := os.ReadFile(filepath.Join(dir, c.output))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := os.ReadFile(c.output)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("%s is stale: run `go generate ./...` in sdk/go", c.output)
+	}
+	split := exec.CommandContext(t.Context(), "go", "-C", "../../../api", "run", "./internal/cmd/splitgen", filepath.Join(dir, "client.gen.go")) //nolint:gosec // G204: a fixed command
+	if out, err := split.CombinedOutput(); err != nil {
+		t.Fatalf("splitgen: %v\n%s", err, out)
+	}
+	want, got := genFiles(t, dir), genFiles(t, ".")
+	for name := range want {
+		if !bytes.Equal(got[name], want[name]) {
+			t.Errorf("%s is stale: run `go generate ./...` in sdk/go", name)
 		}
 	}
+	for name := range got {
+		if want[name] == nil {
+			t.Errorf("%s is no longer generated: run `go generate ./...` in sdk/go", name)
+		}
+	}
+}
+
+func genFiles(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(dir, "*.gen.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for _, name := range names {
+		if files[filepath.Base(name)], err = os.ReadFile(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return files
 }

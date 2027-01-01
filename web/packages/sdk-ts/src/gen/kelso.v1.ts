@@ -2770,6 +2770,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/browser-hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name; complete is false when there are more. */
+        get: operations["listBrowserHosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One browser host, for whoever may manage it. */
+        get: operations["getBrowserHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time. */
+        post: operations["pauseBrowserHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a paused browser host in again (step-up). */
+        post: operations["resumeBrowserHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/browser-hosts/{host}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time. */
+        post: operations["withdrawBrowserHost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit/entries": {
         parameters: {
             query?: never;
@@ -4149,9 +4234,13 @@ export interface paths {
         post?: never;
         /**
          * Remove a user and destroy the credentials of their connections.
-         * @description Their access ends at once; the connections go through the states of ManagedConnection.state. When there is no user
-         *     under this id any more, but one was removed, the answer is the one removed last, and the destruction is carried out again.
-         *     user_unknown when there never was one. Removing somebody counts for the hourly limit of destructions, a repeat doesn't.
+         * @description Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
+         *     is, the connections go through the states of ManagedConnection.state.
+         *
+         *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
+         *     changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+         *     there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
+         *     in which you have already destroyed something within the hour takes no further place. A repeat takes none.
          */
         delete: operations["deleteManagedUser"];
         options?: never;
@@ -7166,6 +7255,47 @@ export interface components {
         BrokerPage: components["schemas"]["PageInfo"] & {
             items: components["schemas"]["Broker"][];
         };
+        /**
+         * @description pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
+         *     resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
+         *     used yet.
+         * @enum {string}
+         */
+        BrowserHostStatus: "pending" | "active" | "paused" | "leaving" | "removed" | "gone";
+        BrowserHost: {
+            /** @description "brh_" and a random part. */
+            id: string;
+            name: string;
+            status: components["schemas"]["BrowserHostStatus"];
+            /** @enum {string} */
+            scope: "personal" | "shared";
+            /** @description Whose personal host it is; absent for a shared one. */
+            owner?: string;
+            /** @description What kelso-browserd said of its version when it registered. */
+            version?: string;
+            /** @description The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown. */
+            registered_from?: string;
+            /** @description The machine that the local token of its last registration named. */
+            machine?: string;
+            created_at: components["schemas"]["Time"];
+            approved_at?: components["schemas"]["Time"];
+            approved_by?: string;
+            withdrawn_at?: components["schemas"]["Time"];
+            withdrawn_by?: string;
+            certificate_expires_at?: components["schemas"]["Time"];
+        };
+        BrowserHostPage: components["schemas"]["PageInfo"] & {
+            items: components["schemas"]["BrowserHost"][];
+        };
+        BrowserHostCut: {
+            host: components["schemas"]["BrowserHost"];
+            /**
+             * @description The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
+             *     What that connection says counts for nothing already, and it ends there within 30 seconds.
+             *     "*" stands for every other process, when the cut couldn't be sent.
+             */
+            unreached: string[];
+        };
         /** @enum {string} */
         AuditKind: "call" | "refusal" | "approval" | "content" | "admin" | "auth" | "config" | "staff" | "system";
         AuditEntry: {
@@ -7339,6 +7469,8 @@ export interface components {
             last_batch_at?: components["schemas"]["Time"];
             /** @description When the source's last batch marked as a gap was accepted; kept on the source row. */
             last_gap_at?: components["schemas"]["Time"];
+            /** @description Since when each change of the watch's kind reaches it as an event, or shows as a gap (subscription.gap). To join a read of the past to the watch, note the first covering_since you see and read until covered_until is later than that noted time; don't compare with a newer covering_since. A gap moves the field forward, and what the gap left out is found only by reading again from resume, after every gap and at intervals. The full procedure is "From reading to watching" in docs/design/39-long-reads.md. Absent while the watch is paused, until its source has polled once or its stream is up, and with a broker of an earlier release. A client can't join a read of the past to the watch then: it waits, or reads again later. That the field is absent never says that nothing is missing. */
+            covering_since?: components["schemas"]["Time"];
         };
         WatchPage: components["schemas"]["PageInfo"] & {
             items: components["schemas"]["Watch"][];
@@ -12272,6 +12404,131 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Broker"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBrowserHosts: {
+        parameters: {
+            query?: {
+                /** @description List withdrawn hosts and those that don't come back too. Off by default. */
+                include_removed?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hosts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHostPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Host. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHost"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    pauseBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paused. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHostCut"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resumeBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resumed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHost"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    withdrawBrowserHost: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserHostCut"];
                 };
             };
             default: components["responses"]["Problem"];
