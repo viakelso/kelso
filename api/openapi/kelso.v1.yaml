@@ -1604,6 +1604,54 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AgentKeyCode" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/agents/{agent}/offer:
+    post:
+      tags: [tokens]
+      operationId: offerAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Offer one of the user's agents to the workspace, with the shared connections it is to keep (step-up).
+      description: |
+        Only the person whose agent it is can do it, on the web or after kelso login --admin; no setting, role or rule stands in
+        for it (docs/design/05-identity-and-tokens.md, Handing an agent over). Nothing of the agent changes before an owner or
+        admin accepts. The offer is open for 7 days, takes the place of an earlier one, and ends when its person leaves, is
+        removed or is disabled. It names shared connections that the person can use, each by its id, or every shared one; a
+        personal one is refused. Somebody who may accept it too does both at once with `accept`, and the answer then has the
+        code for the agent's new key. 409 for an agent that an app or another agent registered, for one without a login of its
+        own, and in a workspace that an app manages.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso agent offer
+      x-kelso-step-up:
+        summary: "Offer agent {agent} to the workspace"
+        fields: [connections, every_shared, may, accept, name]
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentOfferCreate" }
+      responses:
+        "201":
+          description: The open offer, or the code for the new key if it was accepted too.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentOffered" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [tokens]
+      operationId: withdrawAgentOffer
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Take back an offer that nobody has accepted yet. 409 when there is none.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso agent offer (--withdraw)
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Taken back. }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/agents/{agent}/key:
     post:
       tags: [tokens]
@@ -4128,6 +4176,7 @@ paths:
     post:
       tags: [browser-sessions]
       operationId: openBrowserSession
+      x-kelso-cli: kelso browser open
       x-kelso-workspace: home
       x-kelso-scopes: [ops:write]
       summary: Open a browser profile for the agent that asks, or ask a person whether it may.
@@ -4201,12 +4250,17 @@ paths:
     post:
       tags: [browser-sessions]
       operationId: closeBrowserSession
+      x-kelso-cli: kelso browser close
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: End a browser session, or take back the request for one. Closing it again changes nothing.
       x-kelso-stability: alpha
       parameters:
         - { name: session, in: path, required: true, schema: { type: string } }
+        - name: only_without_person
+          in: query
+          schema: { type: boolean, default: false }
+          description: Automatic cleanup leaves a session with person control alone, checked under the profile lock.
       responses:
         "204": { description: It ends. The profile is free once its browser is known to be gone. }
         default: { $ref: "#/components/responses/Problem" }
@@ -5942,6 +5996,8 @@ paths:
         `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
         made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
         answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+        With handover_from and handover_agent it also names restrictive rules that can cease holding after the ownership change,
+        on the chosen shared connections, using the active policy. Acceptance derives its confirmation again independently.
       x-kelso-stability: beta
       x-kelso-cli: kelso team agent add
       requestBody:
@@ -6023,6 +6079,101 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AgentKeyCode" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/{agent}/responsible:
+    put:
+      tags: [team]
+      operationId: setWorkspaceAgentResponsible
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent responsible
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user]
+              properties:
+                user: { type: string, maxLength: 64, description: The user (usr_…). }
+      responses:
+        "200":
+          description: The agent as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceAgent" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agent-offers:
+    get:
+      tags: [team]
+      operationId: listAgentOffers
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: The agents that their persons offer to the workspace. Needs admin:connections too.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent offers
+      responses:
+        "200":
+          description: The open offers, by the agent's name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentOfferList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agent-offers/{agent}/accept:
+    post:
+      tags: [team]
+      operationId: acceptAgentOffer
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: Accept an offered agent for the workspace (step-up). Needs admin:connections too.
+      description: |
+        The agent belongs to the workspace from then on, with the connections of the offer, and the caller is who to ask about it.
+        Its key, its logins, its helpers and what it had begun end at once, and its watches wait until an owner or admin lets each
+        go on. Its access goes on, with its age, its end and everything it has read, for whoever enters the code on its machine
+        (bindAgentKey). What it did before stays with its former person. 409 when the offer isn't the one named any more, or when
+        the workspace has an agent of that name.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent accept
+      x-kelso-step-up:
+        summary: "Accept agent {agent} for the workspace"
+        fields: [offer, name]
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentOfferAnswer" }
+      responses:
+        "201":
+          description: The code for its new key, once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentKeyCode" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agent-offers/{agent}/decline:
+    post:
+      tags: [team]
+      operationId: declineAgentOffer
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: Decline an offered agent. It stays its person's, as it was. Needs admin:connections too.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent decline
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentOfferAnswer" }
+      responses:
+        "204": { description: Declined. }
         default: { $ref: "#/components/responses/Problem" }
   /v1/admin/users:
     get:
@@ -8190,6 +8341,8 @@ components:
       type: object
       additionalProperties: false
       properties:
+        handover_from: { type: string, maxLength: 63, description: "For a handover preview, the former person's user id; requires handover_agent." }
+        handover_agent: { type: string, maxLength: 63, description: "For a handover preview, the agent id; uses the active policy." }
         source: { type: string, description: "A draft policy document as YAML; the active version without it." }
         connections:
           type: array
@@ -8201,6 +8354,10 @@ components:
       type: object
       required: [rules]
       properties:
+        handover_warnings:
+          type: array
+          items: { type: string }
+          description: Restrictive rules that may cease holding after the ownership change, with how to retain them.
         rules:
           type: array
           items: { $ref: "#/components/schemas/AgentRule" }
@@ -8231,6 +8388,71 @@ components:
         every_shared:
           type: boolean
           description: Every shared connection, also those made later. One with a list of members has to name the agent too.
+    AgentOfferCreate:
+      type: object
+      description: What a person offers - `connections` or `every_shared`, and one of them has to be there.
+      properties:
+        connections:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The shared connections it is to keep, each by its id. The person has to be able to use each now.
+          items: { type: string, maxLength: 63 }
+        may:
+          description: As in WorkspaceAgentChoice.
+          allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
+        every_shared: { type: boolean, description: "As in WorkspaceAgentChoice." }
+        accept: { type: boolean, description: "Accept it in the same step. Needs admin:users and admin:connections." }
+        name: { type: string, maxLength: 64, description: "With accept - its name from then on. Absent - the one it has." }
+    AgentOfferAnswer:
+      type: object
+      required: [offer]
+      properties:
+        offer: { type: string, maxLength: 64, description: "The id of the offer that was read. One that took its place isn't answered." }
+        name: { type: string, maxLength: 64, description: "Accepting - the agent's name from then on. Absent - the one it has." }
+    AgentOffer:
+      type: object
+      required: [id, agent, name, by, every_shared, connections, scopes, created_at, expires_at]
+      properties:
+        id: { type: string, description: "aof_…, another one for each offer." }
+        agent: { type: string }
+        name: { type: string, description: The agent's name. Display-escaped. }
+        by: { type: string, description: The user whose agent it is. }
+        every_shared: { type: boolean }
+        connections:
+          type: array
+          description: What it would be given by name; empty with every_shared. One that was removed meanwhile is missing.
+          items: { $ref: "#/components/schemas/OfferedConnection" }
+        requires_named_connections: { type: boolean, description: "An existing login has per-connection action caps, so an offer of every shared connection cannot be accepted." }
+        policy_warnings:
+          type: array
+          items: { type: string }
+          description: The policy identity change; rule details are shown only to policy readers or accepting administrators.
+        scopes: { type: array, items: { type: string }, description: The scopes it would keep. }
+        created_at: { $ref: "#/components/schemas/Time" }
+        expires_at: { $ref: "#/components/schemas/Time" }
+    OfferedConnection:
+      type: object
+      required: [id, label, connector]
+      properties:
+        id: { type: string }
+        label: { type: string, description: Display-escaped. }
+        connector: { type: string }
+        may:
+          type: array
+          description: What it may do there; absent when it would have no limit of its own.
+          items: { $ref: "#/components/schemas/ActionCategory" }
+    AgentOfferList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/AgentOffer" } }
+    AgentOffered:
+      type: object
+      description: One of the two.
+      properties:
+        offer: { $ref: "#/components/schemas/AgentOffer" }
+        key: { $ref: "#/components/schemas/AgentKeyCode" }
     WorkspaceAgentCreate:
       type: object
       required: [name, jkt]
@@ -8279,7 +8501,7 @@ components:
         id: { type: string }
         name: { type: string, description: Display-escaped. }
         created_at: { $ref: "#/components/schemas/Time" }
-        responsible: { type: string, description: "The user to ask about it, at first who made it. It gives them no right, and they may have left." }
+        responsible: { type: string, description: "The user to ask about it, at first who made or accepted it. It gives them no right, and they may have left." }
         every_shared: { type: boolean }
         connections:
           type: array
@@ -8499,6 +8721,7 @@ components:
       type: object
       required: [id, kind, name, created_at, level, scopes, reach]
       properties:
+        handover_named_connections: { type: boolean, description: "An own login has per-connection action caps; choose named shared connections when offering this agent." }
         id: { type: string, description: The device (dev_) or agent (agt_) principal. }
         kind: { type: string, enum: [device, agent] }
         name: { type: string, description: The name given at approval (device) or registration (agent). Display-escaped. }
@@ -8543,6 +8766,9 @@ components:
           description: When the user stated that no AI agent or model is behind this device; absent while they haven't.
           allOf: [{ $ref: "#/components/schemas/Time" }]
         stopped: { type: boolean, description: "True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list." }
+        offer:
+          description: "Agents: its open offer to the workspace; absent without one."
+          allOf: [{ $ref: "#/components/schemas/AgentOffer" }]
         awaits_key: { type: boolean, description: "Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code." }
         access:
           description: The access it holds itself; absent when it was only lent one, which ends with the lender's.
@@ -9166,6 +9392,7 @@ components:
         last_used_at:
           $ref: "#/components/schemas/Time"
           description: Absent when it was never used.
+        offered: { type: boolean, description: "True when its person offers it to the workspace and nobody has accepted yet. Removing or disabling them ends the offer." }
     LeavingApp:
       type: object
       required: [id, name]

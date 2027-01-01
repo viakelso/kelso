@@ -27,7 +27,7 @@ import { PolicyWorld, policyRoutes } from "./policy";
 import { boardApp, AppsWorld, appRoutes, stepUpCheck } from "./apps";
 import { ChangeSetWorld, changeSetRoutes } from "./changesets";
 import { missingScope } from "./scopes";
-import { bobID, endDrafts, keptNotice, TeamWorld, teamControl, teamRoutes } from "./team";
+import { bobID, endDrafts, handOverDetails, keptNotice, TeamWorld, teamControl, teamRoutes } from "./team";
 import { healthRoutes, pickLocale, stateOf, setActivity } from "./health";
 import { IdentityWorld, identityRoutes, isFloorStepUp } from "./identity";
 import { checkClientData, MockError, mockWorkspace, type StoredPasskey, verifyAssertion, verifyDPoP } from "./verify";
@@ -781,6 +781,8 @@ export function handlers(w: World) {
       const v = w.policy.versions.find((x) => String(x.version) === target.params.version);
       if (v?.personal_refusal) throw new MockError(403, "personal_connection", v.personal_refusal.reasons.join("; "));
       if (v?.widening_reasons?.length) details = [loosensHeading[lang], ...v.widening_reasons.map((r) => "- " + r)];
+    } else if (target.method === "POST" && /\/offer$|\/agent-offers\/\{agent\}\/accept$/.test(target.route)) {
+      details = handOverDetails(w.team, w, target);
     } else if (target.method === "POST" && target.route === "/v1/connections/{connection}/policy/follow") {
       details = [loosensHeading[lang], ...keptNotice.kept.map((r) => "- " + r)];
     } else if (target.method === "POST" && (target.route === "/v1/admin/connections" || target.route === "/v1/admin/connections/{connection}/adopt")) {

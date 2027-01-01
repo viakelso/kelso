@@ -109,12 +109,9 @@ func (s *Service) resetKey(ctx context.Context, p core.Principal, find func(q *s
 		if err := q.WatchesOfAgentBeforeReset(ctx, s.now(), string(p.Workspace), a.ID); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		code := NewUserCode()
-		ends, err := q.PutAgentKeyCode(ctx, string(p.Workspace), a.ID, HashSecret(NormalizeUserCode(code)), int32(agentKeyCodeTTL/time.Second))
-		if err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
+		if out, err = s.putKeyCode(ctx, q, p.Workspace, a.ID); err != nil {
+			return err
 		}
-		out = core.AgentKeyCode{Code: code, ExpiresAt: ends}
 		return s.appendAudit(ctx, q, p.Workspace, "agent.credentials_reset", map[string]any{"agent": a.ID, "by": string(p.ID),
 			"jkt": a.Jkt, "goes_on": goesOn})
 	})
@@ -122,6 +119,16 @@ func (s *Service) resetKey(ctx context.Context, p core.Principal, find func(q *s
 		return core.AgentKeyCode{}, asKelso(err)
 	}
 	return out, nil
+}
+
+// putKeyCode stores a new code for the agent's machine, in place of one before.
+func (s *Service) putKeyCode(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agent string) (core.AgentKeyCode, error) {
+	code := NewUserCode()
+	ends, err := q.PutAgentKeyCode(ctx, string(wsp), agent, HashSecret(NormalizeUserCode(code)), int32(agentKeyCodeTTL/time.Second))
+	if err != nil {
+		return core.AgentKeyCode{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	return core.AgentKeyCode{Code: code, ExpiresAt: ends}, nil
 }
 
 // lockAgentAccess locks the agent, whose row it reads again, and all its families, and returns the living ones of its own accesses.

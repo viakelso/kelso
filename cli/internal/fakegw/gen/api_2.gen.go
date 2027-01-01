@@ -464,9 +464,17 @@ type AccessLimitsPreview struct {
 	WorkspaceAgents int `json:"workspace_agents"`
 }
 
+// AgentOffered One of the two.
+type AgentOffered struct {
+	Key   *AgentKeyCode `json:"key,omitempty"`
+	Offer *AgentOffer   `json:"offer,omitempty"`
+}
+
 // AgentRules defines model for AgentRules.
 type AgentRules struct {
-	Rules []AgentRule `json:"rules"`
+	// HandoverWarnings Restrictive rules that may cease holding after the ownership change, with how to retain them.
+	HandoverWarnings *[]string   `json:"handover_warnings,omitempty"`
+	Rules            []AgentRule `json:"rules"`
 }
 
 // ApprovalDecisionInputVerdict defines model for ApprovalDecisionInput.Verdict.
@@ -1516,6 +1524,12 @@ type StartRemoteSignInJSONBody struct {
 	CodeChallenge string `json:"code_challenge"`
 }
 
+// CloseBrowserSessionParams defines parameters for CloseBrowserSession.
+type CloseBrowserSessionParams struct {
+	// OnlyWithoutPerson Automatic cleanup leaves a session with person control alone, checked under the profile lock.
+	OnlyWithoutPerson *bool `form:"only_without_person,omitempty" json:"only_without_person,omitempty"`
+}
+
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
@@ -1552,6 +1566,9 @@ type PutPermissionsJSONRequestBody = PermissionSettings
 
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody CreateAgentJSONBody
+
+// OfferAgentJSONRequestBody defines body for OfferAgent for application/json ContentType.
+type OfferAgentJSONRequestBody = AgentOfferCreate
 
 // DecideApprovalBatchJSONRequestBody defines body for DecideApprovalBatch for application/json ContentType.
 type DecideApprovalBatchJSONRequestBody DecideApprovalBatchJSONBody
@@ -1680,6 +1697,15 @@ type ServerInterface interface {
 	// GetReadiness The gateway can serve (database, keys, audit sequencer). A status only.
 	// (GET /readyz)
 	GetReadiness(w http.ResponseWriter, r *http.Request)
+	// ListAgentOffers The agents that their persons offer to the workspace. Needs admin:connections too.
+	// (GET /v1/admin/agent-offers)
+	ListAgentOffers(w http.ResponseWriter, r *http.Request)
+	// AcceptAgentOffer Accept an offered agent for the workspace (step-up). Needs admin:connections too.
+	// (POST /v1/admin/agent-offers/{agent}/accept)
+	AcceptAgentOffer(w http.ResponseWriter, r *http.Request, agent string, params AcceptAgentOfferParams)
+	// DeclineAgentOffer Decline an offered agent. It stays its person's, as it was. Needs admin:connections too.
+	// (POST /v1/admin/agent-offers/{agent}/decline)
+	DeclineAgentOffer(w http.ResponseWriter, r *http.Request, agent string)
 	// ListWorkspaceAgents The agents that belong to the workspace, with what each was given. Needs admin:connections too.
 	// (GET /v1/admin/agents)
 	ListWorkspaceAgents(w http.ResponseWriter, r *http.Request)
@@ -1698,6 +1724,9 @@ type ServerInterface interface {
 	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
 	// (POST /v1/admin/agents/{agent}/reset)
 	ResetWorkspaceAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetWorkspaceAgentKeyParams)
+	// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+	// (PUT /v1/admin/agents/{agent}/responsible)
+	SetWorkspaceAgentResponsible(w http.ResponseWriter, r *http.Request, agent string)
 	// ListApps Registered apps (scope admin:apps).
 	// (GET /v1/admin/apps)
 	ListApps(w http.ResponseWriter, r *http.Request, params ListAppsParams)
@@ -2013,6 +2042,12 @@ type ServerInterface interface {
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams)
+	// WithdrawAgentOffer Take back an offer that nobody has accepted yet. 409 when there is none.
+	// (DELETE /v1/agents/{agent}/offer)
+	WithdrawAgentOffer(w http.ResponseWriter, r *http.Request, agent string)
+	// OfferAgent Offer one of the user's agents to the workspace, with the shared connections it is to keep (step-up).
+	// (POST /v1/agents/{agent}/offer)
+	OfferAgent(w http.ResponseWriter, r *http.Request, agent string, params OfferAgentParams)
 	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
 	// (POST /v1/agents/{agent}/reset)
 	ResetAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetAgentKeyParams)
@@ -2123,7 +2158,7 @@ type ServerInterface interface {
 	GetBrowserSessionAddress(w http.ResponseWriter, r *http.Request, session string)
 	// CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
 	// (POST /v1/browser-sessions/{session}/close)
-	CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string)
+	CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string, params CloseBrowserSessionParams)
 	// GetCatalog Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	// (GET /v1/catalog)
 	GetCatalog(w http.ResponseWriter, r *http.Request)
@@ -2434,6 +2469,32 @@ func (siw *ServerInterfaceWrapper) GetAuthorizationServerMetadata(w http.Respons
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAuthorizationServerMetadata(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineAgentOffer operation middleware
+func (siw *ServerInterfaceWrapper) DeclineAgentOffer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineAgentOffer(w, r, agent)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3204,6 +3265,32 @@ func (siw *ServerInterfaceWrapper) BindAgentKey(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.BindAgentKey(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawAgentOffer operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawAgentOffer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawAgentOffer(w, r, agent)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4136,6 +4223,12 @@ type OauthToken500JSONResponse OAuthError
 type GetReadinessRequestObject struct {
 }
 
+type ListAgentOffersRequestObject struct {
+}
+
+type DeclineAgentOffer204Response struct {
+}
+
 type EndWorkspaceAgentdefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
@@ -4699,6 +4792,39 @@ func (sh *strictHandler) GetAuthorizationServerMetadata(w http.ResponseWriter, r
 	}
 }
 
+// DeclineAgentOffer operation middleware
+func (sh *strictHandler) DeclineAgentOffer(w http.ResponseWriter, r *http.Request, agent string) {
+	var request DeclineAgentOfferRequestObject
+
+	request.Agent = agent
+
+	var body DeclineAgentOfferJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeclineAgentOffer(ctx, request.(DeclineAgentOfferRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeclineAgentOffer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeclineAgentOfferResponseObject); ok {
+		if err := validResponse.VisitDeclineAgentOfferResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SetWorkspaceAgentConnections operation middleware
 func (sh *strictHandler) SetWorkspaceAgentConnections(w http.ResponseWriter, r *http.Request, agent string, params SetWorkspaceAgentConnectionsParams) {
 	var request SetWorkspaceAgentConnectionsRequestObject
@@ -5223,6 +5349,32 @@ func (sh *strictHandler) BindAgentKey(w http.ResponseWriter, r *http.Request, ag
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(BindAgentKeyResponseObject); ok {
 		if err := validResponse.VisitBindAgentKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawAgentOffer operation middleware
+func (sh *strictHandler) WithdrawAgentOffer(w http.ResponseWriter, r *http.Request, agent string) {
+	var request WithdrawAgentOfferRequestObject
+
+	request.Agent = agent
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.WithdrawAgentOffer(ctx, request.(WithdrawAgentOfferRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawAgentOffer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawAgentOfferResponseObject); ok {
+		if err := validResponse.VisitWithdrawAgentOfferResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

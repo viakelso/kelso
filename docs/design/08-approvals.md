@@ -134,7 +134,8 @@ count as the user's own until they expire.
 **A request of an [agent of the workspace](05-identity-and-tokens.md#agents-of-the-workspace)** has no person who asked. Whoever the
 rule names decides, by the role they have at that moment, and without a name the workspace's owners. Nobody is left out as the one who
 asked, also not whoever made the agent, so a rule that wants two people has to say so with `min: 2`. The agent sees, waits for and
-cancels its own requests only.
+cancels its own requests only. One that was [handed over](05-identity-and-tokens.md#handing-an-agent-over) starts anew: what waited for an
+approval is cancelled at that moment, and the requests from before stay its former person's.
 
 **Empty approver set:** when the approver sets of several asking rules intersect to nobody, the outcome becomes `deny`
 with reason `no_eligible_approver`, shown by `kelso policy explain`. It never silently falls back to admins.

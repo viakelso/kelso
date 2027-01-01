@@ -682,6 +682,40 @@ type AccessEnd struct {
 	UntilEnded bool `json:"until_ended"`
 }
 
+// AgentOffer defines model for AgentOffer.
+type AgentOffer struct {
+	Agent string `json:"agent"`
+
+	// By The user whose agent it is.
+	By string `json:"by"`
+
+	// Connections What it would be given by name; empty with every_shared. One that was removed meanwhile is missing.
+	Connections []OfferedConnection `json:"connections"`
+	CreatedAt   Time                `json:"created_at"`
+	EveryShared bool                `json:"every_shared"`
+	ExpiresAt   Time                `json:"expires_at"`
+
+	// Id aof_…, another one for each offer.
+	Id string `json:"id"`
+
+	// Name The agent's name. Display-escaped.
+	Name string `json:"name"`
+
+	// PolicyWarnings The policy identity change; rule details are shown only to policy readers or accepting administrators.
+	PolicyWarnings *[]string `json:"policy_warnings,omitempty"`
+
+	// RequiresNamedConnections An existing login has per-connection action caps, so an offer of every shared connection cannot be accepted.
+	RequiresNamedConnections *bool `json:"requires_named_connections,omitempty"`
+
+	// Scopes The scopes it would keep.
+	Scopes []string `json:"scopes"`
+}
+
+// AgentOfferList defines model for AgentOfferList.
+type AgentOfferList struct {
+	Items []AgentOffer `json:"items"`
+}
+
 // AgentRule defines model for AgentRule.
 type AgentRule struct {
 	// Agents The names of the agents it holds for; empty for a choice of connections.
@@ -1189,6 +1223,9 @@ type LeavingAgent struct {
 	// LastUsedAt Absent when it was never used.
 	LastUsedAt *Time  `json:"last_used_at,omitempty"`
 	Name       string `json:"name"`
+
+	// Offered True when its person offers it to the workspace and nobody has accepted yet. Removing or disabling them ends the offer.
+	Offered *bool `json:"offered,omitempty"`
 }
 
 // ManagedExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -1333,6 +1370,9 @@ type SignedInDevice struct {
 	// Follows The access bundles its logins follow. `connections` has what is in them now.
 	Follows *[]NamedRef `json:"follows,omitempty"`
 
+	// HandoverNamedConnections An own login has per-connection action caps; choose named shared connections when offering this agent.
+	HandoverNamedConnections *bool `json:"handover_named_connections,omitempty"`
+
 	// Id The device (dev_) or agent (agt_) principal.
 	Id   string             `json:"id"`
 	Kind SignedInDeviceKind `json:"kind"`
@@ -1350,6 +1390,9 @@ type SignedInDevice struct {
 
 	// Name The name given at approval (device) or registration (agent). Display-escaped.
 	Name string `json:"name"`
+
+	// Offer Agents: its open offer to the workspace; absent without one.
+	Offer *AgentOffer `json:"offer,omitempty"`
 
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
@@ -1861,6 +1904,32 @@ func (siw *ServerInterfaceWrapper) OauthJWKS(w http.ResponseWriter, r *http.Requ
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.OauthJWKS(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetWorkspaceAgentResponsible operation middleware
+func (siw *ServerInterfaceWrapper) SetWorkspaceAgentResponsible(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetWorkspaceAgentResponsible(w, r, agent)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3008,6 +3077,30 @@ type OauthToken503JSONResponse OAuthError
 
 type GetReadiness200JSONResponse Health
 
+type ListAgentOffers200JSONResponse AgentOfferList
+
+type AcceptAgentOfferResponseObject interface {
+	VisitAcceptAgentOfferResponse(w http.ResponseWriter) error
+}
+
+type AcceptAgentOffer201JSONResponse AgentKeyCode
+
+type DeclineAgentOfferResponseObject interface {
+	VisitDeclineAgentOfferResponse(w http.ResponseWriter) error
+}
+
+func (response DeclineAgentOfferdefaultApplicationProblemPlusJSONResponse) VisitDeclineAgentOfferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListWorkspaceAgentsResponseObject interface {
 	VisitListWorkspaceAgentsResponse(w http.ResponseWriter) error
 }
@@ -3049,6 +3142,23 @@ func (response SetWorkspaceAgentConnections200JSONResponse) VisitSetWorkspaceAge
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetWorkspaceAgentResponsibledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SetWorkspaceAgentResponsibledefaultApplicationProblemPlusJSONResponse) VisitSetWorkspaceAgentResponsibleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3954,6 +4064,12 @@ func (response CreateAgentLogindefaultApplicationProblemPlusJSONResponse) VisitC
 	w.WriteHeader(response.StatusCode)
 	_, err := buf.WriteTo(w)
 	return err
+}
+
+type OfferAgentRequestObject struct {
+	Agent  string `json:"agent"`
+	Params OfferAgentParams
+	Body   *OfferAgentJSONRequestBody
 }
 
 func (response ListApprovalsdefaultApplicationProblemPlusJSONResponse) VisitListApprovalsResponse(w http.ResponseWriter) error {
@@ -5467,6 +5583,39 @@ func (sh *strictHandler) OauthJWKS(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(OauthJWKSResponseObject); ok {
 		if err := validResponse.VisitOauthJWKSResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetWorkspaceAgentResponsible operation middleware
+func (sh *strictHandler) SetWorkspaceAgentResponsible(w http.ResponseWriter, r *http.Request, agent string) {
+	var request SetWorkspaceAgentResponsibleRequestObject
+
+	request.Agent = agent
+
+	var body SetWorkspaceAgentResponsibleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetWorkspaceAgentResponsible(ctx, request.(SetWorkspaceAgentResponsibleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetWorkspaceAgentResponsible")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetWorkspaceAgentResponsibleResponseObject); ok {
+		if err := validResponse.VisitSetWorkspaceAgentResponsibleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -656,48 +656,28 @@ func TestNothingEndsBeforeItIsFinal(t *testing.T) {
 	}
 }
 
-// As long as kelso can't finish deletions, one whose grace period is over stays as it is, and the log says so once. What was final
-// before goes on, and so does every one once the hold is gone.
-func TestAHeldDeletionIsNotMadeFinal(t *testing.T) {
+func TestExpiredDeletionsAreNamedOnStartup(t *testing.T) {
 	w := newWorld(t)
+	expired, future := w.workspace("alice"), w.workspace("bob")
+	w.begin(expired, 0)
+	w.begin(future, time.Hour)
+	w.pool = func(core.WorkspaceID) (bool, error) { return false, nil }
 	var log bytes.Buffer
-	w.cfg.Log, w.cfg.Hold = slog.New(slog.NewTextHandler(&log, nil)), true
-	a := w.workspace("alice")
-	w.used(a)
-	w.kept = 1
-	before := w.connections(a)
-	w.order(removal.Order{Workspace: a, By: "app_one", Kid: "k1", NoGrace: true})
+	w.cfg.Log = slog.New(slog.NewTextHandler(&log, nil))
 	r := w.remover()
 	for range 2 {
-		next, err := r.Round(t.Context())
+		_, err := r.Round(t.Context())
 		w.must(err)
-		if next <= 0 || next > removal.LogAgain {
-			t.Errorf("looks again in %v", next)
+	}
+	message := "a pending workspace deletion is past its grace period and will continue; it cannot be restored"
+	var announcements []string
+	for _, line := range strings.Split(log.String(), "\n") {
+		if strings.Contains(line, message) {
+			announcements = append(announcements, line)
 		}
 	}
-	stores := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("pool_stores")+` WHERE workspace_id = $1 AND state = 'active'`, string(a))
-	if got := w.connections(a); got != before || !strings.Contains(got, "active active") || w.tries != 0 || stores != 1 {
-		t.Errorf("connections: %s, before: %s; asked %d times to end drafts, %d stores in use", got, before, w.tries, stores)
-	}
-	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND state = 'closed' AND final_at IS NULL`, string(a)); n != 1 {
-		t.Error("the deletion is final")
-	}
-	if s := log.String(); strings.Count(s, "can't finish deletions yet") != 1 || !strings.Contains(s, "workspace="+string(a)) {
-		t.Errorf("the log says %s", s)
-	}
-	final := w.workspace("bob")
-	w.begin(final, 0)
-	w.must(w.idn.NoteRemoval(t.Context(), final, 1, store.RemovalNote{Step: store.StepFinal}))
-	if _, err := r.Round(t.Context()); err != nil || w.tries != 1 {
-		t.Errorf("the drafts of the one that was final before were to be ended %d times, %v", w.tries, err)
-	}
-	w.cfg.Hold, w.kept = false, 0
-	w.over(a, 10*time.Minute)
-	if _, err := w.remover().Round(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NOT NULL`, string(a)); n != 1 {
-		t.Error("without the hold it isn't final either")
+	if len(announcements) != 1 || !strings.Contains(announcements[0], "workspace="+string(expired)) || strings.Contains(announcements[0], string(future)) {
+		t.Errorf("startup announcements: %v", announcements)
 	}
 }
 
@@ -765,9 +745,11 @@ func TestTheRecordSaysWhatBecameOfTheCredentials(t *testing.T) {
 		set  []string
 		want string
 	}{
-		"a store":                        {nil, "destroyed/true/0/0"},
-		"and a former one that went":     {[]string{strings.ReplaceAll(former, "@s", "removed")}, "destroyed/true/0/0"},
-		"and one whose pool was revoked": {[]string{strings.ReplaceAll(former, "@s", "active")}, "not_confirmed/false/0/0"},
+		"a store": {nil, "destroyed/true/0/0"},
+		"and a former one that went": {[]string{strings.ReplaceAll(former, "@s", "removed"),
+			`UPDATE @i.former_pool_stores SET gone_epoch = 1, gone_at = now() WHERE enrolment_id = 'enr_former'`}, "destroyed/true/0/0"},
+		"and one the operator settled": {[]string{strings.ReplaceAll(former, "@s", "active"),
+			`UPDATE @i.former_pool_stores SET settled_at = now() WHERE enrolment_id = 'enr_former'`}, "not_confirmed/false/0/0"},
 		"and a broker of their own":      {[]string{strings.ReplaceAll(broker, "@s", "active")}, "not_confirmed/false/0/0"},
 		"and a broker that never got in": {[]string{strings.ReplaceAll(broker, "@s", "pending")}, "destroyed/true/0/0"},
 		"a store that was never made":    {[]string{`UPDATE @i.pool_stores SET state = 'wanted', enrolment_id = NULL, broker_id = NULL, sealing_pub = NULL WHERE workspace_id = '@w'`}, "none/false/0/0"},

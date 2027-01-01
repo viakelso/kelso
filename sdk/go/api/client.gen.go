@@ -97,6 +97,8 @@ func (c *Client) OauthTokenWithBody(ctx context.Context, params *OauthTokenParam
 // `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
 // made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
 // answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+// With handover_from and handover_agent it also names restrictive rules that can cease holding after the ownership change,
+// on the chosen shared connections, using the active policy. Acceptance derives its confirmation again independently.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -774,8 +776,8 @@ func (c *Client) GetBrowserSessionAddress(ctx context.Context, session string, r
 // CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
 //
 // Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
-func (c *Client) CloseBrowserSession(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCloseBrowserSessionRequest(c.Server, session)
+func (c *Client) CloseBrowserSession(ctx context.Context, session string, params *CloseBrowserSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCloseBrowserSessionRequest(c.Server, session, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1222,6 +1224,42 @@ func NewPreviewAgentRulesRequest(server string, body PreviewAgentRulesJSONReques
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewPreviewAgentRulesRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetWorkspaceAgentResponsibleRequestWithBody constructs an http.Request for the SetWorkspaceAgentResponsible method, with any body, and a specified content type
+func NewSetWorkspaceAgentResponsibleRequestWithBody(server string, agent string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agents/" + pathParam0 + "/responsible"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
 }
 
 // NewRegisterAppRequest calls the generic RegisterApp builder with application/json body
@@ -2285,7 +2323,7 @@ func NewBeginUpstreamRequest(server string, body BeginUpstreamJSONRequestBody) (
 }
 
 // NewCloseBrowserSessionRequest constructs an http.Request for the CloseBrowserSession method
-func NewCloseBrowserSessionRequest(server string, session string) (*http.Request, error) {
+func NewCloseBrowserSessionRequest(server string, session string, params *CloseBrowserSessionParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -2308,6 +2346,33 @@ func NewCloseBrowserSessionRequest(server string, session string) (*http.Request
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.OnlyWithoutPerson != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "only_without_person", *params.OnlyWithoutPerson, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
@@ -2741,6 +2806,48 @@ func (r GetReadinessResponse) GetBody() []byte {
 	return r.Body
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListAgentOffersResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAgentOffersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AcceptAgentOfferResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AcceptAgentOfferResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeclineAgentOfferResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeclineAgentOfferResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListWorkspaceAgentsResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
@@ -2783,6 +2890,14 @@ func (r ResetWorkspaceAgentKeyResponse) GetApplicationproblemJSONDefault() *Prob
 // GetBody returns the raw response body bytes
 func (r ResetWorkspaceAgentKeyResponse) GetBody() []byte {
 	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetWorkspaceAgentResponsibleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response

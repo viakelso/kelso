@@ -185,11 +185,18 @@ type Config struct {
 	RefreshGrace time.Duration
 }
 
+// HandoverPolicy derives policy warnings in the acceptance transaction.
+type HandoverPolicy interface {
+	HandoverWarningsIn(context.Context, *store.Queries, core.WorkspaceID, string, string, []core.ConnectionRef) ([]string, error)
+}
+
 // Deps are the service's collaborators.
 type Deps struct {
-	Store *store.Store
-	Keys  *keys.Manager
-	Clock core.Clock
+	// Policies supplies the active policy; required for accepting a handover.
+	Policies HandoverPolicy
+	Store    *store.Store
+	Keys     *keys.Manager
+	Clock    core.Clock
 	// Audit receives token events in the same transaction as the change (optional).
 	Audit core.AuditLog
 	// StepUp verifies the passkey assertion that approves a device (ID's Authenticator). Without it, approving a
@@ -236,6 +243,7 @@ type StepUpVerifier interface {
 // Service implements core.TokenService, core.AuthorizationServer and core.TokenAdmin. It is safe for concurrent
 // use.
 type Service struct {
+	handoverPolicy  HandoverPolicy
 	cfg             Config
 	st              *store.Store
 	keys            *keys.Manager
@@ -341,7 +349,8 @@ func New(cfg Config, d Deps) (*Service, error) {
 		d.CatalogChanged = func() {}
 	}
 	s := &Service{
-		log: log, boot: clock.Now(),
+		handoverPolicy: d.Policies,
+		log:            log, boot: clock.Now(),
 		cfg: cfg, st: d.Store, keys: d.Keys, clock: clock, audit: d.Audit, stepUp: d.StepUp, clients: clients,
 		apps: d.Apps, children: d.Children, upstream: d.Upstream, managed: d.Managed, managing: d.ManagingApps, locators: d.Locators, catalogChanged: d.CatalogChanged,
 		issuer: iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},

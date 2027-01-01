@@ -1238,7 +1238,7 @@ type WorkspaceAgent struct {
 	// Name Display-escaped.
 	Name string `json:"name"`
 
-	// Responsible The user to ask about it, at first who made it. It gives them no right, and they may have left.
+	// Responsible The user to ask about it, at first who made or accepted it. It gives them no right, and they may have left.
 	Responsible *string `json:"responsible,omitempty"`
 
 	// Scopes The scopes of its living logins
@@ -1413,6 +1413,12 @@ type CreateStageParams struct {
 	KelsoFileName string `json:"Kelso-File-Name"`
 }
 
+// AcceptAgentOfferJSONRequestBody defines body for AcceptAgentOffer for application/json ContentType.
+type AcceptAgentOfferJSONRequestBody = AgentOfferAnswer
+
+// DeclineAgentOfferJSONRequestBody defines body for DeclineAgentOffer for application/json ContentType.
+type DeclineAgentOfferJSONRequestBody = AgentOfferAnswer
+
 // UpdateBrokerGroupJSONRequestBody defines body for UpdateBrokerGroup for application/json ContentType.
 type UpdateBrokerGroupJSONRequestBody = BrokerGroupUpdate
 
@@ -1500,6 +1506,56 @@ func (t *ConnectSession) MergeConnectSessionCompleting(v ConnectSessionCompletin
 func (t ConnectSessionFinal) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
+}
+
+// AcceptAgentOffer operation middleware
+func (siw *ServerInterfaceWrapper) AcceptAgentOffer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcceptAgentOfferParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcceptAgentOffer(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
 }
 
 // ListBrokerGroups operation middleware
@@ -2653,6 +2709,10 @@ type SetWorkspaceAgentConnectionsdefaultApplicationProblemPlusJSONResponse struc
 
 type ResetWorkspaceAgentKey201JSONResponse AgentKeyCode
 
+type SetWorkspaceAgentResponsibleResponseObject interface {
+	VisitSetWorkspaceAgentResponsibleResponse(w http.ResponseWriter) error
+}
+
 type RegisterAppRequestObject struct {
 	Params RegisterAppParams
 	Body   *RegisterAppJSONRequestBody
@@ -2923,6 +2983,26 @@ type CreateAgentLoginRequestObject struct {
 	Body   *CreateAgentLoginJSONRequestBody
 }
 
+type WithdrawAgentOffer204Response struct {
+}
+
+type WithdrawAgentOfferdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response OfferAgent201JSONResponse) VisitOfferAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListApprovalsRequestObject struct {
 	Params ListApprovalsParams
 }
@@ -3001,6 +3081,7 @@ type GetBrowserSessionResponseObject interface {
 
 type CloseBrowserSessionRequestObject struct {
 	Session string `json:"session"`
+	Params  CloseBrowserSessionParams
 }
 
 type GetCatalogdefaultApplicationProblemPlusJSONResponse struct {
@@ -3267,6 +3348,40 @@ type UpdateWatchResponseObject interface {
 type StrictHTTPServerOptions struct {
 	RequestErrorHandlerFunc  func(w http.ResponseWriter, r *http.Request, err error)
 	ResponseErrorHandlerFunc func(w http.ResponseWriter, r *http.Request, err error)
+}
+
+// AcceptAgentOffer operation middleware
+func (sh *strictHandler) AcceptAgentOffer(w http.ResponseWriter, r *http.Request, agent string, params AcceptAgentOfferParams) {
+	var request AcceptAgentOfferRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	var body AcceptAgentOfferJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AcceptAgentOffer(ctx, request.(AcceptAgentOfferRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcceptAgentOffer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcceptAgentOfferResponseObject); ok {
+		if err := validResponse.VisitAcceptAgentOfferResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListBrokerGroups operation middleware

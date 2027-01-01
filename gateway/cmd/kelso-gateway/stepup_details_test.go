@@ -116,6 +116,14 @@ func (f agentLoginsFunc) AgentResetStepUpDetails(_ context.Context, _ core.Princ
 	return []string{"a new key for " + string(a)}, nil
 }
 
+func (f agentLoginsFunc) AgentOfferStepUpDetails(_ context.Context, _ core.Principal, a core.AgentID, r core.AgentOfferRequest) ([]string, error) {
+	return []string{fmt.Sprint("offer ", a, " ", r.Choice.Connections, r.Choice.EveryShared, r.Accept, r.Name)}, nil
+}
+
+func (f agentLoginsFunc) AgentAcceptStepUpDetails(_ context.Context, _ core.Principal, a core.AgentID, r core.AgentOfferAnswer) ([]string, error) {
+	return []string{fmt.Sprint("accept ", a, " ", r.Offer, r.Name)}, nil
+}
+
 func (agentLoginsFunc) BundleStepUpDetails(context.Context, core.Principal, string, core.BundleWrite) ([]string, error) {
 	return nil, nil
 }
@@ -127,6 +135,25 @@ func (f agentLoginsFunc) AgentLimitsStepUpDetails(_ context.Context, _ core.Prin
 func (f agentLoginsFunc) WorkspaceAgentStepUpDetails(_ context.Context, _ core.Principal, act core.WorkspaceAgentAct, a core.AgentID,
 	r core.WorkspaceAgentRequest) ([]string, error) {
 	return []string{fmt.Sprint(act, " ", a, " ", r.Name, r.Choice.Connections, r.Choice.EveryShared)}, nil
+}
+
+// Whoever offers an agent, or accepts one, confirms what they sent, and a body that can't be read is refused.
+func TestPolicyStepUpDetailsAgentOffer(t *testing.T) {
+	details := policyStepUpDetails(nil, nil, nil, agentLoginsFunc(nil), func() *admin.Admin { return nil })
+	for _, c := range []struct{ route, body, want string }{
+		{"/v1/agents/{agent}/offer", `{"connections":["a"],"accept":true,"name":"n"}`, "offer agt_x [a] false truen"},
+		{"/v1/admin/agent-offers/{agent}/accept", `{"offer":"aof_x","name":"n"}`, "accept agt_x aof_xn"},
+	} {
+		ask := func(body string) ([]string, error) {
+			return details(context.Background(), core.Principal{}, core.StepUpRequest{Method: "POST", Route: c.route, Params: map[string]string{"agent": "agt_x"}, Body: []byte(body)})
+		}
+		if got, err := ask(c.body); err != nil || len(got) != 1 || got[0] != c.want {
+			t.Errorf("%s: %q, %v", c.route, got, err)
+		}
+		if _, err := ask(`[]`); err == nil {
+			t.Errorf("%s: a body of another kind is confirmed", c.route)
+		}
+	}
 }
 
 // Each route about an agent of the workspace is confirmed with the words for what it does, and not with those of another one.
