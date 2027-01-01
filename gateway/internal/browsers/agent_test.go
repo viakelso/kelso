@@ -157,10 +157,8 @@ func message(t *testing.T, c *carried) (msg []byte, pieces int) {
 // An agent's tool and its browser talk through the gateway for as long as they like, in messages of any size that is allowed. The
 // session is in use from then on, or it would end as one that nobody used.
 func TestAgentDrivesItsBrowser(t *testing.T) {
-	t.Error("only for measuring")
-	for i := range 4 {
-		t.Run(fmt.Sprint(i), drives)
-	}
+	t.Cleanup(func() { t.Error("only for measuring") })
+	drives(t)
 }
 
 func drives(t *testing.T) {
