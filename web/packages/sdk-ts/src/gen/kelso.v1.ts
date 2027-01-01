@@ -627,7 +627,11 @@ export interface paths {
         post?: never;
         /**
          * Delete an access bundle.
-         * @description The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+         * @description The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+         *     alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+         *
+         *     Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+         *     nothing and wasn't named so: read the bundle again, show it, and ask again.
          */
         delete: operations["deleteAccessBundle"];
         options?: never;
@@ -5287,6 +5291,8 @@ export interface components {
             name: string;
             /** @description Without the bundle, its logins that follow it reach nothing. */
             only_this: boolean;
+            /** @description The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list. */
+            loses: string[];
         };
         FollowBundle: {
             /** @description One of the caller's own access bundles (bdl_…). */
@@ -9644,7 +9650,12 @@ export interface operations {
     };
     deleteAccessBundle: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The ids in `followers` of the bundle as the person was shown it. Without it, nobody. */
+                followers?: string[];
+                /** @description Those of them that were shown with `only_this`. */
+                only_this?: string[];
+            };
             header?: never;
             path: {
                 /** @description The id of an access bundle of the caller. */

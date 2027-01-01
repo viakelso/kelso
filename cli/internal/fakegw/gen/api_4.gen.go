@@ -2142,8 +2142,37 @@ func (siw *ServerInterfaceWrapper) DeleteAccessBundle(w http.ResponseWriter, r *
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAccessBundleParams
+
+	// ------------- Optional query parameter "followers" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "followers", r.URL.Query(), &params.Followers, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "followers"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "followers", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "only_this" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "only_this", r.URL.Query(), &params.OnlyThis, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "only_this"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "only_this", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteAccessBundle(w, r, bundle)
+		siw.Handler.DeleteAccessBundle(w, r, bundle, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3729,10 +3758,11 @@ func (sh *strictHandler) RetireManagingAppKey(w http.ResponseWriter, r *http.Req
 }
 
 // DeleteAccessBundle operation middleware
-func (sh *strictHandler) DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath) {
+func (sh *strictHandler) DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath, params DeleteAccessBundleParams) {
 	var request DeleteAccessBundleRequestObject
 
 	request.Bundle = bundle
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.DeleteAccessBundle(ctx, request.(DeleteAccessBundleRequestObject))

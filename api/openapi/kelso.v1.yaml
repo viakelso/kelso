@@ -946,11 +946,30 @@ paths:
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Delete an access bundle.
-      description: The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+      description: |
+        The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+        alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+
+        Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+        nothing and wasn't named so: read the bundle again, show it, and ask again.
       x-kelso-stability: beta
       x-kelso-cli: kelso bundle delete
       parameters:
         - $ref: "#/components/parameters/BundlePath"
+        - name: followers
+          in: query
+          required: false
+          description: The ids in `followers` of the bundle as the person was shown it. Without it, nobody.
+          style: form
+          explode: false
+          schema: { type: array, items: { type: string, maxLength: 63 } }
+        - name: only_this
+          in: query
+          required: false
+          description: Those of them that were shown with `only_this`.
+          style: form
+          explode: false
+          schema: { type: array, items: { type: string, maxLength: 63 } }
       responses:
         "204": { description: Deleted. }
         default: { $ref: "#/components/responses/Problem" }
@@ -8029,11 +8048,17 @@ components:
         updated_at: { $ref: "#/components/schemas/Time" }
     BundleFollower:
       type: object
-      required: [id, name, only_this]
+      required: [id, name, only_this, loses]
       properties:
         id: { type: string, description: The agent (agt_) or device (dev_). }
         name: { type: string, description: Its name. Display-escaped. }
         only_this: { type: boolean, description: "Without the bundle, its logins that follow it reach nothing." }
+        loses:
+          type: array
+          description: >-
+            The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have
+            neither from another bundle nor in their own list.
+          items: { type: string }
     FollowBundle:
       type: object
       required: [bundle, version]

@@ -353,7 +353,12 @@ export class Api {
    * logins follow takes a step-up (step_up_required without one). */
   updateAccessBundle = (bundle: string, body: Schemas["AccessBundleUpdate"], stepUp?: StepUpSigner) =>
     this.data<Schemas["AccessBundle"]>("updateAccessBundle", { params: { bundle }, body: j(body), ...(stepUp ? { stepUp } : {}) });
-  deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
+  /** deleteAccessBundle deletes a bundle for the followers that the person was shown (conflict when it would hit others, or one harder). */
+  deleteAccessBundle = (shown: Schemas["AccessBundle"]) => {
+    const all = shown.followers.map((f) => f.id);
+    const only = shown.followers.filter((f) => f.only_this).map((f) => f.id);
+    return this.data<undefined>("deleteAccessBundle", { params: { bundle: shown.id }, query: { followers: all.length ? all : undefined, only_this: only.length ? only : undefined } });
+  };
   createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; may?: Schemas["ConnectionRights"]; follow?: Schemas["FollowBundle"][]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   /** resetAgentKey takes an agent's key away and gives the code with which its machine gets a new one (step-up). */

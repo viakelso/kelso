@@ -4747,13 +4747,17 @@ func (c *ClientWithResponses) AcceptInviteWithResponse(ctx context.Context, body
 
 // DeleteAccessBundleWithResponse Delete an access bundle.
 //
-// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+// The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+// alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+//
+// Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+// nothing and wasn't named so: read the bundle again, show it, and ask again.
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
-func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
-	rsp, err := c.DeleteAccessBundle(ctx, bundle, reqEditors...)
+func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, params *DeleteAccessBundleParams, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
+	rsp, err := c.DeleteAccessBundle(ctx, bundle, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
