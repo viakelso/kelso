@@ -398,6 +398,9 @@ func (g *GitLab) handler() http.Handler {
 	mux.HandleFunc("GET /oauth/authorize", g.oauth.authorize)
 	mux.HandleFunc("POST "+GitLabTokenPath, g.oauth.token)
 	mux.HandleFunc("GET /api/v4/user", g.auth(g.getUser))
+	mux.HandleFunc("GET /api/v4/personal_access_tokens/self", g.auth(func(c *glCall) {
+		writeJSON(c.w, http.StatusOK, map[string]any{"user_id": c.user.ID, "scopes": c.grant.Scopes, "active": true, "revoked": false})
+	}))
 	mux.HandleFunc("GET /api/v4/projects", g.auth(g.listProjects))
 	mux.HandleFunc("GET /api/v4/projects/{project}", g.auth(g.project(g.getProject)))
 	mux.HandleFunc("GET /api/v4/projects/{project}/events", g.auth(g.project(g.listEvents)))

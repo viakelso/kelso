@@ -16,9 +16,10 @@ type CredentialIdentity struct {
 
 // StagingDetails is available to the staged OAuth handler, not ordinary credential reports.
 type StagingDetails struct {
-	Outcome  StageOutcome
-	Account  StageAccount
-	Deadline int64
+	Outcome     StageOutcome
+	Account     StageAccount
+	Deadline    int64
+	SealedInput bool
 }
 
 func (t *Tx) StagingDetails(binding StageBinding, generation uint64) (StagingDetails, error) {
@@ -33,6 +34,7 @@ func (t *Tx) StagingDetails(binding StageBinding, generation uint64) (StagingDet
 	}
 	if ok {
 		details.Account, details.Deadline = p.Account, p.Deadline
+		details.SealedInput = p.Input != nil
 	}
 	return details, nil
 }

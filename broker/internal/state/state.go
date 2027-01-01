@@ -131,6 +131,9 @@ type Account struct {
 	// Admin reports that the account administers the service (a Mattermost system admin; account.admin): a
 	// warning shown on the connection, never compared with the pin and never a refusal.
 	Admin bool
+	// TokenScopes and TokenExpiresAt are optional facts learned by a staged pasted-token probe, not guesses from identity.
+	TokenScopes    []string
+	TokenExpiresAt time.Time
 }
 
 // ProbeRequest is one identity probe: a request inside the connection's fence, sent with the new credential.
@@ -200,7 +203,7 @@ type Config struct {
 	Limits *store.Limits
 	// HostList reads the list of the pool's host, which counts instead of the store's own. Only for a broker pool's store.
 	HostList func() (brokerlocal.HostList, error)
-	// CheckInputServers preflights a staged form without holding a state/store write lock. Only pool mail uses it.
+	// CheckInputServers preflights a staged form without holding a state/store write lock. Only pool typed sign-in uses it.
 	CheckInputServers func(context.Context, brokerlocal.ConnectionRecord) error
 	// OAuthApp says whether the pool's host has an OAuth app with that client id, and which managing app's own it is, "" for one of
 	// the host's. Only for a broker pool's store.

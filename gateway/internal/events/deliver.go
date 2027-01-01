@@ -62,6 +62,7 @@ type item struct {
 	pos    uint64
 	cursor string
 	body   json.RawMessage
+	taint  core.Taint
 }
 
 // readFrom says where a delivery starts: after a client cursor, after a known position (a stream), or after the
@@ -116,18 +117,15 @@ func maxTaintOf(a, b core.Taint) core.Taint {
 //   - connection.state.changed and connection.granted not addressed to admins go only to a reader that finds the
 //     connection in its list (catalog:read, ops:read or audit:read, and tokens.Seen, its token's connection limits
 //     included: a narrowed token shares its client's subscriptions), and are dropped otherwise;
-//   - the rest is decrypted, and its ids' taints recorded for the owner (TaintTracker.Record).
+//   - the rest is decrypted with its taint, for the last delivery boundary.
 //
-// After the commit the reading principal's session (sess, from deliverySession) is raised to the highest taint
-// prepared; only then are the events returned, so nothing is read without its taint. epoch, when not 0, is the
-// stream's: a newer stream makes the call fail with core.ErrStreamReplaced.
-func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.SessionID, id core.SubscriptionID,
+// Preparation changes no reader session or read reference. handOut marks only what it selects, using the last checked
+// principal. epoch, when not 0, is the stream's: a newer stream makes the call fail with core.ErrStreamReplaced.
+func (s *Queue) deliver(ctx context.Context, p core.Principal, id core.SubscriptionID,
 	from readFrom, limit int, epoch int64) (items []item, more bool, back []core.HeldBack, err error) {
-	wsp := p.Workspace
-	raise := core.TaintNone
 	may := verdicts{}
 	for {
-		items, more, raise, err = s.deliverTx(ctx, p, id, from, limit, epoch, may)
+		items, more, err = s.deliverTx(ctx, p, id, from, limit, epoch, may)
 		var ask *undecided
 		if !errors.As(err, &ask) {
 			break
@@ -146,11 +144,6 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 	}
 	if err != nil {
 		return nil, false, nil, err
-	}
-	if len(items) > 0 && sess != "" && s.cfg.Taints != nil && raise != core.TaintNone {
-		if err := s.cfg.Taints.RaiseTo(ctx, wsp, sess, raise); err != nil {
-			return nil, false, nil, queueInternal("raise reader session", err)
-		}
 	}
 	return items, more, may.heldBack(), nil
 }
@@ -187,11 +180,11 @@ func (*undecided) Error() string { return "events: delivery policy not asked yet
 
 // deliverTx is one attempt of deliver in one transaction, with the policy answers known so far.
 func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.SubscriptionID, from readFrom, limit int,
-	epoch int64, may verdicts) (items []item, more bool, raise core.Taint, err error) {
+	epoch int64, may verdicts) (items []item, more bool, err error) {
 	wsp := p.Workspace
 	another := false // than before read it, and could take its watches
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
-		items, more, raise, another = nil, false, core.TaintNone, false
+		items, more, another = nil, false, false
 		rows, err := q.SubGetForUpdate(ctx, string(wsp), string(id))
 		if err != nil {
 			return err
@@ -223,7 +216,7 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 		case from.pos != nil:
 			start = *from.pos
 		}
-		if err := s.deliverRows(ctx, q, p, r, ck, epoch, start, from, limit, may, &items, &more, &raise); err != nil {
+		if err := s.deliverRows(ctx, q, p, r, ck, epoch, start, from, limit, may, &items, &more); err != nil {
 			return err
 		}
 		if !from.begun.IsZero() && s.outdated(from.begun) {
@@ -235,15 +228,16 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 		return nil
 	})
 	if err != nil {
-		return nil, false, core.TaintNone, err
+		return nil, false, err
 	}
 	if another && s.cfg.Reader != nil {
 		s.cfg.Reader(wsp)
 	}
-	return items, more, raise, nil
+	return items, more, nil
 }
 
-// handOut counts the delivery of items just before they go out, and returns those that may. Nothing goes out if that fails. It
+// handOut counts and records only selected deliveries, then marks the last checked reader's session before returning them.
+// A failed mark hands out nothing and takes back the count. It
 // has no longer than AccessTimeout, and not past the time for which what was prepared since begun is good: then it ends with
 // errOutdated, and the events are to be prepared again. For a reader that is asked for its access again (rd) it ends with the
 // token too, since that check came before the wait for the rows.
@@ -251,8 +245,9 @@ func (s *Queue) deliverTx(ctx context.Context, p core.Principal, id core.Subscri
 // That time doesn't cut off the commit: whether the count stands would be unknown then, and the event, prepared again, would be
 // counted twice. So the commit has AccessTimeout more, and a count that it made too late is taken back, as best it can: another
 // reader that comes in between still sees it, and at the very last delivery may end the event.
-func (s *Queue) handOut(ctx context.Context, wsp core.WorkspaceID, id core.SubscriptionID, items []item, epoch int64,
+func (s *Queue) handOut(ctx context.Context, p core.Principal, sess core.SessionID, id core.SubscriptionID, items []item, epoch int64,
 	begun time.Time, rd *reader) ([]item, error) {
+	wsp := p.Workspace
 	pos := make([]int64, len(items))
 	for i, it := range items {
 		pos[i] = int64(it.pos) //nolint:gosec // CHECK >= 1
@@ -274,10 +269,15 @@ func (s *Queue) handOut(ctx context.Context, wsp core.WorkspaceID, id core.Subsc
 	defer end()
 	inTime := context.AfterFunc(hctx, end)
 	var out []int64
+	var selected []item
 	err := s.tx(tctx, wsp, func(q *store.Queries) (err error) {
 		out, err = q.EventHandOut(tctx, store.EventHandOutParams{WorkspaceID: string(wsp), SubscriptionID: string(id),
 			Positions: pos, Epoch: epoch, Max: int32(s.lim.MaxDeliveries)}) //nolint:gosec // a small limit
 		if err != nil {
+			return err
+		}
+		selected = slices.DeleteFunc(slices.Clone(items), func(it item) bool { return !slices.Contains(out, int64(it.pos)) }) //nolint:gosec // CHECK >= 1
+		if err := s.recordReadTaints(tctx, q, p, selected); err != nil {
 			return err
 		}
 		if !inTime() {
@@ -292,9 +292,30 @@ func (s *Queue) handOut(ctx context.Context, wsp core.WorkspaceID, id core.Subsc
 	case err != nil:
 		return nil, err
 	}
-	items = slices.DeleteFunc(items, func(it item) bool { return !slices.Contains(out, int64(it.pos)) }) //nolint:gosec // as above
+	items = selected
 	if tooLate {
-		s.takeBack(ctx, wsp, id, items)
+		s.takeBack(context.WithoutCancel(ctx), wsp, id, items)
+		return nil, late
+	}
+	raise := core.TaintNone
+	for _, it := range items {
+		raise = maxTaintOf(raise, it.taint)
+	}
+	if sess != "" && s.cfg.Taints != nil && raise != core.TaintNone {
+		if err := s.cfg.Taints.RaiseTo(hctx, wsp, sess, raise); err != nil {
+			// A caller that ended while marking still gets a bounded attempt to undo its undelivered count.
+			s.takeBack(context.WithoutCancel(ctx), wsp, id, items)
+			if hctx.Err() != nil && ctx.Err() == nil {
+				return nil, late
+			}
+			return nil, queueInternal("raise reader session", err)
+		}
+	}
+	if deadline, _ := hctx.Deadline(); hctx.Err() != nil || !time.Now().Before(deadline) {
+		s.takeBack(context.WithoutCancel(ctx), wsp, id, items)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, late
 	}
 	return items, nil
@@ -320,7 +341,7 @@ func (s *Queue) takeBack(ctx context.Context, wsp core.WorkspaceID, id core.Subs
 
 // deliverRows is deliver's work inside the transaction, with the subscription row locked.
 func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Principal, r store.Subscription,
-	ck *cursorKeys, epoch int64, start uint64, from readFrom, limit int, may verdicts, items *[]item, more *bool, raise *core.Taint) error {
+	ck *cursorKeys, epoch int64, start uint64, from readFrom, limit int, may verdicts, items *[]item, more *bool) error {
 	wsp, id := p.Workspace, core.SubscriptionID(r.ID)
 	now := s.now()
 	var (
@@ -330,7 +351,6 @@ func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Princi
 		dead    []store.EventPageRow
 		denied  = map[string]int{} // per source
 		kept    []lost             // withheld from every reader
-		byTaint = map[core.Taint][]core.Ref{}
 	)
 	defer func() { clear(dek) }()
 	scan := start
@@ -431,11 +451,8 @@ scanLoop:
 					continue
 				}
 			}
-			t := core.Taint(e.Taint)
-			*raise = maxTaintOf(*raise, t)
-			byTaint[t] = append(byTaint[t], core.Ref(e.EventID))
 			*items = append(*items, item{id: e.EventID, pos: uint64(e.Position), cursor: ck.format(uint64(e.Position), epoch), //nolint:gosec // >= 1
-				body: json.RawMessage(body)})
+				body: json.RawMessage(body), taint: core.Taint(e.Taint)})
 		}
 		if len(page) < want {
 			// Short because the queue ends, unless the byte bound cut it (then EventCountAfter tells).
@@ -494,23 +511,7 @@ scanLoop:
 			return err
 		}
 	}
-	if s.cfg.Taints != nil {
-		owner := core.OwnerKey{Root: core.PrincipalID(r.RootPrincipalID), Client: r.Client}
-		for _, t := range []core.Taint{core.TaintNone, core.TaintBase, core.TaintHigh} {
-			if refs := byTaint[t]; len(refs) > 0 {
-				if err := s.cfg.Taints.Record(ctx, q, wsp, owner, refs, t); err != nil {
-					return queueInternal("record read taints", err)
-				}
-			}
-		}
-		for t, refs := range byTaint { // an unknown taint value fails closed: recorded as high
-			if t != core.TaintNone && t != core.TaintBase && t != core.TaintHigh {
-				if err := s.cfg.Taints.Record(ctx, q, wsp, owner, refs, core.TaintHigh); err != nil {
-					return queueInternal("record read taints", err)
-				}
-			}
-		}
-	}
+
 	return nil
 }
 
@@ -656,13 +657,13 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 	}
 	w := s.hub.watch(p.Workspace, id)
 	defer w.done()
-	deadline, wsp, few := time.Now().Add(wait), p.Workspace, false
+	deadline, few := time.Now().Add(wait), false
 	for {
 		ch, from := w.c(), readFrom{cursor: after, few: few}
 		if rd != nil {
 			from.begun = time.Now()
 		}
-		items, more, back, err := s.deliver(ctx, p, sess, id, from, limit, 0)
+		items, more, back, err := s.deliver(ctx, p, id, from, limit, 0)
 		old := errors.Is(err, errOutdated)
 		if err != nil && !old {
 			return core.EventPage{}, err
@@ -674,7 +675,7 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 			old = old || s.outdated(from.begun)
 		}
 		if !old && len(items) > 0 {
-			items, err = s.handOut(ctx, wsp, id, items, 0, from.begun, rd)
+			items, err = s.handOut(ctx, p, sess, id, items, 0, from.begun, rd)
 			switch old = errors.Is(err, errOutdated); {
 			case err != nil && !old:
 				return core.EventPage{}, err
@@ -816,4 +817,31 @@ func scopesOf(p core.Principal) []string {
 		return []string{}
 	}
 	return p.Scopes
+}
+
+// recordReadTaints remembers only the items selected for this delivery, in the same transaction as their count.
+func (s *Queue) recordReadTaints(ctx context.Context, q *store.Queries, p core.Principal, items []item) error {
+	wsp := p.Workspace
+	if s.cfg.Taints != nil {
+		owner := core.OwnerOf(p)
+		byTaint := map[core.Taint][]core.Ref{}
+		for _, it := range items {
+			byTaint[it.taint] = append(byTaint[it.taint], core.Ref(it.id))
+		}
+		for _, t := range []core.Taint{core.TaintNone, core.TaintBase, core.TaintHigh} {
+			if refs := byTaint[t]; len(refs) > 0 {
+				if err := s.cfg.Taints.Record(ctx, q, wsp, owner, refs, t); err != nil {
+					return queueInternal("record read taints", err)
+				}
+			}
+		}
+		for t, refs := range byTaint { // an unknown taint value fails closed: recorded as high
+			if t != core.TaintNone && t != core.TaintBase && t != core.TaintHigh {
+				if err := s.cfg.Taints.Record(ctx, q, wsp, owner, refs, core.TaintHigh); err != nil {
+					return queueInternal("record read taints", err)
+				}
+			}
+		}
+	}
+	return nil
 }

@@ -293,6 +293,13 @@ including its always-forbidden and operator-added ranges. The setting does not w
 turn off TLS. A guarded dialer re-reads admission after resolution and after connecting; a changed admission/private decision
 refuses the result and closes an opened connection before returning it. Each staged adapter must also
 check preparation, activation and use, including reused connections, before its sign-in method is offered.
+Staged Mattermost/GitLab tokens use a fresh HTTP/1 connection and recheck its original admission/private decision
+after TLS before any credential is sent; Mattermost socket reads/writes keep that check, and use of streamed
+content rechecks admission. GitLab token rights that cannot be read remain unknown as in ordinary pasted entry,
+not an invented scope; known scopes restrict operations and the same product consent. The probes only read
+identity/token metadata. Another hostname is another account namespace, not proof of an instance move; explicit
+reconnect refuses it. Copied tokens are forgotten locally, with manual revocation instructions, not revoked at
+the service where other integrations may share them. Gateway-served JavaScript retains the limits above.
 
 ### A gateway that serves several workspaces
 
@@ -314,7 +321,9 @@ renewals and each batch and delivery; a disconnected broker may continue service
 ends (at most 24 hours), but that work is not handed out under ended authority. Source removal and stop epochs
 prevent an app restart from silently reviving an ended watch ([23](23-events-and-watches.md#source-records)).
 Event delivery and ordinary reads choose the same taint session: agents raise their writing session, and a
-managing app's own tokens use its live automation setting, including tokens issued before it changed.
+managing app's own tokens use its live automation setting, including tokens issued before it changed. The session and
+read references are marked for only the events selected at the final hand-out, after its last live check; unread
+stream buffers and refused deliveries create neither mark.
 
 Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
 workspaces for customers who have no kelso account. Management, the user assertion grant and client-signed approvals

@@ -28,6 +28,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
 
+- Event reads mark only what is handed out, using the session from the last live check. Unread stream buffers and events
+  refused by the final live check leave no session mark or read reference. A failed session mark returns no events.
+
 - Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
 
 - Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
@@ -39,6 +42,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
   wake the gateway that handled them; periodic discovery still recovers work after an interruption.
+
+- Pool brokers can stage sealed Mattermost and GitLab access tokens for admitted HTTPS servers. Read-only probes
+  identify the account before activation; GitLab reports verified API scopes or unknown rights. Reconnecting to
+  another server requires a new connection. Copied tokens need manual revocation at the service. This does not
+  open the gateway's customer-account Connect routes.
 
 - Broker pools can use OAuth apps whose limits are shared by app. Calls, polling and background reads share the
   provider's budget by app, service workspace and method group, with turns for waiting stores and a shared `429` wait.

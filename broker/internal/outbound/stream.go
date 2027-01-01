@@ -94,7 +94,7 @@ func (o *Outbound) Upgrade(ctx context.Context, c verify.Call, withCredential bo
 	if err != nil || !brokerlocal.InFence(c.Record.Fence[c.Slot], t) {
 		return nil, fail(grant.RefusalFenceViolation, false, "url outside the slot's fence")
 	}
-	if err := o.checkHost(ctx, t); err != nil {
+	if err := o.checkRecordHost(ctx, c.Record, c.Slot, t); err != nil {
 		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.String(), nil)
@@ -110,11 +110,13 @@ func (o *Outbound) Upgrade(ctx context.Context, c verify.Call, withCredential bo
 	req.Header.Set("Sec-WebSocket-Version", "13")
 	req.Header.Set("User-Agent", o.c.userAgent())
 	var injected [][]byte
+	kind := ""
 	if withCredential {
 		cred, err := o.credential(ctx, c)
 		if err != nil {
 			return nil, credentialFailure(err)
 		}
+		kind = typedToken(cred.Kind, cred.Variant, cred.Generation)
 		injected, err = attachVariant(req, c.Manifest.Manifest, cred)
 		cred.Secret.Clear()
 		if err != nil {
@@ -123,7 +125,7 @@ func (o *Outbound) Upgrade(ctx context.Context, c verify.Call, withCredential bo
 	} else if err := o.permitSlot(ctx, c); err != nil {
 		return nil, err
 	}
-	client := &http.Client{Transport: o.streams.upgrade, CheckRedirect: func(*http.Request, []*http.Request) error {
+	client := &http.Client{Transport: o.tokenTransport(c.Record.Connector, kind, o.streams.upgrade), CheckRedirect: func(*http.Request, []*http.Request) error {
 		return netguard.ErrRedirect // a socket URL is never followed elsewhere
 	}}
 	resp, err := client.Do(req)
