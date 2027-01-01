@@ -2580,6 +2580,16 @@ func (r GetBrowserHostResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GiveUpBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GiveUpBrowserHostResponse) GetBody() []byte {
+	return r.Body
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r PauseBrowserHostResponse) GetJSON200() *BrowserHostCut {
 	return r.JSON200

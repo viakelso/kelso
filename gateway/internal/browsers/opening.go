@@ -88,7 +88,9 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 	// Pending until its policy is there, so that nobody opens it before.
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		if in.Host != "" {
-			hosts, err := q.BrowserHostGet(ctx, wsp, in.Host)
+			// Locked, so that a host that is given up meanwhile is seen gone here, and the list of profiles that the
+			// person who gave it up was shown can't change under the change (admin.GiveUpBrowserHost).
+			hosts, err := q.BrowserHostLock(ctx, wsp, in.Host)
 			if err != nil {
 				return err
 			}

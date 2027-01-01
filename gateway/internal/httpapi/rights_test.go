@@ -17,10 +17,17 @@ import (
 type logins struct {
 	core.DeviceAdmin
 	asked core.AgentLoginRequest
+	// derives is what the login finds now of what its step-up shows; nil: it compares nothing.
+	derives []string
 }
 
-func (l *logins) CreateAgentLogin(_ context.Context, _ core.Principal, _ core.AgentID, r core.AgentLoginRequest) (core.AgentLogin, error) {
+func (l *logins) CreateAgentLogin(ctx context.Context, _ core.Principal, _ core.AgentID, r core.AgentLoginRequest) (core.AgentLogin, error) {
 	l.asked = r
+	if l.derives != nil {
+		if err := core.ShownMatches(ctx, l.derives); err != nil {
+			return core.AgentLogin{}, err
+		}
+	}
 	return core.AgentLogin{Scopes: []string{}, Connections: r.Connections, May: r.May, RefreshTokens: map[string]string{}}, nil
 }
 
@@ -48,5 +55,22 @@ func TestALoginsRightsOverTheAPI(t *testing.T) {
 	if r := w.send(p, http.MethodGet, "/v1/me/devices", nil); r.code != http.StatusOK || !strings.Contains(string(r.body), `"may":{"con_a":["read"]}`) ||
 		strings.Count(string(r.body), `"may"`) != 1 || strings.Count(string(r.body), `"connections":[]`) != 1 || strings.Count(string(r.body), `"limits_unreadable":true`) != 1 {
 		t.Errorf("%d %s", r.code, r.body)
+	}
+}
+
+// What the step-up showed reaches the login through the route, which compares it with what it finds now.
+func TestALoginComparesWhatItsStepUpShowed(t *testing.T) {
+	l := &logins{derives: []string{"what it finds now"}}
+	w := newWorld(t, func(c *httpapi.Config) { c.Devices = l })
+	w.authn.Shown = func([32]byte) []string { return []string{"what the step-up showed"} }
+	p := w.principal()
+	p.WebSession = "wss_test"
+	body := map[string]any{"connections": []string{"con_a"}}
+	if r := w.send(p, http.MethodPost, "/v1/agents/agt_a/login", body, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusConflict {
+		t.Errorf("a login over what has changed: %d %s", r.code, r.body)
+	}
+	l.derives = []string{"what the step-up showed"}
+	if r := w.send(p, http.MethodPost, "/v1/agents/agt_a/login", body, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusCreated {
+		t.Errorf("a login over what it showed: %d %s", r.code, r.body)
 	}
 }

@@ -583,6 +583,38 @@ func (q *Queries) BrowserHostPause(ctx context.Context, pause bool, workspaceID 
 	return items, nil
 }
 
+const browserHostPersonalProfiles = `-- name: BrowserHostPersonalProfiles :many
+SELECT id, owner_user_id FROM connections
+WHERE workspace_id = $1 AND browser_host_id = $2::text AND scope = 'personal' AND status <> 'removed'
+ORDER BY id
+`
+
+type BrowserHostPersonalProfilesRow struct {
+	ID          string
+	OwnerUserID *string
+}
+
+// The personal profiles on a host that aren't removed, with their owners.
+func (q *Queries) BrowserHostPersonalProfiles(ctx context.Context, workspaceID string, hostID string) ([]BrowserHostPersonalProfilesRow, error) {
+	rows, err := q.db.Query(ctx, browserHostPersonalProfiles, workspaceID, hostID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserHostPersonalProfilesRow{}
+	for rows.Next() {
+		var i BrowserHostPersonalProfilesRow
+		if err := rows.Scan(&i.ID, &i.OwnerUserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserHostRetoken = `-- name: BrowserHostRetoken :many
 UPDATE browser_hosts SET name = $1, status = $2, scope = $3, owner_user_id = $4,
   join_token_id = $5, sas = $6, version = $7, registered_from = $8,

@@ -4127,6 +4127,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BrowserHostCut" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/browser-hosts/{host}/give-up:
+    post:
+      tags: [browser-hosts]
+      operationId: giveUpBrowserHost
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: >-
+        Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its
+        key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may
+        stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles
+        of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway
+        process, as with a withdrawal.
+      x-kelso-stability: beta
+      x-kelso-step-up:
+        summary: "Browser host {host} doesn't come back: its key is never let in again, and the data of its profiles may stay on its machine"
+      parameters:
+        - { name: host, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "200":
+          description: Given up.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHostCut" }
+        default: { $ref: "#/components/responses/Problem" }
 
   # -------------------------------------------------------------------------------------------------------------
   # Audit

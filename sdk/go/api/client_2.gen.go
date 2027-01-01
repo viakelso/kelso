@@ -2552,6 +2552,13 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 	GetBrowserHostWithResponse(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*GetBrowserHostResponse, error)
 
+	// GiveUpBrowserHostWithResponse Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+	GiveUpBrowserHostWithResponse(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*GiveUpBrowserHostResponse, error)
+
 	// PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -7276,6 +7283,19 @@ func (c *ClientWithResponses) GetBrowserHostWithResponse(ctx context.Context, ho
 		return nil, err
 	}
 	return ParseGetBrowserHostResponse(rsp)
+}
+
+// GiveUpBrowserHostWithResponse Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+func (c *ClientWithResponses) GiveUpBrowserHostWithResponse(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*GiveUpBrowserHostResponse, error) {
+	rsp, err := c.GiveUpBrowserHost(ctx, host, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGiveUpBrowserHostResponse(rsp)
 }
 
 // ProposeChangeSetWithBodyWithResponse Propose a set of admin changes for the owner to confirm with one touch (admin:propose).

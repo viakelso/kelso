@@ -364,6 +364,11 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 	GetBrowserHost(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+	GiveUpBrowserHost(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	//
 	// Corresponds with POST /v1/admin/browser-hosts/{host}/pause (the `PauseBrowserHost` operationId).
@@ -5568,6 +5573,14 @@ func (r GetBrowserHostResponse) StatusCode() int {
 	return 0
 }
 
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GiveUpBrowserHostResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetBody returns the raw response body bytes
 func (r ResumeBrowserHostResponse) GetBody() []byte {
 	return r.Body
@@ -7602,6 +7615,39 @@ func ParseGetBrowserHostResponse(rsp *http.Response) (*GetBrowserHostResponse, e
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest BrowserHost
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGiveUpBrowserHostResponse parses an HTTP response from a GiveUpBrowserHostWithResponse call
+func ParseGiveUpBrowserHostResponse(rsp *http.Response) (*GiveUpBrowserHostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GiveUpBrowserHostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHostCut
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

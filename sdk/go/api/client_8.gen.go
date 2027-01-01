@@ -2607,6 +2607,14 @@ func (r GetBrowserHostResponse) ContentType() string {
 	return ""
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r GiveUpBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ResumeBrowserHostResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response

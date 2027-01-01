@@ -2996,6 +2996,14 @@ func (r GetBrowserHostResponse) GetJSON200() *BrowserHost {
 	return r.JSON200
 }
 
+// Status returns HTTPResponse.Status
+func (r GiveUpBrowserHostResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 type PauseBrowserHostResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response

@@ -10590,6 +10590,12 @@ type ListBrowserHostsParams struct {
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
 
+// GiveUpBrowserHostParams defines parameters for GiveUpBrowserHost.
+type GiveUpBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // PauseBrowserHostParams defines parameters for PauseBrowserHost.
 type PauseBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.

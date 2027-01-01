@@ -10597,6 +10597,12 @@ type ListBrowserHostsParams struct {
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
 
+// GiveUpBrowserHostParams defines parameters for GiveUpBrowserHost.
+type GiveUpBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // PauseBrowserHostParams defines parameters for PauseBrowserHost.
 type PauseBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -12447,6 +12453,9 @@ type ServerInterface interface {
 	// GetBrowserHost One browser host, for whoever may manage it.
 	// (GET /v1/admin/browser-hosts/{host})
 	GetBrowserHost(w http.ResponseWriter, r *http.Request, host string)
+	// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	// (POST /v1/admin/browser-hosts/{host}/give-up)
+	GiveUpBrowserHost(w http.ResponseWriter, r *http.Request, host string, params GiveUpBrowserHostParams)
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	// (POST /v1/admin/browser-hosts/{host}/pause)
 	PauseBrowserHost(w http.ResponseWriter, r *http.Request, host string, params PauseBrowserHostParams)
@@ -14380,6 +14389,56 @@ func (siw *ServerInterfaceWrapper) GetBrowserHost(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBrowserHost(w, r, host)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GiveUpBrowserHost operation middleware
+func (siw *ServerInterfaceWrapper) GiveUpBrowserHost(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GiveUpBrowserHostParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GiveUpBrowserHost(w, r, host, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -22086,6 +22145,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/pause", wrapper.PauseBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/resume", wrapper.ResumeBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/withdraw", wrapper.WithdrawBrowserHost)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/give-up", wrapper.GiveUpBrowserHost)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit/entries", wrapper.ListAuditEntries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/audit/entries/{seq}/erase", wrapper.EraseAuditEntry)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit/checkpoints/latest", wrapper.GetLatestCheckpoint)
@@ -23425,6 +23485,46 @@ type GetBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitGetBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GiveUpBrowserHostRequestObject struct {
+	Host   string `json:"host"`
+	Params GiveUpBrowserHostParams
+}
+
+type GiveUpBrowserHostResponseObject interface {
+	VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error
+}
+
+type GiveUpBrowserHost200JSONResponse BrowserHostCut
+
+func (response GiveUpBrowserHost200JSONResponse) VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GiveUpBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GiveUpBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -32347,6 +32447,9 @@ type StrictServerInterface interface {
 	// GetBrowserHost One browser host, for whoever may manage it.
 	// (GET /v1/admin/browser-hosts/{host})
 	GetBrowserHost(ctx context.Context, request GetBrowserHostRequestObject) (GetBrowserHostResponseObject, error)
+	// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	// (POST /v1/admin/browser-hosts/{host}/give-up)
+	GiveUpBrowserHost(ctx context.Context, request GiveUpBrowserHostRequestObject) (GiveUpBrowserHostResponseObject, error)
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	// (POST /v1/admin/browser-hosts/{host}/pause)
 	PauseBrowserHost(ctx context.Context, request PauseBrowserHostRequestObject) (PauseBrowserHostResponseObject, error)
@@ -33912,6 +34015,33 @@ func (sh *strictHandler) GetBrowserHost(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBrowserHostResponseObject); ok {
 		if err := validResponse.VisitGetBrowserHostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GiveUpBrowserHost operation middleware
+func (sh *strictHandler) GiveUpBrowserHost(w http.ResponseWriter, r *http.Request, host string, params GiveUpBrowserHostParams) {
+	var request GiveUpBrowserHostRequestObject
+
+	request.Host = host
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GiveUpBrowserHost(ctx, request.(GiveUpBrowserHostRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GiveUpBrowserHost")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GiveUpBrowserHostResponseObject); ok {
+		if err := validResponse.VisitGiveUpBrowserHostResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
