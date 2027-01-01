@@ -186,7 +186,7 @@ func (m *fakeMachine) docker(_ context.Context, stdin io.Reader, args ...string)
 		case "inspect":
 			c, ok := m.containers[last]
 			if !ok {
-				return "", exitErr(1)
+				return "", &dockerError{args: args, err: exitErr(1), said: "no such container"}
 			}
 			f := value(args, "--format")
 			switch {
@@ -977,7 +977,7 @@ case "$1 $2" in
   *'json .Args'*) echo '["-name","den","-memory","536870912","-slots","1"] 134217728' ;;
   *'State.Running'*) echo 'true false 0' ;;
   *com.viakelso.browser.setup*) echo kelso-browserd-den-state ;;
-  *) exit 1 ;;
+  *) echo 'Error: no such container' >&2; exit 1 ;;
   esac ;;
 'run --rm')
   case "$*" in

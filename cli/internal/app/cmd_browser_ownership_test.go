@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"encoding/base64"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -202,5 +204,128 @@ func TestBrowserSetupDoesNotReplaceUnreadableEnrolment(t *testing.T) {
 	}
 	if changes := m.changes(); len(changes) != 0 {
 		t.Fatalf("changed unreadable enrolment: %v", changes)
+	}
+}
+
+// afterDocker lets a pending worker finish at a specific point of the next setup, without another goroutine or Docker.
+type afterDocker struct {
+	machine
+	after func([]string)
+}
+
+func (m afterDocker) docker(ctx context.Context, in io.Reader, args ...string) (string, error) {
+	out, err := m.machine.docker(ctx, in, args...)
+	if err == nil {
+		m.after(args)
+	}
+	return out, err
+}
+
+type afterRead struct {
+	io.Reader
+	after func()
+}
+
+func (r *afterRead) Read(p []byte) (int, error) {
+	if r.after != nil {
+		r.after()
+		r.after = nil
+	}
+	return r.Reader.Read(p)
+}
+
+// A yes to replace unfinished work cannot authorize deleting an enrolment that finished meanwhile. Stopping its
+// helper must finish before the final read, including when that stop itself lets the worker finish writing state.
+func TestBrowserSetupRechecksPendingEnrolmentAfterConsentAndBuild(t *testing.T) {
+	for _, when := range []string{"question", "build", "helper stop"} {
+		t.Run(when, func(t *testing.T) {
+			h, m, src := setupHarness(t)
+			n := namesOf("den")
+			m.volumes[n.state], m.volumes[n.sockets], m.volumes[n.profilePrefix()+"prf_keep"] = "den", "den", "den"
+			m.contexts[n.state] = pendingContext(h)
+			m.contexts[n.state][setupIdentityLabel] = "b3RoZXI"
+			m.containers[n.container+"-enrol"] = [2]string{"den", ""}
+			completed := `{"gateway":"https://elsewhere.test","gateway_identity":"b3RoZXI","host":"brh_elsewhere","workspace":"` + fakegw.Workspace + `"}`
+			finish := func() { m.mu.Lock(); m.gateway = completed; m.mu.Unlock() }
+			h.machine = afterDocker{machine: m, after: func(args []string) {
+				if when == "build" && args[0] == "buildx" && args[1] == "build" || when == "helper stop" && args[0] == "stop" && args[len(args)-1] == n.container+"-enrol" {
+					finish()
+				}
+			}}
+			args := []string{"browser", "setup", "--source", src, "--name", "den", "--browsers", "2"}
+			var r result
+			if when == "question" {
+				h.stdin = &afterRead{Reader: strings.NewReader("y\n"), after: finish}
+				r = h.runTTYIn("", args...)
+			} else {
+				r = h.run(append(args, "--yes")...)
+			}
+			if r.code == 0 || !strings.Contains(r.err, "enrolled with another gateway") {
+				t.Fatalf("%d %s", r.code, r.err)
+			}
+			if m.gateway != completed {
+				t.Fatal("completed enrolment overwritten")
+			}
+			for _, v := range []string{n.state, n.sockets, n.profilePrefix() + "prf_keep"} {
+				if m.volumes[v] != "den" {
+					t.Fatalf("volume changed: %s", v)
+				}
+			}
+			for _, c := range m.changes() {
+				if c[0] == "volume" || c[0] == "rm" || c[0] == "run" {
+					t.Errorf("changed completed enrolment: %v", c)
+				}
+			}
+			if len(h.g.BrowserHostTokens) != 0 {
+				t.Fatal("made a new enrolment token")
+			}
+			if c, _ := m.call(t, func(c []string) bool { return c[0] == "stop" && c[len(c)-1] == n.container+"-enrol" }); c == nil {
+				t.Error("never waited for the pending enrolment helper to end")
+			}
+		})
+	}
+}
+
+func TestBrowserSetupNamesAPausedWorkerBeforeBuilding(t *testing.T) {
+	h, m, src := setupHarness(t)
+	enrolledHere(h, m, gen.BrowserHostStatusPaused, true)
+	r := h.run("browser", "setup", "--source", src, "--yes")
+	if r.code == 0 || !strings.Contains(r.err, "paused") || !strings.Contains(r.err, "resume") {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+	if changes := m.changes(); len(changes) != 0 {
+		t.Fatalf("changed a paused worker: %v", changes)
+	}
+}
+
+// Completion in this person's context is resumed from the fresh record, not classified by the earlier absent key.
+func TestBrowserSetupKeepsAnEnrolmentThatFinishesDuringTheBuild(t *testing.T) {
+	h, m, src := setupHarness(t)
+	n := namesOf("den")
+	m.volumes[n.state], m.volumes[n.sockets], m.volumes[n.profilePrefix()+"prf_keep"] = "den", "den", "den"
+	m.contexts[n.state] = pendingContext(h)
+	m.containers[n.container+"-enrol"] = [2]string{"den", ""}
+	finished := false
+	h.machine = afterDocker{machine: m, after: func(args []string) {
+		if !finished && args[0] == "buildx" && args[1] == "build" {
+			finished = true
+			enrolledHere(h, m, gen.BrowserHostStatusActive, false)
+		}
+	}}
+	r := h.run("browser", "setup", "--source", src, "--name", "den", "--yes")
+	if r.code != 0 {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+	if got := r.json(t); got["browser_host_id"] != "brh_den" || got["enrolled_now"] != false {
+		t.Errorf("%v", got)
+	}
+	if len(h.g.BrowserHostTokens) != 0 {
+		t.Fatal("enrolled again instead of using the finished enrolment")
+	}
+	if c, _ := m.call(t, func(c []string) bool { return c[0] == "volume" && (c[1] == "rm" || c[1] == "create") }); c != nil {
+		t.Errorf("changed retained state: %v", c)
+	}
+	if m.volumes[n.profilePrefix()+"prf_keep"] != "den" {
+		t.Fatal("profile lost")
 	}
 }

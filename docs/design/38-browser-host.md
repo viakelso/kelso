@@ -116,7 +116,10 @@ a new key: first it says in kelso that the old record doesn't come back. It reac
 which is the one the worker gets, and refuses another; so does remove. Stopped half-way, it stops what it runs as Ctrl-C
 would, and the next run removes what its own short containers left only after confirmation. State volumes record the
 gateway's public identity and address, workspace and user as labels. An unfinished setup in the same context resumes;
-a different or unknown unfinished context is named in the plan and replaced after confirmation, keeping profiles.
+a different or unknown unfinished context is named in the plan. After confirmation and the builds, setup stops its
+enrolment helper and waits for its exit, then reads the enrolment again before replacing unfinished state. A completed
+foreign enrolment is refused, also when it completed during the question or builds; profiles stay. A worker known to be
+paused is refused at once, with advice to resume it.
 Completed enrolments of another gateway, workspace or person stay refused. Existing state and sockets volumes must bear
 the chosen worker's label before they are reused, mounted or reset; their names alone give no authority. The profile, the sites question and the live view come
 with the routes for profiles.

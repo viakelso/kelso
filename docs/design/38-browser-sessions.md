@@ -32,7 +32,9 @@ any volume deletion too; an absent or different label stops the command and sugg
 A newly created state volume records the gateway's public identity and address, workspace and user as labels. No token
 or key material is a label. An unfinished setup in the same context resumes. For a different or unknown context the
 plan names what is there and says that the unfinished state is replaced after confirmation, including with `--yes`.
-Only then are its helpers cleared and its state volume recreated; profile volumes remain. A completed enrolment for
+After confirmation and the builds, setup stops the enrolment helper and waits for it to end, then reads enrolment
+again before any reset. If it finished in another context, setup refuses and keeps the completed state. Only unfinished
+state is recreated; profile volumes remain. A completed enrolment for
 another gateway, workspace or person is refused by setup. Remove is local maintenance: it names the recorded gateway
 and context in its plan, but does not check the person signed in to that gateway.
 
@@ -41,7 +43,8 @@ to advance beyond the value read before this start. That report advances only wh
 not on a pause or withdrawal. Failure shows the worker's last messages and names the recovery command. With
 `--enrol-again`, an owned active worker receives a fresh certificate after confirmation and passkey step-up, keeping
 its key, memory and profile volumes. This also repairs a certificate refused after replacement of the worker CA.
-Profile creation on the worker is not available through kelso yet, so setup ends by saying that step remains.
+A worker already known to be paused is refused at once with advice to resume it. Profile creation on the worker is not
+available through kelso yet, so setup ends by saying that step remains.
 
 ## Providers and what they can do
 

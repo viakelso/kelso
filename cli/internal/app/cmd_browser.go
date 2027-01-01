@@ -422,11 +422,20 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 			return fmt.Errorf("the image %s: %w", target.tag, err)
 		}
 	}
-	if o.hasState && !looked {
+	if o.hasState {
+		if err := inv.stopEnrolment(ctx, m, o.names); err != nil {
+			return err
+		}
 		if o.enrolled, err = o.readEnrolment(ctx, m); err != nil {
 			return err
 		}
-		if err := o.decide(inv, s, hosts, me.JSON200); err != nil {
+		// The helper may have completed while the person answered or the images built. Its gateway record is new too.
+		hr, err = s.admin().ListBrowserHostsWithResponse(ctx, &api.ListBrowserHostsParams{IncludeRemoved: ptrTo(true)})
+		if err := check(hr, err, http.StatusOK); err != nil {
+			return err
+		}
+		o.record, o.anew = nil, anewNot
+		if err := o.decide(inv, s, hr.JSON200.Items, me.JSON200); err != nil {
 			return err
 		}
 		o.replacePending = o.enrolled == nil && !o.previous.same(o.context)
@@ -764,6 +773,34 @@ func (o *setupOptions) findWorker(ctx context.Context, m machine) error {
 	return nil
 }
 
+// stopEnrolment quiesces the only helper that writes gateway.json. Docker stop waits for its exit, including any
+// final file replacement; the read after it then cannot race that helper's completion before a state reset.
+func (inv *invocation) stopEnrolment(ctx context.Context, m machine, n workerNames) error {
+	if err := requireVolume(ctx, m, n.state, n.name); err != nil {
+		return err
+	}
+	name := n.container + "-enrol"
+	label, err := m.docker(ctx, nil, "container", "inspect", "--format", `{{index .Config.Labels "`+browserHostLabel+`"}}`, name)
+	var failure *dockerError
+	if errors.As(err, &failure) && exitCode(err) == 1 && strings.Contains(strings.ToLower(failure.said), "no such container") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(label) != n.name {
+		return clierr.New("worker_name_taken", clierr.ExitOther, "the container "+name+" isn't labelled as belonging to worker "+n.name, "choose another worker with --name")
+	}
+	inv.note("Stopping the enrolment helper %s before checking its final state.", name)
+	stopCtx, cancel := context.WithTimeout(ctx, 70*time.Second)
+	defer cancel()
+	_, err = m.docker(stopCtx, nil, "stop", "--time", "60", name)
+	if errors.As(err, &failure) && exitCode(err) == 1 && strings.Contains(strings.ToLower(failure.said), "no such container") {
+		return nil // --rm may have removed it between inspect and stop: its writer has ended
+	}
+	return err
+}
+
 // clearSteps removes what an interrupted setup left of its own short containers: one still enrolling holds the
 // worker's state, and the next one would find it taken.
 func (inv *invocation) clearSteps(ctx context.Context, m machine, n workerNames, suffixes []string) error {
@@ -869,6 +906,9 @@ func (o *setupOptions) decide(inv *invocation, s *session, hosts []api.BrowserHo
 			o.anew = anewWithdraw
 		}
 	}
+	if o.record != nil && o.record.Status == api.BrowserHostStatusPaused {
+		return workerPaused(o.names.name)
+	}
 	if o.record != nil && o.anew == anewNot && inv.flag("shared") != (o.record.Scope == api.BrowserHostScopeShared) && inv.res.Set["shared"] {
 		return clierr.Usage("--shared: the worker " + o.names.name + " is enrolled as " + string(o.record.Scope) + " already, which setup doesn't change")
 	}
@@ -876,6 +916,10 @@ func (o *setupOptions) decide(inv *invocation, s *session, hosts []api.BrowserHo
 		o.shared = o.record.Scope == api.BrowserHostScopeShared
 	}
 	return nil
+}
+
+func workerPaused(name string) error {
+	return clierr.New("worker_paused", clierr.ExitOther, "the worker "+name+" is paused in kelso", "resume it in kelso before running kelso browser setup again")
 }
 
 // An admin may list another person's personal worker, but setup must leave it alone on this Docker too.
@@ -1188,6 +1232,9 @@ func (inv *invocation) waitForWorker(ctx context.Context, s *session, m machine,
 		r, err := s.admin().GetBrowserHostWithResponse(poll, host)
 		if err = check(r, err, http.StatusOK); err == nil && r.JSON200.LastConnection > before && r.JSON200.Status == api.BrowserHostStatusActive {
 			return nil
+		}
+		if err == nil && r.JSON200.Status == api.BrowserHostStatusPaused {
+			return workerPaused(n.name)
 		}
 		if err != nil || inv.env.Now().After(end) {
 			logCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
