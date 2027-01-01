@@ -10,6 +10,7 @@ AddPasskeyOptions -
 AdoptConnection admin:connections admin:personal_connections
 ApproveBroker admin:brokers
 ApproveBrowserHost admin:brokers admin:personal_connections
+BeginBrowserProfileSignIn -
 BeginConnectionOAuth admin:connections admin:personal_connections
 BuildApprovalStatement approvals:decide
 BuildClientApprovalStatement approvals:decide
@@ -71,6 +72,7 @@ DisableApp admin:apps
 DisableConnection admin:connections admin:personal_connections
 DraftPolicyRule admin:policy
 DropHeldMail admin:connections admin:personal_connections
+EndBrowserProfileSignIn -
 EndSetupMode -
 EndWorkspaceAgent admin:users
 EraseAuditEntry admin:audit
@@ -88,6 +90,7 @@ GetApprovalEvidence audit:read
 GetBroker admin:brokers
 GetBrowserHost admin:brokers admin:personal_connections
 GetBrowserProfile -
+GetBrowserProfileSignIn -
 GetBrowserProfileUncertain -
 GetBrowserSession -
 GetBrowserSessionAddress ops:write
@@ -173,6 +176,7 @@ NarrowBrokerSettings admin:brokers
 NarrowChangeSet -
 NarrowConnectionCeiling admin:connections admin:personal_connections
 OfferAgent -
+OpenBrowserProfileViewer -
 OpenBrowserSession ops:write
 OpenConnectionConfirmationHandOff -
 OpenHeldMail admin:connections admin:personal_connections

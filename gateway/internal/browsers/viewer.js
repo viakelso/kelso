@@ -1,0 +1,90 @@
+"use strict";
+const socketURL=document.querySelector('meta[name="socket"]').content;
+const canvas=document.getElementById("screen"), context=canvas.getContext("2d");
+const status=document.getElementById("status"), ends=document.getElementById("ends"), text=document.getElementById("text");
+let secret=location.hash.slice(1);
+try { history.replaceState(null,"",location.pathname); } catch { location.replace("#"); }
+let ready=false, control=false;
+let pendingMove, lastMove=0;
+const notice=document.getElementById("input-notice");
+const keys=new Set();
+const socket=new WebSocket(socketURL);
+socket.binaryType="arraybuffer";
+socket.onopen=()=>{socket.send(JSON.stringify({secret}));secret="";};
+socket.onclose=()=>{ ready=false; status.textContent="This viewer ended. Open it again from the profile page while the session is running."; };
+socket.onerror=()=>{ status.textContent="The viewer could not connect. Open it again from the profile page."; };
+function send(input) {
+ if(!input.pointer || input.pointer.button!==0)flushMove(true);
+ if(ready && control && socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({input}));
+}
+socket.onmessage=async(event)=>{
+ try {
+  if(typeof event.data==="string") {
+   const state=JSON.parse(event.data);
+   control=state.control===true;
+   ends.textContent="This session ends at "+new Date(state.ends_at).toLocaleString()+". Closing this view keeps it running. End and save it from the profile page.";
+   return;
+  }
+  const data=event.data;
+  if(!(data instanceof ArrayBuffer) || data.byteLength<17 || data.byteLength>1048592) throw new Error("picture");
+  const header=new DataView(data), width=header.getUint32(0), height=header.getUint32(4), counter=header.getBigUint64(8).toString();
+  if(width<1 || height<1 || width>4096 || height>4096 || width*height>8847360) throw new Error("size");
+  const image=await createImageBitmap(new Blob([data.slice(16)],{type:"image/jpeg"}));
+  try {
+   if(image.width!==width || image.height!==height) throw new Error("dimensions");
+   canvas.width=width; canvas.height=height;
+   context.drawImage(image,0,0);
+   flushMove(false);
+  } finally { image.close(); }
+  ready=true;
+  status.textContent=control ? "Live. You control this browser." : "Live. Watching only.";
+  socket.send(JSON.stringify({ack:counter}));
+ } catch {
+  ready=false; socket.close(1008,"invalid picture");
+ }
+};
+const special={Backspace:65288,Tab:65289,Enter:65293,Escape:65307,Home:65360,ArrowLeft:65361,ArrowUp:65362,ArrowRight:65363,ArrowDown:65364,PageUp:65365,PageDown:65366,End:65367,Insert:65379,Delete:65535,Shift:65505,Control:65507,Alt:65513,Meta:65515};
+function symbol(key) { const points=Array.from(key); if(points.length!==1) return special[key];const n=key.codePointAt(0);return n<256?n:0x01000000+n; }
+function press(keysym,down) { if(keysym!==undefined) send({key:{keysym,down}}); }
+function tap(keysym) { press(keysym,true);press(keysym,false); }
+function pasteShortcut(e) { return (e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="v"; }
+canvas.addEventListener("keydown",e=>{ if(pasteShortcut(e))return; const n=symbol(e.key);if(n!==undefined){e.preventDefault();keys.add(n);press(n,true);} });
+canvas.addEventListener("keyup",e=>{ if(pasteShortcut(e))return; const n=symbol(e.key);if(n!==undefined){e.preventDefault();keys.delete(n);press(n,false);} });
+function releaseKeys() { for(const n of keys) press(n,false);keys.clear(); }
+window.addEventListener("blur",releaseKeys);
+function point(e) { const r=canvas.getBoundingClientRect();return {x:Math.min(canvas.width-1,Math.max(0,Math.floor((e.clientX-r.left)*canvas.width/r.width))),y:Math.min(canvas.height-1,Math.max(0,Math.floor((e.clientY-r.top)*canvas.height/r.height)))}; }
+const buttons={0:1,1:2,2:3};
+function flushMove(force) {
+ const now=performance.now();
+ if(!pendingMove || !force && now-lastMove<50)return;
+ send({pointer:{...pendingMove,button:0,down:false}});
+ pendingMove=undefined;lastMove=now;
+}
+canvas.addEventListener("pointerdown",e=>{if(!ready)return;e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId);flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:true}});});
+canvas.addEventListener("pointermove",e=>{if(!ready)return;e.preventDefault();pendingMove=point(e);});
+function release(e) {if(!ready)return;e.preventDefault();flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:false}});}
+canvas.addEventListener("pointerup",release);canvas.addEventListener("pointercancel",release);
+canvas.addEventListener("contextmenu",e=>e.preventDefault());
+canvas.addEventListener("wheel",e=>{e.preventDefault();send({wheel:{dx:Math.max(-1000,Math.min(1000,Math.round(e.deltaX))),dy:Math.max(-1000,Math.min(1000,Math.round(e.deltaY)))}});},{passive:false});
+document.getElementById("address").onclick=()=>{press(65507,true);tap(108);press(65507,false);text.inputMode="url";text.hidden=false;text.focus();};
+document.getElementById("keyboard").onclick=()=>{text.inputMode="text";text.hidden=false;text.focus();};
+document.getElementById("tab").onclick=()=>tap(65289);
+document.getElementById("enter").onclick=()=>tap(65293);
+document.getElementById("backspace").onclick=()=>tap(65288);
+document.getElementById("up").onclick=()=>send({wheel:{dx:0,dy:-120}});
+document.getElementById("down").onclick=()=>send({wheel:{dx:0,dy:120}});
+function type(value) {
+ if(value.length>4000 || Array.from(value).length>2000) {
+  notice.textContent="Nothing was typed. Paste at most 2,000 characters at a time.";
+  return;
+ }
+ notice.textContent="";
+ for(const c of value)tap(c==="\n"?65293:symbol(c));
+}
+canvas.addEventListener("paste",e=>{
+ e.preventDefault();
+ releaseKeys();
+ type(e.clipboardData?.getData("text/plain") || "");
+});
+text.addEventListener("input",e=>{if(e.isComposing)return;if(e.inputType==="deleteContentBackward" && text.value==="")tap(65288);else type(text.value);text.value="";});
+text.addEventListener("compositionend",e=>{type(e.data);text.value="";});

@@ -2395,6 +2395,35 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
 	UpdateBrowserProfile(ctx context.Context, profile string, params *UpdateBrowserProfileParams, body UpdateBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetBrowserProfileSignIn Read your latest sign-in session and save confirmation.
+	//
+	// Corresponds with GET /v1/browser-profiles/{profile}/sign-in (the `GetBrowserProfileSignIn` operationId).
+	GetBrowserProfileSignIn(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginBrowserProfileSignInWithBody Start an exclusive sign-in session on an own worker (person and step-up).
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/browser-profiles/{profile}/sign-in (the `BeginBrowserProfileSignIn` operationId).
+	BeginBrowserProfileSignInWithBody(ctx context.Context, profile string, params *BeginBrowserProfileSignInParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BeginBrowserProfileSignIn Start an exclusive sign-in session on an own worker (person and step-up).
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/browser-profiles/{profile}/sign-in (the `BeginBrowserProfileSignIn` operationId).
+	BeginBrowserProfileSignIn(ctx context.Context, profile string, params *BeginBrowserProfileSignInParams, body BeginBrowserProfileSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EndBrowserProfileSignIn End your sign-in session and ask the worker to save the profile.
+	//
+	// Corresponds with POST /v1/browser-profiles/{profile}/sign-in/end (the `EndBrowserProfileSignIn` operationId).
+	EndBrowserProfileSignIn(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// OpenBrowserProfileViewer Open a one-time live viewer for your sign-in session.
+	//
+	// Corresponds with POST /v1/browser-profiles/{profile}/sign-in/viewer (the `OpenBrowserProfileViewer` operationId).
+	OpenBrowserProfileViewer(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
 	//
 	// Corresponds with GET /v1/browser-profiles/{profile}/uncertain (the `GetBrowserProfileUncertain` operationId).
@@ -5306,6 +5335,40 @@ func NewCreateBrowserProfileRequest(server string, params *CreateBrowserProfileP
 	return NewCreateBrowserProfileRequestWithBody(server, params, "application/json", bodyReader)
 }
 
+// NewGetBrowserProfileSignInRequest constructs an http.Request for the GetBrowserProfileSignIn method
+func NewGetBrowserProfileSignInRequest(server string, profile string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "profile", profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-profiles/" + pathParam0 + "/sign-in"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewCreateConfirmationRequestWithBody constructs an http.Request for the CreateConfirmation method, with any body, and a specified content type
 func NewCreateConfirmationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
@@ -7101,6 +7164,37 @@ func (r ReleaseBrowserProfileResponse) StatusCode() int {
 	return 0
 }
 
+// GetBody returns the raw response body bytes
+func (r GetBrowserProfileSignInResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBrowserProfileSignInResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BeginBrowserProfileSignInResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r OpenBrowserProfileViewerResponse) GetJSON200() *BrowserViewerGrant {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r OpenBrowserProfileViewerResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r OpenBrowserSessionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
@@ -8371,6 +8465,45 @@ func (c *ClientWithResponses) DeleteBrowserProfileWithResponse(ctx context.Conte
 		return nil, err
 	}
 	return ParseDeleteBrowserProfileResponse(rsp)
+}
+
+// BeginBrowserProfileSignInWithBodyWithResponse Start an exclusive sign-in session on an own worker (person and step-up).
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/sign-in (the `BeginBrowserProfileSignIn` operationId).
+func (c *ClientWithResponses) BeginBrowserProfileSignInWithBodyWithResponse(ctx context.Context, profile string, params *BeginBrowserProfileSignInParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginBrowserProfileSignInResponse, error) {
+	rsp, err := c.BeginBrowserProfileSignInWithBody(ctx, profile, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginBrowserProfileSignInResponse(rsp)
+}
+
+// BeginBrowserProfileSignInWithResponse Start an exclusive sign-in session on an own worker (person and step-up).
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/sign-in (the `BeginBrowserProfileSignIn` operationId).
+func (c *ClientWithResponses) BeginBrowserProfileSignInWithResponse(ctx context.Context, profile string, params *BeginBrowserProfileSignInParams, body BeginBrowserProfileSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginBrowserProfileSignInResponse, error) {
+	rsp, err := c.BeginBrowserProfileSignIn(ctx, profile, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBeginBrowserProfileSignInResponse(rsp)
+}
+
+// EndBrowserProfileSignInWithResponse End your sign-in session and ask the worker to save the profile.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/sign-in/end (the `EndBrowserProfileSignIn` operationId).
+func (c *ClientWithResponses) EndBrowserProfileSignInWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*EndBrowserProfileSignInResponse, error) {
+	rsp, err := c.EndBrowserProfileSignIn(ctx, profile, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEndBrowserProfileSignInResponse(rsp)
 }
 
 // InviteRegisterOptionsWithBodyWithResponse Start creating an account by invite with its first passkey.

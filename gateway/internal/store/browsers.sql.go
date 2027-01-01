@@ -1446,6 +1446,10 @@ SELECT p.connection_id FROM browser_profiles p
 WHERE p.workspace_id = $1 AND (p.lease_end <= $2::timestamptz OR EXISTS (
   SELECT 1 FROM browser_sessions s WHERE s.workspace_id = p.workspace_id AND s.connection_id = p.connection_id
     AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= $3::timestamptz)
+  OR EXISTS (SELECT 1 FROM browser_person_sessions x JOIN browser_sessions s
+    ON s.workspace_id = x.workspace_id AND s.id = x.session_id
+    WHERE x.workspace_id = p.workspace_id AND x.session_id = p.session_id
+      AND s.state NOT IN ('ending', 'ended') AND x.ends_at <= $2::timestamptz)
   OR (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND EXISTS (
     SELECT 1 FROM connections c JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
     WHERE c.workspace_id = p.workspace_id AND c.id = p.connection_id AND h.status = 'gone'))
@@ -2159,7 +2163,7 @@ func (q *Queries) BrowserSessionForget(ctx context.Context, workspaceID string, 
 }
 
 const browserSessionGet = `-- name: BrowserSessionGet :many
-SELECT workspace_id, id, connection_id, place, family_id, work_session_id, approval_id, purpose, start_url, length_s, state, end_reason, created_at, queued_at, turn_at, active_at, person_since, person_ms, ended_at, agent_token, agent_number FROM browser_sessions WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, connection_id, place, family_id, work_session_id, approval_id, purpose, start_url, length_s, state, end_reason, created_at, queued_at, turn_at, active_at, person_since, person_ms, ended_at, agent_token, agent_number, person_id FROM browser_sessions WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) BrowserSessionGet(ctx context.Context, workspaceID string, iD string) ([]BrowserSession, error) {
@@ -2193,6 +2197,7 @@ func (q *Queries) BrowserSessionGet(ctx context.Context, workspaceID string, iD 
 			&i.EndedAt,
 			&i.AgentToken,
 			&i.AgentNumber,
+			&i.PersonID,
 		); err != nil {
 			return nil, err
 		}
@@ -2215,8 +2220,8 @@ type BrowserSessionInsertParams struct {
 	WorkspaceID   string
 	ID            string
 	ConnectionID  string
-	FamilyID      string
-	WorkSessionID string
+	FamilyID      *string
+	WorkSessionID *string
 	Purpose       string
 	StartUrl      string
 	LengthS       int32
@@ -2266,8 +2271,8 @@ ORDER BY created_at DESC LIMIT 1
 type BrowserSessionSameParams struct {
 	WorkspaceID   string
 	ConnectionID  string
-	FamilyID      string
-	WorkSessionID string
+	FamilyID      *string
+	WorkSessionID *string
 	Purpose       string
 	StartUrl      string
 	LengthS       int32
@@ -2312,8 +2317,8 @@ ORDER BY approval_id
 type BrowserSessionSameAskedParams struct {
 	WorkspaceID   string
 	ConnectionID  string
-	FamilyID      string
-	WorkSessionID string
+	FamilyID      *string
+	WorkSessionID *string
 	Purpose       string
 	StartUrl      string
 	LengthS       int32
@@ -2416,7 +2421,7 @@ func (q *Queries) BrowserSessionsNotApproved(ctx context.Context, now time.Time,
 }
 
 const browserSessionsQueued = `-- name: BrowserSessionsQueued :many
-SELECT s.workspace_id, s.id, s.connection_id, s.place, s.family_id, s.work_session_id, s.approval_id, s.purpose, s.start_url, s.length_s, s.state, s.end_reason, s.created_at, s.queued_at, s.turn_at, s.active_at, s.person_since, s.person_ms, s.ended_at, s.agent_token, s.agent_number FROM browser_sessions s
+SELECT s.workspace_id, s.id, s.connection_id, s.place, s.family_id, s.work_session_id, s.approval_id, s.purpose, s.start_url, s.length_s, s.state, s.end_reason, s.created_at, s.queued_at, s.turn_at, s.active_at, s.person_since, s.person_ms, s.ended_at, s.agent_token, s.agent_number, s.person_id FROM browser_sessions s
 JOIN browser_profiles p ON p.workspace_id = s.workspace_id AND p.connection_id = s.connection_id
 WHERE s.workspace_id = $1 AND s.connection_id = $2 AND s.state = 'waiting'
   AND s.id IS DISTINCT FROM p.session_id
@@ -2455,6 +2460,7 @@ func (q *Queries) BrowserSessionsQueued(ctx context.Context, workspaceID string,
 			&i.EndedAt,
 			&i.AgentToken,
 			&i.AgentNumber,
+			&i.PersonID,
 		); err != nil {
 			return nil, err
 		}
@@ -2484,7 +2490,7 @@ func (q *Queries) BrowserSessionsQueuedBy(ctx context.Context, workspaceID strin
 }
 
 const browserSessionsToEnd = `-- name: BrowserSessionsToEnd :many
-SELECT b.workspace_id, b.id, b.connection_id, b.place, b.family_id, b.work_session_id, b.approval_id, b.purpose, b.start_url, b.length_s, b.state, b.end_reason, b.created_at, b.queued_at, b.turn_at, b.active_at, b.person_since, b.person_ms, b.ended_at, b.agent_token, b.agent_number FROM browser_sessions b LEFT JOIN approvals a ON a.workspace_id=b.workspace_id AND a.id=b.approval_id
+SELECT b.workspace_id, b.id, b.connection_id, b.place, b.family_id, b.work_session_id, b.approval_id, b.purpose, b.start_url, b.length_s, b.state, b.end_reason, b.created_at, b.queued_at, b.turn_at, b.active_at, b.person_since, b.person_ms, b.ended_at, b.agent_token, b.agent_number, b.person_id FROM browser_sessions b LEFT JOIN approvals a ON a.workspace_id=b.workspace_id AND a.id=b.approval_id
 WHERE b.workspace_id = $1 AND b.connection_id = $2
   AND (b.state IN ('asked','waiting') OR b.state='ended' AND b.end_reason IN ('profile_changed','profile_removed') AND a.status='pending')
 ORDER BY b.created_at,b.id
@@ -2523,6 +2529,7 @@ func (q *Queries) BrowserSessionsToEnd(ctx context.Context, workspaceID string, 
 			&i.EndedAt,
 			&i.AgentToken,
 			&i.AgentNumber,
+			&i.PersonID,
 		); err != nil {
 			return nil, err
 		}

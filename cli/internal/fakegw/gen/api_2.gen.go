@@ -2179,6 +2179,18 @@ type ServerInterface interface {
 	// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 	// (POST /v1/browser-profiles/{profile}/settings)
 	UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, profile string, params UpdateBrowserProfileParams)
+	// GetBrowserProfileSignIn Read your latest sign-in session and save confirmation.
+	// (GET /v1/browser-profiles/{profile}/sign-in)
+	GetBrowserProfileSignIn(w http.ResponseWriter, r *http.Request, profile string)
+	// BeginBrowserProfileSignIn Start an exclusive sign-in session on an own worker (person and step-up).
+	// (POST /v1/browser-profiles/{profile}/sign-in)
+	BeginBrowserProfileSignIn(w http.ResponseWriter, r *http.Request, profile string, params BeginBrowserProfileSignInParams)
+	// EndBrowserProfileSignIn End your sign-in session and ask the worker to save the profile.
+	// (POST /v1/browser-profiles/{profile}/sign-in/end)
+	EndBrowserProfileSignIn(w http.ResponseWriter, r *http.Request, profile string)
+	// OpenBrowserProfileViewer Open a one-time live viewer for your sign-in session.
+	// (POST /v1/browser-profiles/{profile}/sign-in/viewer)
+	OpenBrowserProfileViewer(w http.ResponseWriter, r *http.Request, profile string)
 	// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
 	// (GET /v1/browser-profiles/{profile}/uncertain)
 	GetBrowserProfileUncertain(w http.ResponseWriter, r *http.Request, profile string)
@@ -3465,6 +3477,32 @@ func (siw *ServerInterfaceWrapper) GetStepUpHandOff(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// OpenBrowserProfileViewer operation middleware
+func (siw *ServerInterfaceWrapper) OpenBrowserProfileViewer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "profile" -------------
+	var profile string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "profile", r.PathValue("profile"), &profile, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OpenBrowserProfileViewer(w, r, profile)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CallOp operation middleware
 func (siw *ServerInterfaceWrapper) CallOp(w http.ResponseWriter, r *http.Request) {
 
@@ -4563,6 +4601,23 @@ type UpdateBrowserProfileResponseObject interface {
 	VisitUpdateBrowserProfileResponse(w http.ResponseWriter) error
 }
 
+type GetBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type BeginBrowserProfileSignInRequestObject struct {
+	Profile string `json:"profile"`
+	Params  BeginBrowserProfileSignInParams
+	Body    *BeginBrowserProfileSignInJSONRequestBody
+}
+
+type EndBrowserProfileSignInResponseObject interface {
+	VisitEndBrowserProfileSignInResponse(w http.ResponseWriter) error
+}
+
+type OpenBrowserProfileViewer200JSONResponse BrowserViewerGrant
+
 type GetBrowserProfileUncertainResponseObject interface {
 	VisitGetBrowserProfileUncertainResponse(w http.ResponseWriter) error
 }
@@ -5579,6 +5634,32 @@ func (sh *strictHandler) GetStepUpHandOff(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetStepUpHandOffResponseObject); ok {
 		if err := validResponse.VisitGetStepUpHandOffResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OpenBrowserProfileViewer operation middleware
+func (sh *strictHandler) OpenBrowserProfileViewer(w http.ResponseWriter, r *http.Request, profile string) {
+	var request OpenBrowserProfileViewerRequestObject
+
+	request.Profile = profile
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OpenBrowserProfileViewer(ctx, request.(OpenBrowserProfileViewerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OpenBrowserProfileViewer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OpenBrowserProfileViewerResponseObject); ok {
+		if err := validResponse.VisitOpenBrowserProfileViewerResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

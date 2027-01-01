@@ -3917,6 +3917,21 @@ func (r UpdateBrowserProfileResponse) GetJSON200() *BrowserProfile {
 	return r.JSON200
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BeginBrowserProfileSignInResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BeginBrowserProfileSignInResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EndBrowserProfileSignInResponse) GetJSON200() *BrowserPersonSession {
+	return r.JSON200
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetBrowserProfileUncertainResponse) GetJSON200() *BrowserProfileReleaseReview {
 	return r.JSON200
@@ -4929,6 +4944,32 @@ func (c *ClientWithResponses) GetStepUpHandOffWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseGetStepUpHandOffResponse(rsp)
+}
+
+// GetBrowserProfileSignInWithResponse Read your latest sign-in session and save confirmation.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/browser-profiles/{profile}/sign-in (the `GetBrowserProfileSignIn` operationId).
+func (c *ClientWithResponses) GetBrowserProfileSignInWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*GetBrowserProfileSignInResponse, error) {
+	rsp, err := c.GetBrowserProfileSignIn(ctx, profile, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBrowserProfileSignInResponse(rsp)
+}
+
+// OpenBrowserProfileViewerWithResponse Open a one-time live viewer for your sign-in session.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/browser-profiles/{profile}/sign-in/viewer (the `OpenBrowserProfileViewer` operationId).
+func (c *ClientWithResponses) OpenBrowserProfileViewerWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*OpenBrowserProfileViewerResponse, error) {
+	rsp, err := c.OpenBrowserProfileViewer(ctx, profile, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOpenBrowserProfileViewerResponse(rsp)
 }
 
 // ListMCPToolsWithResponse List the tools of the connection's vendor MCP servers, with their pin state (tier 2r, design 31).
@@ -6106,6 +6147,72 @@ func ParseGetStepUpHandOffResponse(rsp *http.Response) (*GetStepUpHandOffRespons
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest StepUpHandOff
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBrowserProfileSignInResponse parses an HTTP response from a GetBrowserProfileSignInWithResponse call
+func ParseGetBrowserProfileSignInResponse(rsp *http.Response) (*GetBrowserProfileSignInResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBrowserProfileSignInResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserPersonSession
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseOpenBrowserProfileViewerResponse parses an HTTP response from a OpenBrowserProfileViewerWithResponse call
+func ParseOpenBrowserProfileViewerResponse(rsp *http.Response) (*OpenBrowserProfileViewerResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &OpenBrowserProfileViewerResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserViewerGrant
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

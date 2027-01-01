@@ -98,9 +98,8 @@ func run(args []string, in io.Reader) error {
 	if err != nil {
 		return err
 	}
-	gone := make(chan struct{})
+	gone := make(chan bool, 1)
 	go func() {
-		defer close(gone)
 		for { // the first process also has to collect the processes nobody waits for
 			var status syscall.WaitStatus
 			p, err := syscall.Wait4(-1, &status, 0, nil)
@@ -108,14 +107,18 @@ func run(args []string, in io.Reader) error {
 				continue
 			}
 			if err != nil || p == pid && (status.Exited() || status.Signaled()) {
+				gone <- err == nil && p == pid && status.Exited() && status.ExitStatus() == 0
 				return
 			}
 		}
 	}()
 	select {
 	case <-lease.Done():
-		return nil
-	case <-gone:
+		return errors.New("the browser lease ended")
+	case clean := <-gone:
+		if clean {
+			return nil
+		}
 		return errors.New("the browser ended")
 	}
 }

@@ -92,6 +92,10 @@ type Config struct {
 	Tokens    interface {
 		CheckLineage(ctx context.Context, wsp core.WorkspaceID, family core.FamilyID, d core.Descriptor) (core.Principal, error)
 	}
+	Sessions     core.WebSessions
+	PersonTokens interface {
+		Standing(context.Context, core.WorkspaceID, core.FamilyID) (core.Principal, error)
+	}
 	Members interface {
 		Visible(ctx context.Context, p core.Principal, con core.ConnectionID) (bool, error)
 	}

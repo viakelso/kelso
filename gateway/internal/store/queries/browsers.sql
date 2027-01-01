@@ -85,6 +85,10 @@ SELECT p.connection_id FROM browser_profiles p
 WHERE p.workspace_id = @workspace_id AND (p.lease_end <= @now::timestamptz OR EXISTS (
   SELECT 1 FROM browser_sessions s WHERE s.workspace_id = p.workspace_id AND s.connection_id = p.connection_id
     AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= @queued_before::timestamptz)
+  OR EXISTS (SELECT 1 FROM browser_person_sessions x JOIN browser_sessions s
+    ON s.workspace_id = x.workspace_id AND s.id = x.session_id
+    WHERE x.workspace_id = p.workspace_id AND x.session_id = p.session_id
+      AND s.state NOT IN ('ending', 'ended') AND x.ends_at <= @now::timestamptz)
   OR (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND EXISTS (
     SELECT 1 FROM connections c JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
     WHERE c.workspace_id = p.workspace_id AND c.id = p.connection_id AND h.status = 'gone'))

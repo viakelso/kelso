@@ -142,6 +142,9 @@ message Reached {
   Failure failure = 3;
   // True only after Deleted has removed the profile data, without starting a browser.
   bool data_deleted = 4;
+  // For Stopped only: this session's browser answered a graceful close and ended successfully after writing its profile.
+  // An absent value confirms only the end, not the last sign-in's save.
+  string saved_session_id = 5;
 }
 
 enum Failure {
