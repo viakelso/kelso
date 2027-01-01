@@ -149,7 +149,7 @@ func (q *Queries) BrowserHostByKey(ctx context.Context, workspaceID string, keyI
 }
 
 const browserHostByKeyForUpdate = `-- name: BrowserHostByKeyForUpdate :many
-SELECT workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at FROM browser_hosts WHERE workspace_id = $1 AND key_id = $2::text FOR UPDATE
+SELECT workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at, profiles_deleted_at FROM browser_hosts WHERE workspace_id = $1 AND key_id = $2::text FOR UPDATE
 `
 
 // BrowserHostByKey, locked until the transaction ends: a registration checks who may manage the host that it changes.
@@ -184,6 +184,7 @@ func (q *Queries) BrowserHostByKeyForUpdate(ctx context.Context, workspaceID str
 			&i.ApprovedAt,
 			&i.WithdrawnBy,
 			&i.WithdrawnAt,
+			&i.ProfilesDeletedAt,
 		); err != nil {
 			return nil, err
 		}
