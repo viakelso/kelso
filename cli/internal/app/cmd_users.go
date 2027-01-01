@@ -43,6 +43,14 @@ func init() {
 		run:      runTeamShow,
 	})
 	register(&command{
+		name: "team leaving",
+		summary: "Show what removing or disabling a member stops, and which shared connections go on with an account that " +
+			"may be theirs; changes nothing",
+		examples: []string{"kelso team leaving usr_…", "kelso team leaving usr_… --json"},
+		spec:     argv.Spec{Args: []argv.Arg{{Name: "user", Required: true}}},
+		run:      runTeamLeaving,
+	})
+	register(&command{
 		name: "team disable",
 		summary: "Disable a user (step-up): their tokens and sessions stop working until enabled; held for a second " +
 			"owner or admin when it disables another owner or admin under the two-person rule",
@@ -118,6 +126,45 @@ func runTeamShow(ctx context.Context, inv *invocation) error {
 	return inv.print(r.JSON200, teamUserColumns)
 }
 
+func runTeamLeaving(ctx context.Context, inv *invocation) error {
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	r, err := s.admin().GetUserLeavingWithResponse(ctx, inv.str("user"))
+	if err := check(r, err, http.StatusOK); err != nil {
+		return err
+	}
+	inv.noteShared(r.JSON200)
+	return inv.print(r.JSON200, nil)
+}
+
+// warnShared names the shared connections that go on with the member's account, before the confirmation. Without the answer the
+// command goes on: it is information, and the gateway decides about the change itself.
+func (inv *invocation) warnShared(ctx context.Context, s *session, user string) {
+	r, err := s.admin().GetUserLeavingWithResponse(ctx, user)
+	if err := check(r, err, http.StatusOK); err != nil {
+		inv.note("Which shared connections use an account of %s couldn't be read; kelso team leaving %s asks again.", user, user)
+		return
+	}
+	inv.noteShared(r.JSON200)
+}
+
+func (inv *invocation) noteShared(l *api.MemberLeaving) {
+	for _, c := range l.SharedTheirs {
+		account := ""
+		if c.AccountLabel != nil {
+			account = " (" + *c.AccountLabel + ")"
+		}
+		inv.note("The shared connection %s goes on with this member's account at %s%s. To use another account, connect it as a "+
+			"new connection, then run: kelso connections disable %s", c.Label, c.Connector, account, c.Id)
+	}
+	if n := len(l.SharedUnknown); n > 0 {
+		inv.note("Of %d other shared connections kelso doesn't know whose account they use; kelso team leaving %s --json names them.",
+			n, inv.str("user"))
+	}
+}
+
 func runTeamStatus(ctx context.Context, inv *invocation, status api.TeamUserPatchStatus) error {
 	s, err := inv.open()
 	if err != nil {
@@ -128,6 +175,9 @@ func runTeamStatus(ctx context.Context, inv *invocation, status api.TeamUserPatc
 	verb := "Disable"
 	if status == api.TeamUserPatchStatusActive {
 		verb = "Enable"
+	}
+	if status == api.TeamUserPatchStatusDisabled {
+		inv.warnShared(ctx, s, user)
 	}
 	hdr, err := inv.stepUp(ctx, s, http.MethodPatch, "/v1/admin/users/{user}", map[string]string{"user": user}, body, verb+" user "+user)
 	if err != nil {
@@ -149,6 +199,7 @@ func runTeamRemove(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	user := inv.str("user")
+	inv.warnShared(ctx, s, user)
 	hdr, err := inv.stepUp(ctx, s, http.MethodDelete, "/v1/admin/users/{user}", map[string]string{"user": user}, nil,
 		"Remove user "+user+" from the workspace")
 	if err != nil {

@@ -196,6 +196,31 @@ func (q *Queries) MemberLeave(ctx context.Context, now time.Time, workspaceID st
 	return result.RowsAffected(), nil
 }
 
+const memberLeavingCounts = `-- name: MemberLeavingCounts :one
+SELECT (SELECT count(*) FROM watches w WHERE w.workspace_id = $1 AND w.root_principal_id = $2::text
+          AND w.status = 'active')::bigint AS watches,
+  (SELECT count(*) FROM kept_items k JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
+     WHERE k.workspace_id = $1 AND c.scope = 'personal' AND c.owner_user_id = $2::text
+       AND c.status <> 'removed' AND k.left_code IS NULL)::bigint AS drafts,
+  (SELECT count(*) FROM approvals p WHERE p.workspace_id = $1 AND p.requester_root = $2::text
+     AND p.status = 'pending' AND p.expires_at > $3)::bigint AS requests
+`
+
+type MemberLeavingCountsRow struct {
+	Watches  int64
+	Drafts   int64
+	Requests int64
+}
+
+// What else of the user's stops: watches, the drafts kelso keeps with their personal connections, and their requests that wait for
+// a decision.
+func (q *Queries) MemberLeavingCounts(ctx context.Context, workspaceID string, userID string, now time.Time) (MemberLeavingCountsRow, error) {
+	row := q.db.QueryRow(ctx, memberLeavingCounts, workspaceID, userID, now)
+	var i MemberLeavingCountsRow
+	err := row.Scan(&i.Watches, &i.Drafts, &i.Requests)
+	return i, err
+}
+
 const memberListConnectionMembers = `-- name: MemberListConnectionMembers :many
 SELECT m.principal_id, u.status AS user_status, r.name AS role_name
 FROM connection_members m LEFT JOIN roles r ON r.workspace_id = m.workspace_id AND r.id = m.role_id
@@ -222,6 +247,77 @@ func (q *Queries) MemberListConnectionMembers(ctx context.Context, workspaceID s
 	for rows.Next() {
 		var i MemberListConnectionMembersRow
 		if err := rows.Scan(&i.PrincipalID, &i.UserStatus, &i.RoleName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const memberLivingAgents = `-- name: MemberLivingAgents :many
+SELECT a.id, a.name, coalesce(extract(epoch FROM greatest(a.last_seen_at, max(f.last_used_at))), 0)::bigint AS last_used FROM agents a
+JOIN token_families f ON f.workspace_id = a.workspace_id AND f.principal_id = a.id AND f.revoked_at IS NULL
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE a.workspace_id = $1 AND a.owner_user_id = $2::text AND a.status = 'active'
+  AND kelso_family_end(f, w) > clock_timestamp()
+GROUP BY a.workspace_id, a.id
+ORDER BY last_used DESC, a.name, a.id
+`
+
+type MemberLivingAgentsRow struct {
+	ID       string
+	Name     string
+	LastUsed int64
+}
+
+// The user's agents that can still work, by the time of their last use, the latest first; 0: never used.
+func (q *Queries) MemberLivingAgents(ctx context.Context, workspaceID string, userID string) ([]MemberLivingAgentsRow, error) {
+	rows, err := q.db.Query(ctx, memberLivingAgents, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MemberLivingAgentsRow{}
+	for rows.Next() {
+		var i MemberLivingAgentsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.LastUsed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const memberLivingApps = `-- name: MemberLivingApps :many
+SELECT p.id, p.name FROM apps p
+WHERE p.workspace_id = $1 AND EXISTS (SELECT 1 FROM token_families f JOIN workspaces w ON w.workspace_id = f.workspace_id
+  WHERE f.workspace_id = p.workspace_id AND f.app_id = p.id AND f.root_principal_id = $2::text AND f.revoked_at IS NULL
+    AND kelso_family_end(f, w) > clock_timestamp())
+ORDER BY p.name, p.id
+`
+
+type MemberLivingAppsRow struct {
+	ID   string
+	Name string
+}
+
+// The apps that hold a living access of the user, by name.
+func (q *Queries) MemberLivingApps(ctx context.Context, workspaceID string, userID string) ([]MemberLivingAppsRow, error) {
+	rows, err := q.db.Query(ctx, memberLivingApps, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MemberLivingAppsRow{}
+	for rows.Next() {
+		var i MemberLivingAppsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -393,6 +489,98 @@ func (q *Queries) MemberRevokePATs(ctx context.Context, now time.Time, workspace
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const memberSharedAccounts = `-- name: MemberSharedAccounts :many
+SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, c.browsers_unknown, coalesce(a.credential_set_by, '')::text AS set_by FROM connections c
+LEFT JOIN connection_activity a ON a.workspace_id = c.workspace_id AND a.connection_id = c.id
+WHERE c.workspace_id = $1 AND c.scope = 'shared' AND c.status = 'active' AND c.account_id IS NOT NULL
+ORDER BY c.label, c.id
+`
+
+type MemberSharedAccountsRow struct {
+	Connection Connection
+	SetBy      string
+}
+
+// The shared connections in use that have an account at their service, and who last set its credential (” when nobody knows).
+func (q *Queries) MemberSharedAccounts(ctx context.Context, workspaceID string) ([]MemberSharedAccountsRow, error) {
+	rows, err := q.db.Query(ctx, memberSharedAccounts, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MemberSharedAccountsRow{}
+	for rows.Next() {
+		var i MemberSharedAccountsRow
+		if err := rows.Scan(
+			&i.Connection.WorkspaceID,
+			&i.Connection.ID,
+			&i.Connection.Label,
+			&i.Connection.Connector,
+			&i.Connection.ConnectorMajor,
+			&i.Connection.ConnectorVersion,
+			&i.Connection.Scope,
+			&i.Connection.OwnerUserID,
+			&i.Connection.BrokerGroupID,
+			&i.Connection.Config,
+			&i.Connection.Fence,
+			&i.Connection.Env,
+			&i.Connection.Status,
+			&i.Connection.Health,
+			&i.Connection.Origin,
+			&i.Connection.RequestedCeiling,
+			&i.Connection.StoredCeiling,
+			&i.Connection.RecordDigest,
+			&i.Connection.AccountID,
+			&i.Connection.AccountLabel,
+			&i.Connection.AppClientID,
+			&i.Connection.PresetHint,
+			&i.Connection.AdoptedBy,
+			&i.Connection.AdoptedAt,
+			&i.Connection.CreatedAt,
+			&i.Connection.UpdatedAt,
+			&i.Connection.BrokerID,
+			&i.Connection.Record,
+			&i.Connection.FormerLabels,
+			&i.Connection.HealthCheckedAt,
+			&i.Connection.HealthCode,
+			&i.Connection.AppState,
+			&i.Connection.AccountKind,
+			&i.Connection.AccountContext,
+			&i.Connection.AccountAdmin,
+			&i.Connection.CredentialScopes,
+			&i.Connection.ScopesRun,
+			&i.Connection.ScopesRevision,
+			&i.Connection.RecordRun,
+			&i.Connection.RecordRevision,
+			&i.Connection.Stops,
+			&i.Connection.StopsConfirmed,
+			&i.Connection.StopsNoted,
+			&i.Connection.AccountActsAs,
+			&i.Connection.ActsAsRun,
+			&i.Connection.ActsAsRevision,
+			&i.Connection.BrowserHostID,
+			&i.Connection.EndStop,
+			&i.Connection.AccountIDSteady,
+			&i.Connection.SteadyAccountID,
+			&i.Connection.AbsentRun,
+			&i.Connection.AbsentRevision,
+			&i.Connection.ConfirmedStop,
+			&i.Connection.ConfirmedRun,
+			&i.Connection.ConfirmedRevision,
+			&i.Connection.BrowserProviderID,
+			&i.Connection.BrowsersUnknown,
+			&i.SetBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const memberSpendInviteLinkChallenge = `-- name: MemberSpendInviteLinkChallenge :many

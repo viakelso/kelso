@@ -11,22 +11,36 @@ import (
 )
 
 const connectionActivityCredential = `-- name: ConnectionActivityCredential :exec
-INSERT INTO connection_activity (workspace_id, connection_id, credential_source, credential_expires_at)
-VALUES ($1, $2, $3, $4::timestamptz)
+INSERT INTO connection_activity (workspace_id, connection_id, credential_source, credential_expires_at, credential_set_by)
+VALUES ($1, $2, $3, $4::timestamptz,
+  CASE WHEN $3::text = '' THEN NULL WHEN $5::text LIKE 'usr\_%' THEN $5::text
+       ELSE (SELECT d.user_id FROM devices d WHERE d.workspace_id = $1 AND d.id = $5::text) END)
 ON CONFLICT (workspace_id, connection_id) DO UPDATE SET
   credential_source = CASE WHEN excluded.credential_source = '' THEN connection_activity.credential_source
                            ELSE excluded.credential_source END,
+  credential_set_by = CASE WHEN excluded.credential_source = '' THEN connection_activity.credential_set_by
+                           ELSE excluded.credential_set_by END,
   credential_expires_at = excluded.credential_expires_at
 `
 
+type ConnectionActivityCredentialParams struct {
+	WorkspaceID  string
+	ConnectionID string
+	Source       string
+	ExpiresAt    *time.Time
+	SetBy        string
+}
+
 // A credential was set through the gateway (put, rotate, OAuth completion) or checked: how, and its reported expiry.
-// An empty source (a check) keeps the one recorded.
-func (q *Queries) ConnectionActivityCredential(ctx context.Context, workspaceID string, connectionID string, source string, expiresAt *time.Time) error {
+// An empty source (a check) keeps the one recorded, and who set it. @set_by is the principal that set it: a user, or a user's device.
+// Anybody else, such as the broker for a sign-in begun on its host, is recorded as nobody known.
+func (q *Queries) ConnectionActivityCredential(ctx context.Context, arg ConnectionActivityCredentialParams) error {
 	_, err := q.db.Exec(ctx, connectionActivityCredential,
-		workspaceID,
-		connectionID,
-		source,
-		expiresAt,
+		arg.WorkspaceID,
+		arg.ConnectionID,
+		arg.Source,
+		arg.ExpiresAt,
+		arg.SetBy,
 	)
 	return err
 }
@@ -96,7 +110,7 @@ func (q *Queries) ConnectionActivityError(ctx context.Context, arg ConnectionAct
 }
 
 const connectionActivityList = `-- name: ConnectionActivityList :many
-SELECT workspace_id, connection_id, last_ok_at, last_error_at, last_error_code, last_error_detail, last_error_refusal, last_error_op, last_error_call, rate_limited_until, credential_source, credential_expires_at FROM connection_activity
+SELECT workspace_id, connection_id, last_ok_at, last_error_at, last_error_code, last_error_detail, last_error_refusal, last_error_op, last_error_call, rate_limited_until, credential_source, credential_expires_at, credential_set_by FROM connection_activity
 WHERE workspace_id = $1 AND ($2::text IS NULL OR connection_id = $2)
 `
 
@@ -123,6 +137,7 @@ func (q *Queries) ConnectionActivityList(ctx context.Context, workspaceID string
 			&i.RateLimitedUntil,
 			&i.CredentialSource,
 			&i.CredentialExpiresAt,
+			&i.CredentialSetBy,
 		); err != nil {
 			return nil, err
 		}

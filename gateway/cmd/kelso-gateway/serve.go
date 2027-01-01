@@ -904,7 +904,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.admin = adm
 	limitsOp.op = adm.Ops()[core.OpSettingsLimits]
 	teams, err := team.New(team.Config{Store: st, Identity: g.idn, Audit: alog, Hub: hub, Watches: g.watches, Subscriptions: g.events,
-		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, CatalogChanged: func() {
+		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, Account: adm.Account, CatalogChanged: func() {
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}

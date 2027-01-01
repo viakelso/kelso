@@ -15,7 +15,7 @@ import { tokenFromFragment, waysFor, webAddress } from "./invite-accept";
 import { policyAccess } from "./connection-policy";
 import { droppedOnSave, membersWiden } from "./members";
 import { allConnections } from "../lib/connection-names";
-import { allUsers, heldOf, isManager, leaveConsequences, roleActions } from "./users";
+import { allUsers, heldOf, isManager, leaveConsequences, restWhileDisabled, roleActions } from "./users";
 import { confirmWords, methodOf } from "../lib/confirm-words";
 
 type User = Schemas["TeamUser"];
@@ -101,6 +101,14 @@ describe("the leave dialog", () => {
     expect(all).toMatch(/3 watches/);
     expect(all).toMatch(/pending approvals/i);
     expect(all).toMatch(/revoke/i);
+  });
+  const leaving = (agents: number) => ({ shared_theirs: [], shared_unknown: [], agents: Array.from({ length: agents }, (_, i) => ({ id: `agt_${i}`, name: `bot-${i}` })), apps: [], personal: [], watches: 4, drafts: 0, requests: 0 });
+  it("says nothing of what there is none of, and counts the agents after the tenth", () => {
+    const all = leaveConsequences({ who: "Bob", personal, leaving: leaving(12) }).join("\n");
+    expect(all).toMatch(/bot-9 \(never used\) and 2 more/);
+    expect(all).toMatch(/4 watches/);
+    expect(all).not.toMatch(/Apps they let in|Drafts kelso keeps|Requests of theirs/);
+    expect(restWhileDisabled(leaving(0))).toMatch(/\(4 watches\)/);
   });
   it("without personal connections says so", () => {
     expect(leaveConsequences({ who: "Bob", personal: [] }).join("\n")).toMatch(/no personal connections/);

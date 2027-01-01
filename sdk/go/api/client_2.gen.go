@@ -1061,6 +1061,40 @@ func NewGetUserRequest(server string, user UserPath) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetUserLeavingRequest constructs an http.Request for the GetUserLeaving method
+func NewGetUserLeavingRequest(server string, user UserPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "user", user, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/users/" + pathParam0 + "/leaving"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewUpdateWorkspaceSettingsRequest calls the generic UpdateWorkspaceSettings builder with application/json body
 func NewUpdateWorkspaceSettingsRequest(server string, params *UpdateWorkspaceSettingsParams, body UpdateWorkspaceSettingsJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -3698,6 +3732,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /v1/admin/users/{user} (the `UpdateUser` operationId).
 	UpdateUserWithResponse(ctx context.Context, user UserPath, params *UpdateUserParams, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateUserResponse, error)
 
+	// GetUserLeavingWithResponse What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+	//
+	// For whoever may remove the member. It changes nothing and refuses nothing: removing and disabling don't need it.
+	// After a removal what it lists under agents, apps, personal, watches, drafts and requests has ended; while a member
+	// is disabled it rests. The shared connections go on in both cases, until somebody disables them or the service ends
+	// the access. A connection keeps its account, so another account is connected as a connection of its own.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/admin/users/{user}/leaving (the `GetUserLeaving` operationId).
+	GetUserLeavingWithResponse(ctx context.Context, user UserPath, reqEditors ...RequestEditorFn) (*GetUserLeavingResponse, error)
+
 	// RevokeUserRoleWithResponse Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -6255,6 +6301,19 @@ func (r GetUserResponse) GetBody() []byte {
 
 // Status returns HTTPResponse.Status
 func (r GetUserResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetBody returns the raw response body bytes
+func (r GetUserLeavingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetUserLeavingResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}

@@ -234,6 +234,24 @@ ends that one membership, and the account's other workspaces are untouched
 4. Remove them from connection memberships (and, once broker-verified approvals exist, as pinned approvers at
    brokers). Brokers get a narrowing ceiling proposal, which applies at once.
 
+**What it does to others is shown before.** `GET /v1/admin/users/{user}/leaving`, the page's dialogs for disabling and
+removing, and `kelso team leaving` name:
+
+- the shared connections that go on with the member's account at the service: they last signed it in or pasted its
+  credential, or it is the account of one of their personal connections. Shared connections aren't switched off, because
+  colleagues work with them: kelso goes on using the account until somebody disables the connection or the service ends the
+  access. A connection keeps its account ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)), so
+  another account is connected as a new connection;
+- apart from those, the shared connections of which kelso knows neither whose account it is nor who signed it in. A bot's
+  account is in neither list, nor is one that somebody else signed in;
+- what ends, or rests while the member is disabled: their agents with their last use, the apps they let in, their
+  personal connections, and how many watches, drafts and waiting requests.
+
+The gateway records the person with the credential of a connection's default slot (`connection_activity.credential_set_by`).
+A renewal by the broker and a check change nothing there. A sign-in begun on the broker's host names nobody. A credential
+typed in on that host isn't reported, so whoever was recorded before stays. It is information: nothing is refused because
+of it, and no confirmation is added.
+
 ## Later: provisioning from the identity provider
 
 R2 adds people by invite only. A later phase adopts the usual practice for external identity providers, on the

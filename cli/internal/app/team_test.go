@@ -80,6 +80,33 @@ func TestTeamListShowAndStatus(t *testing.T) {
 	}
 }
 
+// Removing and disabling name the shared connections that go on with the member's account before the change, and go on without the
+// answer.
+func TestTeamNamesSharedAccounts(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	withTeam(h.g)
+	label := "bo@acme.example"
+	h.g.Team.Leaving = &gen.MemberLeaving{SharedTheirs: []gen.LeavingConnection{{Id: sharedID, Label: "github-org", Connector: "github", AccountLabel: &label}},
+		SharedUnknown: []gen.LeavingConnection{{Id: otherID, Label: "team-github", Connector: "github"}},
+		Agents:        []gen.LeavingAgent{{Id: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "deploy"}}, Apps: []gen.LeavingApp{}, Personal: []gen.LeavingConnection{}}
+	r := h.run("team", "leaving", usrB, "--json")
+	if m := r.json(t); r.code != 0 || len(m["shared_theirs"].([]any)) != 1 || len(m["shared_unknown"].([]any)) != 1 || len(h.g.Team.Removed) != 0 {
+		t.Fatalf("leaving: %d %s %s", r.code, r.out, r.err)
+	}
+	for _, verb := range []string{"disable", "remove"} {
+		r := h.run("team", verb, usrB)
+		if r.code != 0 || !strings.Contains(r.err, "github-org") || !strings.Contains(r.err, label) ||
+			!strings.Contains(r.err, "kelso connections disable "+sharedID) || !strings.Contains(r.err, "1 other shared") {
+			t.Fatalf("%s: %d %s", verb, r.code, r.err)
+		}
+	}
+	h.g.Team.Leaving = nil
+	if r := h.run("team", "remove", usrB); r.code != 0 || len(h.g.Team.Removed) != 2 || !strings.Contains(r.err, "couldn't be read") {
+		t.Fatalf("without the answer: %d %s", r.code, r.err)
+	}
+}
+
 func TestTeamRemoveAndRoles(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()

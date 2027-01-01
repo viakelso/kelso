@@ -5167,6 +5167,39 @@ func ParseEndSetupModeResponse(rsp *http.Response) (*EndSetupModeResponse, error
 	return response, nil
 }
 
+// ParseGetUserLeavingResponse parses an HTTP response from a GetUserLeavingWithResponse call
+func ParseGetUserLeavingResponse(rsp *http.Response) (*GetUserLeavingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetUserLeavingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MemberLeaving
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseRevokeUserRoleResponse parses an HTTP response from a RevokeUserRoleWithResponse call
 func ParseRevokeUserRoleResponse(rsp *http.Response) (*RevokeUserRoleResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)

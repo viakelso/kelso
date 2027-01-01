@@ -7866,6 +7866,30 @@ type KeptSettings struct {
 // LatencyClass api/schemas/latency-classes.json.
 type LatencyClass string
 
+// LeavingAgent defines model for LeavingAgent.
+type LeavingAgent struct {
+	Id string `json:"id"`
+
+	// LastUsedAt Absent when it was never used.
+	LastUsedAt *Time  `json:"last_used_at,omitempty"`
+	Name       string `json:"name"`
+}
+
+// LeavingApp defines model for LeavingApp.
+type LeavingApp struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// LeavingConnection defines model for LeavingConnection.
+type LeavingConnection struct {
+	// AccountLabel Display-escaped.
+	AccountLabel *string `json:"account_label,omitempty"`
+	Connector    string  `json:"connector"`
+	Id           string  `json:"id"`
+	Label        string  `json:"label"`
+}
+
 // Level defines model for Level.
 type Level string
 
@@ -8347,6 +8371,33 @@ type Me struct {
 
 // MeKind defines model for Me.Kind.
 type MeKind string
+
+// MemberLeaving defines model for MemberLeaving.
+type MemberLeaving struct {
+	// Agents The member's agents that can still work, the last used first.
+	Agents []LeavingAgent `json:"agents"`
+
+	// Apps The apps that the member let in and that still have access.
+	Apps []LeavingApp `json:"apps"`
+
+	// Drafts The drafts kelso keeps at services with their personal connections; a removal deletes them.
+	Drafts int `json:"drafts"`
+
+	// Personal The member's personal connections that are in use.
+	Personal []LeavingConnection `json:"personal"`
+
+	// Requests The requests of the member, their agents and their apps that wait for a decision.
+	Requests int `json:"requests"`
+
+	// SharedTheirs Shared connections in use that go on with an account of this member - they last signed it in or pasted its credential, or it is the account of one of their personal connections. A bot's account isn't listed.
+	SharedTheirs []LeavingConnection `json:"shared_theirs"`
+
+	// SharedUnknown Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example because the credential was set on the broker's host. One that somebody else signed in isn't listed.
+	SharedUnknown []LeavingConnection `json:"shared_unknown"`
+
+	// Watches The active watches of the member, their agents and their apps.
+	Watches int `json:"watches"`
+}
 
 // MembershipEnded defines model for MembershipEnded.
 type MembershipEnded struct {

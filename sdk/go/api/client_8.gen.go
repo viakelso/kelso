@@ -2938,6 +2938,16 @@ func (r UpdateUserResponse) ContentType() string {
 	return ""
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetUserLeavingResponse) GetJSON200() *MemberLeaving {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetUserLeavingResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
 type RevokeUserRoleResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response

@@ -3702,6 +3702,24 @@ func (c *ClientWithResponses) EndSetupModeWithResponse(ctx context.Context, reqE
 	return ParseEndSetupModeResponse(rsp)
 }
 
+// GetUserLeavingWithResponse What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+//
+// For whoever may remove the member. It changes nothing and refuses nothing: removing and disabling don't need it.
+// After a removal what it lists under agents, apps, personal, watches, drafts and requests has ended; while a member
+// is disabled it rests. The shared connections go on in both cases, until somebody disables them or the service ends
+// the access. A connection keeps its account, so another account is connected as a connection of its own.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/admin/users/{user}/leaving (the `GetUserLeaving` operationId).
+func (c *ClientWithResponses) GetUserLeavingWithResponse(ctx context.Context, user UserPath, reqEditors ...RequestEditorFn) (*GetUserLeavingResponse, error) {
+	rsp, err := c.GetUserLeaving(ctx, user, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetUserLeavingResponse(rsp)
+}
+
 // RevokeUserRoleWithResponse Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 //
 // Returns a wrapper object for the known response body format(s).

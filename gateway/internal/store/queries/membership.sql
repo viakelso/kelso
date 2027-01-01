@@ -109,3 +109,39 @@ UPDATE confirm_challenges SET used_at = @now::timestamptz
 WHERE workspace_id = @workspace_id AND id = @id AND purpose = 'link' AND method = 'upstream' AND user_id IS NULL
   AND reference LIKE 'inv\_%' AND used_at IS NULL AND denied_at IS NULL AND expires_at > @now
 RETURNING reference, coalesce(summary, '')::text AS display_name;
+
+-- name: MemberSharedAccounts :many
+-- The shared connections in use that have an account at their service, and who last set its credential ('' when nobody knows).
+SELECT sqlc.embed(c), coalesce(a.credential_set_by, '')::text AS set_by FROM connections c
+LEFT JOIN connection_activity a ON a.workspace_id = c.workspace_id AND a.connection_id = c.id
+WHERE c.workspace_id = @workspace_id AND c.scope = 'shared' AND c.status = 'active' AND c.account_id IS NOT NULL
+ORDER BY c.label, c.id;
+
+-- name: MemberLivingAgents :many
+-- The user's agents that can still work, by the time of their last use, the latest first; 0: never used.
+SELECT a.id, a.name, coalesce(extract(epoch FROM greatest(a.last_seen_at, max(f.last_used_at))), 0)::bigint AS last_used FROM agents a
+JOIN token_families f ON f.workspace_id = a.workspace_id AND f.principal_id = a.id AND f.revoked_at IS NULL
+JOIN workspaces w ON w.workspace_id = f.workspace_id
+WHERE a.workspace_id = @workspace_id AND a.owner_user_id = @user_id::text AND a.status = 'active'
+  AND kelso_family_end(f, w) > clock_timestamp()
+GROUP BY a.workspace_id, a.id
+ORDER BY last_used DESC, a.name, a.id;
+
+-- name: MemberLivingApps :many
+-- The apps that hold a living access of the user, by name.
+SELECT p.id, p.name FROM apps p
+WHERE p.workspace_id = @workspace_id AND EXISTS (SELECT 1 FROM token_families f JOIN workspaces w ON w.workspace_id = f.workspace_id
+  WHERE f.workspace_id = p.workspace_id AND f.app_id = p.id AND f.root_principal_id = @user_id::text AND f.revoked_at IS NULL
+    AND kelso_family_end(f, w) > clock_timestamp())
+ORDER BY p.name, p.id;
+
+-- name: MemberLeavingCounts :one
+-- What else of the user's stops: watches, the drafts kelso keeps with their personal connections, and their requests that wait for
+-- a decision.
+SELECT (SELECT count(*) FROM watches w WHERE w.workspace_id = @workspace_id AND w.root_principal_id = @user_id::text
+          AND w.status = 'active')::bigint AS watches,
+  (SELECT count(*) FROM kept_items k JOIN connections c ON c.workspace_id = k.workspace_id AND c.id = k.connection_id
+     WHERE k.workspace_id = @workspace_id AND c.scope = 'personal' AND c.owner_user_id = @user_id::text
+       AND c.status <> 'removed' AND k.left_code IS NULL)::bigint AS drafts,
+  (SELECT count(*) FROM approvals p WHERE p.workspace_id = @workspace_id AND p.requester_root = @user_id::text
+     AND p.status = 'pending' AND p.expires_at > @now)::bigint AS requests;

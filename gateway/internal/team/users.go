@@ -77,6 +77,9 @@ type Config struct {
 	// watch service's own loop pauses them within its interval). Deleting a subscription deletes its watches.
 	Watches       WatchEnforcer
 	Subscriptions SubscriptionDropper
+	// Account is the server and the kind (person, bot or "") of a connection's account, as its manifest says them
+	// (*admin.Admin.Account); optional: without it, as the service reported the kind, and no server.
+	Account func(store.Connection) (host, kind string)
 	// Origin is the web origin invite links point to (https://gateway.example, no trailing slash).
 	Origin string
 	Clock  core.Clock

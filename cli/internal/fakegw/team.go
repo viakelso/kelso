@@ -50,6 +50,7 @@ type TeamState struct {
 	Unlinked    []string
 	Left        []string
 	Drafts      *gen.ConnectionDrafts // what RemoveUser and LeaveWorkspace answer of the drafts
+	Leaving     *gen.MemberLeaving    // what GetUserLeaving answers; nil: 404, as of a gateway without it
 	IdpInputs   []gen.IdentityProviderInput
 	IdpIfMatch  []string
 	IdpRemoved  []string
@@ -124,6 +125,16 @@ func (g *Gateway) GetUser(_ context.Context, req gen.GetUserRequestObject) (gen.
 		return gen.GetUser200JSONResponse(g.Team.Users[i]), nil
 	}
 	return gen.GetUserdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("not_found", 404, ""), StatusCode: 404}, nil
+}
+
+// GetUserLeaving answers Team.Leaving.
+func (g *Gateway) GetUserLeaving(_ context.Context, _ gen.GetUserLeavingRequestObject) (gen.GetUserLeavingResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.Team.Leaving == nil {
+		return gen.GetUserLeavingdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("not_found", 404, ""), StatusCode: 404}, nil
+	}
+	return gen.GetUserLeaving200JSONResponse(*g.Team.Leaving), nil
 }
 
 // UpdateUser changes a user's status after a step-up; held with Team.Hold.

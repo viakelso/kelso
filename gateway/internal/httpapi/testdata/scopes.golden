@@ -107,6 +107,7 @@ GetStepUpHandOff -
 GetSubscription events:read admin:connections
 GetTeamSettings admin:users
 GetUser admin:users
+GetUserLeaving admin:users
 GetWatch events:watch events:read admin:connections
 GetWorkspaceSettings admin:connections admin:personal_connections
 GrantUserRole admin:users

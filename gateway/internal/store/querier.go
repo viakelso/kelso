@@ -480,8 +480,9 @@ type Querier interface {
 	// refusal names (a connection removed while the broker was offline may still hold its account there).
 	ConnectionAccountHolders(ctx context.Context, workspaceID string, brokerID string, connector string) ([]Connection, error)
 	// A credential was set through the gateway (put, rotate, OAuth completion) or checked: how, and its reported expiry.
-	// An empty source (a check) keeps the one recorded.
-	ConnectionActivityCredential(ctx context.Context, workspaceID string, connectionID string, source string, expiresAt *time.Time) error
+	// An empty source (a check) keeps the one recorded, and who set it. @set_by is the principal that set it: a user, or a user's device.
+	// Anybody else, such as the broker for a sign-in begun on its host, is recorded as nobody known.
+	ConnectionActivityCredential(ctx context.Context, arg ConnectionActivityCredentialParams) error
 	// A call failed after the decision. A rate_limited answer also sets rate_limited_until (NULL leaves it). Like
 	// ConnectionActivityOK, it locks the row only when it changes it: a failure the same as the one last recorded (code,
 	// refusal and detail: the view tells issues apart by all three), recorded after @error_before (the caller passes now
@@ -1174,9 +1175,16 @@ type Querier interface {
 	MemberInviteLinkChallenge(ctx context.Context, arg MemberInviteLinkChallengeParams) error
 	// The leave procedure's workspace side: the users row stays, with status left (29 Leaving).
 	MemberLeave(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
+	// What else of the user's stops: watches, the drafts kelso keeps with their personal connections, and their requests that wait for
+	// a decision.
+	MemberLeavingCounts(ctx context.Context, workspaceID string, userID string, now time.Time) (MemberLeavingCountsRow, error)
 	// The members of a connection: users (principal_id, with the user's status) and roles (role_id, with the role's
 	// name).
 	MemberListConnectionMembers(ctx context.Context, workspaceID string, connectionID string) ([]MemberListConnectionMembersRow, error)
+	// The user's agents that can still work, by the time of their last use, the latest first; 0: never used.
+	MemberLivingAgents(ctx context.Context, workspaceID string, userID string) ([]MemberLivingAgentsRow, error)
+	// The apps that hold a living access of the user, by name.
+	MemberLivingApps(ctx context.Context, workspaceID string, userID string) ([]MemberLivingAppsRow, error)
 	// The user's personal connections that are not removed (disabled ones too: the broker may not have applied the
 	// narrowing yet).
 	MemberPersonalConnections(ctx context.Context, workspaceID string, userID string) ([]Connection, error)
@@ -1186,6 +1194,8 @@ type Querier interface {
 	MemberRevokeFamilies(ctx context.Context, now time.Time, reason string, workspaceID string, userID string) ([]string, error)
 	// PATs of the user, of the user's agents and of the user's devices.
 	MemberRevokePATs(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
+	// The shared connections in use that have an account at their service, and who last set its credential ('' when nobody knows).
+	MemberSharedAccounts(ctx context.Context, workspaceID string) ([]MemberSharedAccountsRow, error)
 	// Spends an invite's link challenge once, at the provider's callback: unspent, undenied, unexpired, of no user and
 	// naming an invite. A link challenge of a signed-in user names a provider and its user, and never matches.
 	MemberSpendInviteLinkChallenge(ctx context.Context, now time.Time, workspaceID string, iD string) ([]MemberSpendInviteLinkChallengeRow, error)
