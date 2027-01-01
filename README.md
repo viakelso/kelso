@@ -1,25 +1,29 @@
 # kelso
 
-Run kelso, connect an account, and give your agent a login of its own. kelso is an open-source gateway between agents
-and the services they use: it keeps service credentials in a separate broker and checks each call against your permissions.
+kelso is an open-source gateway that lets agents and apps use GitHub, GitLab, Atlassian (Jira and Confluence), Slack,
+Google, Linear, Notion, Telegram, Mattermost, any MCP server and raw HTTP while a separate broker keeps the service credentials.
+
+Run kelso, connect an account, and give your agent a login of its own.
 
 ## Run it
 
-**No release is published yet.** Build from source using one of the two blocks below. You need Git, Go (any version
+**No release is published yet.** Expect breaking changes. Don't put credentials you can't afford to rotate behind it yet.
+Build from source using one of the two blocks below. You need Git, Go (any version
 from 1.21; the toolchain fetches Go 1.27.5), Node 22+ and pnpm (`corepack enable`). These local releases are unsigned,
 so the installer needs `--insecure-skip-verify`. [Contributing](CONTRIBUTING.md) explains the development setup.
 
 ### Docker Compose
 
 You need Docker with its Compose plugin. The registry below stays on this computer; `make dist` puts the local images
-there so the installer can use them.
+there so the installer can use them. Keep the registry for later updates, or remove it with
+`docker rm -f kelso-registry`.
 
 ```sh
 git clone https://github.com/viakelso/kelso
 cd kelso
-docker run -d --name kelso-registry -p 127.0.0.1:5000:5000 registry:2
+docker run -d --name kelso-registry -p 127.0.0.1:5001:5000 registry:2
 make build
-KELSO_DIST_REGISTRY=localhost:5000 KELSO_DIST_PLATFORMS="linux/$(go env GOARCH)" make dist
+KELSO_DIST_REGISTRY=localhost:5001 KELSO_DIST_PLATFORMS="linux/$(go env GOARCH)" make dist
 export PATH="$PWD/dist/bin:$PATH"
 sh deploy/install.sh --mode compose --release-url "file://$PWD/dist/release" --insecure-skip-verify
 ```
@@ -93,10 +97,6 @@ own login. [Claude Code's MCP guide](https://code.claude.com/docs/en/mcp) and
 [codex's MCP guide](https://developers.openai.com/codex/mcp/) describe their client settings.
 
 ## How it works
-
-**kelso is an open-source gateway between AI agents (and the apps that act for people) and the services they use**:
-GitHub, GitLab, Atlassian (Jira and Confluence), Slack, Google, Linear, Notion, Telegram, Mattermost, any MCP server
-and raw HTTP.
 
 Agents never hold your service credentials. They hold short-lived, narrow kelso tokens. Each call goes through
 the same steps: who is asking, what policy says, whether a human (or a reviewer you trust) must approve, what
