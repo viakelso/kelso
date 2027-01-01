@@ -16,9 +16,11 @@ func TestWorkspaceAgentAdd(t *testing.T) {
 	h := newHarness(t)
 	h.loginAdmin()
 	h.g.Team.AgentRules = []gen.AgentRule{{Rule: "guests", Outcome: "deny", Connections: []string{"github", "jira"}, Agents: []string{}},
-		{Rule: "emails", Outcome: "mask", Data: true, Connections: []string{"jira"}, Agents: []string{}}}
+		{Rule: "emails", Outcome: "mask", Data: true, Connections: []string{"jira"}, Agents: []string{}},
+		{Rule: "members", Outcome: "allow", Connections: []string{"github"}, Agents: []string{}}}
 	github, jira := "con_"+strings.Repeat("g", 26), "con_"+strings.Repeat("j", 26)
 	h.g.Connections = []gen.Connection{{Id: github, Label: "github"}, {Id: jira, Label: "jira"}}
+	h.g.Team.LeavesOut = []string{jira}
 	out := filepath.Join(t.TempDir(), "nightly")
 	r := h.run("team", "agent", "add", "--name", "nightly", "--connections", "github, jira", "--read-only", "jira", "--until-ended", "--out", out)
 	if r.code != 0 || len(h.g.Team.AgentsDid) != 1 {
@@ -36,6 +38,14 @@ func TestWorkspaceAgentAdd(t *testing.T) {
 		if i := strings.Index(r.err, want); i < 0 || i > strings.Index(r.err, "belongs to the workspace and can sign in") {
 			t.Errorf("without %q before it is made: %s", want, r.err)
 		}
+	}
+	for _, want := range []string{"they open nothing for it:\n", "rule members: allow on github", "It can't use jira yet", "brings it back"} {
+		if !strings.Contains(r.err, want) {
+			t.Errorf("without %q: %s", want, r.err)
+		}
+	}
+	if strings.Contains(r.err, "can't use github") {
+		t.Errorf("says too much: %s", r.err)
 	}
 	if files, err := os.ReadDir(out); err != nil || len(files) < 2 {
 		t.Errorf("its directory: %v, %v", files, err)
@@ -60,6 +70,7 @@ func TestWorkspaceAgentChoice(t *testing.T) {
 			t.Errorf("%s: %d %s, did %v", name, r.code, r.err, h.g.Team.AgentsDid)
 		}
 	}
+	h.g.Team.Agents[0].EveryShared = false
 	for _, args := range [][]string{{"connections", "nightly", "--connections", "all-shared"}, {"key", "nightly"}, {"end", id}} {
 		if r := h.run(append([]string{"team", "agent"}, args...)...); r.code != 0 {
 			t.Errorf("%v: %d %s", args, r.code, r.err)
@@ -69,6 +80,9 @@ func TestWorkspaceAgentChoice(t *testing.T) {
 		"DELETE /v1/admin/agents/{agent} " + id + " "}
 	if got := h.g.Team.AgentsDid; strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("did\n%q\nwant\n%q", got, want)
+	}
+	if got := h.g.Team.SteppedUp; len(got) != 2 || got["/v1/admin/agents/{agent}"] != 0 {
+		t.Errorf("confirmed %v: only what gives more is", got)
 	}
 	if r := h.run("team", "agent", "end", "nobody"); r.code == 0 || len(h.g.Team.AgentsDid) != 3 {
 		t.Errorf("an unknown one: %d, did %v", r.code, h.g.Team.AgentsDid)

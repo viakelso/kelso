@@ -16,7 +16,7 @@ import { identityOf } from "./connect";
 
 type Given = Schemas["AgentKeyCode"] & { command: string };
 
-export function NewKey({ agent, name, waits, ofWorkspace = false, lang = "en", onDone }: { agent: string; name: string; waits: boolean; ofWorkspace?: boolean; lang?: Lang; onDone: () => void }) {
+export function NewKey({ agent, name, waits, ofWorkspace = false, ended = false, lang = "en", onDone }: { agent: string; name: string; waits: boolean; ofWorkspace?: boolean; ended?: boolean; lang?: Lang; onDone: () => void }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const t = newKeyText[lang];
@@ -63,7 +63,9 @@ export function NewKey({ agent, name, waits, ofWorkspace = false, lang = "en", o
           </div>
         ) : (
           <div className="flex flex-col gap-3 text-sm">
-            {waits ? (
+            {ended ? (
+              <p>{t.ended}</p>
+            ) : waits ? (
               <p>{t.waits}</p>
             ) : (
               <>
@@ -83,8 +85,8 @@ export function NewKey({ agent, name, waits, ofWorkspace = false, lang = "en", o
               <Button variant="outline" onClick={close}>
                 {t.cancel}
               </Button>
-              <Button variant={waits ? "default" : "destructive"} disabled={reset.busy} onClick={() => void reset.run()}>
-                {waits ? t.again : t.confirm}
+              <Button variant={waits || ended ? "default" : "destructive"} disabled={reset.busy} onClick={() => void reset.run()}>
+                {ended ? t.revive : waits ? t.again : t.confirm}
               </Button>
             </div>
           </div>

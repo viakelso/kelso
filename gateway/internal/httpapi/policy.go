@@ -299,12 +299,13 @@ func whatIf(p core.Principal, w gen.ExplainPrincipal) (core.Principal, error) {
 		if *w.Of != gen.ExplainPrincipalOfWorkspace {
 			return p, kelso.New(problem.InvalidInput, "principal.of: workspace")
 		}
-		if w.Kind != nil && *w.Kind != gen.ExplainPrincipalKindAgent || w.App != nil && *w.App != "" || w.Roles != nil && len(*w.Roles) > 0 {
-			return p, kelso.New(problem.InvalidInput, "principal.of: an agent of the workspace has kind agent, no role and no app")
+		if w.Kind != nil && *w.Kind != gen.ExplainPrincipalKindAgent || w.App != nil && *w.App != "" || w.Roles != nil && len(*w.Roles) > 0 ||
+			w.Level != nil && core.Level(*w.Level) != core.LevelStandard {
+			return p, kelso.New(problem.InvalidInput, "principal.of: an agent of the workspace has kind agent, level standard, no role and no app")
 		}
 		// It is the root of its own chain, and none that exists: a rule about one agent's id doesn't match.
 		p.ID, p.Kind = core.PrincipalID(ids.New(ids.PrefixAgent)), ids.KindAgent
-		p.Chain, p.Roles, p.App = core.Chain{IDs: []core.PrincipalID{p.ID}}, nil, ""
+		p.Chain, p.Roles, p.App, p.Level = core.Chain{IDs: []core.PrincipalID{p.ID}}, nil, "", core.LevelStandard
 	}
 	if w.Kind != nil {
 		switch k := ids.PrincipalKind(*w.Kind); k {

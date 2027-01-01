@@ -19,6 +19,8 @@ type Querier interface {
 	AgentAwaitsKey(ctx context.Context, workspaceID string, agentID string) (bool, error)
 	// The ends of accesses of agents of the workspace that this person was told of, in seconds as in ListLivingAccesses.
 	AgentEndsTold(ctx context.Context, workspaceID string, userID string) ([]AgentEndsToldRow, error)
+	// The highest marks of all sessions of an agent of the workspace: what it ever read stays with it.
+	AgentMarks(ctx context.Context, workspaceID string, agentID string) (AgentMarksRow, error)
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
 	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
 	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
@@ -383,6 +385,8 @@ type Querier interface {
 	CallStartTakeOwn(ctx context.Context, workspaceID string, iD string) ([]CallStart, error)
 	// The family @id follows what @was does. A bundle that is being deleted is waited for, and then gone from here too.
 	CarryBundles(ctx context.Context, iD string, workspaceID string, was string) error
+	// The family @id goes on for @was with the same end, so nobody is told of it once more.
+	CarryEndsTold(ctx context.Context, iD string, workspaceID string, was string) error
 	// Proposals past their expiry become expired.
 	ChangeSetExpire(ctx context.Context, workspaceID string, now time.Time) (int64, error)
 	ChangeSetGet(ctx context.Context, workspaceID string, iD string) (ChangeSet, error)
@@ -644,6 +648,8 @@ type Querier interface {
 	// What kelso keeps with these connections is to be ended, also what is recorded later: they have been stopped for good. 0:
 	// by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
 	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error
+	// The shared connections that list who may use them without this agent; for an agent that is still to be made (''), all that have a list.
+	ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]string, error)
 	ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error)
 	// The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
 	// a newer one is telling the broker): disabled or removed, not confirmed, not deleted at the broker, and not held back
@@ -904,6 +910,10 @@ type Querier interface {
 	// Before the workspace's limits change to these: the living accesses that would end sooner by them, and within the notice, get
 	// the notice, but never longer than they had. In the order of RevokeTokenFamilyTree; each is a root.
 	HoldAccessesOff(ctx context.Context, noticeS int32, workspaceID string, idleMaxS *int32, ageMaxS *int32) ([]HoldAccessesOffRow, error)
+	// Holds connections as they are, with their names and member lists, until what somebody confirmed about them is stored.
+	HoldConnections(ctx context.Context, workspaceID string, ids []string) ([]string, error)
+	// Holds a login as it is: whoever revokes it waits for what it is used for now, or came first.
+	HoldFamily(ctx context.Context, workspaceID string, iD string) error
 	// A join token for a browser host (38 Enrolment).
 	HostJoinTokenInsert(ctx context.Context, arg HostJoinTokenInsertParams) error
 	// Records the outcome of the request that reserved the key; only once, and only for that request. expires_at is NULL
@@ -1058,6 +1068,9 @@ type Querier interface {
 	KeysetLatest(ctx context.Context, workspaceID string) ([]BrokerKeyset, error)
 	// The keysets a broker that has seq missed, in the order it can accept them. One request brings a part of a very long chain.
 	KeysetsAfter(ctx context.Context, workspaceID string, seq int64) ([][]byte, error)
+	// The access of its own that an agent of the workspace had last, ended or not, and then what it had for further resources, the newest
+	// first.
+	LastAgentAccess(ctx context.Context, workspaceID string, agentID string) ([]LastAgentAccessRow, error)
 	LatestKeyMaterial(ctx context.Context, workspaceID string, purpose string) (WorkspaceKeyMaterial, error)
 	// Takes the end that a person chose off these accesses, and off what was exchanged from them or lent for as long as they last. What
 	// was lent for less keeps its own.
@@ -1439,6 +1452,9 @@ type Querier interface {
 	// Stops every connection for good, as MemberDisableConnection does: its broker is told once what kelso keeps with it is ended.
 	// One that was stopped before keeps its stop, which nothing holds back (as ConnectionsEnding). Those in but are left out.
 	RemovalStopConnections(ctx context.Context, now time.Time, workspaceID string, but []string) ([]string, error)
+	// A new access with the rights and the age rules of @was, which has ended: it starts now and lasts as long as that one was given. It
+	// waits for a key.
+	RenewAccess(ctx context.Context, arg RenewAccessParams) (int64, error)
 	// A new code replaces every unused code of the same user.
 	RetireEnrolCodes(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
 	// Active → retiring: still usable to unwrap and verify, never to wrap or sign. retire_after NULL means "until

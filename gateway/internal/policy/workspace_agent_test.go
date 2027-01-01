@@ -132,8 +132,8 @@ masking:
 	}
 }
 
-// Before an agent of the workspace is made, and in an explanation, kelso names the rules about roles that hold for it. None that
-// leave it out, that allow, or that are for another connection.
+// Before an agent of the workspace is made, and in an explanation, kelso names the rules about roles that hold for it, and those that
+// allow by role and so open nothing for it. None that leave it out, that are for another level or for another connection.
 func TestRoleRulesThatHoldForAnAgentOfTheWorkspace(t *testing.T) {
 	p := mustPolicy(t, `version: 1
 defaults: { unmatched: ask }
@@ -144,6 +144,9 @@ rules:
   - { id: people, match: { principal: { of: person, roles: [guest] } }, outcome: deny }
   - { id: users, match: { principal: { kind: user, roles: [guest] } }, outcome: deny }
   - { id: allows, match: { principal: { roles: [member] } }, outcome: allow }
+  - { id: allows-people, match: { principal: { of: person, roles: [member] } }, outcome: allow }
+  - { id: top, match: { connection: github-org, principal: { level: top, roles: [guest] } }, outcome: deny }
+  - { id: standard, match: { connection: github-org, principal: { level: [standard, top], roles: [guest] } }, outcome: deny }
   - { id: elsewhere, match: { connection: slack, principal: { roles: [guest] } }, outcome: deny }
   - { id: no-roles, match: { connection: github-org }, outcome: ask, when: 'principal.kind == "agent"' }
 masking:
@@ -156,7 +159,9 @@ masking:
 	for _, r := range p.RoleRules([]core.ConnectionRef{github}) {
 		got = append(got, fmt.Sprintf("%s %s %v %v", r.Rule, r.Outcome, r.Data, len(r.Connections) == 1 && r.Connections[0] == github.ID))
 	}
-	if want := []string{"matcher deny false true", "condition ask false true", "whole ask false true", "emails mask true true"}; !slices.Equal(got, want) {
+	want := []string{"matcher deny false true", "condition ask false true", "whole ask false true", "allows allow false true",
+		"standard deny false true", "emails mask true true"}
+	if !slices.Equal(got, want) {
 		t.Errorf("rules %q\nwant  %q", got, want)
 	}
 	x := Evaluate(p, desc(ofWorkspace), core.DecisionContext{})

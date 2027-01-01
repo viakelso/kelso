@@ -11,8 +11,8 @@ import (
 	"viakelso.com/kelso/sdk/go/api"
 )
 
-// The agents that belong to the workspace (05 Agents of the workspace), for an owner or admin after kelso login --admin. Every change
-// is a passkey step-up.
+// The agents that belong to the workspace (05 Agents of the workspace), for an owner or admin after kelso login --admin. What
+// gives one more is a passkey step-up; what only takes away isn't.
 
 var workspaceAgentColumns = []output.Column{
 	{Header: "ID", Path: "id"}, {Header: "NAME", Path: "name"}, {Header: "CONNECTIONS", Path: "connections"}, {Header: "LAST USED", Path: "last_used_at"},
@@ -54,7 +54,7 @@ func init() {
 	})
 	register(&command{
 		name:    "team agent connections",
-		summary: "Replace what an agent of the workspace may use (step-up); it holds from its next use on",
+		summary: "Replace what an agent of the workspace may use (step-up for anything more than now); it holds from its next use on",
 		examples: []string{"kelso team agent connections nightly --connections github,jira --read-only jira",
 			"kelso team agent connections agt_… --connections all-shared"},
 		spec: argv.Spec{Args: agentArg, Flags: append([]argv.Flag{noBrowser}, givenFlags...)},
@@ -62,16 +62,16 @@ func init() {
 	})
 	register(&command{
 		name:     "team agent key",
-		summary:  "Take the key of an agent of the workspace away and show a code for a new one (step-up)",
+		summary:  "Take the key of an agent of the workspace away and show a code for a new one (step-up). It also brings back one whose access has ended",
 		examples: []string{"kelso team agent key nightly", "kelso team agent key agt_… --no-browser"},
 		spec:     argv.Spec{Args: agentArg, Flags: []argv.Flag{noBrowser}},
 		run:      runWorkspaceAgentKey,
 	})
 	register(&command{
 		name:     "team agent end",
-		summary:  "End an agent of the workspace for good, with its logins and helpers (step-up)",
-		examples: []string{"kelso team agent end nightly", "kelso team agent end agt_… --no-browser"},
-		spec:     argv.Spec{Args: agentArg, Flags: []argv.Flag{noBrowser}},
+		summary:  "End an agent of the workspace for good, with its logins and helpers",
+		examples: []string{"kelso team agent end nightly", "kelso team agent end agt_…"},
+		spec:     argv.Spec{Args: agentArg},
 		run:      runWorkspaceAgentEnd,
 	})
 }
@@ -208,9 +208,9 @@ func agentState(a api.WorkspaceAgent) string {
 	case a.AwaitsKey != nil && *a.AwaitsKey:
 		return "waits for a new key"
 	case a.Access == nil:
-		return "its login has ended"
+		return "its access has ended; a new key brings it back"
 	case a.Stopped != nil && *a.Stopped:
-		return "stopped"
+		return "stopped; a new key brings it back"
 	}
 	return "works"
 }
@@ -268,19 +268,36 @@ func runWorkspaceAgentAdd(ctx context.Context, inv *invocation) error {
 	dir := output.Clean(n.out.Dir)
 	inv.note("Agent %s (%s) belongs to the workspace and can sign in from %s.", l.Agent.Id, output.Clean(l.Agent.Name), dir)
 	inv.note("%s", ownLoginEnds(l))
+	if !l.UntilEnded {
+		inv.note("When its access has ended, `kelso team agent key %s` brings it back.", l.Agent.Id)
+	}
+	inv.noteUnusable(ctx, n.s, l.Agent.Id)
 	inv.note("It goes on when people leave. Run it with KELSO_CONFIG_DIR=%s; end it with `kelso team agent end %s`.", dir, l.Agent.Id)
 	return inv.print(map[string]any{"agent": l.Agent, "config_dir": n.out.Dir, "scope": strings.Join(l.Scopes, " "), "until_ended": l.UntilEnded,
 		"every_shared": c.EveryShared != nil, "connections": c.Connections}, nil)
 }
 
+// noteUnusable names the connections that a new agent can't use yet, because of a member list or because they are off. The agent is made
+// by then, so a failure only says that it isn't known.
+func (inv *invocation) noteUnusable(ctx context.Context, s *session, id string) {
+	list, err := workspaceAgents(ctx, s)
+	if err != nil {
+		inv.note("Whether it can use all of its connections could not be read: %v", err)
+		return
+	}
+	for _, a := range list {
+		for _, c := range a.Connections {
+			if a.Id == id && !c.Usable {
+				inv.note("It can't use %s yet: the connection is off, or its list of who may use it doesn't name the agent.", output.Clean(c.Label))
+			}
+		}
+	}
+}
+
 // noteRoleRules names the rules about roles that will hold for an agent of the workspace with these connections. They were written for
 // people, and whoever makes the agent should know it before the confirmation. It never stops the command.
 func (inv *invocation) noteRoleRules(ctx context.Context, s *session, c api.WorkspaceAgentChoice) {
-	q := api.AgentRulesQuery{Connections: c.Connections}
-	if c.EveryShared != nil {
-		every := api.AgentRulesQueryEveryShared(true)
-		q.EveryShared = &every
-	}
+	q := api.AgentRulesQuery{Connections: c.Connections, EveryShared: c.EveryShared}
 	r, err := s.admin().PreviewAgentRulesWithResponse(ctx, q)
 	if err := check(r, err, http.StatusOK); err != nil {
 		inv.note("Which rules about roles will hold for it could not be read: %v", err)
@@ -289,8 +306,24 @@ func (inv *invocation) noteRoleRules(ctx context.Context, s *session, c api.Work
 	if len(r.JSON200.Rules) == 0 {
 		return
 	}
-	inv.note("It has no role, so these rules about roles hold for it. `of: person` in a rule leaves it out:")
+	var hold, closed []api.AgentRule
 	for _, x := range r.JSON200.Rules {
+		if !x.Data && x.Outcome == "allow" {
+			closed = append(closed, x)
+		} else {
+			hold = append(hold, x)
+		}
+	}
+	inv.noteRules("It has no role, so these rules about roles hold for it. `of: person` in a rule leaves it out:", hold)
+	inv.noteRules("These rules allow by role, so they open nothing for it:", closed)
+}
+
+func (inv *invocation) noteRules(head string, rules []api.AgentRule) {
+	if len(rules) == 0 {
+		return
+	}
+	inv.note("%s", head)
+	for _, x := range rules {
 		kind := "rule"
 		if x.Data {
 			kind = "data rule"
@@ -312,16 +345,21 @@ func runWorkspaceAgentConnections(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	inv.noteRoleRules(ctx, s, c)
-	hdr, err := inv.stepUp(ctx, s, http.MethodPut, "/v1/admin/agents/{agent}/connections", map[string]string{"agent": id}, c, "Change what agent "+id+" may use")
+	var now api.WorkspaceAgent
+	err = inv.stepUpIfAsked(ctx, s, http.MethodPut, "/v1/admin/agents/{agent}/connections", map[string]string{"agent": id}, c, "",
+		"Give agent "+id+" more connections or rights", func(hdr *string) error {
+			r, err := s.admin().SetWorkspaceAgentConnectionsWithResponse(ctx, id, &api.SetWorkspaceAgentConnectionsParams{KelsoStepUp: hdr}, c)
+			if err := check(r, err, http.StatusOK); err != nil {
+				return err
+			}
+			now = *r.JSON200
+			return nil
+		})
 	if err != nil {
 		return err
 	}
-	r, err := s.admin().SetWorkspaceAgentConnectionsWithResponse(ctx, id, &api.SetWorkspaceAgentConnectionsParams{KelsoStepUp: &hdr}, c)
-	if err := check(r, err, http.StatusOK); err != nil {
-		return err
-	}
-	inv.note("It may now use: %s.", output.Clean(givenLine(*r.JSON200)))
-	return inv.print(r.JSON200, nil)
+	inv.note("It may now use: %s.", output.Clean(givenLine(now)))
+	return inv.print(now, nil)
 }
 
 func runWorkspaceAgentKey(ctx context.Context, inv *invocation) error {
@@ -346,11 +384,7 @@ func runWorkspaceAgentEnd(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	hdr, err := inv.stepUp(ctx, s, http.MethodDelete, "/v1/admin/agents/{agent}", map[string]string{"agent": id}, nil, "End agent "+id+" of the workspace")
-	if err != nil {
-		return err
-	}
-	r, err := s.admin().EndWorkspaceAgentWithResponse(ctx, id, &api.EndWorkspaceAgentParams{KelsoStepUp: &hdr})
+	r, err := s.admin().EndWorkspaceAgentWithResponse(ctx, id)
 	if err := check(r, err, http.StatusNoContent); err != nil {
 		return err
 	}

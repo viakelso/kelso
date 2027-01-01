@@ -127,9 +127,6 @@ func (s *Service) SetMembers(ctx context.Context, p core.Principal, con core.Con
 	if everyone && len(users)+len(agents) > 0 {
 		return Members{}, kelso.New(problem.InvalidInput, "users: none with everyone")
 	}
-	if !everyone && len(users)+len(agents) == 0 {
-		return Members{}, kelso.New(problem.InvalidInput, "users: at least one, or everyone")
-	}
 	want := Members{Everyone: everyone, Users: sortedSet(users), Agents: sortedSet(agents)}
 	stepped := false
 	for {
@@ -206,6 +203,9 @@ func (s *Service) setMembers(ctx context.Context, p core.Principal, con core.Con
 		out = Members{Everyone: want.Everyone, Users: want.Users, Agents: want.Agents}
 		if !want.Everyone && want.Agents == nil {
 			out.Agents = before.Agents
+		}
+		if !out.Everyone && len(out.Users)+len(out.Agents) == 0 { // an empty list would be read as everyone
+			return kelso.New(problem.InvalidInput, "users: at least one, or everyone")
 		}
 		if out.Users == nil {
 			out.Users = []core.UserID{}

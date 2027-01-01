@@ -571,19 +571,21 @@ type WorkspaceAgentAdmin interface {
 	ListWorkspaceAgents(ctx context.Context, p Principal) ([]WorkspaceAgent, error)
 	// CreateWorkspaceAgent makes the agent with its access, in one step. The caller is who is responsible for it.
 	CreateWorkspaceAgent(ctx context.Context, p Principal, req WorkspaceAgentRequest) (AgentLogin, error)
-	// SetWorkspaceAgentChoice replaces the connections it was given. It holds from the agent's next use on.
-	SetWorkspaceAgentChoice(ctx context.Context, p Principal, agent AgentID, c ConnectionChoice) (WorkspaceAgent, error)
-	// ResetWorkspaceAgentKey is ResetAgentKey for one of them.
+	// SetWorkspaceAgentChoice replaces the connections it was given. It holds from the agent's next use on. A choice that gives it
+	// anything more needs a step-up (stepped); one that only takes away doesn't.
+	SetWorkspaceAgentChoice(ctx context.Context, p Principal, agent AgentID, c ConnectionChoice, stepped bool) (WorkspaceAgent, error)
+	// ResetWorkspaceAgentKey is ResetAgentKey for one of them. One whose access has ended gets a new access with the new key.
 	ResetWorkspaceAgentKey(ctx context.Context, p Principal, agent AgentID) (AgentKeyCode, error)
+	// EndWorkspaceAgent needs no step-up: stopping an agent mustn't wait for a passkey.
 	EndWorkspaceAgent(ctx context.Context, p Principal, agent AgentID) error
 }
 
-// ConnectionChoice is what an agent of the workspace is given: the shared connections named (by id or label), or every shared one,
+// ConnectionChoice is what an agent of the workspace is given: the shared connections named (each by its id), or every shared one,
 // also those made later. Neither is a mistake of the caller, and never every one.
 type ConnectionChoice struct {
 	EveryShared bool
 	Connections []string
-	May         map[string][]string // as Constraints.May, by a name in Connections; not with EveryShared
+	May         map[string][]string // as Constraints.May, by an id in Connections; not with EveryShared
 }
 
 // WorkspaceAgentRequest asks for an agent of the workspace. Login's Connections and May stay empty: its choice is what limits it.
@@ -600,7 +602,6 @@ const (
 	MakeWorkspaceAgent WorkspaceAgentAct = iota + 1
 	ChooseForWorkspaceAgent
 	ResetWorkspaceAgent
-	EndOfWorkspaceAgent
 )
 
 // WorkspaceAgent is one of them as an owner or admin sees it. The device part has no Connections: what it was given is below.
@@ -609,6 +610,8 @@ type WorkspaceAgent struct {
 	Responsible UserID
 	EveryShared bool
 	Given       []GivenConnection // without EveryShared
+	// LeftOut are the shared connections, given or not, that list who may use them without this agent.
+	LeftOut []ConnectionID
 }
 
 // GivenConnection is a connection an agent of the workspace was given. Usable is false while the connection is off, or has a list of

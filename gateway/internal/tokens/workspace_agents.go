@@ -38,6 +38,50 @@ func mayRunAgents(p core.Principal) error {
 	return nil
 }
 
+// runsAgents is mayRunAgents as it is now, for a change. It holds the person, as a change of their roles and their removal do, and the
+// login that asks, so that neither is taken away before the change is stored: what an agent of the workspace gets outlasts them.
+func (s *Service) runsAgents(ctx context.Context, q *store.Queries, p core.Principal, st core.Standing) error {
+	if err := mayRunAgents(p); err != nil {
+		return err
+	}
+	rows, err := q.TeamLockUser(ctx, string(p.Workspace), string(p.ID))
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if len(rows) != 1 || rows[0].Status != core.UserActive {
+		return kelso.New(problem.NotAMember, "")
+	}
+	if p.Family != "" {
+		if err := q.HoldFamily(ctx, string(p.Workspace), string(p.Family)); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+	}
+	c, err := s.admitted(ctx, q, p, st)
+	if err != nil {
+		return err
+	}
+	_, has, err := userBound(ctx, q, p.Workspace, string(p.ID))
+	if err != nil {
+		return err
+	}
+	if c.lin != nil {
+		has = intersectScopes(has, c.lin.scopes)
+	}
+	p.Scopes = intersectScopes(has, p.Scopes)
+	return mayRunAgents(p)
+}
+
+// changeAgents is the transaction of a change by somebody who has agents of the workspace (runsAgents).
+func (s *Service) changeAgents(ctx context.Context, p core.Principal, fn func(q *store.Queries) error) error {
+	st := s.standing(ctx, p.Workspace)
+	return st.Fault(asKelso(s.stop(ctx, p.Workspace, func(q *store.Queries) error {
+		if err := s.runsAgents(ctx, q, p, st); err != nil {
+			return err
+		}
+		return fn(q)
+	})), p.DPoP)
+}
+
 // workspaceAgentOf reads an active agent of the workspace. A person's is not found, and neither is a helper: it ends with the agent
 // that registered it.
 func workspaceAgentOf(ctx context.Context, q *store.Queries, p core.Principal, agent core.AgentID) (store.Agent, error) {
@@ -111,8 +155,118 @@ func give(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agent stri
 	return nil
 }
 
-// WorkspaceAgentStepUpDetails says what an owner or admin confirms about an agent of the workspace: which connections it gets, by the
-// labels they have now, or what stops.
+// choicePlan is what a choice comes to for an agent of the workspace.
+type choicePlan struct {
+	given map[string][]string // as chosen returns it
+	gives bool                // anything that the agent doesn't have yet
+	lines []string            // what a person confirms of it
+}
+
+// reachOfChoice is a choice as the limits of a login are, to compare two of them.
+func reachOfChoice(every bool, given map[string][]string) constraintSet {
+	if every {
+		return constraintSet{}
+	}
+	c := constraintSet{Connections: slices.AppendSeq([]string{}, maps.Keys(given)), May: map[string][]string{}}
+	for con, may := range given {
+		if may != nil {
+			c.May[con] = may
+		}
+	}
+	return c
+}
+
+// planChoice works out a choice, for the agent a or for one that is still to be made (nil). With hold the connections it names stay as
+// they are until the transaction ends.
+func planChoice(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, a *store.Agent, c core.ConnectionChoice, hold bool) (pl choicePlan, err error) {
+	had, id := map[string][]string{}, ""
+	names := map[string]string{}
+	current := func() error {
+		if a == nil {
+			return nil
+		}
+		id = a.ID
+		rows, err := q.WorkspaceAgentConnections(ctx, string(wsp), &a.ID)
+		for _, r := range rows {
+			had[r.ID], names[r.ID] = r.May, r.Label+" ("+r.Connector+", "+r.ID+")"
+		}
+		return err
+	}
+	if err := current(); err != nil {
+		return pl, kelso.Wrap(problem.Internal, err, "")
+	}
+	if hold {
+		if _, err := q.HoldConnections(ctx, string(wsp), slices.AppendSeq(slices.Clone(c.Connections), maps.Keys(had))); err != nil {
+			return pl, kelso.Wrap(problem.Internal, err, "")
+		}
+		clear(had)
+		clear(names)
+		if err := current(); err != nil { // as they are now that they are held
+			return pl, kelso.Wrap(problem.Internal, err, "")
+		}
+	}
+	if pl.given, err = chosen(ctx, q, wsp, c); err != nil {
+		return pl, err
+	}
+	rows, err := q.SharedConnectionsOf(ctx, string(wsp), slices.AppendSeq([]string{}, maps.Keys(pl.given)))
+	if err != nil {
+		return pl, kelso.Wrap(problem.Internal, err, "")
+	}
+	for _, r := range rows {
+		names[r.ID] = r.Label + " (" + r.Connector + ", " + r.ID + ")"
+	}
+	next := reachOfChoice(c.EveryShared, pl.given)
+	if a != nil {
+		was := reachOfChoice(a.EveryShared, had)
+		on, all := gained(was, next)
+		pl.gives = all || len(on) > 0
+		pl.lines = workspaceReach.changed(was, next, false, false, names)
+	} else {
+		pl.gives = true
+		if c.EveryShared {
+			pl.lines = append(pl.lines, "Connections: "+workspaceReach.every)
+		}
+		for _, r := range rows {
+			pl.lines = append(pl.lines, "Connection: "+names[r.ID]+", "+workspaceReach.on(next, r.ID))
+		}
+	}
+	out, err := q.ConnectionsLeavingOut(ctx, string(wsp), id)
+	if err != nil {
+		return pl, kelso.Wrap(problem.Internal, err, "")
+	}
+	for _, con := range out {
+		if _, ok := pl.given[con]; ok {
+			pl.lines = append(pl.lines, "It can't use this one yet, whose list of who may use it doesn't name it: "+names[con])
+		}
+	}
+	return pl, nil
+}
+
+// makeLines say what somebody confirms who makes an agent of the workspace.
+func makeLines(req core.WorkspaceAgentRequest, pl choicePlan) []string {
+	scopes := req.Login.Scopes
+	if scopes == nil {
+		scopes = agentDefaultScopes
+	}
+	return slices.Concat([]string{"Agent: " + req.Name + ", a new one that belongs to the workspace and goes on when people leave"}, pl.lines,
+		[]string{"Rights: " + rightsLine(scopes)})
+}
+
+func ofWorkspaceLine(a store.Agent) string {
+	return "Agent: " + a.Name + " (" + a.ID + "), of the workspace"
+}
+
+// resetLines say what somebody confirms who gives an agent of the workspace a new key.
+func resetLines(a store.Agent, lives bool) []string {
+	if !lives {
+		return []string{ofWorkspaceLine(a), "Its access has ended. It gets a new one with the same rights, which ends by the same rules, counted from now",
+			"Stays: its connections, for whoever enters the code on its machine within 10 minutes"}
+	}
+	return []string{ofWorkspaceLine(a), "Stops at once: its key and logins, what it is doing, and what waits for an approval",
+		"Stays: its connections, its limits and its end, for whoever enters the code on its machine within 10 minutes"}
+}
+
+// WorkspaceAgentStepUpDetails says what an owner or admin confirms about an agent of the workspace. The change derives it again.
 func (s *Service) WorkspaceAgentStepUpDetails(ctx context.Context, p core.Principal, act core.WorkspaceAgentAct, agent core.AgentID,
 	req core.WorkspaceAgentRequest) ([]string, error) {
 	if err := mayRunAgents(p); err != nil {
@@ -120,54 +274,31 @@ func (s *Service) WorkspaceAgentStepUpDetails(ctx context.Context, p core.Princi
 	}
 	var out []string
 	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
-		out = []string{"Agent: " + req.Name + ", a new one that belongs to the workspace and goes on when people leave"}
-		if act != core.MakeWorkspaceAgent {
-			a, err := workspaceAgentOf(ctx, q, p, agent)
-			if err != nil {
-				return err
-			}
-			out[0] = "Agent: " + a.Name + " (" + a.ID + "), of the workspace"
+		if act == core.MakeWorkspaceAgent {
+			pl, err := planChoice(ctx, q, p.Workspace, nil, req.Choice, false)
+			out = makeLines(req, pl)
+			return err
 		}
-		switch act {
-		case core.ResetWorkspaceAgent:
-			out = append(out, "Stops at once: its key and logins, what it is doing, and what waits for an approval",
-				"Stays: its connections, its limits and its end, for whoever enters the code on its machine within 10 minutes")
-			return nil
-		case core.EndOfWorkspaceAgent:
-			out = append(out, "Ends for good: the agent, its logins and helpers, and what waits for an approval")
-			return nil
-		}
-		given, err := chosen(ctx, q, p.Workspace, req.Choice)
+		a, err := workspaceAgentOf(ctx, q, p, agent)
 		if err != nil {
 			return err
 		}
-		if req.Choice.EveryShared {
-			out = append(out, "Connections: every shared one, also those made later")
-		} else {
-			rows, err := q.SharedConnectionsOf(ctx, string(p.Workspace), slices.Collect(maps.Keys(given)))
+		if act == core.ResetWorkspaceAgent {
+			fams, err := q.ListAgentAccessFamilies(ctx, string(p.Workspace), a.ID)
 			if err != nil {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
-			for _, c := range rows {
-				may, ok := given[c.ID]
-				switch {
-				case ok && may == nil:
-					out = append(out, "Connection: "+c.Label+" ("+c.ID+")")
-				case ok:
-					out = append(out, "Connection: "+c.Label+" ("+c.ID+"), "+mayLine(may))
-				}
-			}
+			out = resetLines(a, len(fams) > 0)
+			return nil
 		}
-		if act == core.MakeWorkspaceAgent {
-			scopes := req.Login.Scopes
-			if scopes == nil {
-				scopes = agentDefaultScopes
-			}
-			out = append(out, "Rights: "+rightsLine(scopes))
-		}
-		return nil
+		pl, err := planChoice(ctx, q, p.Workspace, &a, req.Choice, false)
+		out = append([]string{ofWorkspaceLine(a)}, pl.lines...)
+		return err
 	})
-	return out, asKelso(err)
+	if err != nil {
+		return nil, asKelso(err)
+	}
+	return out, nil
 }
 
 // ListWorkspaceAgents implements core.WorkspaceAgentAdmin.
@@ -206,6 +337,13 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 				v.Given = append(v.Given, core.GivenConnection{ID: core.ConnectionID(g.ID), Label: g.Label, Connector: g.Connector, May: g.May, Usable: g.Usable})
 			}
 		}
+		without, err := q.ConnectionsLeavingOut(ctx, string(wsp), a.ID)
+		if err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
+		for _, con := range without {
+			v.LeftOut = append(v.LeftOut, core.ConnectionID(con))
+		}
 		fams, err := q.ListLiveTokenFamiliesByRoot(ctx, string(wsp), &a.ID)
 		if err != nil {
 			return nil, kelso.Wrap(problem.Internal, err, "")
@@ -239,7 +377,7 @@ func (s *Service) CreateWorkspaceAgent(ctx context.Context, p core.Principal, re
 	if !validJKT(req.JKT) {
 		return out, kelso.New(problem.InvalidInput, "jkt")
 	}
-	if req.Login.Connections != nil || req.Login.May != nil {
+	if req.Login.Connections != nil || req.Login.May != nil || req.Login.Follow != nil { // a bundle is a person's
 		return out, kelso.New(problem.InvalidInput, "connections")
 	}
 	l, err := askedOf(req.Login)
@@ -266,10 +404,17 @@ func (s *Service) CreateWorkspaceAgent(ctx context.Context, p core.Principal, re
 		if st.App != "" {
 			return errManagedHasNone
 		}
-		given, err := chosen(ctx, q, p.Workspace, req.Choice)
+		if err := s.runsAgents(ctx, q, p, st); err != nil {
+			return err
+		}
+		pl, err := planChoice(ctx, q, p.Workspace, nil, req.Choice, true)
 		if err != nil {
 			return err
 		}
+		if err := core.ShownMatches(ctx, makeLines(req, pl)); err != nil {
+			return err
+		}
+		given := pl.given
 		l.agent, err = q.InsertWorkspaceAgent(ctx, store.InsertWorkspaceAgentParams{WorkspaceID: string(p.Workspace), ID: ids.New(ids.PrefixAgent),
 			Name: req.Name, Jkt: req.JKT, Responsible: string(p.ID), EveryShared: req.Choice.EveryShared})
 		switch {
@@ -310,9 +455,10 @@ func choiceFields(every bool, given map[string][]string, fields map[string]any) 
 }
 
 // SetWorkspaceAgentChoice implements core.WorkspaceAgentAdmin. Every use reads the choice, so nothing of the agent has to end.
-func (s *Service) SetWorkspaceAgentChoice(ctx context.Context, p core.Principal, agent core.AgentID, c core.ConnectionChoice) (core.WorkspaceAgent, error) {
+func (s *Service) SetWorkspaceAgentChoice(ctx context.Context, p core.Principal, agent core.AgentID, c core.ConnectionChoice,
+	stepped bool) (core.WorkspaceAgent, error) {
 	var out core.WorkspaceAgent
-	err := s.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
+	err := s.changeAgents(ctx, p, func(q *store.Queries) error {
 		if _, err := workspaceAgentOf(ctx, q, p, agent); err != nil {
 			return err
 		}
@@ -323,10 +469,19 @@ func (s *Service) SetWorkspaceAgentChoice(ctx context.Context, p core.Principal,
 		if a.Status != "active" {
 			return errNotFound("agent")
 		}
-		given, err := chosen(ctx, q, p.Workspace, c)
+		pl, err := planChoice(ctx, q, p.Workspace, &a, c, true)
 		if err != nil {
 			return err
 		}
+		if pl.gives {
+			if !stepped {
+				return kelso.New(problem.StepUpRequired, "more than the agent has now needs step-up")
+			}
+			if err := core.ShownMatches(ctx, append([]string{ofWorkspaceLine(a)}, pl.lines...)); err != nil {
+				return err
+			}
+		}
+		given := pl.given
 		if err := q.DropAgentConnections(ctx, string(p.Workspace), a.ID); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
@@ -343,23 +498,34 @@ func (s *Service) SetWorkspaceAgentChoice(ctx context.Context, p core.Principal,
 		}
 		out = views[0]
 		return s.appendAudit(ctx, q, p.Workspace, "agent.connections_set", choiceFields(c.EveryShared, given,
-			map[string]any{"agent": a.ID, "by": string(p.ID)}))
+			map[string]any{"agent": a.ID, "by": string(p.ID), "gives": pl.gives}))
 	})
-	return out, asKelso(err)
+	if err != nil {
+		return core.WorkspaceAgent{}, err
+	}
+	s.catalogChanged()
+	return out, nil
 }
 
 // ResetWorkspaceAgentKey implements core.WorkspaceAgentAdmin.
 func (s *Service) ResetWorkspaceAgentKey(ctx context.Context, p core.Principal, agent core.AgentID) (core.AgentKeyCode, error) {
-	return s.resetKey(ctx, p, func(q *store.Queries) (store.Agent, error) { return workspaceAgentOf(ctx, q, p, agent) })
+	st := s.standing(ctx, p.Workspace)
+	c, err := s.resetKey(ctx, p, func(q *store.Queries) (store.Agent, error) {
+		if err := s.runsAgents(ctx, q, p, st); err != nil {
+			return store.Agent{}, err
+		}
+		return workspaceAgentOf(ctx, q, p, agent)
+	})
+	return c, st.Fault(err, p.DPoP)
 }
 
 // EndWorkspaceAgent implements core.WorkspaceAgentAdmin. A helper hangs on the agent's families, so it ends with them.
 func (s *Service) EndWorkspaceAgent(ctx context.Context, p core.Principal, agent core.AgentID) error {
-	return asKelso(s.stop(ctx, p.Workspace, func(q *store.Queries) error {
+	return s.changeAgents(ctx, p, func(q *store.Queries) error {
 		a, err := workspaceAgentOf(ctx, q, p, agent)
 		if err != nil {
 			return err
 		}
 		return s.endAgent(ctx, q, p.Workspace, a, string(p.ID))
-	}))
+	})
 }

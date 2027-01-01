@@ -77,21 +77,6 @@ func (e ActionCategory) Valid() bool {
 	}
 }
 
-// Defines values for AgentRulesQueryEveryShared.
-const (
-	True AgentRulesQueryEveryShared = true
-)
-
-// Valid indicates whether the value is a known member of the AgentRulesQueryEveryShared enum.
-func (e AgentRulesQueryEveryShared) Valid() bool {
-	switch e {
-	case True:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for AppStatus.
 const (
 	AppStatusActive   AppStatus = "active"
@@ -5089,13 +5074,13 @@ type AgentRule struct {
 	// Agents The names of the agents it holds for; empty for a choice of connections.
 	Agents []string `json:"agents"`
 
-	// Connections The names of the connections where it holds.
+	// Connections The names of the connections that it is about.
 	Connections []string `json:"connections"`
 
 	// Data It is a rule about data (masking.rules).
 	Data bool `json:"data"`
 
-	// Outcome deny, ask or the action of a rule about data, such as mask.
+	// Outcome deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask.
 	Outcome string `json:"outcome"`
 
 	// Rule The rule's id, or the name of a rule about data.
@@ -5113,14 +5098,11 @@ type AgentRulesQuery struct {
 	Connections *[]string `json:"connections,omitempty"`
 
 	// EveryShared Every shared connection, in place of connections.
-	EveryShared *AgentRulesQueryEveryShared `json:"every_shared,omitempty"`
+	EveryShared *bool `json:"every_shared,omitempty"`
 
 	// Source A draft policy document as YAML; the active version without it.
 	Source *string `json:"source,omitempty"`
 }
-
-// AgentRulesQueryEveryShared Every shared connection, in place of connections.
-type AgentRulesQueryEveryShared bool
 
 // App defines model for App.
 type App struct {
@@ -10915,12 +10897,6 @@ type OauthTokenParams struct {
 
 // CreateWorkspaceAgentParams defines parameters for CreateWorkspaceAgent.
 type CreateWorkspaceAgentParams struct {
-	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
-	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
-}
-
-// EndWorkspaceAgentParams defines parameters for EndWorkspaceAgent.
-type EndWorkspaceAgentParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }

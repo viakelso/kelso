@@ -43,9 +43,10 @@ type TeamState struct {
 	// as a careless gateway or proxy might: the CLI must mask it.
 	EchoSecret bool
 
-	// Agents are the workspace's own; AgentsDid is what the CLI confirmed and the gateway then did, with the bodies.
+	// Agents are the workspace's own; AgentsDid is what the CLI asked for and the gateway then did, with the bodies.
 	Agents    []gen.WorkspaceAgent
 	AgentsDid []string
+	LeavesOut []string // the ids of connections whose member list doesn't name a new agent
 	// AgentRules is the answer to which rules about roles hold for one.
 	AgentRules []gen.AgentRule
 

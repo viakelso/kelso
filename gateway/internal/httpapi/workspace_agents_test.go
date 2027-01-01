@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 )
 
@@ -33,7 +34,10 @@ func (a *workspaceAgents) CreateWorkspaceAgent(_ context.Context, _ core.Princip
 	return core.AgentLogin{RefreshTokens: map[string]string{"/v1": "first"}}, nil
 }
 
-func (a *workspaceAgents) SetWorkspaceAgentChoice(_ context.Context, _ core.Principal, _ core.AgentID, c core.ConnectionChoice) (core.WorkspaceAgent, error) {
+func (a *workspaceAgents) SetWorkspaceAgentChoice(_ context.Context, _ core.Principal, _ core.AgentID, c core.ConnectionChoice, stepped bool) (core.WorkspaceAgent, error) {
+	if !stepped && c.EveryShared {
+		return core.WorkspaceAgent{}, kelso.New(problem.StepUpRequired, "")
+	}
 	a.did, a.request = append(a.did, "choose"), core.WorkspaceAgentRequest{Choice: c}
 	return core.WorkspaceAgent{}, nil
 }
@@ -48,8 +52,8 @@ func (a *workspaceAgents) EndWorkspaceAgent(context.Context, core.Principal, cor
 	return nil
 }
 
-// Each change of an agent of the workspace needs the right and a fresh confirmation, and does nothing without either. What is shown
-// once stays in no cache.
+// Each change of an agent of the workspace needs the right, and what gives it more a fresh confirmation too; without them it does
+// nothing. What is shown once stays in no cache.
 func TestWorkspaceAgentRoutes(t *testing.T) {
 	a := &workspaceAgents{}
 	w, _ := appsWorld(t, func(c *httpapi.Config) { c.WorkspaceAgents = a })
@@ -71,7 +75,8 @@ func TestWorkspaceAgentRoutes(t *testing.T) {
 		if r := w.send(member, c.method, c.path, c.body, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusForbidden || len(a.did) != 0 {
 			t.Errorf("%s as a member: %d %s, did %v", c.did, r.code, r.body, a.did)
 		}
-		if r := w.send(admin, c.method, c.path, c.body); r.code != http.StatusUnauthorized || r.problem()["code"] != string(problem.StepUpRequired) || len(a.did) != 0 {
+		if c.did == "end" { // stopping one mustn't wait for a passkey
+		} else if r := w.send(admin, c.method, c.path, c.body); r.code != http.StatusUnauthorized || r.problem()["code"] != string(problem.StepUpRequired) || len(a.did) != 0 {
 			t.Errorf("%s without a step-up: %d %s, did %v", c.did, r.code, r.body, a.did)
 		}
 		r := w.send(admin, c.method, c.path, c.body, "Kelso-Step-Up", stepUpHeader())
@@ -90,6 +95,16 @@ func TestWorkspaceAgentRoutes(t *testing.T) {
 			}
 		}
 	}
+	a.did = nil
+	for _, r := range []resp{w.send(admin, http.MethodPut, one+"/connections", map[string]any{"every_shared": false, "connections": []string{"a"}}),
+		w.send(admin, http.MethodDelete, one, nil)} {
+		if r.code >= 300 {
+			t.Errorf("taking away without a step-up: %d %s", r.code, r.body)
+		}
+	}
+	if strings.Join(a.did, " ") != "choose end" {
+		t.Errorf("did %v", a.did)
+	}
 }
 
 // Before an agent is made or a policy is saved, the rules about roles that will hold for these agents are named with the connections and
@@ -101,6 +116,7 @@ func TestRulesThatHoldForAgentsOfTheWorkspace(t *testing.T) {
 	a := &workspaceAgents{list: []core.WorkspaceAgent{
 		{SignedInDevice: core.SignedInDevice{Name: "nightly"}, Given: []core.GivenConnection{{ID: "con_a"}}},
 		{SignedInDevice: core.SignedInDevice{Name: "digest"}, EveryShared: true},
+		{SignedInDevice: core.SignedInDevice{Name: "listed-nowhere"}, EveryShared: true, LeftOut: []core.ConnectionID{"con_a", "con_b"}},
 	}}
 	var source string
 	w, _ := appsWorld(t, func(c *httpapi.Config) {
@@ -132,6 +148,7 @@ func TestRulesThatHoldForAgentsOfTheWorkspace(t *testing.T) {
 	}{
 		{"the agents there are", map[string]any{"source": "draft"}, "guests deny [github jira] [nightly digest]; jira-only ask [jira] [digest]"},
 		{"a choice", map[string]any{"connections": []string{"github"}}, "guests deny [github] []"},
+		{"a choice that isn't every one", map[string]any{"connections": []string{"github"}, "every_shared": false}, "guests deny [github] []"},
 		{"every shared one", map[string]any{"every_shared": true}, "guests deny [github jira] []; jira-only ask [jira] []"},
 	} {
 		source = "unset"

@@ -417,16 +417,32 @@ one:
 - Policy rules can name it with `principal.of`, and rules about roles treat it with care
   ([07](07-policy-model.md#no-role)).
 
-**Who looks after them.** An owner or admin, with `admin:users` and `admin:connections`, on the Team page, with `kelso team agent` or
-with the API (`/v1/admin/agents`). Nobody else sees them there. Each of these takes a confirmation that names the agent and what it gets or loses:
+**Who looks after them.** An owner or admin, with `admin:users` and `admin:connections`, on the Team page, with `kelso team
+agent` or with the API (`/v1/admin/agents`). Nobody else sees them there. What gives an agent more takes a confirmation, with
+its name and what it gets; what only takes away holds at once, so that stopping an agent never waits for a passkey. Both are
+in the audit log.
 
-- **Making one:** a name, the agent's key, its scopes, when its login ends, and the shared connections: some, each by its id and
-  with a limit if wanted (`may`), or every shared one. Naming none is refused, so no agent gets everything because somebody forgot to choose. The login
-  is shown once, as for a person's agent.
-- **Changing its connections** replaces the choice. It holds from the next use on, for logins that exist too.
-- **A new key,** as for [a person's agent](#resetting-an-agents-credentials): what it has stops at once, and a code gives a new key to
-  the agent's machine.
-- **Ending it** is for good: the agent, its logins and helpers, and what waits for an approval.
+- **Making one:** a name, the agent's key, its scopes, when its login ends, and the shared connections: some, each by its id
+  and with a limit if wanted (`may`), or every shared one. Naming none is refused, so no agent gets everything because
+  somebody forgot to choose. The login is shown once, as for a person's agent.
+- **Changing its connections** replaces the choice. It holds from the next use on, for logins that exist too. The confirmation
+  names the connections that come and go, and before and after where the agent may do more or less. Taking connections away or
+  limiting them more needs none.
+- **A new key,** as for [a person's agent](#resetting-an-agents-credentials): what it has stops at once, and a code gives a
+  new key to the agent's machine. It always takes a confirmation. An agent whose access has ended by itself gets a new access
+  with it, with the same rights and the same rules for its end, counted from now. Its id, its choice, the member lists and the
+  rules that name it stay, and so does everything that it has read ([10](10-content-pipeline.md#taint)).
+- **Ending it** is for good: the agent, its logins and helpers, and what waits for an approval. It needs no confirmation, and
+  no new key brings it back.
+
+Making one and changing its connections also say which of the chosen connections it can't use yet, because their list of who
+may use them doesn't name it. Each of these changes reads again, in the transaction that stores it, that the person is active
+and still has both rights, and that a CLI's login still holds, and keeps that from changing until it is stored: such an agent
+outlasts whoever made it, so a right lost a moment before must not reach it. It compares the confirmation again there too,
+while the connections that it names are held as they are.
+
+A person's [access bundle](#access-bundles) can't be followed by such an agent, and [the limits of a
+login](#limits-on-one-connection) aren't changed for it: its choice is what limits it.
 
 **Its access ends like any other** ([The clock](#the-clock)): by lack of use, unless an end is chosen or it is kept until somebody
 ends it, and at every maximum. The notices of an end that is near and of one that has come go to each owner and admin, marked

@@ -5818,7 +5818,7 @@ paths:
       description: |
         For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
         (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
-        connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+        connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
         workspace has an active agent of that name, and in a workspace that an app manages.
       x-kelso-stability: beta
       x-kelso-cli: kelso team agent add
@@ -5845,11 +5845,12 @@ paths:
       operationId: previewAgentRules
       x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
-      summary: The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+      summary: The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
       description: |
         An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
-        `of: person` (docs/design/07-policy-model.md). Asked before an agent is made, with the connections it is to get, or before a
-        policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+        `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+        made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+        answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
       x-kelso-stability: beta
       x-kelso-cli: kelso team agent add
       requestBody:
@@ -5870,15 +5871,11 @@ paths:
       operationId: endWorkspaceAgent
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
+      summary: End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
       x-kelso-stability: beta
       x-kelso-cli: kelso team agent end
-      x-kelso-step-up:
-        summary: "End agent {agent}"
-        fields: []
       parameters:
         - { name: agent, in: path, required: true, schema: { type: string } }
-        - $ref: "#/components/parameters/StepUpHeader"
       responses:
         "204": { description: Ended. }
         default: { $ref: "#/components/responses/Problem" }
@@ -5888,12 +5885,14 @@ paths:
       operationId: setWorkspaceAgentConnections
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
-      summary: Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
-      description: It holds from the agent's next use on, also for the logins it has.
+      summary: Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+      description: |
+        It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+        them more needs no step-up.
       x-kelso-stability: beta
       x-kelso-cli: kelso team agent connections
       x-kelso-step-up:
-        summary: "Change the connections of agent {agent}"
+        summary: "Give agent {agent} more connections or rights"
         fields: [connections, every_shared, may]
       parameters:
         - { name: agent, in: path, required: true, schema: { type: string } }
@@ -5917,6 +5916,9 @@ paths:
       x-kelso-workspace: home
       x-kelso-scopes: [admin:users]
       summary: resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+      description: |
+        An agent whose access has ended, for example because it wasn't used, gets a new access with the same rights and the same
+        rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
       x-kelso-stability: beta
       x-kelso-cli: kelso team agent key
       x-kelso-step-up:
@@ -8084,7 +8086,7 @@ components:
           maxItems: 1000
           items: { type: string, maxLength: 256 }
           description: Shared connections, by id or name, that an agent is to get.
-        every_shared: { type: boolean, enum: [true], description: "Every shared connection, in place of connections." }
+        every_shared: { type: boolean, description: "Every shared connection, in place of connections." }
     AgentRules:
       type: object
       required: [rules]
@@ -8097,9 +8099,9 @@ components:
       required: [rule, outcome, data, connections, agents]
       properties:
         rule: { type: string, description: "The rule's id, or the name of a rule about data." }
-        outcome: { type: string, description: "deny, ask or the action of a rule about data, such as mask." }
+        outcome: { type: string, description: "deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask." }
         data: { type: boolean, description: "It is a rule about data (masking.rules)." }
-        connections: { type: array, items: { type: string }, description: "The names of the connections where it holds." }
+        connections: { type: array, items: { type: string }, description: "The names of the connections that it is about." }
         agents: { type: array, items: { type: string }, description: "The names of the agents it holds for; empty for a choice of connections." }
     WorkspaceAgentChoice:
       type: object

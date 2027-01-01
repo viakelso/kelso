@@ -4081,11 +4081,12 @@ func (c *ClientWithResponses) GetReadinessWithResponse(ctx context.Context, reqE
 	return ParseGetReadinessResponse(rsp)
 }
 
-// PreviewAgentRulesWithBodyWithResponse The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+// PreviewAgentRulesWithBodyWithResponse The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
 //
 // An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
-// `of: person` (docs/design/07-policy-model.md). Asked before an agent is made, with the connections it is to get, or before a
-// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4099,6 +4100,9 @@ func (c *ClientWithResponses) PreviewAgentRulesWithBodyWithResponse(ctx context.
 }
 
 // ResetWorkspaceAgentKeyWithResponse resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+//
+// An agent whose access has ended, for example because it wasn't used, gets a new access with the same rights and the same
+// rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
 //
 // Returns a wrapper object for the known response body format(s).
 //

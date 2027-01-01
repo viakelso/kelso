@@ -379,10 +379,11 @@ export class Api {
   /** listWorkspaceAgents are the agents that belong to the workspace, for an owner or admin. Each change of one is a step-up. */
   listWorkspaceAgents = () => this.data<Schemas["WorkspaceAgentList"]>("listWorkspaceAgents");
   createWorkspaceAgent = (b: Schemas["WorkspaceAgentCreate"], stepUp: StepUpSigner) => this.data<Schemas["AgentLogin"]>("createWorkspaceAgent", { body: j(b), stepUp });
-  setWorkspaceAgentConnections = (agent: string, b: Schemas["WorkspaceAgentChoice"], stepUp: StepUpSigner) =>
-    this.data<Schemas["WorkspaceAgent"]>("setWorkspaceAgentConnections", { params: { agent }, body: j(b), stepUp });
+  /** setWorkspaceAgentConnections needs stepUp for anything more than the agent has: the gateway answers step_up_required without it. */
+  setWorkspaceAgentConnections = (agent: string, b: Schemas["WorkspaceAgentChoice"], stepUp?: StepUpSigner) =>
+    this.data<Schemas["WorkspaceAgent"]>("setWorkspaceAgentConnections", { params: { agent }, body: j(b), ...(stepUp ? { stepUp } : {}) });
   resetWorkspaceAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetWorkspaceAgentKey", { params: { agent }, stepUp });
-  endWorkspaceAgent = (agent: string, stepUp: StepUpSigner) => this.data<undefined>("endWorkspaceAgent", { params: { agent }, stepUp });
+  endWorkspaceAgent = (agent: string) => this.data<undefined>("endWorkspaceAgent", { params: { agent } });
   /** previewAgentRules names the rules about roles that also hold for such agents: for a choice of connections, or for the agents there
    * are, under a draft or the active policy. */
   previewAgentRules = (q: Schemas["AgentRulesQuery"]) => this.data<Schemas["AgentRules"]>("previewAgentRules", { body: j(q) });

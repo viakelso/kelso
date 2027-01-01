@@ -353,11 +353,13 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### People and apps
 
-- An agent can belong to the workspace instead of a person, for automation that has to go on when people leave. An owner or admin
-  makes it, on the Team page or with `kelso team agent add`, and chooses its shared connections, or all of them. Its requests go
-  to whoever the rule names, and news of its access to the owners and admins. It can have no watches or subscriptions yet. A
-  connection's member list can name it (`agents`, `kelso connections members --agents`). **Update all gateways of an installation together**
-  before you make one: an older gateway doesn't know such an agent.
+- An agent can belong to the workspace instead of a person, for automation that has to go on when people leave. An owner or
+  admin makes it, on the Team page or with `kelso team agent add`, and chooses its shared connections, or all of them. Its
+  requests go to whoever the rule names, and news of its access to the owners and admins. It can have no watches or
+  subscriptions yet. Giving it more takes a passkey; taking connections away and ending it don't. If its access ends because
+  nothing used it, a new key brings it back. A connection's member list can name it (`agents`, `kelso connections members
+  --agents`). **Update all gateways of an installation together** before you make one: an older gateway doesn't know such an
+  agent.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where

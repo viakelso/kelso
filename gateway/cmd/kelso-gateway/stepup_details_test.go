@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi"
 )
 
 // A connection's create, adoption and refresh get their step-up details from the admin service; the admin service is
@@ -142,12 +143,14 @@ func TestPolicyStepUpDetailsWorkspaceAgent(t *testing.T) {
 		{"POST", "/v1/admin/agents", `{"name":"n","jkt":"k","connections":["a"]}`, core.MakeWorkspaceAgent, "n[a] false"},
 		{"PUT", "/v1/admin/agents/{agent}/connections", `{"every_shared":true}`, core.ChooseForWorkspaceAgent, "[] true"},
 		{"POST", "/v1/admin/agents/{agent}/reset", "", core.ResetWorkspaceAgent, "[] false"},
-		{"DELETE", "/v1/admin/agents/{agent}", "", core.EndOfWorkspaceAgent, "[] false"},
 	} {
 		lines, err := ask(c.method, c.route, c.body)
 		if want := fmt.Sprint(c.act, " agt_x ", c.rest); err != nil || len(lines) != 1 || lines[0] != want {
 			t.Errorf("%s %s: %q, %v, want %q", c.method, c.route, lines, err, want)
 		}
+	}
+	if _, _, err := httpapi.WorkspaceAgentActOf("DELETE /v1/admin/agents/{agent}", nil); err == nil {
+		t.Error("an end is confirmed as something else")
 	}
 	if _, err := ask("POST", "/v1/admin/agents", `{"ttl":"soon"}`); err == nil {
 		t.Error("a body that the route refuses")

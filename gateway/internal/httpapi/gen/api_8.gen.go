@@ -343,6 +343,21 @@ func (e ContentExplanationUnit) Valid() bool {
 	}
 }
 
+// Defines values for ExplainPrincipalOf.
+const (
+	ExplainPrincipalOfWorkspace ExplainPrincipalOf = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the ExplainPrincipalOf enum.
+func (e ExplainPrincipalOf) Valid() bool {
+	switch e {
+	case ExplainPrincipalOfWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IdempotencyOutcomeReachedService.
 const (
 	IdempotencyOutcomeReachedServiceNo      IdempotencyOutcomeReachedService = "no"
@@ -640,6 +655,18 @@ type AccessLimits struct {
 // AckRequest defines model for AckRequest.
 type AckRequest struct {
 	Cursor string `json:"cursor"`
+}
+
+// AgentRulesQuery defines model for AgentRulesQuery.
+type AgentRulesQuery struct {
+	// Connections Shared connections, by id or name, that an agent is to get.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, in place of connections.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Source A draft policy document as YAML; the active version without it.
+	Source *string `json:"source,omitempty"`
 }
 
 // AppPage defines model for AppPage.
@@ -974,6 +1001,9 @@ type Event struct {
 	AdditionalProperties map[string]any `json:"-"`
 }
 
+// ExplainPrincipalOf As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+type ExplainPrincipalOf string
+
 // FileInfo defines model for FileInfo.
 type FileInfo struct {
 	Author *string `json:"author,omitempty"`
@@ -1162,8 +1192,11 @@ type Me struct {
 	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
 
 	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
-	Use       Use    `json:"use"`
-	Workspace string `json:"workspace"`
+	Use Use `json:"use"`
+
+	// WithOthers Somebody else is an active member of the workspace too, so automation can be made to outlast the caller (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an app manages.
+	WithOthers *bool  `json:"with_others,omitempty"`
+	Workspace  string `json:"workspace"`
 }
 
 // MembershipEnded defines model for MembershipEnded.
@@ -2887,6 +2920,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/confirm", wrapper.CreateConfirmation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/confirm/{challenge_id}", wrapper.GetConfirmation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/confirm/{challenge_id}/passkey", wrapper.ConfirmWithPasskey)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/agents", wrapper.ListWorkspaceAgents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agents", wrapper.CreateWorkspaceAgent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agents/rules", wrapper.PreviewAgentRules)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/agents/{agent}", wrapper.EndWorkspaceAgent)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/agents/{agent}/connections", wrapper.SetWorkspaceAgentConnections)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/agents/{agent}/reset", wrapper.ResetWorkspaceAgentKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/users", wrapper.ListUsers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/users", wrapper.CreateUser)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.RemoveUser)
@@ -2981,6 +3020,14 @@ func (response OauthToken500JSONResponse) VisitOauthTokenResponse(w http.Respons
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
+}
+
+type CreateWorkspaceAgentResponseObject interface {
+	VisitCreateWorkspaceAgentResponse(w http.ResponseWriter) error
+}
+
+type PreviewAgentRulesResponseObject interface {
+	VisitPreviewAgentRulesResponse(w http.ResponseWriter) error
 }
 
 type RegisterAppResponseObject interface {

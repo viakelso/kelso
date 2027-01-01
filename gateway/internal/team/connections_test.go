@@ -95,6 +95,12 @@ func TestConnectionMembersThatAreAgents(t *testing.T) {
 		t.Fatalf("a change of the people: %+v %v", got, err)
 	}
 	sees("after a change of the people", true)
+	if got, err := set([]core.UserID{}, nil, nil); err != nil || got.Everyone || !slices.Equal(got.Agents, []core.AgentID{id}) {
+		t.Fatalf("the last person goes, the agent stays: %+v %v", got, err)
+	}
+	if _, err := set(nil, []core.AgentID{}, nil); code(err) != problem.InvalidInput {
+		t.Fatalf("nobody at all: %v", err)
+	}
 	if _, err := set(nil, []core.AgentID{id}, nil); err != nil {
 		t.Fatalf("the agent alone: %v", err)
 	}
@@ -108,6 +114,9 @@ func TestConnectionMembersThatAreAgents(t *testing.T) {
 	e.exec(`UPDATE agents SET status = 'revoked' WHERE workspace_id = $1 AND id = $2`, string(e.wsp), string(id))
 	if got, err := e.svc.Members(ctx, e.as(e.owner), shared); err != nil || got.Everyone || len(got.Agents) != 0 {
 		t.Fatalf("after its end: %+v %v", got, err)
+	}
+	if _, err := set(nil, nil, stepUp); code(err) != problem.InvalidInput {
+		t.Fatalf("nobody but an ended one: %v", err)
 	}
 	if _, err := set(nil, []core.AgentID{id}, stepUp); code(err) != problem.InvalidInput {
 		t.Fatalf("an ended one: %v", err)

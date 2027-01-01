@@ -11,9 +11,13 @@ SELECT * FROM agents
 WHERE workspace_id = @workspace_id AND parent_id = @workspace_id AND owner_user_id IS NULL AND status = 'active'
 ORDER BY name, id;
 
+-- name: HoldConnections :many
+-- Holds connections as they are, with their names and member lists, until what somebody confirmed about them is stored.
+SELECT id FROM connections WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) ORDER BY id FOR SHARE;
+
 -- name: SharedConnectionsOf :many
 -- The shared connections among ids.
-SELECT id, label FROM connections
+SELECT id, label, connector FROM connections
 WHERE workspace_id = @workspace_id AND scope = 'shared' AND status <> 'removed' AND id = ANY(@ids::text[])
 ORDER BY id;
 
@@ -26,6 +30,14 @@ SELECT g.agent_id, c.id, c.label, c.connector, g.may, (c.status = 'active' AND (
 FROM agent_connections g JOIN connections c ON c.workspace_id = g.workspace_id AND c.id = g.connection_id AND c.status <> 'removed'
 WHERE g.workspace_id = @workspace_id AND (sqlc.narg(agent_id)::text IS NULL OR g.agent_id = sqlc.narg(agent_id)::text)
 ORDER BY g.agent_id, c.label, c.id;
+
+-- name: ConnectionsLeavingOut :many
+-- The shared connections that list who may use them without this agent; for an agent that is still to be made (''), all that have a list.
+SELECT c.id FROM connections c
+WHERE c.workspace_id = @workspace_id AND c.scope = 'shared' AND c.status <> 'removed'
+  AND EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id AND m.principal_id = @agent_id::text)
+ORDER BY c.id;
 
 -- name: SetEveryShared :exec
 UPDATE agents SET every_shared = @every_shared WHERE workspace_id = @workspace_id AND id = @id AND owner_user_id IS NULL;
@@ -50,3 +62,44 @@ INSERT INTO agent_ends_told (workspace_id, family_id, user_id, told_end, told_id
 VALUES (@workspace_id, @family_id, @user_id, to_timestamp(@ends_at::bigint), sqlc.narg(idle_s))
 ON CONFLICT (workspace_id, family_id, user_id) DO UPDATE SET told_end = EXCLUDED.told_end, told_idle_s = EXCLUDED.told_idle_s,
   told_count = agent_ends_told.told_count + 1;
+
+-- name: CarryEndsTold :exec
+-- The family @id goes on for @was with the same end, so nobody is told of it once more.
+INSERT INTO agent_ends_told (workspace_id, family_id, user_id, told_end, told_idle_s, told_count)
+SELECT t.workspace_id, @id::text, t.user_id, t.told_end, t.told_idle_s, t.told_count
+FROM agent_ends_told t WHERE t.workspace_id = @workspace_id AND t.family_id = @was::text;
+
+-- name: LastAgentAccess :many
+-- The access of its own that an agent of the workspace had last, ended or not, and then what it had for further resources, the newest
+-- first.
+WITH last AS (
+  SELECT f.id FROM token_families f
+  WHERE f.workspace_id = @workspace_id AND f.principal_id = @agent_id AND f.root_principal_id = @agent_id::text
+    AND f.parent_family_id IS NULL AND f.refreshable
+  ORDER BY f.revoked_at DESC NULLS FIRST, f.created_at DESC, f.id LIMIT 1
+)
+SELECT f.id, f.parent_family_id, f.resource FROM token_families f JOIN last ON f.id = last.id OR f.parent_family_id = last.id
+WHERE f.workspace_id = @workspace_id AND f.principal_id = @agent_id AND f.refreshable
+ORDER BY f.depth, f.created_at DESC, f.id;
+
+-- name: AgentMarks :one
+-- The highest marks of all sessions of an agent of the workspace: what it ever read stays with it.
+SELECT coalesce((SELECT s.taint FROM work_sessions s WHERE s.workspace_id = @workspace_id AND s.root_principal_id = @agent_id
+    ORDER BY array_position(ARRAY['high', 'base', 'none'], s.taint) LIMIT 1), 'none')::text AS taint,
+  coalesce((SELECT s.conf_max FROM work_sessions s WHERE s.workspace_id = @workspace_id AND s.root_principal_id = @agent_id
+    ORDER BY array_position(ARRAY['restricted', 'private', 'org', 'public'], s.conf_max) LIMIT 1), 'public')::text AS conf_max;
+
+-- name: RenewAccess :execrows
+-- A new access with the rights and the age rules of @was, which has ended: it starts now and lasts as long as that one was given. It
+-- waits for a key.
+INSERT INTO token_families (
+  workspace_id, id, principal_id, parent_family_id, root_principal_id, level, scopes, constraints, constraints_version, wsid,
+  dpop_jkt, client_id, depth, created_at, renewed_at, last_used_at, not_after, auth_time, refreshable, resource, idle_lifted, reach, awaits_key)
+SELECT o.workspace_id, @id::text, principal_id, sqlc.narg(parent)::text, root_principal_id, level, scopes, constraints,
+  constraints_version, @wsid::text, dpop_jkt, client_id, depth, now(), now(), now(), now() + (o.not_after - o.created_at), auth_time,
+  refreshable, resource, idle_lifted, reach, true
+FROM token_families o WHERE o.workspace_id = @workspace_id AND o.id = @was::text;
+
+-- name: HoldFamily :exec
+-- Holds a login as it is: whoever revokes it waits for what it is used for now, or came first.
+SELECT id FROM token_families WHERE workspace_id = @workspace_id AND id = @id FOR SHARE;

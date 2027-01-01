@@ -10,7 +10,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 )
 
-// The agents of the workspace (05 Agents of the workspace), over Config.WorkspaceAgents. Each change is confirmed.
+// The agents of the workspace (05 Agents of the workspace), over Config.WorkspaceAgents. What gives one more is confirmed.
 
 func (s *Server) workspaceAgents(ctx context.Context) (core.WorkspaceAgentAdmin, core.Principal, error) {
 	if s.cfg.WorkspaceAgents == nil {
@@ -82,7 +82,7 @@ func (s *Server) CreateWorkspaceAgent(ctx context.Context, req gen.CreateWorkspa
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
+	if ctx, err = s.steppedUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
 	l, err := wa.CreateWorkspaceAgent(ctx, p, r)
@@ -93,7 +93,7 @@ func (s *Server) CreateWorkspaceAgent(ctx context.Context, req gen.CreateWorkspa
 	return gen.CreateWorkspaceAgent201JSONResponse(genAgentLogin(l)), nil
 }
 
-// SetWorkspaceAgentConnections replaces what one was given.
+// SetWorkspaceAgentConnections replaces what one was given (step-up for anything more than it has).
 func (s *Server) SetWorkspaceAgentConnections(ctx context.Context, req gen.SetWorkspaceAgentConnectionsRequestObject) (gen.SetWorkspaceAgentConnectionsResponseObject, error) {
 	wa, p, err := s.workspaceAgents(ctx)
 	if err != nil {
@@ -103,10 +103,11 @@ func (s *Server) SetWorkspaceAgentConnections(ctx context.Context, req gen.SetWo
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
+	ctx, stepped, err := s.stepUpGiven(ctx, p, req.Params.KelsoStepUp)
+	if err != nil {
 		return nil, err
 	}
-	a, err := wa.SetWorkspaceAgentChoice(ctx, p, core.AgentID(req.Agent), choiceOf(b.Connections, b.EveryShared, b.May))
+	a, err := wa.SetWorkspaceAgentChoice(ctx, p, core.AgentID(req.Agent), choiceOf(b.Connections, b.EveryShared, b.May), stepped)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +120,7 @@ func (s *Server) ResetWorkspaceAgentKey(ctx context.Context, req gen.ResetWorksp
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
+	if ctx, err = s.steppedUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
 	c, err := wa.ResetWorkspaceAgentKey(ctx, p, core.AgentID(req.Agent))
@@ -134,9 +135,6 @@ func (s *Server) ResetWorkspaceAgentKey(ctx context.Context, req gen.ResetWorksp
 func (s *Server) EndWorkspaceAgent(ctx context.Context, req gen.EndWorkspaceAgentRequestObject) (gen.EndWorkspaceAgentResponseObject, error) {
 	wa, p, err := s.workspaceAgents(ctx)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}
 	if err := wa.EndWorkspaceAgent(ctx, p, core.AgentID(req.Agent)); err != nil {
@@ -187,5 +185,5 @@ func WorkspaceAgentActOf(route string, body json.RawMessage) (act core.Workspace
 	case "POST /v1/admin/agents/{agent}/reset":
 		return core.ResetWorkspaceAgent, r, nil
 	}
-	return core.EndOfWorkspaceAgent, r, nil
+	return 0, r, kelso.New(problem.InvalidInput, "route")
 }

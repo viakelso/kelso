@@ -485,7 +485,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     return next;
   });
 
-  // Agents of the workspace: an owner's or admin's, shared connections only, each change confirmed.
+  // Agents of the workspace: an owner's or admin's, shared connections only; what gives one more is confirmed.
   const agent = (c: Ctx) => {
     manager(c);
     const a = tw.agents.get(c.params.agent ?? "");
@@ -519,14 +519,29 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     const at = iso(Date.now());
     const access: S["AccessEnd"] = b.until_ended ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: !b.ttl, soon: false, until_ended: false };
     tw.agents.set(id, { id, name: b.name, created_at: at, responsible: v.id, ...given(b, id), scopes, access });
-    return { agent: { id, name: b.name, parent: mockWorkspace, jkt: b.jkt, created_at: at }, scopes, session: "wss_" + b32(26), until_ended: !!b.until_ended, refresh_tokens: { "/v1": "kelso_rt_" + b64url.encode(rnd(24)), "/mcp": "kelso_rt_" + b64url.encode(rnd(24)) } } satisfies S["AgentLogin"];
+    return { agent: { id, name: b.name, parent: mockWorkspace, jkt: b.jkt, created_at: at }, scopes, reach: "all", session: "wss_" + b32(26), until_ended: !!b.until_ended, refresh_tokens: { "/v1": "kelso_rt_" + b64url.encode(rnd(24)), "/mcp": "kelso_rt_" + b64url.encode(rnd(24)) } } satisfies S["AgentLogin"];
   });
-  route("PUT", "/v1/admin/agents/{agent}/connections", { stepUp: true }, (c) => Object.assign(agent(c), given(B<S["WorkspaceAgentChoice"]>(c), c.params.agent!)));
+  route("PUT", "/v1/admin/agents/{agent}/connections", {}, async (c) => {
+    const a = agent(c);
+    const next = given(B<S["WorkspaceAgentChoice"]>(c), a.id);
+    const every = ["read", "write", "outward", "high_risk"];
+    const more =
+      !a.every_shared &&
+      (next.every_shared ||
+        next.connections.some((x) => {
+          const had = a.connections.find((y) => y.id === x.id);
+          return (x.may ?? every).some((k) => !(had ? (had.may ?? every) : []).includes(k));
+        }));
+    if (!(await stepUpCheck(d, c, "PUT", "/v1/admin/agents/{agent}/connections")) && more) throw new MockError(401, "step_up_required");
+    return Object.assign(a, next);
+  });
   route("POST", "/v1/admin/agents/{agent}/reset", { stepUp: true, status: 201 }, (c) => {
-    agent(c).awaits_key = true;
+    const a = agent(c);
+    a.awaits_key = true;
+    a.access ??= { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
     return { code: "BCDF-GHJK", expires_at: iso(Date.now() + 10 * 60e3) } satisfies S["AgentKeyCode"];
   });
-  route("DELETE", "/v1/admin/agents/{agent}", { stepUp: true, status: 204 }, (c) => {
+  route("DELETE", "/v1/admin/agents/{agent}", { status: 204 }, (c) => {
     tw.agents.delete(agent(c).id);
     return new Response(null, { status: 204 });
   });
@@ -603,7 +618,7 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; agent?: string; roleRule?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; agent?: string; agentEnded?: boolean; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
@@ -611,8 +626,9 @@ export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; ag
     const x = [...d.connections.values()].find((c) => c.scope === "shared" && c.status === "active")!;
     const id = "agt_" + "nightly".repeat(4).slice(0, 26);
     tw.agents.set(id, { id, name: b.agent, created_at: iso(now - 86400e3), responsible: adaID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, usable: true }], scopes: ["ops:read", "catalog:read"], access: { ends_at: iso(now + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
+    if (b.agentEnded) delete tw.agents.get(id)!.access;
   }
-  if (b.roleRule) tw.roleRules = [{ rule: b.roleRule, outcome: "deny", data: false, connections: ["work-github"], agents: [] }];
+  if (b.roleRule) tw.roleRules = [{ rule: b.roleRule, outcome: b.roleOutcome ?? "deny", data: false, connections: ["work-github"], agents: [] }];
   if (b.onlyBobs) tw.members.set(b.onlyBobs, { everyone: false, users: [bobID] });
   if (b.onlyOwners) tw.members.set(b.onlyOwners, { everyone: false, users: [ownerID] });
   if (b.allPersonal) for (const c of d.connections.values()) Object.assign(c, { scope: "personal", owner: ownerID });

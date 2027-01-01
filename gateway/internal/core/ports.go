@@ -579,10 +579,11 @@ type RuleCoverage struct {
 	Conditions []string `json:"conditions,omitempty"`
 }
 
-// RoleRule is a rule about roles that also holds for an agent of the workspace, and the connections where it does.
+// RoleRule is a rule about roles that also holds for an agent of the workspace, or one that allows by role and so opens nothing for it,
+// and the connections it is about.
 type RoleRule struct {
 	Rule        string
-	Outcome     string // of the rule: deny, ask or ask_judge; of a data rule its action
+	Outcome     string // of the rule: deny, ask, ask_judge or allow; of a data rule its action
 	Data        bool   // a data rule, by its name
 	Connections []ConnectionID
 }

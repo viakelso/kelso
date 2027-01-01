@@ -18,9 +18,11 @@ const noRoleReason = "an agent of the workspace has no role, so a rule about rol
 // aboutRoles reports whether c names roles, in its matcher or in its condition.
 func (c *compiledRule) aboutRoles() bool { return c.pRoles != nil || c.when != nil && c.when.roles }
 
-// holdsWithoutRole reports whether c is a rule about roles that can hold for an agent of the workspace, which has none.
-func (c *compiledRule) holdsWithoutRole() bool {
-	return c.restrictive && c.aboutRoles() && c.pOf.ok(core.OfWorkspace) && c.pKinds.ok(string(ids.KindAgent)) && c.pApps.ok("")
+// toTell reports whether whoever has an agent of the workspace should know of c, a rule about roles: one that refuses or asks holds for
+// it, which has no role, and one that allows by role opens nothing for it. Its level is always standard.
+func (c *compiledRule) toTell() bool {
+	return (c.restrictive && c.aboutRoles() || !c.restrictive && c.pRoles != nil) && c.pOf.ok(core.OfWorkspace) &&
+		c.pKinds.ok(string(ids.KindAgent)) && c.pLevels.ok(string(core.LevelStandard)) && c.pApps.ok("")
 }
 
 // onConnection reports whether the matchers on the connection hold for con.
@@ -28,8 +30,8 @@ func (c *compiledRule) onConnection(con core.ConnectionRef) bool {
 	return (c.connIDs == nil || c.connIDs.names(con)) && c.connectors.ok(con.Connector) && c.connScopes.ok(con.Scope) && c.connEnvs.ok(con.Env)
 }
 
-// RoleRules are the rules about roles that also hold for an agent of the workspace on these connections, in the policy's order, the
-// data rules last.
+// RoleRules are the rules about roles that also hold for an agent of the workspace on these connections, and those that allow by role
+// and so open nothing for it, in the policy's order, the data rules last.
 func (p *Policy) RoleRules(cons []core.ConnectionRef) []core.RoleRule {
 	var out []core.RoleRule
 	add := func(id, outcome string, data bool, con core.ConnectionRef) {
@@ -42,7 +44,7 @@ func (p *Policy) RoleRules(cons []core.ConnectionRef) []core.RoleRule {
 	}
 	for _, r := range p.workspace {
 		for _, con := range cons {
-			if r.holdsWithoutRole() && r.onConnection(con) {
+			if r.toTell() && r.onConnection(con) {
 				add(r.id, string(r.outcome), false, con)
 			}
 		}
@@ -53,7 +55,7 @@ func (p *Policy) RoleRules(cons []core.ConnectionRef) []core.RoleRule {
 			continue
 		}
 		for _, r := range cc.rules {
-			if r.holdsWithoutRole() && r.onConnection(con) {
+			if r.toTell() && r.onConnection(con) {
 				add(r.id, string(r.outcome), false, con)
 			}
 		}

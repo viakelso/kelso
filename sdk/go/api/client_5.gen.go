@@ -35,11 +35,12 @@ func (c *Client) GetReadiness(ctx context.Context, reqEditors ...RequestEditorFn
 	return c.Client.Do(req)
 }
 
-// PreviewAgentRulesWithBody The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+// PreviewAgentRulesWithBody The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
 //
 // An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
-// `of: person` (docs/design/07-policy-model.md). Asked before an agent is made, with the connections it is to get, or before a
-// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
 //
 // Takes any type of body and a specified content type.
 //
@@ -57,6 +58,9 @@ func (c *Client) PreviewAgentRulesWithBody(ctx context.Context, contentType stri
 }
 
 // ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+//
+// An agent whose access has ended, for example because it wasn't used, gets a new access with the same rights and the same
+// rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
 //
 // Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
 func (c *Client) ResetWorkspaceAgentKey(ctx context.Context, agent string, params *ResetWorkspaceAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4233,22 +4237,23 @@ func (c *ClientWithResponses) OauthRevokeWithFormdataBodyWithResponse(ctx contex
 	return ParseOauthRevokeResponse(rsp)
 }
 
-// EndWorkspaceAgentWithResponse End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
+// EndWorkspaceAgentWithResponse End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).
-func (c *ClientWithResponses) EndWorkspaceAgentWithResponse(ctx context.Context, agent string, params *EndWorkspaceAgentParams, reqEditors ...RequestEditorFn) (*EndWorkspaceAgentResponse, error) {
-	rsp, err := c.EndWorkspaceAgent(ctx, agent, params, reqEditors...)
+func (c *ClientWithResponses) EndWorkspaceAgentWithResponse(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*EndWorkspaceAgentResponse, error) {
+	rsp, err := c.EndWorkspaceAgent(ctx, agent, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseEndWorkspaceAgentResponse(rsp)
 }
 
-// SetWorkspaceAgentConnectionsWithBodyWithResponse Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+// SetWorkspaceAgentConnectionsWithBodyWithResponse Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
 //
-// It holds from the agent's next use on, also for the logins it has.
+// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+// them more needs no step-up.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4261,9 +4266,10 @@ func (c *ClientWithResponses) SetWorkspaceAgentConnectionsWithBodyWithResponse(c
 	return ParseSetWorkspaceAgentConnectionsResponse(rsp)
 }
 
-// SetWorkspaceAgentConnectionsWithResponse Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+// SetWorkspaceAgentConnectionsWithResponse Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
 //
-// It holds from the agent's next use on, also for the logins it has.
+// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+// them more needs no step-up.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

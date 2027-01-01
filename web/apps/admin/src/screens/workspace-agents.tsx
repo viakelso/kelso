@@ -1,9 +1,9 @@
 // Agents of the workspace (05 Agents of the workspace, 22 Screens: Team), for an owner or admin: what there is and what each was given,
-// a new one with its login, other connections, a new key, and its end. Each change is a step-up. Before one is made, and before a policy
+// a new one with its login, other connections, a new key, and its end. What gives one more is a step-up. Before one is made, and before a policy
 // is saved, the page names the rules about roles that hold for these agents too, because they were written for people.
 
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Dialog, Field, Input, PlainText, Select, useStepUp } from "@kelso/ui";
-import type { Schemas } from "@kelso/sdk-ts";
+import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { useEffect, useState } from "react";
 
 import { allConnections } from "../lib/connection-names";
@@ -32,13 +32,16 @@ export function bodyOf(c: Choice): Schemas["WorkspaceAgentChoice"] {
   return { connections: c.ids, ...(limited.length ? { may: Object.fromEntries(limited.map((id) => [id, ["read" as const]])) } : {}) };
 }
 
+/** opensNothing says that a rule allows by role, which does nothing for an agent without one. */
+const opensNothing = (r: Schemas["AgentRule"]) => !r.data && r.outcome === "allow";
+
 /** rulesLine says what one rule does to these agents. */
 export function rulesLine(r: Schemas["AgentRule"]): string {
-  const what = r.data ? `${r.rule} (a rule about data: ${r.outcome})` : `${r.rule} (${r.outcome === "deny" ? "refuses" : "asks"})`;
+  const what = r.data ? `${r.rule} (a rule about data: ${r.outcome})` : `${r.rule} (${opensNothing(r) ? "allows by role" : r.outcome === "deny" ? "refuses" : "asks"})`;
   return `${what} on ${r.connections.join(", ")}${r.agents.length ? `, for ${r.agents.join(", ")}` : ""}`;
 }
 
-/** HeldRoleRules names the rules about roles that hold for agents of the workspace. It shows nothing while there is none, and to nobody who
+/** HeldRoleRules names the rules about roles that hold for agents of the workspace, and those that open nothing for them. It shows nothing while there is none, and to nobody who
  * can't have such agents. */
 export function HeldRoleRules({ query, skip = false }: { query: Schemas["AgentRulesQuery"]; skip?: boolean }) {
   const { api, me } = useSession();
@@ -62,19 +65,34 @@ export function HeldRoleRules({ query, skip = false }: { query: Schemas["AgentRu
   if (!may || answer?.asked !== asked) return null;
   if (answer.error) return <ErrorAlert error={answer.error} />;
   if (!answer.rules?.length) return null;
+  const closed = answer.rules.filter(opensNothing);
+  const hold = answer.rules.filter((r) => !opensNothing(r));
+  const list = (rules: Schemas["AgentRule"][]) => (
+    <ul className="list-disc ps-5">
+      {rules.map((r) => (
+        <li key={`${r.data}${r.rule}`}>
+          <PlainText text={rulesLine(r)} />
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <Alert data-testid="held-role-rules" role="status" className="flex flex-col gap-1 text-sm">
-      <span className="font-medium">These rules about roles hold for agents of the workspace too</span>
-      <ul className="list-disc ps-5">
-        {answer.rules.map((r) => (
-          <li key={`${r.data}${r.rule}`}>
-            <PlainText text={rulesLine(r)} />
-          </li>
-        ))}
-      </ul>
-      <span className="text-muted-foreground">
-        Such an agent has no role, so a rule that refuses, asks or withholds goes for it as well. <code>of: person</code> under <code>principal</code> leaves these agents out of a rule.
-      </span>
+      {hold.length ? (
+        <>
+          <span className="font-medium">These rules about roles hold for agents of the workspace too</span>
+          {list(hold)}
+          <span className="text-muted-foreground">
+            Such an agent has no role, so a rule that refuses, asks or withholds goes for it as well. <code>of: person</code> under <code>principal</code> leaves these agents out of a rule.
+          </span>
+        </>
+      ) : null}
+      {closed.length ? (
+        <>
+          <span className="font-medium">These rules allow by role, so they open nothing for agents of the workspace</span>
+          {list(closed)}
+        </>
+      ) : null}
     </Alert>
   );
 }
@@ -133,22 +151,29 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
   const [choice, setChoice] = useState<Choice>(none);
   const close = () => setOpen(null);
   const change = useAction(async () => {
-    await api.setWorkspaceAgentConnections(
-      a.id,
-      bodyOf(choice),
-      stepUp({
-        title: "Change the connections of an agent",
-        lines: [
-          { label: "Agent", value: a.name },
-          { label: "Connections", value: wordsOf(choice, shared) },
-        ],
-      }),
-    );
+    const body = bodyOf(choice);
+    try {
+      await api.setWorkspaceAgentConnections(a.id, body);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "step_up_required") throw e;
+      await api.setWorkspaceAgentConnections(
+        a.id,
+        body,
+        stepUp({
+          title: "Give an agent more connections or rights",
+          lines: [
+            { label: "Agent", value: a.name },
+            { label: "Now", value: reachOf(a) },
+            { label: "Then", value: wordsOf(choice, shared) },
+          ],
+        }),
+      );
+    }
     close();
     onDone();
   });
   const end = useAction(async () => {
-    await api.endWorkspaceAgent(a.id, stepUp({ title: "End an agent of the workspace", lines: [{ label: "Agent", value: a.name }] }));
+    await api.endWorkspaceAgent(a.id);
     close();
     onDone();
   });
@@ -161,7 +186,7 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
           <div className="flex min-w-0 flex-col gap-0.5">
             <CardTitle className="flex flex-wrap items-center gap-2 text-base">
               <PlainText escaped={a.name} max={64} />
-              {a.stopped ? <Badge variant="warning">stopped</Badge> : a.awaits_key ? <Badge variant="warning">waits for its new key</Badge> : !a.access ? <Badge variant="warning">its login has ended</Badge> : null}
+              {a.stopped ? <Badge variant="warning">stopped</Badge> : a.awaits_key ? <Badge variant="warning">waits for its new key</Badge> : !a.access ? <Badge variant="warning">its access has ended</Badge> : null}
             </CardTitle>
             <CardDescription>
               <Code className="text-xs">{a.id}</Code>
@@ -179,7 +204,7 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
             >
               Connections
             </Button>
-            {a.access && !a.stopped ? <NewKey agent={a.id} name={a.name} waits={a.awaits_key ?? false} ofWorkspace onDone={onDone} /> : null}
+            <NewKey agent={a.id} name={a.name} waits={a.awaits_key ?? false} ofWorkspace ended={!a.access || !!a.stopped} onDone={onDone} />
             <Button size="sm" variant="outline" aria-label={`End ${a.name}`} onClick={() => setOpen("end")}>
               End
             </Button>
@@ -214,7 +239,7 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
           ) : null}
           <dt className="text-muted-foreground">Ends</dt>
           <dd>
-            {a.stopped ? "It has stopped: its work session was closed. End it, and make another one." : a.access ? <AccessEnd holder={a.id} name={a.name} access={a.access} onDone={onDone} /> : "Its login has ended, so it can't sign in any more. End it, and make another one."}
+            {a.stopped ? "It has stopped: its work session was closed. A new key brings it back." : a.access ? <AccessEnd holder={a.id} name={a.name} access={a.access} onDone={onDone} /> : "Its access has ended, so it can't sign in any more. A new key brings it back."}
           </dd>
         </dl>
         <ul className="flex flex-wrap gap-1" aria-label="Scopes">
@@ -227,7 +252,7 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
           ))}
         </ul>
       </CardContent>
-      <Dialog open={open === "connections"} onClose={close} title={`Connections of ${a.name}`} description="It holds from the agent's next use on, also for the logins it has.">
+      <Dialog open={open === "connections"} onClose={close} title={`Connections of ${a.name}`} description="It holds from the agent's next use on, also for the logins it has. Anything more than now takes your passkey.">
         <div className="flex flex-col gap-3">
           <ChoiceFields id={a.id} shared={shared} c={choice} set={setChoice} />
           {other.length ? <Alert variant="warning">It has limits that this page doesn&apos;t show, set with the CLI or the API, on {other.join(", ")}. Saving here takes them off.</Alert> : null}
@@ -238,7 +263,7 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
               Cancel
             </Button>
             <Button disabled={change.busy || !complete(choice)} onClick={() => void change.run()}>
-              Save with passkey
+              Save
             </Button>
           </div>
         </div>
@@ -369,7 +394,7 @@ function Make({ shared, error, onMade }: { shared: Schemas["Connection"][] | und
             <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call. Where it asks, those whom the rule names decide; such an agent has no person of its own to ask. It can decide and administer nothing, and has no watches yet.</p>
           </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Its login ends" htmlFor="workspace-agent-end" hint="An owner or admin can end it at any time.">
+            <Field label="Its login ends" htmlFor="workspace-agent-end" hint="An access that isn't used for the set time ends; a new key brings it back. An owner or admin can end the agent at any time.">
               <Select id="workspace-agent-end" value={end} onChange={(e) => setEnd(e.target.value as typeof end)}>
                 {endsUnder(undefined).map((x) => (
                   <option key={x.value} value={x.value}>

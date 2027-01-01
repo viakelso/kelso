@@ -80,7 +80,7 @@ func (c *Client) OauthAuthorize(ctx context.Context, params *OauthAuthorizeParam
 //
 // For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
 // (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
-// connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
 // workspace has an active agent of that name, and in a workspace that an app manages.
 //
 // Takes any type of body and a specified content type.
@@ -102,7 +102,7 @@ func (c *Client) CreateWorkspaceAgentWithBody(ctx context.Context, params *Creat
 //
 // For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
 // (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
-// connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
 // workspace has an active agent of that name, and in a workspace that an app manages.
 //
 // Takes a body of the `application/json` content type.

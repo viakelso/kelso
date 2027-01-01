@@ -38,9 +38,10 @@ There are no custom roles. Finer distinctions are expressed in policy rules
 | Broker group | any group the admin chooses | any group the owner may use; policy may require a group labelled `owner=<user>` (their laptop broker) |
 | Audit visibility | admins, auditors, and members for their own calls | the owner; admins and auditors see metadata entries (op, time, outcome) but not summaries, statements or evidence, in the list and in an approval's evidence (`GET /v1/audit/approvals/{approval}`) |
 
-**A member list** names people and agents of the workspace (`users`, `agents`). Naming one more is a widening and takes a confirmation. A
-person's agent can't be named: it goes by its person. A change that leaves `agents` out keeps those that are listed, and the page says
-which agents were given the connection and aren't on its list. Ending an agent, like a member's leaving, never turns a list into none.
+**A member list** names people and agents of the workspace (`users`, `agents`). Naming one more is a widening and takes a
+confirmation. A person's agent can't be named: it goes by its person. A change that leaves `agents` out keeps those that are
+listed, so the last person can go while an agent stays; a list with nobody left is refused. The page says which agents were
+given the connection and aren't on its list. Ending an agent, like a member's leaving, never turns a list into none.
 
 <a id="default-scope"></a>**Which one a new connection is.** Whoever creates it says so. A create that names no scope
 gets a personal connection while its creator is the workspace's only active member, and a shared one otherwise. Alone,

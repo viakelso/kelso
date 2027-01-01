@@ -10,7 +10,7 @@ import (
 	kelso "viakelso.com/kelso/sdk/go"
 )
 
-// The agents of the workspace. Every change takes a step-up over exactly the request.
+// The agents of the workspace. A change takes a step-up over exactly the request, unless it only takes away.
 
 const workspaceAgentRoute = "/v1/admin/agents/{agent}"
 
@@ -28,10 +28,14 @@ func (g *Gateway) agentChange(h *gen.StepUpHeader, method, route, agent string, 
 	if !g.stepped(h, true, req) {
 		return false
 	}
+	g.noteAgent(method, route, agent, raw)
+	return true
+}
+
+func (g *Gateway) noteAgent(method, route, agent string, raw []byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.Team.AgentsDid = append(g.Team.AgentsDid, fmt.Sprintf("%s %s %s %s", method, route, agent, raw))
-	return true
 }
 
 // ListWorkspaceAgents answers TeamState.Agents.
@@ -60,13 +64,27 @@ func (g *Gateway) CreateWorkspaceAgent(_ context.Context, req gen.CreateWorkspac
 	defer g.mu.Unlock()
 	g.n++
 	_, refresh := g.issue(req.Body.Jkt, kelso.ResourceAPI, fmt.Sprintf("fam_%d", g.n))
+	made := gen.WorkspaceAgent{Id: "agt_wwwwwwwwwwwwwwwwwwwwwwwwww", Name: req.Body.Name, Connections: []gen.GivenConnection{}, Scopes: []string{}}
+	for _, c := range g.Connections {
+		if req.Body.Connections != nil && slices.Contains(*req.Body.Connections, c.Id) {
+			made.Connections = append(made.Connections, gen.GivenConnection{Id: c.Id, Label: c.Label, Usable: !slices.Contains(g.Team.LeavesOut, c.Id)})
+		}
+	}
+	g.Team.Agents = append(g.Team.Agents, made)
 	return gen.CreateWorkspaceAgent201JSONResponse{Agent: gen.Agent{Id: "agt_wwwwwwwwwwwwwwwwwwwwwwwwww", Name: req.Body.Name, Jkt: req.Body.Jkt},
 		Scopes: []string{"ops:read"}, RefreshTokens: map[string]string{kelso.ResourceAPI: refresh}}, nil
 }
 
 // SetWorkspaceAgentConnections answers with what it was asked to give.
 func (g *Gateway) SetWorkspaceAgentConnections(_ context.Context, req gen.SetWorkspaceAgentConnectionsRequestObject) (gen.SetWorkspaceAgentConnectionsResponseObject, error) {
-	if !g.agentChange(req.Params.KelsoStepUp, "PUT", workspaceAgentRoute+"/connections", req.Agent, req.Body) {
+	g.mu.Lock()
+	had := slices.Clone(g.Team.Agents)
+	g.mu.Unlock()
+	i := slices.IndexFunc(had, func(a gen.WorkspaceAgent) bool { return a.Id == req.Agent })
+	if i >= 0 && had[i].EveryShared && req.Body.EveryShared == nil { // only takes away
+		raw, _ := json.Marshal(req.Body)
+		g.noteAgent("PUT", workspaceAgentRoute+"/connections", req.Agent, raw)
+	} else if !g.agentChange(req.Params.KelsoStepUp, "PUT", workspaceAgentRoute+"/connections", req.Agent, req.Body) {
 		return gen.SetWorkspaceAgentConnectionsdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
 	}
 	out := gen.SetWorkspaceAgentConnections200JSONResponse{Id: req.Agent, EveryShared: req.Body.EveryShared != nil, Connections: []gen.GivenConnection{}, Scopes: []string{}}
@@ -88,8 +106,6 @@ func (g *Gateway) ResetWorkspaceAgentKey(_ context.Context, req gen.ResetWorkspa
 
 // EndWorkspaceAgent ends one.
 func (g *Gateway) EndWorkspaceAgent(_ context.Context, req gen.EndWorkspaceAgentRequestObject) (gen.EndWorkspaceAgentResponseObject, error) {
-	if !g.agentChange(req.Params.KelsoStepUp, "DELETE", workspaceAgentRoute, req.Agent, nil) {
-		return gen.EndWorkspaceAgentdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
-	}
+	g.noteAgent("DELETE", workspaceAgentRoute, req.Agent, nil)
 	return gen.EndWorkspaceAgent204Response{}, nil
 }

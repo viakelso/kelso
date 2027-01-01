@@ -183,7 +183,7 @@ type ClientInterface interface {
 	//
 	// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
 	// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
-	// connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+	// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
 	// workspace has an active agent of that name, and in a workspace that an app manages.
 	//
 	// Takes any type of body and a specified content type.
@@ -195,7 +195,7 @@ type ClientInterface interface {
 	//
 	// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
 	// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
-	// connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+	// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
 	// workspace has an active agent of that name, and in a workspace that an app manages.
 	//
 	// Takes a body of the `application/json` content type.
@@ -203,45 +203,49 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
 	CreateWorkspaceAgent(ctx context.Context, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PreviewAgentRulesWithBody The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+	// PreviewAgentRulesWithBody The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
 	//
 	// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
-	// `of: person` (docs/design/07-policy-model.md). Asked before an agent is made, with the connections it is to get, or before a
-	// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+	// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+	// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+	// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
 	PreviewAgentRulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PreviewAgentRules The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+	// PreviewAgentRules The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
 	//
 	// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
-	// `of: person` (docs/design/07-policy-model.md). Asked before an agent is made, with the connections it is to get, or before a
-	// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+	// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+	// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+	// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
 	PreviewAgentRules(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
+	// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
 	//
 	// Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).
-	EndWorkspaceAgent(ctx context.Context, agent string, params *EndWorkspaceAgentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	EndWorkspaceAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetWorkspaceAgentConnectionsWithBody Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+	// SetWorkspaceAgentConnectionsWithBody Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
 	//
-	// It holds from the agent's next use on, also for the logins it has.
+	// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+	// them more needs no step-up.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
 	SetWorkspaceAgentConnectionsWithBody(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetWorkspaceAgentConnections Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+	// SetWorkspaceAgentConnections Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
 	//
-	// It holds from the agent's next use on, also for the logins it has.
+	// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+	// them more needs no step-up.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -249,6 +253,9 @@ type ClientInterface interface {
 	SetWorkspaceAgentConnections(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, body SetWorkspaceAgentConnectionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+	//
+	// An agent whose access has ended, for example because it wasn't used, gets a new access with the same rights and the same
+	// rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
 	//
 	// Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
 	ResetWorkspaceAgentKey(ctx context.Context, agent string, params *ResetWorkspaceAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4215,7 +4222,7 @@ func (c *Client) ListTokenFamilies(ctx context.Context, params *ListTokenFamilie
 }
 
 // NewEndWorkspaceAgentRequest constructs an http.Request for the EndWorkspaceAgent method
-func NewEndWorkspaceAgentRequest(server string, agent string, params *EndWorkspaceAgentParams) (*http.Request, error) {
+func NewEndWorkspaceAgentRequest(server string, agent string) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -4243,21 +4250,6 @@ func NewEndWorkspaceAgentRequest(server string, agent string, params *EndWorkspa
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
-	}
-
-	if params != nil {
-
-		if params.KelsoStepUp != nil {
-			var headerParam0 string
-
-			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return nil, err
-			}
-
-			req.Header.Set("Kelso-Step-Up", headerParam0)
-		}
-
 	}
 
 	return req, nil
@@ -7412,7 +7404,7 @@ func (c *ClientWithResponses) OauthAuthorizeWithResponse(ctx context.Context, pa
 //
 // For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
 // (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
-// connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
 // workspace has an active agent of that name, and in a workspace that an app manages.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -7430,7 +7422,7 @@ func (c *ClientWithResponses) CreateWorkspaceAgentWithBodyWithResponse(ctx conte
 //
 // For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
 // (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
-// connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
 // workspace has an active agent of that name, and in a workspace that an app manages.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).

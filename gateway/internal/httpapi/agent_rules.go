@@ -10,8 +10,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 )
 
-// PreviewAgentRules names the rules about roles that also hold for agents of the workspace: on the connections one is to get, or for
-// each that the workspace has.
+// PreviewAgentRules names the rules about roles that also hold for agents of the workspace, and those that open nothing for them: on the
+// connections one is to get, or for each that the workspace has, where a member list lets it in.
 func (s *Server) PreviewAgentRules(ctx context.Context, req gen.PreviewAgentRulesRequestObject) (gen.PreviewAgentRulesResponseObject, error) {
 	wa, p, err := s.workspaceAgents(ctx)
 	if err != nil {
@@ -24,7 +24,8 @@ func (s *Server) PreviewAgentRules(ctx context.Context, req gen.PreviewAgentRule
 	if s.cfg.Connections == nil {
 		return nil, kelso.New(problem.Internal, "connections are not available in this build")
 	}
-	if b.Connections != nil && b.EveryShared != nil {
+	every := b.EveryShared != nil && *b.EveryShared
+	if b.Connections != nil && every {
 		return nil, kelso.New(problem.InvalidInput, "connections: name some or choose every shared one, not both")
 	}
 	agents, err := wa.ListWorkspaceAgents(ctx, p) // it also checks that the caller may have such agents
@@ -47,7 +48,7 @@ func (s *Server) PreviewAgentRules(ctx context.Context, req gen.PreviewAgentRule
 	}
 	var reaches []reach
 	switch {
-	case b.EveryShared != nil:
+	case every:
 		reaches = []reach{{cons: shared}}
 	case b.Connections != nil:
 		r := reach{}
@@ -61,13 +62,10 @@ func (s *Server) PreviewAgentRules(ctx context.Context, req gen.PreviewAgentRule
 		reaches = []reach{r}
 	default:
 		for _, a := range agents {
-			r := reach{agent: displayLine(a.Name), cons: shared}
-			if !a.EveryShared {
-				r.cons = slices.DeleteFunc(slices.Clone(shared), func(c core.ConnectionRef) bool {
-					return !slices.ContainsFunc(a.Given, func(g core.GivenConnection) bool { return g.ID == c.ID })
-				})
-			}
-			reaches = append(reaches, r)
+			reaches = append(reaches, reach{agent: displayLine(a.Name), cons: slices.DeleteFunc(slices.Clone(shared), func(c core.ConnectionRef) bool {
+				return slices.Contains(a.LeftOut, c.ID) ||
+					!a.EveryShared && !slices.ContainsFunc(a.Given, func(g core.GivenConnection) bool { return g.ID == c.ID })
+			})})
 		}
 	}
 	// Once for all of them: a draft is parsed for each question.

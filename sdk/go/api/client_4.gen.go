@@ -37,11 +37,11 @@ func (c *Client) OauthRevokeWithFormdataBody(ctx context.Context, body OauthRevo
 	return c.Client.Do(req)
 }
 
-// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
+// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
 //
 // Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).
-func (c *Client) EndWorkspaceAgent(ctx context.Context, agent string, params *EndWorkspaceAgentParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewEndWorkspaceAgentRequest(c.Server, agent, params)
+func (c *Client) EndWorkspaceAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndWorkspaceAgentRequest(c.Server, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -52,9 +52,10 @@ func (c *Client) EndWorkspaceAgent(ctx context.Context, agent string, params *En
 	return c.Client.Do(req)
 }
 
-// SetWorkspaceAgentConnectionsWithBody Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+// SetWorkspaceAgentConnectionsWithBody Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
 //
-// It holds from the agent's next use on, also for the logins it has.
+// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+// them more needs no step-up.
 //
 // Takes any type of body and a specified content type.
 //
@@ -71,9 +72,10 @@ func (c *Client) SetWorkspaceAgentConnectionsWithBody(ctx context.Context, agent
 	return c.Client.Do(req)
 }
 
-// SetWorkspaceAgentConnections Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+// SetWorkspaceAgentConnections Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
 //
-// It holds from the agent's next use on, also for the logins it has.
+// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+// them more needs no step-up.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -4222,11 +4224,12 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 	return ParseOauthTokenResponse(rsp)
 }
 
-// PreviewAgentRulesWithResponse The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
+// PreviewAgentRulesWithResponse The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
 //
 // An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
-// `of: person` (docs/design/07-policy-model.md). Asked before an agent is made, with the connections it is to get, or before a
-// policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
+// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

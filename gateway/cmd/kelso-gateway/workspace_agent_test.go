@@ -141,6 +141,9 @@ func TestEveryOperationForAnAgentOfTheWorkspace(t *testing.T) {
 		if b := workspaceAgentBodies[op.ID] + hashed[op.ID]; b != "" {
 			r.Body, r.ContentLength = io.NopCloser(strings.NewReader(b)), int64(len(b))
 		}
+		if op.ID == "putAgentLimits" {
+			r.Header.Set("If-Match", `"x"`) // without it the request is refused before anybody asks whose it is
+		}
 		r.Header.Set("Authorization", "DPoP "+c.tok)
 		r.Header.Set("DPoP", c.pk.proof(t, r.Method, gwOrigin+r.URL.EscapedPath(), nonce, c.tok))
 		return home.serve(r)

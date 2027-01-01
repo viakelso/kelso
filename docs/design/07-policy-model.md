@@ -171,12 +171,15 @@ for such an agent it errs on the side of refusing:
   `[principal].exists(p, p.kind == "agent")`, counts as one about roles.
 - A data rule that names roles removes or masks for such an agent, and one that keeps doesn't keep.
 
-**Which rules these are** is said before it matters. `POST /v1/admin/agents/rules` names the rules about roles that refuse, ask or
-change data for such agents, with the connections and the agents they hold for: for a choice of connections, or, for the active version or
-a draft (`source`), for the agents there are. The Team page shows them before an agent is made or gets other connections, the
-policy editor while a draft is written, and `kelso team agent add` and `kelso team agent connections` before the confirmation.
-It goes by connection and by what the rule names of the caller; whether the rule meets a certain call depends on the rest of it. An answer of
-`policy explain`, and the reason of a refused call, says when a rule holds only because such an agent has no role.
+**Which rules these are** is said before it matters. `POST /v1/admin/agents/rules` names the rules about roles that refuse,
+ask or change data for such agents, with the connections and the agents they hold for: for a choice of connections, or, for
+the active version or a draft (`source`), for the agents there are. It also names the rules that allow by `principal.roles`,
+with the outcome `allow`: they open nothing for such an agent, so a connection that only they open stays closed to it. Rules
+for another level than `standard`, which it always has, are left out, and so is an agent on a connection whose member list
+doesn't name it. The Team page shows them before an agent is made or gets other connections, the policy editor while a draft
+is written, and `kelso team agent add` and `kelso team agent connections` before the confirmation. It goes by connection and
+by what the rule names of the caller; whether the rule meets a certain call depends on the rest of it. An answer of `policy
+explain`, and the reason of a refused call, says when a rule holds only because such an agent has no role.
 
 To leave these agents out of a rule about roles, add `of: person` to it. To write one for them alone, use `of: workspace`. A data rule
 takes `of` too.
