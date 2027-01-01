@@ -36,12 +36,14 @@ func withPages(h *harness, p *pages) {
 	op := &h.g.Catalog.Ops[0]
 	op.Id, op.Version = "github.repo.activity.list", 3
 	op.InputSchema = gen.JSONObject{"type": "object", "additionalProperties": false, "properties": map[string]any{
-		"name":   map[string]any{"type": "string"},
-		"since":  map[string]any{"type": "string"},
-		"resume": map[string]any{"type": "string"},
-		"all":    map[string]any{"type": "boolean"},
-		"cursor": map[string]any{"type": "string", "maxLength": 4096},
-		"limit":  map[string]any{"type": "integer"},
+		"name":         map[string]any{"type": "string"},
+		"since":        map[string]any{"type": "string"},
+		"until":        map[string]any{"type": "string"},
+		"threads_from": map[string]any{"type": "string"},
+		"resume":       map[string]any{"type": "string"},
+		"all":          map[string]any{"type": "boolean"},
+		"cursor":       map[string]any{"type": "string", "maxLength": 4096},
+		"limit":        map[string]any{"type": "integer"},
 	}}
 	h.g.OpResult = func(req gen.CallOpRequestObject) gen.CallOpResponseObject {
 		in := *req.Body
@@ -644,5 +646,39 @@ func TestAllReadShowsThreadWindow(t *testing.T) {
 		if !strings.Contains(stderr.String(), "2026-09-01T00:00:00Z") || !strings.Contains(stderr.String(), "2026-12-01T00:00:00Z") {
 			t.Fatalf("window absent: %s", stderr.String())
 		}
+	}
+}
+
+// A completed read's resume carries its thread option; the next read gets a new end instead of repeating the old window.
+func TestContinueStartsANewWindowFromResume(t *testing.T) {
+	h := newHarness(t)
+	h.login()
+	p := &pages{items: 3, resume: true}
+	withPages(h, p)
+	p.before = func(_ int, in map[string]any) gen.CallOpResponseObject {
+		if in["resume"] != nil {
+			for _, k := range []string{"since", "until", "threads_from"} {
+				if in[k] != nil {
+					return problemOf("invalid_input", 400, nil)
+				}
+			}
+		} else {
+			for _, k := range []string{"since", "until", "threads_from"} {
+				if in[k] == nil {
+					return problemOf("invalid_input", 400, nil)
+				}
+			}
+		}
+		return nil
+	}
+	r := h.run("github", "repo", "activity", "list", "name=api", "since=2026-11-01T00:00:00Z", "until=2026-12-01T00:00:00Z", "threads_from=2026-08-01T00:00:00Z", "--all")
+	if r.code != 0 {
+		t.Fatalf("initial: %d %s", r.code, r.err)
+	}
+	next := onlyNext(t, report(t, r)["next"])
+	p.items = 4
+	r = h.run(next...)
+	if r.code != 0 || !slices.Equal(linesOf(t, r.out), []string{"3"}) {
+		t.Fatalf("next window: %d %s %s", r.code, r.out, r.err)
 	}
 }

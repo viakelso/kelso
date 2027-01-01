@@ -197,7 +197,10 @@ func (inv *invocation) readAll(ctx context.Context, r *allRead) error {
 			_ = r.store.RemoveRead(r.ID)
 			return nil
 		}
-		delete(r.Input, "since")
+		// Resume supplies the next start and retained options; a completed window must not keep its old end.
+		for _, key := range []string{"since", "until", "threads_from"} {
+			delete(r.Input, key)
+		}
 		r.Input["resume"], r.Said = resume, config.Said{} // what comes later is a read of its own
 		r.save(inv)
 		return nil

@@ -99,6 +99,8 @@ names that end. The shared reader supports this fixed end; GitHub does not take 
 `resume` is sealed and bound to the operation, the connection and the place, and keeps the caller's `threads_from`. If
 it is lost, or its key has been retired, a new read with `since` set to the last `covered_until` and the same
 `threads_from` gives the same with a few repeats. The last answer names both, so a client keeps them beside `resume`.
+The CLI keeps the original inputs while following `next`; once a read ends, `continue` lets `resume` supply the start
+and retained thread option, with a new end.
 
 ## Order
 
