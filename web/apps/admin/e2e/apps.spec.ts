@@ -286,7 +286,7 @@ test("the consent page can't grant a connection the user unticked", async ({ pag
   await axe(page, "app consent");
   await slack.uncheck();
   await req.getByRole("button", { name: "Allow with passkey" }).click();
-  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText("Connectionswork-github");
+  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText("Connections: work-github");
   await confirmStepUp(page, "Sign in a client");
   await page.waitForURL(/board\.example\/callback\?/);
   expect(new URL(page.url()).searchParams.get("code")).toBe("mock-code");
@@ -310,7 +310,7 @@ test("unticking every connection grants none", async ({ page, violations, authen
   for (const c of await list.getByRole("checkbox").all()) await c.uncheck();
   await expect(list).toContainText("the app can't sign in");
   await page.getByRole("button", { name: "Allow with passkey" }).click();
-  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText("Connectionsnone");
+  await expect(page.getByRole("dialog", { name: "Confirm with your passkey" })).toContainText("Connections: none");
   await confirmStepUp(page, "Sign in a client");
   await page.waitForURL(/board\.example\/callback\?/);
   const { consent } = (await mockLog()) as Awaited<ReturnType<typeof mockLog>> & { consent?: { connections: string[] } };

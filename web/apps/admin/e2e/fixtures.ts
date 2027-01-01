@@ -190,18 +190,13 @@ export async function confirmStepUp(page: Page, title: string | RegExp, details?
     (r) => r.request().headers()["kelso-step-up"] !== undefined && !/use_dpop_nonce/.test(r.headers()["www-authenticate"] ?? ""),
   );
   answered.catch(() => {}); // a failure before the await below reports itself, not this wait
-  await dialog.getByRole("button", { name: "Confirm with passkey" }).click();
-  // A loosening: the gateway's lines (what the passkey signs) are shown in full, then signed with a second click.
-  const sign = dialog.getByRole("button", { name: "Sign with passkey" });
+  const confirm = dialog.getByRole("button", { name: /^(Confirm|Sign) with passkey$/ });
+  await expect(confirm).toBeEnabled();
+  const shown = dialog.getByTestId("step-up-details");
+  if (details?.length && await shown.count() === 0) throw new Error("the step-up showed no details from the gateway");
+  for (const d of details ?? []) await expect(shown).toContainText(d);
   const done = async () => (next === undefined ? !(await dialog.isVisible()) : await dialog.getByText(next).isVisible());
-  await expect.poll(async () => (await sign.isVisible()) || (await done())).toBe(true);
-  if (await sign.isVisible()) {
-    const shown = dialog.getByTestId("step-up-details");
-    for (const d of details ?? []) await expect(shown).toContainText(d);
-    await sign.click();
-  } else if (details?.length) {
-    throw new Error("the step-up showed no details from the gateway");
-  }
+  await confirm.click();
   await expect.poll(done).toBe(true);
   await answered;
 }
