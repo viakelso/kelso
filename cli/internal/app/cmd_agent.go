@@ -361,6 +361,11 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	}
 	ar, err := s.api().CreateAgentWithResponse(ctx, &api.CreateAgentParams{}, body)
 	if err := check(ar, err, http.StatusCreated); err != nil {
+		if failure := clierr.From(err); failure.Code == "conflict" {
+			recoverable := *failure
+			recoverable.Hint = "Inspect `kelso agent list`. If an interrupted attempt left this agent, end it with `kelso agent remove <id>` before retrying; otherwise choose another name."
+			return &recoverable
+		}
 		return err
 	}
 	n.Agent = *ar.JSON201

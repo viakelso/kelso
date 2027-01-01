@@ -551,6 +551,8 @@ This will be the first public release. **There is no upgrade path from an instal
   `paused_reason` `reset`, until you let each go on or delete it on the Watches page. In the API: `POST /v1/agents/{agent}/reset`
   and `POST /v1/agents/{agent}/key`, `awaits_key` in the list of devices, and a person's web session may resume such a watch.
 - Connect and `kelso agent token` give Claude Code and codex commands with the agent's own login directory.
+- When an agent name is already taken, `kelso agent token` points to `kelso agent list` and `kelso agent remove <id>`
+  for an interrupted attempt, or choosing another name. It never removes an agent on its own.
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The

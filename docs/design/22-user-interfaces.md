@@ -26,6 +26,10 @@ the public API. Neither has an endpoint of its own ([ADR-0021](../adr/0021-api-f
 
 ## The CLI
 
+If `kelso agent token` finds its name already taken, its error points to `kelso agent list`. The person can identify an
+interrupted attempt and end it with `kelso agent remove <id>`, or choose another name. A conflict never removes an
+existing agent by itself.
+
 The root help starts with the Connect page or the installer's login line before listing commands. A first login
 without an address gives the same direction. Command-specific help can explain its results; `kelso call --help`
 explains the `⟦untrusted:…⟧` markers, including service text written by the caller and read back.
