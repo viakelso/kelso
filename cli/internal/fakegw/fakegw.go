@@ -429,6 +429,25 @@ func (g *Gateway) middleware(next http.Handler) http.Handler {
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, jkt)))
+		case strings.HasPrefix(r.URL.Path, "/v1/agents/") && strings.HasSuffix(r.URL.Path, "/key"): // without a token, as the machine has none
+			if r.Header.Get("Kelso-Client") == "" {
+				g.T.Errorf("fakegw: %s without Kelso-Client", r.URL.Path)
+				unauthorized(w, "invalid_token")
+				return
+			}
+			g.mu.Lock()
+			nonce := ""
+			if g.RequireNonce {
+				nonce = g.nonce
+			}
+			g.mu.Unlock()
+			jkt, err := g.Checker.Check(r.Header.Get("DPoP"), dpopcheck.Request{Method: r.Method, URL: &u, Nonce: nonce})
+			if err != nil {
+				w.Header().Set("DPoP-Nonce", nonce)
+				unauthorized(w, "use_dpop_nonce")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, jkt)))
 		case strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/mcp":
 			resource := g.publicURL() + "/v1"
 			if r.URL.Path == "/mcp" {

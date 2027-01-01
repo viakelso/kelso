@@ -61,6 +61,9 @@ func (s *Server) ListSignedInDevices(ctx context.Context, _ gen.ListSignedInDevi
 		if d.LimitsUnreadable {
 			g.LimitsUnreadable = &d.LimitsUnreadable
 		}
+		if d.AwaitsKey {
+			g.AwaitsKey = &d.AwaitsKey
+		}
 		if d.Access != nil {
 			a := accessEnd(*d.Access)
 			g.Access = &a

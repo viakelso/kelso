@@ -4824,7 +4824,7 @@ func (c *ClientWithResponses) PauseWatchWithResponse(ctx context.Context, watch 
 	return ParsePauseWatchResponse(rsp)
 }
 
-// ResumeWatchWithResponse Resume a paused watch (policy is evaluated again; only allow resumes).
+// ResumeWatchWithResponse Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 //
 // Returns a wrapper object for the known response body format(s).
 //

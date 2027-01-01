@@ -238,7 +238,7 @@ export async function stepUpCheck(sw: StepUpWorld, c: Ctx, method: string, templ
 }
 
 /** appRoutes registers the app, watch and subscription routes on the mock gateway. */
-export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: () => S["Connection"][], route: Route) {
+export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: () => S["Connection"][], route: Route, agentWaits: (agent: string) => boolean) {
   const B = <T>(c: Ctx) => (c.body ?? {}) as T;
   const app = (c: Ctx) => {
     const a = appsWorld.apps.get(c.params.app ?? "");
@@ -267,9 +267,16 @@ export function appRoutes(appsWorld: AppsWorld, sw: StepUpWorld, connections: ()
     if (w.status === "active") pause(w, "user");
     return w;
   });
-  // Only the owning chain resumes; the web session owns none of the seeded watches.
+  // Only the owning chain resumes, and the web session owns none of the watches; one from before an agent's new key its person lets
+  // go on, once the agent has that key.
   route("POST", "/v1/watches/{watch}/resume", {}, (c) => {
-    watch(c);
+    const w = watch(c);
+    if (w.paused_reason === "reset") {
+      if (agentWaits(w.owner)) throw new MockError(409, "conflict", "the agent waits for its new key: enter its code on its machine first");
+      w.status = "active";
+      delete w.paused_reason;
+      return w;
+    }
     throw new MockError(404, "not_found", "watch");
   });
   route("DELETE", "/v1/watches/{watch}", { status: 204 }, (c) => {

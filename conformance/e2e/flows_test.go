@@ -207,12 +207,46 @@ func TestCoreFlow(t *testing.T) {
 		t.Fatalf("a login of its own without a confirmation:\n%s", made)
 	}
 	key, toks := w.readAgentDir(ownDir)
-	own := &agent{w: w, c: w.sdkClientOn(key, kelso.NewMemoryTokenStore(toks))}
+	store := kelso.NewMemoryTokenStore(toks)
+	own := &agent{w: w, c: w.sdkClientOn(key, store), tokens: store}
 	if r := own.op("github", "github.issue.list", map[string]any{"owner": "kelso-test", "name": "widgets"}); r.status != http.StatusOK {
 		t.Fatalf("the agent with a login of its own: %d %s", r.status, r.body)
 	}
 	if r := own.op("slack", "slack.channel.list", nil); r.status < 400 {
 		t.Fatalf("its login is limited to github, slack answered %d %s", r.status, r.body)
+	}
+
+	step("a new key for that agent: the old one stops at once, and kelso agent key gives its machine a new one with the code")
+	var devices struct {
+		Items []struct{ ID, Name string } `json:"items"`
+	}
+	b.must(http.StatusOK, request{method: "GET", route: "/v1/me/devices"}).decode(t, &devices)
+	ownID := ""
+	for _, d := range devices.Items {
+		if d.Name == "e2e-own" {
+			ownID = d.ID
+		}
+	}
+	var given struct {
+		Code string `json:"code"`
+	}
+	token := own.accessToken()
+	if r := own.getWith(token, "/v1/me"); r.status != http.StatusOK {
+		t.Fatalf("before the reset: %d %s", r.status, r.body)
+	}
+	b.must(http.StatusCreated, request{method: "POST", route: "/v1/agents/{agent}/reset", params: map[string]string{"agent": ownID}, stepUp: true}).
+		decode(t, &given)
+	if r := own.getWith(token, "/v1/me"); r.status != http.StatusUnauthorized {
+		t.Fatalf("the old key after the reset: %d %s", r.status, r.body)
+	}
+	cli.must(given.Code+"\n", "agent", "key", ownID, "--out", ownDir)
+	key, toks = w.readAgentDir(ownDir)
+	own = &agent{w: w, c: w.sdkClientOn(key, kelso.NewMemoryTokenStore(toks))}
+	if r := own.op("github", "github.issue.list", map[string]any{"owner": "kelso-test", "name": "widgets"}); r.status != http.StatusOK {
+		t.Fatalf("the agent with its new key: %d %s", r.status, r.body)
+	}
+	if r := own.op("slack", "slack.channel.list", nil); r.status < 400 {
+		t.Fatalf("with the new key it isn't limited to github, slack answered %d %s", r.status, r.body)
 	}
 	cli.must("", "agent", "remove", "e2e-own")
 

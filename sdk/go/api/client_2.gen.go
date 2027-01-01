@@ -7663,7 +7663,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/watches/{watch}/pause (the `PauseWatch` operationId).
 	PauseWatchWithResponse(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*PauseWatchResponse, error)
 
-	// ResumeWatchWithResponse Resume a paused watch (policy is evaluated again; only allow resumes).
+	// ResumeWatchWithResponse Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//

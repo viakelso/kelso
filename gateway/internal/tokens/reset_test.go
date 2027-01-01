@@ -73,8 +73,8 @@ func TestAResetKeepsTheAccessAndEndsTheKey(t *testing.T) {
 	}
 	refused("while it waits")
 	list, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner))
-	if err != nil || !slices.ContainsFunc(list, func(d core.SignedInDevice) bool { return string(d.ID) == string(a.ID) }) {
-		t.Errorf("the agent isn't listed while it waits: %v", err)
+	if err != nil || !slices.ContainsFunc(list, func(d core.SignedInDevice) bool { return string(d.ID) == string(a.ID) && d.AwaitsKey }) {
+		t.Errorf("the agent isn't listed as waiting: %v", err)
 	}
 	if _, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, core.AgentLoginRequest{}); code(err) != problem.Conflict {
 		t.Errorf("a new login for the old key: %v", err)
@@ -92,6 +92,9 @@ func TestAResetKeepsTheAccessAndEndsTheKey(t *testing.T) {
 		t.Errorf("the login: %+v, before: %+v", n, l)
 	}
 	refused("with the new key")
+	if list, err := e.svc.ListSignedIn(e.ctx, e.web(e.owner)); err != nil || slices.ContainsFunc(list, func(d core.SignedInDevice) bool { return d.AwaitsKey }) {
+		t.Errorf("it is listed as waiting still: %v", err)
+	}
 	for resource, rt := range n.RefreshTokens {
 		if _, err := e.refreshAt(k, rt); err == nil {
 			t.Errorf("%s: the old key renews the new login", resource)
