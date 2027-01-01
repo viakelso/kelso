@@ -6,6 +6,12 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The managed-account session engine now keeps repeatable broker orders and transactional cleanup, with host-controlled
+  return addresses and branding (`admin managing-apps connect-settings`). The public Connect routes remain unavailable
+  until the browser and pool integration is complete. Ended attempts discard callback and unaccepted account data
+  immediately; broker retries run concurrently after local deadlines, and an explicit same-browser retry can replace
+  an unaccepted return code without extending its deadline. Unchanged polls do not rewrite stored data.
+
 - A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
 
 - Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.

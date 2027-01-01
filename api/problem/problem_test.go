@@ -22,3 +22,9 @@ func TestAssertionRefusalsCannotPass(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectCodeCannotPassUnchanged(t *testing.T) {
+	if can := CanPass(ConnectCodeInvalid); can == nil || *can {
+		t.Fatal("connect_code_invalid needs can_pass:false")
+	}
+}

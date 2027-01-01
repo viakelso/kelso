@@ -329,7 +329,7 @@ func CanPass(c Code) *bool {
 	case UserDisabled, AppStopped, WorkspaceCreating, WorkspaceSuspended, CeilingDenied, AppLimitReached, CheckUnavailable:
 		can := true
 		return &can
-	case InvalidClient, AssertionInvalid, KeysDiffer, WorkspaceUnknown, WorkspaceDeleted, UserUnknown, AuthorizationInactive, AuthorizationExpired:
+	case InvalidClient, AssertionInvalid, KeysDiffer, ConnectCodeInvalid, WorkspaceUnknown, WorkspaceDeleted, UserUnknown, AuthorizationInactive, AuthorizationExpired:
 		can := false
 		return &can
 	}

@@ -1990,11 +1990,46 @@ This API may still change until it is built and released. `features` in `/.well-
 serves in full: `managed_workspaces`, `connect_sessions` and `user_assertion_v1`. Clients ignore unknown fields and
 treat an unknown state as "not usable".
 
+### Session engine implementation
+
+The durable session engine and host settings are built behind the closed Connect routes. Links and completion codes
+are kept only as hashes. Product return state and the accepted account are sealed separately from disposable callback
+inputs and unaccepted account metadata, all under workspace data keys and covered by key rotation. Every final decision,
+including a bulk ending, erases the disposable envelope immediately, without broker contact. Completed sessions keep
+their accepted account. A row keeps the original secret-free begin bindings while its broker action can be repeated.
+The gateway records deadlines and pending cleanup in its transactions and contacts no broker while a transaction is
+held. Unchanged reads write nothing; changes to leases or retry fields do not re-encrypt unchanged private data.
+
+Each round first enforces local deadlines and access for all sessions, then dispatches due broker actions, with at
+most eight calls in flight. Work waiting longest is dispatched first. Claiming an action moves its retry time forward,
+so an interrupted or failing prefix cannot continually overtake unstarted work in later rounds. A round has at most
+one minute, and each call at most twenty seconds, both shortened by its caller's deadline. A failed action is retried
+and stays visible as a round failure while it is backing off. Terminal sessions are readable for seven days; cleanup
+continues even once their public record can no longer be read.
+
+A normal browser load makes a completion code only once. If that answer is lost, the same browser may deliberately
+ask for another by a same-origin POST with its cookie. This replaces the unaccepted code hash; the last code wins,
+without renewing the staged credential or its five-minute deadline. Once a completion is accepted, the code and
+person cannot be replaced. Product reads and a consumed link without the cookie have no recovery authority.
+
+User removal and the first disconnect record session endings and drops with the end of access. Restore calls
+`managed.EndConnectSessionsForRestore(ctx, st, idn)` to end every open session without broker contact. A late activation
+answer cannot change such a final cancellation: destruction through its generation is recorded, leaving newer
+credentials alone. An ordinary cancellation racing activation still lets the broker decide which committed first.
+The runtime round, browser HTTP adapter and real pool port are not wired yet; the five Connect operations still
+answer 501. Their wiring must include deadline and retry scheduling before those routes open.
+
 ## Branding
 
 Per managing app, set by the operator: name, logo, one accent colour, links to privacy and support. No custom HTML, CSS
 or scripts, and the logo is an image kelso re-encodes and serves itself. The page always shows a small "Secured by
-kelso" and runs on the gateway's own address. The person's address and browser are used against abuse while the page is
+kelso" and runs on the gateway's own address. The host sets this with
+`kelso-gateway admin managing-apps connect-settings --app <app> --file <settings.json>`; without `--file` it reads
+current settings. The JSON fields are `name`, `return_urls`, `connectors`, optional `accent` (`#rrggbb`), `privacy`,
+`support` and `logo` (base64 PNG or JPEG). Empty return-address or connector lists allow none. These settings contain
+no OAuth secret and give no permission to use a host's OAuth app; the pool's host list still decides that. No custom
+page markup is accepted. Logo input is at most 1 MiB and 1024 by 1024 pixels before it is re-encoded as PNG, bounding
+image decoding rather than customer or workspace counts. The person's address and browser are used against abuse while the page is
 open and aren't stored.
 
 ## Several workspaces: what must hold first
