@@ -691,8 +691,9 @@ type Querier interface {
 	CredentialOrderGet(ctx context.Context, workspaceID string, connectionID string, slot string) ([]CredentialOrderGetRow, error)
 	// stands: somebody ordered this, and the gateway numbered no newer sign-in in the slot since. The others are what a store reported.
 	CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error)
-	// The store carried out every order of the workspace, except what it wasn't told of: the connections in waiting. The first confirmation of an epoch stays. Where a sign-in is under way
-	// (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
+	// The store carried out every order of the workspace, except what it wasn't told of: the connections in waiting, NULL for none.
+	// The first confirmation of an epoch stays. Where a sign-in is under way (CredentialOrdersRaise), the order stays open: it is sent
+	// again until it is known whether what the slot holds is that sign-in's.
 	CredentialOrdersConfirm(ctx context.Context, arg CredentialOrdersConfirmParams) error
 	// With the store that they were for: the next one has none of its credentials.
 	CredentialOrdersForget(ctx context.Context, workspaceID string) error

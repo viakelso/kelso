@@ -139,7 +139,7 @@ func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]C
 const credentialOrdersConfirm = `-- name: CredentialOrdersConfirm :exec
 UPDATE credential_orders o SET confirmed_epoch = $1::bigint, confirmed_at = $2::timestamptz
 WHERE o.workspace_id = $3 AND o.confirmed_epoch IS DISTINCT FROM $1::bigint
-  AND NOT (o.confirmed_at IS NULL AND o.connection_id = ANY($4::text[]))
+  AND NOT (o.confirmed_at IS NULL AND o.connection_id = ANY(coalesce($4::text[], '{}')))
   AND NOT EXISTS (SELECT 1 FROM sign_in_places p JOIN sign_ins_under_way u USING (workspace_id, connection_id, slot)
     WHERE p.workspace_id = o.workspace_id AND p.connection_id = o.connection_id AND p.slot = o.slot AND p.after < o.ordered
       AND u.ordered = o.ordered AND u.begun_at > $5::timestamptz)
@@ -153,8 +153,9 @@ type CredentialOrdersConfirmParams struct {
 	OpenSince   time.Time
 }
 
-// The store carried out every order of the workspace, except what it wasn't told of: the connections in waiting. The first confirmation of an epoch stays. Where a sign-in is under way
-// (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
+// The store carried out every order of the workspace, except what it wasn't told of: the connections in waiting, NULL for none.
+// The first confirmation of an epoch stays. Where a sign-in is under way (CredentialOrdersRaise), the order stays open: it is sent
+// again until it is known whether what the slot holds is that sign-in's.
 func (q *Queries) CredentialOrdersConfirm(ctx context.Context, arg CredentialOrdersConfirmParams) error {
 	_, err := q.db.Exec(ctx, credentialOrdersConfirm,
 		arg.Epoch,
