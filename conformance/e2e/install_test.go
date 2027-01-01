@@ -2009,6 +2009,46 @@ func TestInstallerRefusesShortDNSNames(t *testing.T) {
 	}
 }
 
+// TestInstallerEquivalentOrigin: an upgrade accepts the same origin in another spelling and keeps the stored one.
+func TestInstallerEquivalentOrigin(t *testing.T) {
+	fns := installerFunc(t, "die", "matches", "installed_origin", "choose_origin", "split_origin", "origin_changed")
+	for _, mode := range []string{"binary", "compose"} {
+		for _, tc := range []struct {
+			stored, requested string
+			refused           bool
+		}{
+			{"https://kelso.example.org", "https://KELSO.example.org:443/", false},
+			{"https://KELSO.example.org:443", "https://kelso.example.org", false},
+			{"HTTPS://KELSO.example.org:443/", "https://kelso.example.org", false},
+			{"https://kelso.example.org", "HTTPS://kelso.example.org/", false},
+			{"https://kelso.example.org:443", "https://kelso.example.org:8443", true},
+			{"https://kelso.example.org", "https://other.example.org", true},
+		} {
+			t.Run(mode+"/"+tc.stored+"/"+tc.requested, func(t *testing.T) {
+				dir := t.TempDir()
+				path, content := filepath.Join(dir, ".env"), "KELSO_ORIGIN="+tc.stored+"\n"
+				if mode == "binary" {
+					path = filepath.Join(dir, "etc", "gateway", "gateway.env")
+					content = "KELSO_ORIGIN='" + tc.stored + "'\n"
+				}
+				writeFile(t, path, []byte(content))
+				cmd := exec.Command("sh", "-c", fns+`MODE=$1 DIR=$2 ORIGIN=$3; choose_origin; split_origin || die "$ORIGIN_PROBLEM"; origin_changed; printf '%s\n' "$ORIGIN"`, "sh", mode, dir, tc.requested) //nolint:gosec // G204: the installer's own functions
+				out, err := cmd.CombinedOutput()
+				if tc.refused {
+					if err == nil || !bytes.Contains(out, []byte("--origin cannot change it")) {
+						t.Fatalf("different origin: %v %s", err, out)
+					}
+				} else if err != nil || string(out) != tc.stored+"\n" {
+					t.Fatalf("same origin: %v %s", err, out)
+				}
+				if after, err := os.ReadFile(path); err != nil || string(after) != content {
+					t.Fatalf("stored address changed: %v", err)
+				}
+			})
+		}
+	}
+}
+
 // TestInstallerFetchOptional: a CLI build the release lacks (a missing local file, an answer 404) is skipped; any
 // other failure to fetch it (a file that can't be read, a server error, a refused connection) stops the install.
 func TestInstallerFetchOptional(t *testing.T) {

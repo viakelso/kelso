@@ -867,13 +867,13 @@ ask_origin() {
 
 # split_origin: ORIGIN without a trailing slash, its HOST and its PORT; 1 and ORIGIN_PROBLEM when it is no origin.
 split_origin() {
-	case $ORIGIN in https://*) ;; *)
+	case $ORIGIN in [Hh][Tt][Tt][Pp][Ss]://*) ;; *)
 		ORIGIN_PROBLEM="--origin must be an https origin (passkeys need one)"
 		return 1
 		;;
 	esac
 	ORIGIN=${ORIGIN%/}
-	HOSTPORT=${ORIGIN#https://}
+	HOSTPORT=${ORIGIN#*://}
 	case $HOSTPORT in
 	\[*\]:*) HOST=${HOSTPORT%:*}; PORT=${HOSTPORT##*:} ;;
 	\[*\]) HOST=$HOSTPORT; PORT=443 ;;
@@ -891,8 +891,14 @@ split_origin() {
 	matches '^[0-9]{1,5}$' "$PORT" && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ]
 }
 origin_changed() {
-	[ -n "$INSTALLED_ORIGIN" ] && [ "$ORIGIN" != "$INSTALLED_ORIGIN" ] || return 0
-	die "this install keeps its address $INSTALLED_ORIGIN; --origin cannot change it. Today another address needs a fresh installation; nothing was written"
+	[ -n "$INSTALLED_ORIGIN" ] || return 0
+	_was=$(printf '%s\n' "${INSTALLED_ORIGIN%/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed 's/:443$//')
+	_want=$(printf '%s\n' "${ORIGIN%/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed 's/:443$//')
+	[ "$_was" = "$_want" ] || die "this install keeps its address $INSTALLED_ORIGIN; --origin cannot change it. Today another address needs a fresh installation; nothing was written"
+	# Equivalent spellings must keep the stored address and its derived host and port together.
+	ORIGIN=$INSTALLED_ORIGIN
+	split_origin || die "$ORIGIN_PROBLEM"
+	ORIGIN=$INSTALLED_ORIGIN
 }
 
 # default_listen: the gateway's listen address when --listen is not given. A re-run keeps what the installed gateway
