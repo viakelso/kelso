@@ -22,6 +22,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
@@ -157,14 +158,18 @@ func TestOpeningRefused(t *testing.T) {
 		with func(*core.Principal, *OpenRequest)
 		want problem.Code
 	}{
-		"no token":           {func(p *core.Principal, _ *OpenRequest) { p.Family = "" }, problem.PolicyDenied},
-		"no scope":           {func(p *core.Principal, _ *OpenRequest) { p.Scopes = []string{core.ScopeOpsRead} }, problem.InsufficientScope},
-		"another workspace":  {func(p *core.Principal, _ *OpenRequest) { p.Workspace = core.WorkspaceID(ids.New(ids.PrefixWorkspace)) }, problem.PolicyDenied},
-		"no purpose":         {func(_ *core.Principal, r *OpenRequest) { r.Purpose = " " }, problem.InvalidInput},
-		"too short":          {func(_ *core.Principal, r *OpenRequest) { r.Length = time.Second }, problem.InvalidInput},
-		"too long":           {func(_ *core.Principal, r *OpenRequest) { r.Length = MaxLength + time.Second }, problem.InvalidInput},
-		"a password":         {func(_ *core.Principal, r *OpenRequest) { r.StartURL = "https://me:" + secret + "@shop.example/" }, problem.InvalidInput},
-		"a broken address":   {func(_ *core.Principal, r *OpenRequest) { r.StartURL = "https://shop.example/%" + secret }, problem.InvalidInput},
+		"no token":          {func(p *core.Principal, _ *OpenRequest) { p.Family = "" }, problem.PolicyDenied},
+		"no scope":          {func(p *core.Principal, _ *OpenRequest) { p.Scopes = []string{core.ScopeOpsRead} }, problem.InsufficientScope},
+		"another workspace": {func(p *core.Principal, _ *OpenRequest) { p.Workspace = core.WorkspaceID(ids.New(ids.PrefixWorkspace)) }, problem.PolicyDenied},
+		"no purpose":        {func(_ *core.Principal, r *OpenRequest) { r.Purpose = " " }, problem.InvalidInput},
+		"too short":         {func(_ *core.Principal, r *OpenRequest) { r.Length = time.Second }, problem.InvalidInput},
+		"too long":          {func(_ *core.Principal, r *OpenRequest) { r.Length = MaxLength + time.Second }, problem.InvalidInput},
+		"a password":        {func(_ *core.Principal, r *OpenRequest) { r.StartURL = "https://me:" + secret + "@shop.example/" }, problem.InvalidInput},
+		"a broken address":  {func(_ *core.Principal, r *OpenRequest) { r.StartURL = "https://shop.example/%" + secret }, problem.InvalidInput},
+		"a token of kelso's": {func(_ *core.Principal, r *OpenRequest) {
+			r.StartURL = "https://shop.example/?t=" + pipeline.KelsoSecretPrefixes[1] + secret
+		}, problem.InvalidInput},
+		"one in the purpose": {func(_ *core.Principal, r *OpenRequest) { r.Purpose = "use " + pipeline.KelsoSecretPrefixes[0] + secret }, problem.InvalidInput},
 		"a file":             {func(_ *core.Principal, r *OpenRequest) { r.StartURL = "file:///etc/passwd" }, problem.InvalidInput},
 		"no such profile":    {func(_ *core.Principal, r *OpenRequest) { r.Profile = "none" }, problem.NotFound},
 		"somebody else's":    {func(p *core.Principal, r *OpenRequest) { *p, r.Profile = w.agent(other), string(mine) }, problem.NotFound},

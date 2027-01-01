@@ -793,9 +793,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	previews.src = g.content
+	ownTokens := pipeline.SecretCheck{Issuer: cfg.Origin} // kelso's own tokens never leave
 	// Browser sessions (38). Hosts enrol with the hub and are let in by their certificates.
 	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
-		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Audit: alog, Clock: clock, Log: log,
+		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Outbound: ownTokens, Audit: alog, Clock: clock, Log: log,
 		Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost}); err != nil {
 		return err
 	}
@@ -812,7 +813,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,
-		Outbound:       pipeline.SecretCheck{Issuer: cfg.Origin}, // kelso's own tokens never leave
+		Outbound:       ownTokens,
 		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		Writes:         marks,
 		Keeps:          keeper.Store{Tx: st.WithWorkspace},       // kept items (pseudo-drafts)
