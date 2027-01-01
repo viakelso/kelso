@@ -19,6 +19,7 @@ type ProductTarget struct {
 	GatewayURL string
 	HTTP       *http.Client // trusts the product and the fake
 	Operator   func(Order) (Reply, error)
+	Cases      []Case   // some of ProductCases; nil: all
 	Ceiling    *Ceiling // of its app in every case, from ProductCeiling; nil: ProductCeiling without changes
 }
 
@@ -86,7 +87,10 @@ func Product(ctx context.Context, t ProductTarget) ([]Failure, error) {
 	if err := limits.fitsProduct(); err != nil {
 		return nil, err
 	}
-	cases, subjects := slices.Clone(ProductCases), map[string]subject{}
+	cases, subjects := slices.Clone(t.Cases), map[string]subject{}
+	if t.Cases == nil {
+		cases = slices.Clone(ProductCases)
+	}
 	for i, c := range cases {
 		cases[i].run = func(r *run) {
 			c.run(r)

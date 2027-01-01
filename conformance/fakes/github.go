@@ -244,6 +244,23 @@ func (g *GitHub) AddRepo(name string) {
 	}
 }
 
+// AddUser adds a person who may write to owner/repo, for a sign-in as one of many accounts (login_hint). Adding one that
+// exists gives them the repository.
+func (g *GitHub) AddUser(login, owner, repo string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	rs := g.repos[owner+"/"+repo]
+	if rs == nil {
+		return
+	}
+	if _, ok := g.users[login]; !ok {
+		g.users[login] = GHUser{ID: g.id(), Login: login, Type: "User"}
+	}
+	if !slices.Contains(rs.access, login) {
+		rs.access = append(rs.access, login)
+	}
+}
+
 // SetIssuePage caps the pages of the issue list, a repository's comments and a pull request's reviews at n items whatever
 // per_page asks (0: GitHub's 100), so a backlog takes many pages: a test's poll storm then spends many requests on few
 // issues (and few events).
