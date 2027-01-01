@@ -26,14 +26,14 @@
 #      `kelso-gateway admin join-token` when the gateway was set up before). Once the owner has enrolled, it approves
 #      exactly this broker on this host, with the short authentication string (SAS) this broker gave it
 #      (`kelso-gateway admin approve-broker`). Then starts the broker.
-#      Before the enrol code is printed it asks whether connections added in the browser may also change things;
-#      without a yes typed at the terminal they are read-only.
-#   6. Offers to create the first connection on this host (`kelso-broker connection add`, `credential set`, then
-#      `oauth start` or a token), applies the ceiling you choose, and tells you to adopt it in the admin page.
-#      The credential never passes through a web page.
+#   6. Ends every run, an upgrade too, with the address to open and the CLI's sign-in line.
+#
+# At a terminal a new install asks two things, both before it needs the browser: who will open kelso (only this
+# computer, or others too: then under which address; --origin answers it), and whether connections added in the browser
+# may also change things. Without a terminal it asks neither: only this computer, and read-only.
 #
 # Running it again on an installed host upgrades: it installs the new release, runs init (the migrations), keeps
-# the identity, the secrets and the broker's enrolment, the origin (unless --origin names another), the listen
+# the identity, the secrets and the broker's enrolment, the origin, the listen
 # address, the certificate and every line an operator added to the env files, and restarts the services.
 #
 # Prompts read the terminal (/dev/tty), so `curl … | sh` works. --answers-from-stdin reads them from standard input
@@ -137,6 +137,8 @@ BR_CA=
 # KEEP_CA_KEY=0 drops the local CA's key after it signs the gateway's certificate: set where the gateway runs as the
 # installing user and could otherwise read it.
 KEEP_CA_KEY=1
+# NEW_CA=1 once this run made a local CA, which every browser has to be told to trust.
+NEW_CA=
 
 usage() {
 	cat <<'EOF'
@@ -144,8 +146,9 @@ Usage: install.sh [options]
 
   --mode compose|binary       compose (default): gateway, broker and Postgres with Docker Compose;
                               binary: the binaries and systemd units, with an existing Postgres
-  --origin URL                the gateway's public origin (default https://localhost:8443); passkeys are bound to it.
-                              A re-run keeps the installed origin unless this names another
+  --origin URL                the address people open kelso at, for example https://kelso.example.org:8443. Passkeys
+                              belong to it. Asked for at a terminal; else https://localhost:8443, which only this
+                              computer can open. A re-run keeps the installed address; another is refused
   --dir DIR                   where state, configuration and secrets go
                               (default: ~/kelso for compose; /var/lib/kelso as root, else ~/.local/share/kelso)
   --prefix DIR                binary: where the binaries go (default /usr/local/bin as root, else ~/.local/bin)
@@ -293,6 +296,9 @@ ask() {
 	[ -n "$_a" ] || _a=${3:-}
 	eval "$1=\$_a"
 }
+
+# at_terminal: somebody can be asked.
+at_terminal() { [ "$ANSWERS_STDIN" != 1 ] && { [ -t 0 ] || (: </dev/tty) 2>/dev/null; }; }
 
 # ask_secret VAR "question": like ask, without echoing what is typed on a terminal.
 ask_secret() {
@@ -488,8 +494,33 @@ signers() {
 	[ -s "$1" ] || die "no maintainer key with fingerprint $SIGNER_FINGERPRINT among the allowed signers"
 }
 
+# release_there stops with what to do instead where there is no release to install: nothing is published until this
+# script pins a verifier (KELSO_VERIFY_FROM), and a local release may not be built yet.
+release_there() {
+	case $RELEASE_URL in
+	file://*) [ ! -e "${RELEASE_URL#file://}/$MANIFEST" ] || return 0 ;;
+	"$RELEASE_BASE"/*) [ -z "${KELSO_RELEASE_BASE:-}$KELSO_VERIFY_FROM" ] || return 0 ;;
+	*) return 0 ;;
+	esac
+	case $RELEASE_URL in
+	file://*) warn "there is no release in ${RELEASE_URL#file://}." ;;
+	*) warn "no kelso release is published yet, so there is nothing to download." ;;
+	esac
+	warn "Build one from the source, in the repository's folder, then install that:"
+	if [ "$MODE" = compose ]; then
+		warn "  docker run -d --name kelso-registry -p 127.0.0.1:5000:5000 registry:2"
+		warn "  KELSO_DIST_REGISTRY=localhost:5000 KELSO_DIST_PLATFORMS=linux/$ARCH make dist"
+	else
+		warn "  KELSO_DIST_PLATFORMS=$OS/$ARCH make dist"
+	fi
+	# shellcheck disable=SC2016 # printed for the person's own shell
+	warn '  sh deploy/install.sh --mode '"$MODE"' --release-url "file://$PWD/dist/release" --insecure-skip-verify'
+	die "nothing was installed"
+}
+
 # verify_release: download the manifest, verify both signatures and read its version into VERSION.
 verify_release() {
+	release_there
 	say "Downloading the release manifest from $RELEASE_URL"
 	fetch "$RELEASE_URL/$MANIFEST" "$TMP/$MANIFEST"
 	if [ "$SKIP_VERIFY" = 1 ]; then
@@ -702,7 +733,6 @@ self_signed() {
 	_h=${_h%]}
 	case $_h in *:* | *[!0-9.]*) _san="DNS:$_h" ;; *) _san="IP:$_h" ;; esac
 	case $_h in *:*) _san="IP:$_h" ;; esac
-	NEW_CA=
 	local_ca
 	printf 'subjectAltName=%s\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' \
 		"$_san" >"$_ca/leaf.ext"
@@ -726,8 +756,6 @@ self_signed() {
 			warn "made a local CA that can sign only server certificates for $_h and names under it: $_ca/kelso-ca.pem"
 			warn "(its key stays in $_ca, readable only by $(id -un))"
 		fi
-		warn "Browsers refuse passkeys on a certificate error: trust this CA on every machine whose browser opens the"
-		warn "admin, before you enrol (deploy/README.md, \"Trusting the local CA\"), or rerun with --tls-cert/--tls-key."
 	fi
 	warn "made a certificate for $_h signed by the local CA, valid $SELF_SIGNED_DAYS days: $1/tls_cert.pem. Running the"
 	if [ "$KEEP_CA_KEY" = 0 ]; then
@@ -787,20 +815,90 @@ installed_origin() {
 	fi
 }
 
-# choose_origin: --origin when given, else the installed one (a re-run must not move the gateway to the default
-# origin: passkeys, brokers and CLIs are bound to it), else the default.
-# INSTALLED_ORIGIN is the installed one; origin_changed warns, once --origin is validated, when it names another.
+# choose_origin: --origin when given, else the installed one (a re-run must not move the gateway: passkeys, brokers and
+# CLIs are bound to its address), else what the person answers, else the default.
+# INSTALLED_ORIGIN is the installed one; origin_changed refuses another before any files are written.
 choose_origin() {
 	INSTALLED_ORIGIN=$(installed_origin)
-	if [ -z "$ORIGIN" ]; then
-		ORIGIN=${INSTALLED_ORIGIN:-$DEFAULT_ORIGIN}
-		[ -z "$INSTALLED_ORIGIN" ] || say "Keeping the installed origin $ORIGIN (--origin changes it)"
+	[ -z "$ORIGIN" ] || return 0
+	ORIGIN=${INSTALLED_ORIGIN:-$DEFAULT_ORIGIN}
+	if [ -n "$INSTALLED_ORIGIN" ]; then
+		say "Keeping the installed origin $ORIGIN"
+	elif [ "$VERIFY_ONLY" = 0 ] && at_terminal; then
+		ask_origin
 	fi
 }
+
+# ask_origin asks who will open kelso and, for others, under which address. An empty answer (also the end of the input)
+# is always "only this computer", so no wrong answer asks forever.
+ask_origin() {
+	section "Who will open kelso"
+	say "Only this computer, or others too, such as your team or your phone? The address is kept for good."
+	while :; do
+		ask _w "this or others" this
+		case $_w in
+		this | This | THIS) return 0 ;;
+		other | others | Other | Others | OTHERS) break ;;
+		*) say "Answer this or others." ;;
+		esac
+	done
+	say "Under which address will they open it? Passkeys belong to this address, chosen when kelso is installed."
+	while :; do
+		ask _w "Address, for example https://kelso.example.org:8443 (empty: only this computer)"
+		if [ -z "$_w" ]; then
+			ORIGIN=$DEFAULT_ORIGIN
+			note "Only this computer can open kelso."
+			return 0
+		fi
+		case $_w in *://*) ;; *) _w=https://$_w ;; esac
+		ORIGIN=$_w
+		if ! split_origin; then
+			say "That is no address for this: it takes https:// and the full DNS name, with a port if it isn't 443."
+			continue
+		fi
+		case $HOST in
+		localhost | *.localhost) say "$HOST is this computer alone. Give the name the others reach it by." ;;
+		\[*) say "Passkeys need a name, not an IP address." ;;
+		*[!0-9.]*) return 0 ;;
+		*) say "Passkeys need a name, not an IP address." ;;
+		esac
+	done
+}
+
+# split_origin: ORIGIN without a trailing slash, its HOST and its PORT; 1 and ORIGIN_PROBLEM when it is no origin.
+split_origin() {
+	case $ORIGIN in [Hh][Tt][Tt][Pp][Ss]://*) ;; *)
+		ORIGIN_PROBLEM="--origin must be an https origin (passkeys need one)"
+		return 1
+		;;
+	esac
+	ORIGIN=${ORIGIN%/}
+	HOSTPORT=${ORIGIN#*://}
+	case $HOSTPORT in
+	\[*\]:*) HOST=${HOSTPORT%:*}; PORT=${HOSTPORT##*:} ;;
+	\[*\]) HOST=$HOSTPORT; PORT=443 ;;
+	*:*) HOST=${HOSTPORT%:*}; PORT=${HOSTPORT##*:} ;;
+	*) HOST=$HOSTPORT; PORT=443 ;;
+	esac
+	ORIGIN_PROBLEM="--origin is https://host[:port]: a DNS name, an IPv4 address or a bracketed IPv6 address"
+	matches '^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$|^\[[0-9A-Fa-f:.]+\]$' "$HOST" ||
+		return 1
+	case $HOST in
+	localhost | LOCALHOST | Localhost | *.* | \[*) ;;
+	*) ORIGIN_PROBLEM="--origin needs the full DNS name, for example kelso.example.org"; return 1 ;;
+	esac
+	ORIGIN_PROBLEM="--origin has an invalid port"
+	matches '^[0-9]{1,5}$' "$PORT" && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ]
+}
 origin_changed() {
-	[ -n "$INSTALLED_ORIGIN" ] && [ "$ORIGIN" != "$INSTALLED_ORIGIN" ] || return 0
-	warn "WARNING: changing the origin from $INSTALLED_ORIGIN to $ORIGIN: passkeys enrolled at the old origin don't work at"
-	warn "the new one, and brokers and CLIs that reach the gateway by the old name must be pointed at the new one"
+	[ -n "$INSTALLED_ORIGIN" ] || return 0
+	_was=$(printf '%s\n' "${INSTALLED_ORIGIN%/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed 's/:443$//')
+	_want=$(printf '%s\n' "${ORIGIN%/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed 's/:443$//')
+	[ "$_was" = "$_want" ] || die "this install keeps its address $INSTALLED_ORIGIN; --origin cannot change it. Today another address needs a fresh installation; nothing was written"
+	# Equivalent spellings must keep the stored address and its derived host and port together.
+	ORIGIN=$INSTALLED_ORIGIN
+	split_origin || die "$ORIGIN_PROBLEM"
+	ORIGIN=$INSTALLED_ORIGIN
 }
 
 # default_listen: the gateway's listen address when --listen is not given. A re-run keeps what the installed gateway
@@ -1379,6 +1477,8 @@ EOF
 		[ -e "$DIR/$s.env" ] || printf '# Settings of kelso-%s, NAME=value a line. install.sh keeps this file; run it again to apply a change.\n' "$s" >"$DIR/$s.env"
 		chmod 0600 "$DIR/$s.env"
 	done
+	host_script gateway
+	host_script broker
 	say "Wrote $DIR/compose.yaml; images pinned by digest:"
 	say "  $GATEWAY_IMAGE"
 	say "  $BROKER_IMAGE"
@@ -1386,18 +1486,56 @@ EOF
 	dc pull </dev/null || die "docker compose pull failed"
 }
 
+# quoted STRING: STRING as one word of a shell script.
+quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+# host_script gateway|broker: $DIR/kelso-gateway or $DIR/kelso-broker, the command of that name for this install: with
+# compose the programs are only in the containers, while the admin's pages and the hints name them as commands. The
+# broker's reaches the running broker in its container; the gateway's gets a container of its own, like the
+# installer's. The environment is cleared as dc does.
+host_script() {
+	_f=$DIR/kelso-$1
+	{
+		printf '#!/bin/sh\n# kelso-%s of the install in this folder, run in its container. install.sh writes this file at every run.\n' "$1"
+		printf '# A file named on the command line is looked for in the container: give its content on standard input instead.\n'
+		printf 'DIR=%s\n' "$(quoted "$(cd "$DIR" && pwd)")"
+		[ -z "${COMPOSE_PROJECT_NAME:-}" ] || printf 'export COMPOSE_PROJECT_NAME=%s\n' "$(quoted "$COMPOSE_PROJECT_NAME")"
+		cat <<'EOF'
+unset KELSO_VERSION KELSO_GATEWAY_IMAGE KELSO_BROKER_IMAGE KELSO_ORIGIN KELSO_PORT KELSO_BIND KELSO_DATABASE_URL \
+	KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_BROKER_NETWORK
+dc() { docker compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"; }
+if [ -t 0 ] && [ -t 1 ]; then T=; else T=-T; fi
+EOF
+		if [ "$1" = broker ]; then
+			cat <<'EOF'
+if [ -n "$(dc ps -q --status running broker </dev/null)" ]; then
+	dc exec $T broker /usr/local/bin/kelso "$@"
+	exit
+fi
+EOF
+		fi
+		# shellcheck disable=SC2016 # expanded by the script it writes
+		printf 'dc run --rm $T %s "$@"\n' "$1"
+	} >"$_f.new"
+	chmod 0700 "$_f.new"
+	mv -f "$_f.new" "$_f"
+}
+
 # gw_host_command: how the operator runs a kelso-gateway host command on this install, as the hints print it. As
 # root (binary mode) it is sudo with the full path (sudo's PATH may lack the prefix); kelso-gateway then reads the
-# env file and acts as the gateway's user, whose state it is. Compose mode runs it in the gateway's image.
+# env file and acts as the gateway's user, whose state it is. In compose mode it is the script in the install folder.
 gw_host_command() {
 	if [ "$MODE" = compose ]; then
-		printf 'docker compose --project-directory %s -f %s/compose.yaml run --rm -T gateway' "$DIR" "$DIR"
+		printf '%s/kelso-gateway' "$DIR"
 	elif [ "$ROOT" = 1 ]; then
 		printf 'sudo %s/kelso-gateway' "$PREFIX"
 	else
 		printf '%s/kelso-gateway' "$PREFIX"
 	fi
 }
+
+# br_host_command: the same for kelso-broker.
+br_host_command() { gw_host_command | sed 's/gateway$/broker/'; }
 
 # The compose mode's steps. -T and /dev/null: no container gets this script's standard input. Compose prefers the
 # shell's environment to .env, so the names .env sets are cleared first: a KELSO_DATABASE_URL exported for binary
@@ -1697,12 +1835,23 @@ join_broker() {
 	join_with "$_tf" ${ALLOW_CHANGES:+"$ALLOW_CHANGES"} --register-only >"$TMP/registered.json" || _rc=$?
 	if [ "$_rc" = 0 ] && [ "$(json_str status "$TMP/registered.json")" != joined ]; then
 		approve_own_broker || _rc=$?
-		[ "$_rc" != 0 ] || join_with "$_tf" ${ALLOW_CHANGES:+"$ALLOW_CHANGES"} || _rc=$?
+		# The broker's own words are for a broker joined by hand: how to approve and to start it. Both happen here.
+		[ "$_rc" != 0 ] || join_with "$_tf" ${ALLOW_CHANGES:+"$ALLOW_CHANGES"} >"$TMP/joined.out" || _rc=$?
+		if [ "$_rc" = 0 ]; then sed -n -e '/^Pinned /,/^$/p' -e 's/^\(Joined workspace [^.]*\.\).*/\1/p' "$TMP/joined.out"; else cat "$TMP/joined.out" 2>/dev/null || true; fi
 	fi
 	rm -f "$_tf"
 	[ "$_rc" = 0 ] || die "kelso-broker join failed"
 	state_set broker joined
 }
+
+# trust_ca says what to do with the local CA, before the enrol code: a browser that doesn't trust it refuses passkeys.
+trust_ca() {
+	section "Trust this gateway's certificate"
+	say "The certificate is signed by a CA made on this computer, for ${HOST#[} alone. Browsers warn about it and refuse passkeys"
+	say "until they trust that CA. Import it as an authority on each computer whose browser opens kelso, this one first:"
+	copy_block "How, for each system: https://github.com/viakelso/kelso/blob/main/deploy/README.md#trusting-the-local-ca" "$DIR/ca/kelso-ca.pem"
+}
+
 # choose_changes asks whether connections added in the browser may also change things, and sets ALLOW_CHANGES to the
 # join's flag for it. Only a yes typed at a terminal raises the limit: an empty or other answer, --answers-from-stdin
 # (which leaves standard input to the other prompts) and no terminal all keep it read-only.
@@ -1710,7 +1859,7 @@ choose_changes() {
 	ALLOW_CHANGES=
 	section "Connections you add in the browser"
 	_c=
-	if [ "$ANSWERS_STDIN" != 1 ] && { [ -t 0 ] || (: </dev/tty) 2>/dev/null; }; then
+	if at_terminal; then
 		say "A connection links kelso to a service such as GitHub or Slack. May connections you add in the browser also change"
 		say "things there, for example send a message or close an issue?"
 		say "No: they can only read. You can allow more later, on this host."
@@ -1745,110 +1894,13 @@ approve_own_broker() {
 		warn "kelso-broker join gave no broker id and SAS"
 		return 1
 	}
-	say "Broker $_bid (SAS $_sas) waits. The installer approves it once the owner has enrolled in the browser…"
+	note "Broker $_bid, SAS $_sas."
+	if ! gw_admin enrol-code --check >/dev/null 2>&1; then
+		say "Now it waits for you: go to your browser and use the enrol code there. Then it approves this broker and goes on by itself."
+		copy_block "If the code runs out, get a new one in another terminal:" "$(gw_host_command) admin enrol-code"
+	fi
 	until gw_admin enrol-code --check >/dev/null 2>&1; do sleep 3; done
 	gw_admin approve-broker --broker "$_bid" --sas "$_sas"
-}
-
-# --- 6. the first connection, created locally ----------------------------------------------------------------------
-
-first_connection() {
-	say ""
-	ask CONNECTOR "Create the first connection on this host now? Connector (github, google, slack; empty to skip)"
-	[ -n "$CONNECTOR" ] || return 0
-	matches '^[a-z0-9_-]{1,64}$' "$CONNECTOR" || die "the connector is a name like github"
-	ask LABEL "Label" "$CONNECTOR"
-	# The one connection label rule (api/openapi/kelso.v1.yaml ConnectionCreate.label), so the label can be adopted
-	# and named in policies and token constraints as it is.
-	matches '^[a-z0-9][a-z0-9-]{0,62}$' "$LABEL" || die "the label is lower-case letters, digits and '-', like work-github"
-	broker connection add --connector "$CONNECTOR" --label "$LABEL" </dev/null >"$TMP/add.json" ||
-		die "kelso-broker connection add failed"
-	CON=$(grep -o '"id": *"con_[a-z0-9]*"' "$TMP/add.json" | head -n1 | sed 's/.*"\(con_[a-z0-9]*\)"/\1/')
-	[ -n "$CON" ] || die "kelso-broker connection add returned no connection id"
-	case $CONNECTOR in
-	slack)
-		ask_secret TOKEN "Bot token (xoxb-…)"
-		printf '%s' "$TOKEN" | broker credential set --connection "$CON" >/dev/null || die "kelso-broker credential set failed"
-		TOKEN=
-		;;
-	*)
-		say ""
-		say "The connection signs in with your own OAuth app at the service. Register this callback URL with it:"
-		say "  $ORIGIN/oauth/callback"
-		ask CLIENT_ID "OAuth app client id"
-		matches '^[A-Za-z0-9._@-]{1,256}$' "$CLIENT_ID" || die "the client id is malformed"
-		ask_secret CLIENT_SECRET "OAuth app client secret"
-		printf '%s' "$CLIENT_SECRET" | broker credential set --connection "$CON" --slot app --kind app --client-id "$CLIENT_ID" >/dev/null ||
-			die "kelso-broker credential set failed"
-		CLIENT_SECRET=
-		broker oauth start --connection "$CON" </dev/null >"$TMP/oauth.json" || die "kelso-broker oauth start failed"
-		URL=$(sed -n 's/.*"authorize_url": *"\([^"]*\)".*/\1/p' "$TMP/oauth.json" | sed 's/\\u0026/\&/g' | head -n1)
-		[ -n "$URL" ] || die "kelso-broker oauth start returned no authorize URL"
-		say ""
-		say "Open this URL in a browser and consent; the code comes back to this broker through the gateway:"
-		say "  $URL"
-		;;
-	esac
-	say "Waiting until the broker has checked the account… (if the browser says the broker refused the account, press"
-	say "Ctrl-C, fix what it names and run the installer again; kelso-broker state log shows it too)"
-	wait_until 900 "the account check" has_account
-	ask ACCESS "Ceiling: read or read_write" read
-	case $ACCESS in read | read_write) ;; *) die "the access is read or read_write" ;; esac
-	ask OPS "Ops the ceiling allows (comma separated ids or globs)" "*"
-	OPS=$(printf '%s' "$OPS" | tr -d ' ')
-	matches '^[A-Za-z0-9._*-]+(,[A-Za-z0-9._*-]+)*$' "$OPS" || die "ops are ids or globs like github.issue.* separated by commas"
-	ask RAW "Raw HTTP calls: deny or allow" deny
-	case $RAW in deny | allow) ;; *) die "raw is deny or allow" ;; esac
-	# File downloads (docs/design/25-files.md): read lets the gateway fetch attachments and files through this broker,
-	# from the connector's declared file hosts only, at most 25 MiB each; kelso-broker ceiling apply lists the hosts.
-	# A ceiling without the files field downloads too (absent is read); asking here sets the 25 MiB cap or deny.
-	# Offered only when the gateway speaks the file protocol (kelso-broker status, gateway_file_protocol): a gateway
-	# before file support can't decode file fields, and the broker refuses them (gateway_upgrade_needed). The gateway
-	# announces it in its Welcome, so wait (up to a minute) until the tunnel is connected before deciding.
-	FILES=deny
-	FILES_JSON=
-	_until=$(($(date +%s) + 60))
-	while ! tunnel_connected && [ "$(date +%s)" -lt "$_until" ]; do sleep 2; done
-	if ! tunnel_connected; then
-		say "File downloads are not asked about: the broker is not connected to the gateway yet. The ceiling leaves"
-		say "files out, which allows downloads (read) up to the connector's own size cap; to turn them off or cap them,"
-		say "run kelso-broker ceiling apply --connection $CON with files: deny, or files: read and max_file_bytes."
-	elif broker_status | tr -d ' \n' | grep -q '"gateway_file_protocol":[1-9]'; then
-		ask FILES "File downloads (attachments, shared files): deny or read" read
-		case $FILES in deny | read) ;; *) die "file downloads are deny or read" ;; esac
-		FILES_JSON=',"files":"deny"'
-		if [ "$FILES" = read ]; then FILES_JSON=',"files":"read","max_file_bytes":26214400'; fi
-	else
-		say "File downloads are not asked about: the gateway doesn't speak the file protocol yet. Once every gateway"
-		say "instance is upgraded they work (the ceiling leaves files out, which is read); to turn them off, run"
-		say "kelso-broker ceiling apply --connection $CON with files: deny."
-	fi
-	OPS_JSON=$(printf '%s' "$OPS" | awk -F, '{ for (i = 1; i <= NF; i++) printf "%s\"%s\"", (i > 1 ? "," : ""), $i }')
-	printf '{"access":"%s","ops":[%s],"raw":"%s","mcp":"deny"%s,"rate":{"rps":10,"burst":20,"concurrency":4}}' \
-		"$ACCESS" "$OPS_JSON" "$RAW" "$FILES_JSON" | broker ceiling apply --connection "$CON" >"$TMP/ceiling.json" ||
-		die "kelso-broker ceiling apply failed"
-	if [ "$FILES" = read ]; then
-		# What accepting files accepts: the file hosts (and which receive the credential), and the notice (metadata
-		# read ops the ceiling's ops leave out, and that a minor manifest version may add hosts without credential).
-		say "File downloads are allowed from these hosts:"
-		# The answer is indented JSON: join its lines and drop the spaces around ':' and after ','.
-		tr -d '\n' <"$TMP/ceiling.json" | sed 's/" *: */":/g; s/, *"/,"/g' >"$TMP/ceiling.flat"
-		grep -o '"url":"[^"]*","credential":[a-z]*' "$TMP/ceiling.flat" |
-			sed 's/"url":"\([^"]*\)","credential":true/  \1 (receives the credential)/; s/"url":"\([^"]*\)","credential":false/  \1/' |
-			while IFS= read -r line; do say "$line"; done
-		NOTICE=$(grep -o '"notice":"[^"]*"' "$TMP/ceiling.flat" | sed 's/^"notice":"//; s/"$//')
-		if [ -n "$NOTICE" ]; then say "Note: $NOTICE"; fi
-	fi
-	say ""
-	say "Connection $LABEL ($CON) is ready on this host. Adopt it in the admin page (Connections > $LABEL > Adopt)"
-	say "and choose a preset; its ceiling stays as you set it here."
-}
-
-has_account() {
-	broker connection list </dev/null | tr -d ' \n' | awk -v id="\"id\":\"$CON\"" '{
-		i = index($0, id); if (i == 0) exit 1
-		rest = substr($0, i + length(id)); j = index(rest, "{\"id\":"); if (j > 0) rest = substr(rest, 1, j)
-		exit (rest ~ /"account":"[^"]+"/) ? 0 : 1 }'
 }
 
 broker_status() { broker status </dev/null; }
@@ -1860,9 +1912,6 @@ broker_running() {
 	case $_st in *'"running":true'*) ;; *) return 1 ;; esac
 	case $_st in *"\"version\":\"$VERSION\""*) ;; *) return 1 ;; esac
 }
-
-# tunnel_connected: the broker has a gateway session, so status shows that gateway's Welcome.file_protocol.
-tunnel_connected() { broker_status 2>/dev/null | tr -d ' \n' | grep -q '"connected":true'; }
 
 # --- main ----------------------------------------------------------------------------------------------------------
 
@@ -1951,18 +2000,7 @@ main() {
 	if [ "$(id -u)" = 0 ]; then ROOT=1; fi
 	default_dir
 	choose_origin
-	case $ORIGIN in https://*) ;; *) die "--origin must be an https origin (passkeys need one)" ;; esac
-	ORIGIN=${ORIGIN%/}
-	HOSTPORT=${ORIGIN#https://}
-	case $HOSTPORT in
-	\[*\]:*) HOST=${HOSTPORT%:*}; PORT=${HOSTPORT##*:} ;;
-	\[*\]) HOST=$HOSTPORT; PORT=443 ;;
-	*:*) HOST=${HOSTPORT%:*}; PORT=${HOSTPORT##*:} ;;
-	*) HOST=$HOSTPORT; PORT=443 ;;
-	esac
-	matches '^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$|^\[[0-9A-Fa-f:.]+\]$' "$HOST" ||
-		die "--origin is https://host[:port]: a DNS name, an IPv4 address or a bracketed IPv6 address"
-	{ matches '^[0-9]{1,5}$' "$PORT" && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ]; } || die "--origin has an invalid port"
+	split_origin || die "$ORIGIN_PROBLEM"
 	origin_changed
 
 	umask 077
@@ -1989,6 +2027,8 @@ main() {
 
 	# --- 3. kelso-gateway init, then serve ---
 	choose_confirm
+	# Asked before init makes the enrol code, which is good for ten minutes and sends the person to the browser.
+	[ "$UPGRADE" = 1 ] || choose_changes
 	say ""
 	if [ -n "$(state_get gateway)" ] && [ "$(state_get version)" != "$VERSION" ]; then
 		check_upgrade
@@ -2001,7 +2041,9 @@ main() {
 		cat "$TMP/init.err" "$TMP/init.json" >&2
 		die "kelso-gateway init failed"
 	fi
-	[ ! -s "$TMP/init.err" ] || sed 's/^/  /' "$TMP/init.err"
+	# How many migrations ran, not the names of them all.
+	[ ! -s "$TMP/init.err" ] || awk '/^migrations: applied [0-9]+:$/ { sub(/:$/, ""); print "  " $0; names = 1; next }
+		names && /^  / { next } { names = 0; print "  " $0 }' "$TMP/init.err"
 	GID=$(json_str gateway_identity "$TMP/init.json")
 	matches '^kelso-gw:[a-z2-7]+$' "$GID" || die "kelso-gateway init printed no gateway identity"
 	_had=$(state_get gateway)
@@ -2013,8 +2055,9 @@ main() {
 	# --- 4. the identity provider and the confirmations, before the gateway serves anyone ---
 	if [ "$SIGN_IN" = upstream ]; then setup_upstream; fi
 	setup_confirmations
-	# Asked before the enrol code sends the person to the browser: the join after it doesn't wait for the terminal.
-	[ "$UPGRADE" = 1 ] || choose_changes
+	if [ "$TLS" = self-signed ]; then
+		if [ -n "$CODE$NEW_CA" ] || ! gw_admin enrol-code --check >/dev/null 2>&1; then trust_ca; fi
+	fi
 	if [ -n "$CODE" ]; then
 		if [ "$SIGN_IN" = upstream ]; then
 			section "Link the owner's sign-in at the identity provider"
@@ -2049,6 +2092,7 @@ main() {
 		state_set version "$VERSION"
 		section "Upgraded to kelso $VERSION"
 		say "Gateway identity: $GID"
+		finish
 		return 0
 	fi
 
@@ -2065,15 +2109,8 @@ main() {
 	wait_until 300 "the broker to run kelso $VERSION" broker_running
 	state_set version "$VERSION"
 
-	# --- 6. the first connection ---
-	first_connection
-
-	# A certificate from the local CA or a private one (--ca-file) isn't in the system roots the CLI checks: the CLI
-	# then trusts the gateway's TLS key through its identity's binding, as the broker here does.
-	_login="kelso login --gateway $ORIGIN --gateway-identity $GID"
-	if [ "$TLS" = self-signed ] || [ -n "$CA_FILE" ]; then _login="$_login --tls-binding-only"; fi
-	section "Done"
-	copy_block "Sign in with the CLI:" "$_login"
+	# --- 6. what comes next ---
+	finish
 	# The owner may have linked or enrolled while the install ran: then only the recovery key is left to say.
 	if [ -n "$CODE" ] && gw_admin enrol-code --check >/dev/null 2>&1; then
 		note "Not done yet in the browser: save the recovery key ($ORIGIN/account)."
@@ -2085,6 +2122,36 @@ main() {
 		fi
 	fi
 	print_invites
+}
+
+# finish ends every run: the address, the CLI's sign-in line, the next step and, with compose, the host's commands.
+finish() {
+	# A certificate from the local CA or a private one (--ca-file) isn't in the system roots the CLI checks: the CLI
+	# then trusts the gateway's TLS key through its identity's binding, as the broker here does. A re-run may not name
+	# the private CA again: the broker's copy of it says so.
+	_login="kelso login --gateway $ORIGIN --gateway-identity $GID"
+	_roots=$DIR/secrets/ca.pem
+	[ "$MODE" = compose ] || _roots=$BR_ETC/ca.pem
+	if [ "$TLS" = self-signed ] || [ -s "$_roots" ]; then _login="$_login --tls-binding-only"; fi
+	section "Done"
+	copy_block "Open kelso:" "$ORIGIN"
+	copy_block "Sign in with the CLI:" "$_login"
+	half_made
+	[ "$UPGRADE" = 1 ] || say "Add your first connection in the browser: $ORIGIN/connections/new"
+	case $HOST in localhost | *.localhost | 127.* | \[::1\]) note "Only this computer can open this address. Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation." ;; esac
+	[ "$MODE" != compose ] || note "Commands for this host: $DIR/kelso-gateway and $DIR/kelso-broker. Where a page or a message names kelso-gateway or kelso-broker, run these."
+}
+
+# half_made names the connections on this host without an account, which an installer that stopped halfway leaves
+# (one from before could make a connection), and how to go on.
+half_made() {
+	broker connection list </dev/null 2>/dev/null | tr -d ' \n' |
+		awk '{ gsub(/\{"id":/, "\n&"); print }' |
+		sed -n '/"account":"/d; /"status":"disabled"/d; s/^{"id":"\(con_[a-z0-9]*\)","connector":"\([a-z0-9_-]*\)".*/\1 \2/p' |
+		while read -r _id _con; do
+			say "The $_con connection $_id has no account yet. Go on at $ORIGIN/connections/$_id: adopt it if the page says so, then connect the account."
+			say "To drop it instead: $(br_host_command) connection delete --connection $_id"
+		done
 }
 
 # print_invites prints the command that invites someone for each --invite: an owner or admin runs it once signed in

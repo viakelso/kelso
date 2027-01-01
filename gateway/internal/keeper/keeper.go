@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -216,8 +217,24 @@ func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptI
 	rn := pipeline.Renewal{Principal: k.principal(ctx, wsp, it), Connection: core.ConnectionID(it.ConnectionID),
 		Op: it.Op, Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID, Consumer: it.Consumer}
 	rctx, cancel := context.WithTimeout(ctx, renewWithin)
+	defer cancel()
 	res, err := k.cfg.Renewer.Renew(rctx, rn)
-	cancel()
+	notice := core.KeepNotice{Connection: core.ConnectionID(it.ConnectionID), Op: it.Op, Item: it.Item, Since: it.RenewAt}
+	if it.ActsAt != nil {
+		notice.ActsAt = it.ActsAt.UTC()
+	}
+	if kelso.CodeOf(err) == problem.UseNotPermitted {
+		now, tried, done := k.endWithdrawn(rctx, wsp, it)
+		if done {
+			return false
+		}
+		if tried {
+			it, res, err, notice.Withdrawn = now.it, now.res, now.err, true
+			if pipeline.IsTentative(it.Item) {
+				notice.Item = "" // kelso's own key means nothing at the service
+			}
+		}
+	}
 	actsAt := "unknown"
 	if it.ActsAt != nil {
 		actsAt = it.ActsAt.UTC().Format(time.RFC3339)
@@ -230,11 +247,24 @@ func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptI
 			// acts_at is what kelso recorded: it was moved to an earlier time.
 			k.cfg.Log.Warn("keeper: kept item released, and nobody was told", "workspace", string(wsp), "in_use", inUse,
 				"connection", it.ConnectionID, "op", it.Op, "item", it.Item, "acts_at", actsAt)
-			return false
+		} else {
+			k.cfg.Log.Info("keeper: kept item released", "connection", it.ConnectionID, "op", it.Op, "item", it.Item)
+			notice.Released, notice.ActsAt = true, time.Time{} // it was moved to an earlier time than the record's
+			k.notify(ctx, wsp, it, notice)
 		}
-		k.cfg.Log.Info("keeper: kept item released", "connection", it.ConnectionID, "op", it.Op, "item", it.Item)
-		k.notify(ctx, wsp, it, core.KeepNotice{Connection: core.ConnectionID(it.ConnectionID), Op: it.Op, Item: it.Item,
-			Since: it.RenewAt, Released: true})
+		if notice.Withdrawn { // after an ending the record is the keeper's to drop
+			if err := k.cfg.Items.Drop(ctx, wsp, it); err != nil {
+				k.cfg.Log.Error("keeper: dropping a released item", "item", it.Item, "err", err.Error())
+			}
+		}
+		return false
+	case err == nil && notice.Withdrawn:
+		k.cfg.Log.Warn("keeper: kept item ended, since the connection may not be used for it any more", "workspace", string(wsp),
+			"in_use", inUse, "connection", it.ConnectionID, "op", it.Op, "item", it.Item, "gone_already", res.Gone)
+		if inUse {
+			notice.Ended, notice.Gone = true, res.Gone
+			k.notify(ctx, wsp, it, notice)
+		}
 		return false
 	case err == nil:
 		return true
@@ -252,19 +282,54 @@ func (k *Keeper) renew(ctx context.Context, wsp core.WorkspaceID, it store.KeptI
 	var notified *time.Time
 	if inUse && k.cfg.Notifier != nil && (it.NotifiedAt == nil || !now.Before(it.NotifiedAt.Add(notifyEvery))) {
 		notified = &now
-		k.notify(ctx, wsp, it, core.KeepNotice{Connection: core.ConnectionID(it.ConnectionID), Op: it.Op, Item: it.Item,
-			Since: it.RenewAt, Code: code, Attempts: int(it.Attempts) + 1})
+		notice.Code, notice.Attempts = code, int(it.Attempts)+1
+		k.notify(ctx, wsp, it, notice)
 	}
 	level := slog.LevelWarn
 	if !inUse {
 		level = slog.LevelError
 	}
 	k.cfg.Log.Log(ctx, level, "keeper: renewal failed; retrying", "workspace", string(wsp), "in_use", inUse, "connection", it.ConnectionID,
-		"op", it.Op, "item", it.Item, "code", code, "attempts", it.Attempts+1, "next", now.Add(wait), "acts_at", actsAt)
+		"op", it.Op, "item", it.Item, "ending", notice.Withdrawn, "code", code, "attempts", it.Attempts+1, "next", now.Add(wait), "acts_at", actsAt)
 	if ferr := k.cfg.Items.Failed(ctx, wsp, it, code, now.Add(wait), notified); ferr != nil {
 		k.cfg.Log.Error("keeper: recording a failed renewal", "item", it.Item, "err", ferr.Error())
 	}
 	return false
+}
+
+// ending is what endWithdrawn did: the item as it was recorded then, and the end op's outcome.
+type ending struct {
+	it  store.KeptItem
+	res pipeline.RenewResult
+	err error
+}
+
+// endWithdrawn ends an item whose renewal was refused because the connection may not be used for it any more (40 Where it is
+// decided): kept any longer it would outlast the withdrawal, and left alone it would act by itself. The next pass asks for the
+// renewal first again, so an item that couldn't be ended is kept once somebody consents. Tried is false where the workspace lets
+// nothing be ended now; done says that nothing is left to do, since the item is gone or its connection ends (End has it).
+func (k *Keeper) endWithdrawn(ctx context.Context, wsp core.WorkspaceID, it store.KeptItem) (e ending, tried, done bool) {
+	began, resting, err := k.cfg.MayEnd(ctx, wsp)
+	if err != nil || resting != nil {
+		return e, false, false
+	}
+	// The renewal may have recorded a copy it was about to make, which goes with the item.
+	rows, err := k.cfg.Items.Of(ctx, wsp, []core.ConnectionID{core.ConnectionID(it.ConnectionID)})
+	if err != nil {
+		k.cfg.Log.Error("keeper: reading an item to end", "item", it.Item, "err", err.Error())
+		return e, false, false
+	}
+	i := slices.IndexFunc(rows, func(r store.KeptItem) bool { return rowKey(r) == rowKey(it) })
+	if i < 0 || rows[i].EndingSince != nil {
+		return e, false, true
+	}
+	it = rows[i]
+	by := keeperPrincipal(wsp, it)
+	by.ManagedEpoch, by.ManagedNarrowings = began.Stops, began.Narrowings
+	e.it = it
+	e.res, e.err = k.endOne(ctx, pipeline.Renewal{Principal: by, Connection: core.ConnectionID(it.ConnectionID), Op: it.Op,
+		Item: it.Item, Input: it.Input, Chain: it.Chain, Family: it.FamilyID, Consumer: it.Consumer})
+	return e, true, false
 }
 
 // backoff is how long to wait after so many failures before the last one.

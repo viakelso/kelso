@@ -106,10 +106,17 @@ func (w *world) oauthCallbackAnswer(b *browser, authorizeURL string) resp {
 	return b.get(r.header.Get("Location"))
 }
 
-// addGitHubAtBroker creates the GitHub connection on the broker host, the way the installer offers it: the OAuth app
-// credential and the OAuth authorization happen on the host, so no credential ever passes through a page; the local
-// operator sets a read_write ceiling; the owner then adopts it in the browser with a preset.
+// addGitHubAtBroker creates the GitHub connection on the broker host and has the owner adopt it in the browser with a
+// preset.
 func (w *world) addGitHubAtBroker(b *browser, h *brokerHost, label string) connection {
+	w.t.Helper()
+	return w.adopt(b, w.createGitHubAtBroker(b, h, label), label, "approve-writes")
+}
+
+// createGitHubAtBroker creates the GitHub connection with the broker's own commands: the OAuth app credential and the
+// OAuth authorization happen on the host, so no credential ever passes through a page; the local operator sets a
+// read_write ceiling. It returns the connection's id.
+func (w *world) createGitHubAtBroker(b *browser, h *brokerHost, label string) string {
 	w.t.Helper()
 	var rec struct {
 		ID string `json:"id"`
@@ -143,7 +150,7 @@ func (w *world) addGitHubAtBroker(b *browser, h *brokerHost, label string) conne
 	if *c.AccountID != "583231" { // fakes.GitHubUserID: the numeric id the identity probe pins
 		w.t.Fatalf("account pin %q, want the fake user's id", *c.AccountID)
 	}
-	return w.adopt(b, rec.ID, label, "approve-writes")
+	return rec.ID
 }
 
 // adopt adopts a connection a broker's local operator created (passkey step-up); its ceiling stays as stored.
