@@ -560,10 +560,13 @@ one address, a renewal can put the `Connect` and its later streams on connection
 streams are refused until the `Connect` begins anew. Beginning the `Connect` anew on the new connection once no stream is
 open would cure it; it isn't built yet. A renewed certificate that is
 due again at once means that the machine's clock is off, fast by hours or slow by more than the 5 minutes that the gateway
-dates a certificate back; the worker says so once and asks again only after an hour.
+dates a certificate back, or that the gateway's clock was ahead when it signed; the worker says so once and asks again
+only after an hour. If it was the gateway's, the worker can be without new streams for up to that hour once the gateway's
+clock is right again, as the gateway then refuses a certificate that begins in its future.
 What only a person can undo it says once, with what to do: that it was withdrawn (taking it back isn't built yet), that it
 is gone for good, or that the gateway has refused its certificate for 5 minutes, as after the workspace's CA was replaced
-(enrol again); a gateway whose database is away refuses in the same way for a while, and a `Connect` let in forgets it.
+(enrol again); a gateway whose database is away refuses in the same way for a while, and a `Connect` let in or a
+renewal forgets it.
 
 There are two ways in, and each protects somebody else:
 
