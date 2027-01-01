@@ -30,9 +30,12 @@ import (
 // device holds it so that `kelso agent token --scope` can hand it to an agent.
 const defaultScope = "ops:read ops:write catalog:read approvals:wait content:release audit:read admin:propose"
 
+const loginLineHint = "Open Connect a CLI or agent in kelso, or copy the login line at the installer's end; it includes the gateway address and identity."
+
 func init() {
 	register(&command{
 		name:    "login",
+		details: loginLineHint,
 		summary: "Sign in with the device flow; the token is bound to a DPoP key kept in the OS keychain or a 0600 file",
 		// The first login pins the gateway identity key (trust on first use, ADR-0025) unless --gateway-identity
 		// gives it. Every later connection checks that the gateway's TLS key is bound to that identity, so TLS
@@ -146,7 +149,7 @@ func runLogin(ctx context.Context, inv *invocation) error {
 		gw = inv.env.Getenv("KELSO_GATEWAY")
 	}
 	if gw == "" {
-		return clierr.Usage("--gateway is required on the first login")
+		return clierr.New("usage", clierr.ExitUsage, "--gateway is required on the first login", loginLineHint)
 	}
 	gw = trimBase(gw)
 	if err := validGatewayURL(gw); err != nil {
