@@ -281,6 +281,19 @@ func (q *Queries) TeamHandleTaken(ctx context.Context, workspaceID string, handl
 	return column_1, err
 }
 
+const teamHasOthers = `-- name: TeamHasOthers :one
+SELECT (EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = $1 AND u.id <> $2 AND u.status = 'active' AND u.account_id IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM workspace_manager m WHERE m.workspace_id = $1))::bool
+`
+
+// Whether another person is an active member, in a workspace that no app manages. A user without an account is no person.
+func (q *Queries) TeamHasOthers(ctx context.Context, workspaceID string, iD string) (bool, error) {
+	row := q.db.QueryRow(ctx, teamHasOthers, workspaceID, iD)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const teamInsertInvite = `-- name: TeamInsertInvite :one
 INSERT INTO invites (workspace_id, id, secret_hash, role_id, created_by, expires_at, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)

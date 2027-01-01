@@ -337,42 +337,14 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 			return clierr.Usage("--ttl takes a duration like 48h")
 		}
 	}
-	dir, err := filepath.Abs(inv.str("out"))
-	if err != nil {
-		return clierr.Usage("--out: " + err.Error())
-	}
-	s, err := inv.open()
-	if err != nil {
-		return err
-	}
-	if same, _ := filepath.Abs(s.store.Dir); same == dir {
-		return clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
-	}
-	if err := inv.outsideUserConfig(dir); err != nil {
-		return err
-	}
-	out := config.Store{Dir: dir}
-	unlock, err := lockLogin(ctx, out)
+	n, unlock, err := inv.agentDirectory(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if _, err := out.Tokens().Load(ctx); !errors.Is(err, kelso.ErrSignedOut) {
-		if err == nil {
-			return clierr.New("conflict", clierr.ExitOther, output.Clean(dir)+" already holds a login",
-				"choose another --out, or remove the agent's old directory first")
-		}
-		return configError(err)
-	}
-	// The agent always gets a fresh key. A dpop-key.pem left in the directory by an earlier attempt makes
-	// ChooseKeystore pick the file keystore, and the new key replaces that file.
-	ks := config.ChooseKeystore(out, inv.env.Getenv)
-	key, err := dpop.Generate()
-	if err != nil {
-		return err
-	}
+	s := n.s
 
-	body := api.CreateAgentJSONRequestBody{Name: inv.str("name"), Jkt: key.Thumbprint()}
+	body := api.CreateAgentJSONRequestBody{Name: inv.str("name"), Jkt: n.key.Thumbprint()}
 	var follow []api.FollowBundle
 	if len(fromBundle) > 0 {
 		from, err := inv.fromBundles(ctx, s, fromBundle, conns, may)
@@ -394,7 +366,7 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	if err := check(ar, err, http.StatusCreated); err != nil {
 		return err
 	}
-	n := newAgent{Agent: *ar.JSON201, s: s, key: key, out: out, ks: ks}
+	n.Agent = *ar.JSON201
 	var res map[string]any
 	if lent {
 		res, err = inv.lendAgent(ctx, n, scopes, cons, ttl)
@@ -412,6 +384,45 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	// Anything failing leaves a registered agent, also when the command was interrupted.
 	inv.takeBack(ctx, s, n.Id)
 	return err
+}
+
+// agentDirectory opens the session and takes out the directory --out for a new agent, with a fresh key that is not stored yet.
+func (inv *invocation) agentDirectory(ctx context.Context) (n newAgent, unlock func(), err error) {
+	dir, err := filepath.Abs(inv.str("out"))
+	if err != nil {
+		return n, nil, clierr.Usage("--out: " + err.Error())
+	}
+	s, err := inv.open()
+	if err != nil {
+		return n, nil, err
+	}
+	if same, _ := filepath.Abs(s.store.Dir); same == dir {
+		return n, nil, clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
+	}
+	if err := inv.outsideUserConfig(dir); err != nil {
+		return n, nil, err
+	}
+	out := config.Store{Dir: dir}
+	if unlock, err = lockLogin(ctx, out); err != nil {
+		return n, nil, err
+	}
+	if _, err := out.Tokens().Load(ctx); !errors.Is(err, kelso.ErrSignedOut) {
+		unlock()
+		if err == nil {
+			return n, nil, clierr.New("conflict", clierr.ExitOther, output.Clean(dir)+" already holds a login",
+				"choose another --out, or remove the agent's old directory first")
+		}
+		return n, nil, configError(err)
+	}
+	// The agent always gets a fresh key. A dpop-key.pem left in the directory by an earlier attempt makes
+	// ChooseKeystore pick the file keystore, and the new key replaces that file.
+	ks := config.ChooseKeystore(out, inv.env.Getenv)
+	key, err := dpop.Generate()
+	if err != nil {
+		unlock()
+		return n, nil, err
+	}
+	return newAgent{s: s, key: key, out: out, ks: ks}, unlock, nil
 }
 
 // takeBack removes an agent whose setup failed, which revokes any family already issued, and says how if that fails too.
@@ -518,6 +529,9 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, co
 	if kept {
 		body.UntilEnded = &kept
 	}
+	if me, err := n.s.api().GetMeWithResponse(ctx); check(me, err, http.StatusOK) == nil && me.JSON200.WithOthers != nil { // only a hint: never a reason to stop
+		inv.note("It is yours and ends when you leave the workspace. For automation that has to outlast a person, make it the workspace's from the start: an owner or admin does that with `kelso team agent add`.")
+	}
 	l, toks, err := inv.ownLogin(ctx, n.s, n.Agent, body)
 	if err != nil {
 		return nil, err
@@ -580,11 +594,15 @@ func (inv *invocation) ownLogin(ctx context.Context, s *session, a api.Agent, bo
 	if err := check(r, err, http.StatusCreated); err != nil {
 		return nil, nil, err
 	}
-	l := r.JSON201
-	if body.May != nil && l.May == nil {
+	if body.May != nil && r.JSON201.May == nil {
 		return nil, nil, clierr.New("unsupported", clierr.ExitOther, "this gateway doesn't know limits for single connections, and made a login without them",
 			"update the gateway, or give --read-only")
 	}
+	return r.JSON201, tokensOf(r.JSON201), nil
+}
+
+// tokensOf are the refresh tokens of a login as the CLI stores them.
+func tokensOf(l *api.AgentLogin) *kelso.Tokens {
 	toks := &kelso.Tokens{Session: deref(l.Session)}
 	for _, res := range []string{kelso.ResourceAPI, kelso.ResourceMCP} {
 		switch rt := l.RefreshTokens[res]; {
@@ -595,7 +613,7 @@ func (inv *invocation) ownLogin(ctx context.Context, s *session, a api.Agent, bo
 			toks.Exchanged = map[string]string{res: rt}
 		}
 	}
-	return l, toks, nil
+	return toks
 }
 
 // lendAgent gives the agent a part of this CLI's own login (05 Delegation), and returns what to print. An error means that the agent

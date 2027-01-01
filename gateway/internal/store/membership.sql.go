@@ -10,6 +10,32 @@ import (
 	"time"
 )
 
+const memberActiveAgents = `-- name: MemberActiveAgents :many
+SELECT id FROM agents WHERE workspace_id = $1 AND id = ANY($2::text[]) AND status = 'active'
+  AND owner_user_id IS NULL AND parent_id = $1
+`
+
+// The ids among @ids of active agents that belong to the workspace itself.
+func (q *Queries) MemberActiveAgents(ctx context.Context, workspaceID string, ids []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, memberActiveAgents, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const memberActiveUsers = `-- name: MemberActiveUsers :many
 SELECT id FROM users WHERE workspace_id = $1 AND id = ANY($2::text[]) AND status = 'active'
 `
@@ -233,9 +259,10 @@ func (q *Queries) MemberLeavingCounts(ctx context.Context, workspaceID string, u
 }
 
 const memberListConnectionMembers = `-- name: MemberListConnectionMembers :many
-SELECT m.principal_id, u.status AS user_status, r.name AS role_name
+SELECT m.principal_id, u.status AS user_status, a.status AS agent_status, r.name AS role_name
 FROM connection_members m LEFT JOIN roles r ON r.workspace_id = m.workspace_id AND r.id = m.role_id
      LEFT JOIN users u ON u.workspace_id = m.workspace_id AND u.id = m.principal_id
+     LEFT JOIN agents a ON a.workspace_id = m.workspace_id AND a.id = m.principal_id
 WHERE m.workspace_id = $1 AND m.connection_id = $2
 ORDER BY m.principal_id, r.name
 `
@@ -243,11 +270,12 @@ ORDER BY m.principal_id, r.name
 type MemberListConnectionMembersRow struct {
 	PrincipalID *string
 	UserStatus  *string
+	AgentStatus *string
 	RoleName    *string
 }
 
-// The members of a connection: users (principal_id, with the user's status) and roles (role_id, with the role's
-// name).
+// The members of a connection: users (principal_id, with the user's status), agents of the workspace (principal_id, with the
+// agent's status) and roles (role_id, with the role's name).
 func (q *Queries) MemberListConnectionMembers(ctx context.Context, workspaceID string, connectionID string) ([]MemberListConnectionMembersRow, error) {
 	rows, err := q.db.Query(ctx, memberListConnectionMembers, workspaceID, connectionID)
 	if err != nil {
@@ -257,7 +285,12 @@ func (q *Queries) MemberListConnectionMembers(ctx context.Context, workspaceID s
 	items := []MemberListConnectionMembersRow{}
 	for rows.Next() {
 		var i MemberListConnectionMembersRow
-		if err := rows.Scan(&i.PrincipalID, &i.UserStatus, &i.RoleName); err != nil {
+		if err := rows.Scan(
+			&i.PrincipalID,
+			&i.UserStatus,
+			&i.AgentStatus,
+			&i.RoleName,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

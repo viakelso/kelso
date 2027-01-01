@@ -28,6 +28,8 @@ type PolicyStore struct {
 	// DefaultLocks records the default locks EnsureConnection was given, by label.
 	DefaultLocks map[string][]core.DefaultLock
 	Widening     func(prevSource, nextSource string) bool
+	// RulesAboutRoles answers RoleRules (nil: none).
+	RulesAboutRoles func(source string, cons []core.ConnectionRef) []core.RoleRule
 	// TestResult is returned by Test.
 	TestResult core.PolicyTestResult
 	// CheckResult is returned by Check (a valid draft with no findings when zero); Drafted is returned by DraftRule
@@ -198,6 +200,14 @@ func document(source string) json.RawMessage {
 	}
 	b, _ := json.Marshal(source)
 	return b
+}
+
+// RoleRules implements core.PolicyStore.
+func (s *PolicyStore) RoleRules(_ context.Context, _ core.WorkspaceID, source string, cons []core.ConnectionRef) ([]core.RoleRule, error) {
+	if s.RulesAboutRoles == nil {
+		return nil, nil
+	}
+	return s.RulesAboutRoles(source, cons), nil
 }
 
 // Coverage implements core.PolicyStore.

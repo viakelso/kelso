@@ -347,12 +347,20 @@ This will be the first public release. **There is no upgrade path from an instal
   calling go on with names. Update the CLI together with the gateway.
 - In a policy condition `connection.label` is gone; use `connection.id`.
 - A policy rule, a data rule and a condition can name whose the caller is with `principal.of`: `person`, or `workspace` for an
-  agent that belongs to the workspace and has no person behind it. Nothing makes such an agent yet. It has no role: a rule about
-  roles that refuses or asks will hold for it, and one that allows won't. Add `of: person` to a rule that is meant for people
-  ([An agent of the workspace has no role](docs/design/07-policy-model.md#no-role)).
+  agent that belongs to the workspace and has no person behind it. It has no role: a rule about roles that refuses or asks holds
+  for it, and one that allows doesn't. Add `of: person` to a rule that is meant for people
+  ([An agent of the workspace has no role](docs/design/07-policy-model.md#no-role)). `kelso policy explain --as-workspace-agent`
+  explains a call as such an agent's.
 
 ### People and apps
 
+- An agent can belong to the workspace instead of a person, for automation that has to go on when people leave. An owner or
+  admin makes it, on the Team page or with `kelso team agent add`, and chooses its shared connections, or all of them. Its
+  requests go to whoever the rule names, and news of its access to the owners and admins. It can have no watches or
+  subscriptions yet. Giving it more takes a passkey; taking connections away and ending it don't. If its access ends because
+  nothing used it, a new key brings it back. A connection's member list can name it (`agents`, `kelso connections members
+  --agents`). **Update all gateways of an installation together** before you make one: an older gateway doesn't know such an
+  agent.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where

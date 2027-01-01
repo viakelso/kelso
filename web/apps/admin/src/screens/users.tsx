@@ -232,12 +232,17 @@ export function Held({ a, what }: { a: Approval; what?: string }) {
 }
 
 /** TeamTabs switches between the team's pages; an owner's or admin's session also gets the invites. */
-export function TeamTabs({ current }: { current: "members" | "invites" | "connections" }) {
-  const { me } = useSession();
+export function TeamTabs({ current }: { current: "members" | "invites" | "connections" | "agents" }) {
+  const { api, me } = useSession();
+  // Alone in the workspace there is nobody to outlast, so the page shows only while there are such agents.
+  const runs = isManager(me);
+  const alone = runs && !me?.with_others && current !== "agents";
+  const left = useLoad(async () => (alone ? (await api.listWorkspaceAgents()).items.length > 0 : false), [api, alone]);
   const tabs = [
     { to: "/team", key: "members", label: "Members", show: true },
     { to: "/team/invites", key: "invites", label: "Invites", show: isManager(me) },
     { to: "/team/connections", key: "connections", label: "Connection access", show: true },
+    { to: "/team/agents", key: "agents", label: "Agents of the workspace", show: runs && (!alone || left.data === true) },
   ] as const;
   return (
     <nav aria-label="Team" className="inline-flex max-w-full flex-wrap rounded-lg border border-input bg-muted/50 p-0.5">

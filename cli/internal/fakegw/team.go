@@ -33,6 +33,8 @@ type TeamState struct {
 	// PersonalWidens makes a PUT of an owner's entry a widening (step-up required).
 	PersonalWidens bool
 	Followed       []string // the connections that follow the workspace again
+	// WithOthers is what the caller's own description says of colleagues; nil alone in the workspace.
+	WithOthers *bool
 	// LastOwner refuses leaving and removal with last_owner.
 	LastOwner bool
 	// ConfirmChangedAfterRead changes the confirmation settings right after a GET answers them.
@@ -40,6 +42,13 @@ type TeamState struct {
 	// EchoSecret refuses an identity provider change with invalid_input whose message and detail echo its client_secret,
 	// as a careless gateway or proxy might: the CLI must mask it.
 	EchoSecret bool
+
+	// Agents are the workspace's own; AgentsDid is what the CLI asked for and the gateway then did, with the bodies.
+	Agents    []gen.WorkspaceAgent
+	AgentsDid []string
+	LeavesOut []string // the ids of connections whose member list doesn't name a new agent
+	// AgentRules is the answer to which rules about roles hold for one.
+	AgentRules []gen.AgentRule
 
 	// What the routes received, in order.
 	Patches     []gen.TeamUserPatch
@@ -289,6 +298,11 @@ func (g *Gateway) PutConnectionMembers(_ context.Context, req gen.PutConnectionM
 	for _, u := range req.Body.Users {
 		widens = widens || (!old.Everyone && !slices.Contains(old.Users, u))
 	}
+	if req.Body.Agents != nil {
+		for _, a := range *req.Body.Agents {
+			widens = widens || (!old.Everyone && (old.Agents == nil || !slices.Contains(*old.Agents, a)))
+		}
+	}
 	if !g.stepped(req.Params.KelsoStepUp, widens, kelso.StepUpRequest{Method: "PUT", Route: "/v1/admin/connections/{connection}/members",
 		Params: map[string]string{"connection": req.Connection}, Body: bodyMap(req.Body)}) {
 		return gen.PutConnectionMembersdefaultApplicationProblemPlusJSONResponse{Body: teamProblem("step_up_required", 401, ""), StatusCode: 401}, nil
@@ -297,6 +311,9 @@ func (g *Gateway) PutConnectionMembers(_ context.Context, req gen.PutConnectionM
 	defer g.mu.Unlock()
 	if g.Team.Members == nil {
 		g.Team.Members = map[string]gen.ConnectionMembers{}
+	}
+	if req.Body.Agents == nil && !req.Body.Everyone {
+		req.Body.Agents = old.Agents
 	}
 	g.Team.Members[req.Connection] = *req.Body
 	return gen.PutConnectionMembers200JSONResponse(*req.Body), nil

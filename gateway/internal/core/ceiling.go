@@ -109,13 +109,20 @@ func (c *AppCeiling) Loosest(categories []string) (Outcome, string) {
 }
 
 // MissingScope refuses a request whose caller lacks a scope. In a managed workspace it says when the ceiling is what leaves
-// it out, because then no other token would help.
+// it out, because then no other token would help. For an agent of the workspace it says so of events, which none of them gets.
 func MissingScope(p Principal, scope string) *kelso.Error {
 	if p.Ceiling != nil && !p.Ceiling.AllowsScope(scope) {
 		return &kelso.Error{Code: problem.CeilingDenied, Detail: scope, Layer: kelso.LayerOperator}
 	}
+	if p.Of() == OfWorkspace && (scope == ScopeEventsWatch || scope == ScopeEventsRead) {
+		return kelso.New(problem.InsufficientScope, scope+NoEventsForWorkspaceAgents)
+	}
 	return kelso.New(problem.InsufficientScope, scope)
 }
+
+// NoEventsForWorkspaceAgents follows the scope in the refusal.
+const NoEventsForWorkspaceAgents = ": an agent of the workspace has no watches, subscriptions or events yet, and no other login of it changes that; " +
+	"a person's agent can have them"
 
 // RawNeedsWrite refuses a raw request that isn't recognised as a read to a login without ops:write (MissingScope). The
 // detail starts with the scope, as every missing scope's does, and says who can give it.

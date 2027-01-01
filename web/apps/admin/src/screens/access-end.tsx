@@ -80,8 +80,14 @@ export function AccessEnd({ holder, name, access, lang = "en", onDone }: { holde
 }
 
 /** Again is what a person does to give an access again. */
-function Again({ holder, lang }: { holder: string; lang: Lang }) {
+function Again({ holder, ofWorkspace, lang }: { holder: string; ofWorkspace?: boolean | undefined; lang: Lang }) {
   const t = accessEndText[lang];
+  if (ofWorkspace)
+    return (
+      <Link to="/team/agents" className="underline underline-offset-2">
+        {t.againOfWorkspace}
+      </Link>
+    );
   if (holder.startsWith("app_")) return t.againApp;
   if (!holder.startsWith("agt_")) return t.againDevice;
   return (
@@ -108,9 +114,10 @@ export function Ended({ lang = "en" }: { lang?: Lang }) {
           <span className="font-medium">
             <PlainText escaped={a.name || a.holder} max={64} />
           </span>{" "}
+          {a.of_workspace ? `${t.ofWorkspace} ` : null}
           {t.endedAt(when(a.ended_at), a.reason)}{" "}
           <span className="text-muted-foreground">
-            <Again holder={a.holder} lang={lang} />
+            <Again holder={a.holder} ofWorkspace={a.of_workspace} lang={lang} />
           </span>
         </li>
       ))}
@@ -152,7 +159,8 @@ export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
   // Agents set up on one day end on one day: a long list would hide the rest of the home page.
   const more = soon.slice(shownSoon);
   const apps = more.filter((a) => a.holder.startsWith("app_")).length;
-  const devices = more.length - apps;
+  const shared = more.filter((a) => a.of_workspace).length;
+  const devices = more.length - apps - shared;
   return (
     <section aria-labelledby="ending-soon" data-testid="ending-soon" className="flex flex-col gap-3 rounded-xl border border-warning-foreground/30 bg-warning/40 p-4 shadow-sm">
       <div>
@@ -165,12 +173,12 @@ export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
         {soon.slice(0, shownSoon).map((a) => (
           <li key={a.holder} className="flex flex-col gap-1 text-sm">
             <span className="font-medium">
-              <PlainText escaped={a.name || a.holder} max={64} />
+              <PlainText escaped={a.name || a.holder} max={64} /> {a.of_workspace ? t.ofWorkspace : null}
             </span>
             <AccessEnd holder={a.holder} name={a.name || a.holder} access={a.access} lang={lang} />
             {a.access.unless_used ? null : (
               <span className="text-muted-foreground">
-                <Again holder={a.holder} lang={lang} />
+                <Again holder={a.holder} ofWorkspace={a.of_workspace} lang={lang} />
               </span>
             )}
           </li>
@@ -181,6 +189,11 @@ export function EndingSoon({ lang = "en" }: { lang?: Lang }) {
           {devices ? (
             <Link to="/devices" className="underline underline-offset-2">
               {t.moreDevices(devices)}
+            </Link>
+          ) : null}
+          {shared ? (
+            <Link to="/team/agents" className="underline underline-offset-2">
+              {t.moreOfWorkspace(shared)}
             </Link>
           ) : null}
           {apps ? (

@@ -2600,6 +2600,21 @@ func (e ExplainPrincipalKind) Valid() bool {
 	}
 }
 
+// Defines values for ExplainPrincipalOf.
+const (
+	ExplainPrincipalOfWorkspace ExplainPrincipalOf = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the ExplainPrincipalOf enum.
+func (e ExplainPrincipalOf) Valid() bool {
+	switch e {
+	case ExplainPrincipalOfWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExplanationOutcome.
 const (
 	ExplanationOutcomeAllow    ExplanationOutcome = "allow"
@@ -4547,6 +4562,24 @@ func (e WatchStatus) Valid() bool {
 	}
 }
 
+// Defines values for WorkspaceAgentCreateResources.
+const (
+	WorkspaceAgentCreateResourcesApi WorkspaceAgentCreateResources = "api"
+	WorkspaceAgentCreateResourcesMcp WorkspaceAgentCreateResources = "mcp"
+)
+
+// Valid indicates whether the value is a known member of the WorkspaceAgentCreateResources enum.
+func (e WorkspaceAgentCreateResources) Valid() bool {
+	switch e {
+	case WorkspaceAgentCreateResourcesApi:
+		return true
+	case WorkspaceAgentCreateResourcesMcp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkspaceLimitSetting.
 const (
 	JoinersPerApproval           WorkspaceLimitSetting = "joiners_per_approval"
@@ -4902,6 +4935,9 @@ type AccessLimitsPreview struct {
 
 	// Own The caller's own, the nearest end first.
 	Own []EndingAccess `json:"own"`
+
+	// WorkspaceAgents How many agents of the workspace, which are no member's.
+	WorkspaceAgents int `json:"workspace_agents"`
 }
 
 // AccessLimitsView defines model for AccessLimitsView.
@@ -5031,6 +5067,41 @@ type AgentPage struct {
 
 	// Next Opaque cursor; absent when complete.
 	Next *string `json:"next,omitempty"`
+}
+
+// AgentRule defines model for AgentRule.
+type AgentRule struct {
+	// Agents The names of the agents it holds for; empty for a choice of connections.
+	Agents []string `json:"agents"`
+
+	// Connections The names of the connections that it is about.
+	Connections []string `json:"connections"`
+
+	// Data It is a rule about data (masking.rules).
+	Data bool `json:"data"`
+
+	// Outcome deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask.
+	Outcome string `json:"outcome"`
+
+	// Rule The rule's id, or the name of a rule about data.
+	Rule string `json:"rule"`
+}
+
+// AgentRules defines model for AgentRules.
+type AgentRules struct {
+	Rules []AgentRule `json:"rules"`
+}
+
+// AgentRulesQuery defines model for AgentRulesQuery.
+type AgentRulesQuery struct {
+	// Connections Shared connections, by id or name, that an agent is to get.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, in place of connections.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Source A draft policy document as YAML; the active version without it.
+	Source *string `json:"source,omitempty"`
 }
 
 // App defines model for App.
@@ -7040,6 +7111,9 @@ type ConnectionLock struct {
 
 // ConnectionMembers defines model for ConnectionMembers.
 type ConnectionMembers struct {
+	// Agents The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those that are listed stay; an empty list takes them off.
+	Agents *[]string `json:"agents,omitempty"`
+
 	// Everyone Every member of the workspace may use it (the default).
 	Everyone bool     `json:"everyone"`
 	Users    []string `json:"users"`
@@ -7490,6 +7564,9 @@ type EndedAccess struct {
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
+	// OfWorkspace As for EndingAccess. Seen by one owner or admin, it is seen for all.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
+
 	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 	Reason EndedAccessReason `json:"reason"`
 }
@@ -7507,6 +7584,9 @@ type EndingAccess struct {
 
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
+
+	// OfWorkspace It is an agent of the workspace, which the caller looks after as an owner or admin.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
 }
 
 // ErrorCode Stable error code; the registry is api/problem.
@@ -7547,11 +7627,17 @@ type ExplainPrincipal struct {
 	App   *string               `json:"app,omitempty"`
 	Kind  *ExplainPrincipalKind `json:"kind,omitempty"`
 	Level *Level                `json:"level,omitempty"`
-	Roles *[]string             `json:"roles,omitempty"`
+
+	// Of As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+	Of    *ExplainPrincipalOf `json:"of,omitempty"`
+	Roles *[]string           `json:"roles,omitempty"`
 }
 
 // ExplainPrincipalKind defines model for ExplainPrincipal.Kind.
 type ExplainPrincipalKind string
+
+// ExplainPrincipalOf As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+type ExplainPrincipalOf string
 
 // ExplainRequest defines model for ExplainRequest.
 type ExplainRequest struct {
@@ -7679,6 +7765,21 @@ type FollowBundle struct {
 
 	// Version The version the user was shown. If the bundle has changed since, conflict.
 	Version int32 `json:"version"`
+}
+
+// GivenConnection defines model for GivenConnection.
+type GivenConnection struct {
+	Connector string `json:"connector"`
+	Id        string `json:"id"`
+
+	// Label Display-escaped.
+	Label string `json:"label"`
+
+	// May What it may do there; absent when it has no limit of its own.
+	May *[]ActionCategory `json:"may,omitempty"`
+
+	// Usable False while the connection is off or has a list of members without the agent.
+	Usable bool `json:"usable"`
 }
 
 // Hash SHA-256, base64url without padding (43 characters).
@@ -8569,8 +8670,11 @@ type Me struct {
 	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
 
 	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
-	Use       Use    `json:"use"`
-	Workspace string `json:"workspace"`
+	Use Use `json:"use"`
+
+	// WithOthers Somebody else is an active member of the workspace too, so automation can be made to outlast the caller (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an app manages.
+	WithOthers *bool  `json:"with_others,omitempty"`
+	Workspace  string `json:"workspace"`
 }
 
 // MeKind defines model for Me.Kind.
@@ -10478,6 +10582,90 @@ type WorkSession struct {
 	Taint     Taint     `json:"taint"`
 }
 
+// WorkspaceAgent defines model for WorkspaceAgent.
+type WorkspaceAgent struct {
+	// Access When its access ends; absent when it has none any more.
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AwaitsKey True while it waits for a new key: nothing of it works until then.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
+	// Connections What it was given by name; empty with every_shared.
+	Connections []GivenConnection `json:"connections"`
+	CreatedAt   Time              `json:"created_at"`
+	EveryShared bool              `json:"every_shared"`
+	Id          string            `json:"id"`
+
+	// LastAddress The address of its last token refresh. Display-escaped.
+	LastAddress *string `json:"last_address,omitempty"`
+	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
+
+	// Name Display-escaped.
+	Name string `json:"name"`
+
+	// Responsible The user to ask about it, at first who made it. It gives them no right, and they may have left.
+	Responsible *string `json:"responsible,omitempty"`
+
+	// Scopes The scopes of its living logins
+	Scopes []string `json:"scopes"`
+
+	// Stopped True when its work session was closed: it doesn't work again.
+	Stopped *bool `json:"stopped,omitempty"`
+}
+
+// WorkspaceAgentChoice What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
+type WorkspaceAgentChoice struct {
+	// Connections The shared connections it may use, each by its id.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+}
+
+// WorkspaceAgentCreate defines model for WorkspaceAgentCreate.
+type WorkspaceAgentCreate struct {
+	// Connections The shared connections it may use, each by its id. Either these or every_shared has to be there.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared As in WorkspaceAgentChoice.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Jkt RFC 7638 thumbprint of the agent's DPoP key
+	Jkt string `json:"jkt"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// Name Letters, digits and . _ -
+	Name string `json:"name"`
+
+	// Ops The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
+
+	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
+	Resources *[]WorkspaceAgentCreateResources `json:"resources,omitempty"`
+
+	// Scopes Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing.
+	Scopes *[]string `json:"scopes,omitempty"`
+
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent.
+	UntilEnded *bool `json:"until_ended,omitempty"`
+}
+
+// WorkspaceAgentCreateResources defines model for WorkspaceAgentCreate.Resources.
+type WorkspaceAgentCreateResources string
+
+// WorkspaceAgentList defines model for WorkspaceAgentList.
+type WorkspaceAgentList struct {
+	Items []WorkspaceAgent `json:"items"`
+}
+
 // WorkspaceLimit defines model for WorkspaceLimit.
 type WorkspaceLimit struct {
 	// Default The gateway's default
@@ -10705,6 +10893,24 @@ type OauthRevokeFormdataBodyTokenTypeHint string
 // OauthTokenParams defines parameters for OauthToken.
 type OauthTokenParams struct {
 	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
+// CreateWorkspaceAgentParams defines parameters for CreateWorkspaceAgent.
+type CreateWorkspaceAgentParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// SetWorkspaceAgentConnectionsParams defines parameters for SetWorkspaceAgentConnections.
+type SetWorkspaceAgentConnectionsParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ResetWorkspaceAgentKeyParams defines parameters for ResetWorkspaceAgentKey.
+type ResetWorkspaceAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // ListAppsParams defines parameters for ListApps.
@@ -11755,6 +11961,15 @@ type OauthRevokeFormdataRequestBody OauthRevokeFormdataBody
 
 // OauthTokenFormdataRequestBody defines body for OauthToken for application/x-www-form-urlencoded ContentType.
 type OauthTokenFormdataRequestBody = TokenForm
+
+// CreateWorkspaceAgentJSONRequestBody defines body for CreateWorkspaceAgent for application/json ContentType.
+type CreateWorkspaceAgentJSONRequestBody = WorkspaceAgentCreate
+
+// PreviewAgentRulesJSONRequestBody defines body for PreviewAgentRules for application/json ContentType.
+type PreviewAgentRulesJSONRequestBody = AgentRulesQuery
+
+// SetWorkspaceAgentConnectionsJSONRequestBody defines body for SetWorkspaceAgentConnections for application/json ContentType.
+type SetWorkspaceAgentConnectionsJSONRequestBody = WorkspaceAgentChoice
 
 // RegisterAppJSONRequestBody defines body for RegisterApp for application/json ContentType.
 type RegisterAppJSONRequestBody = AppRegistration

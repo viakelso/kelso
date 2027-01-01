@@ -8,10 +8,12 @@ import (
 	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/reach"
 	"viakelso.com/kelso/pkg/appuse"
+	"viakelso.com/kelso/pkg/grant"
 )
 
 // Nobody is asked to approve a call that the broker would refuse anyway, and its caller learns at once who can change that. One
@@ -56,6 +58,35 @@ func TestACallNobodyAgreedToIsntHeld(t *testing.T) {
 				t.Errorf("denied: %v", err)
 			}
 		})
+	}
+}
+
+// An agent of the workspace has no person, and the workspace's consent is still asked for it, and the log says for whom it called.
+func TestAWorkspaceAgentsCallNeedsTheWorkspacesConsent(t *testing.T) {
+	w := newWorld(t)
+	w.router.Func, w.policy.Func = okRepo, allowAll
+	p := w.principal()
+	p.ID, p.Kind, p.Family = "agt_nightly", ids.KindAgent, "fam_nightly"
+	p.Chain = core.Chain{IDs: []core.PrincipalID{p.ID}}
+	for _, c := range []struct {
+		name    string
+		entries []appuse.SlotEntry
+		sent    int
+	}{
+		{"the workspace agreed", []appuse.SlotEntry{{Workspace: true}}, 1},
+		{"it withdrew", []appuse.SlotEntry{{Workspace: true, Withdrawn: true}}, 0},
+		{"for a product only", []appuse.SlotEntry{{Apps: []string{"app_planner"}}}, 0},
+	} {
+		w.agreed(c.entries...)
+		before := len(w.router.Requests)
+		_, err := w.p.Call(t.Context(), pipeline.CallRequest{Principal: p, Connection: "work-github", Op: "github.repo.get", Input: []byte(`{"owner":"acme","name":"api"}`)})
+		if (err == nil) != (c.sent > 0) || err != nil && consents.Withheld(err) == nil || len(w.router.Requests)-before != c.sent {
+			t.Errorf("%s: %v, sent %d", c.name, err, len(w.router.Requests)-before)
+		}
+		es := w.audit.Entries()
+		if got := es[len(es)-1].Fields["consumer"]; got != grant.ConsumerPrograms {
+			t.Errorf("%s: the log has it for %v", c.name, got)
+		}
 	}
 }
 
