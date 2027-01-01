@@ -416,8 +416,10 @@ These are tested and release-blocking:
   ([06](06-broker-protocol-and-grants.md#a-credential-is-for-one-destination)), cleared on submit, on unmount and when
   those servers change, and sent once. A canary test plants known secrets through every write route and asserts they never appear
   in responses, logs, rendered pages or browser storage, raw or encoded.
-- **Step-up dialog:** the admin shows its own dialog with the summary of the exact change before the OS passkey
-  prompt. The gateway logs that summary with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
+- **Step-up dialog:** permission-setting reasons use plain English instead of configuration paths. Connection, action,
+  pattern and tool identifiers stay quoted; every reason stays present, and an unknown reason stays whole. The admin
+  shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary
+  with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
   so the dialog is what tells the user which action they are confirming. For a loosening of what agents may do (the
   permission settings, activating a policy version) the gateway's step-up options also carry every reason it
   loosens, in the page's language; the dialog lists them in full under its own account of the change, as what the
