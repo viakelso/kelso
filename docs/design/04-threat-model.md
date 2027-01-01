@@ -314,7 +314,9 @@ renewals and each batch and delivery; a disconnected broker may continue service
 ends (at most 24 hours), but that work is not handed out under ended authority. Source removal and stop epochs
 prevent an app restart from silently reviving an ended watch ([23](23-events-and-watches.md#source-records)).
 Event delivery and ordinary reads choose the same taint session: agents raise their writing session, and a
-managing app's own tokens use its live automation setting, including tokens issued before it changed.
+managing app's own tokens use its live automation setting, including tokens issued before it changed. The session and
+read references are marked for only the events selected at the final hand-out, after its last live check; unread
+stream buffers and refused deliveries create neither mark.
 
 Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
 workspaces for customers who have no kelso account. Management, the user assertion grant and client-signed approvals

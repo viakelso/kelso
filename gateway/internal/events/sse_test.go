@@ -874,8 +874,7 @@ func TestACountThatTookTooLongIsTriedAgain(t *testing.T) {
 			prepared, stalled := false, false
 			w = newWorld(t, func(cfg *events.QueueConfig) {
 				cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = recheck, time.Minute, 1
-				raise := cfg.Taints
-				cfg.Taints = onRaise{raise, func() { prepared = true }}
+				cfg.Delivery = endingPolicy{end: func() { prepared = true }}
 				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
 					if prepared && !stalled { // the last check before the count
 						stalled = true
@@ -925,8 +924,7 @@ func TestATokenThatExpiresBeforeTheCountGetsNothing(t *testing.T) {
 			prepared, freed := false, make(chan struct{})
 			w = newWorld(t, func(cfg *events.QueueConfig) {
 				cfg.Clock, cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = core.SystemClock{}, 10*time.Minute, time.Minute, 1
-				raise := cfg.Taints
-				cfg.Taints = onRaise{raise, func() { prepared = true }}
+				cfg.Delivery = endingPolicy{end: func() { prepared = true }}
 				cfg.Access = func(_ context.Context, p core.Principal) (core.Principal, error) {
 					if prepared && p.TokenExpiresAt.Equal(expires) { // the last check before the count
 						resume := storetest.StallTable(t, w.db, "event_queue")
@@ -951,17 +949,6 @@ func TestATokenThatExpiresBeforeTheCountGetsNothing(t *testing.T) {
 			}
 		})
 	}
-}
-
-// onRaise calls raised after a reader's session was marked with what was prepared for it.
-type onRaise struct {
-	core.TaintTracker
-	raised func()
-}
-
-func (o onRaise) RaiseTo(ctx context.Context, wsp core.WorkspaceID, s core.SessionID, t core.Taint) error {
-	defer o.raised()
-	return o.TaintTracker.RaiseTo(ctx, wsp, s, t)
 }
 
 // lateSource is a DeliveryPolicy whose answer about one source always comes too late.

@@ -1212,7 +1212,11 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
 
 - **Intake records, delivery taints.** Intake computes each event's taint for its subscriber and stores it with the
   event. Nothing is tainted at intake; a session is raised only when an event is **delivered** to it (returned by a
-  pull, a long-poll or the stream), because only then has anything read it.
+  pull, a long-poll or the stream), because only then has anything read it. The final hand-out selects the page or
+  individual stream event and uses the principal from its last live check to choose the session. Events left in a
+  stream buffer, refused at that check or taken by another reader raise no session and create no read reference.
+  The selected references are recorded with their delivery count; the session mark must succeed before the events go
+  out. A failed mark returns nothing and takes its count back. Repeated delivery never lowers a session's mark.
 - **Reader session.** Each subscription has a reader session: a work session of its owning chain that its
   deliveries raise. Whether anything writes under it depends on the subscriber:
   - an **agent**, a **PAT** or an app registered as `automation: automated` (a model reads events under the app's own
