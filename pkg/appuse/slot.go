@@ -5,8 +5,8 @@ import (
 	"strconv"
 )
 
-// Slot is what a broker knows of one slot's credential for a use that isn't bound: for whom people agreed to it, and who
-// withdrew. The broker decides by it and reports it, so that the gateway decides the same about what came by the credential.
+// Slot is what a broker knows of one slot's credential: whose app made it, for whom people agreed to it, and who withdrew.
+// The broker decides by it and reports it, so that the gateway decides the same about what came by the credential.
 // It names kelso's own apps and no product of the host's list.
 type Slot struct {
 	Mode     Mode        `json:"mode"`
@@ -16,7 +16,22 @@ type Slot struct {
 	Caller   Caller      `json:"caller"`
 	Scopes   []string    `json:"scopes"` // as in Credential
 	Entries  []SlotEntry `json:"entries"`
+	// App is whose app made the credential. "", and any other value, isn't known.
+	App Whose `json:"app,omitempty"`
+	// OwnHistories: the host opened histories to the organisations' own apps at this service (Host.OwnHistories).
+	OwnHistories bool `json:"own_histories,omitempty"`
 }
+
+// Whose is whose an app is.
+type Whose string
+
+// Values of Whose.
+const (
+	OwnApp    Whose = "own"     // the workspace's
+	SharedApp Whose = "shared"  // the host's, for several workspaces
+	SoleApp   Whose = "product" // that of the managed workspace's one consumer
+	OtherApp  Whose = "other"   // another product's
+)
 
 // Caller is how a slot tells who uses it.
 type Caller string
@@ -38,12 +53,27 @@ type SlotEntry struct {
 	Earlier   bool     `json:"earlier,omitempty"`
 }
 
-// Decide says whether whoever signed names (grant.Action.Consumer, "" when it isn't known) may use the slot for an operation
-// with these scopes (Use.Scopes).
-func (s Slot) Decide(signed string, scopes []string) Reason {
+// Decide says whether whoever signed names (grant.Action.Consumer, "" when it isn't known) may use the slot for use.
+func (s Slot) Decide(signed string, use Use) Reason {
 	c, who := s.credential(signed)
-	// No service's uses are bound to its app yet (40 Turning a service on), so the app is left out: nothing asks for it.
-	return Decide(c, who, Use{Free: true, Scopes: scopes}, Host{Read: !s.NoList}, s.Mode)
+	const service = "s" // a slot is of one service, so any name does
+	c.App = App{Service: service, Client: "c"}
+	host := Host{Read: !s.NoList}
+	if s.OwnHistories {
+		host.OwnHistories = []string{service}
+	}
+	switch s.App {
+	case OwnApp:
+	case SharedApp:
+		host.Apps = []HostApp{{App: c.App}}
+	case SoleApp:
+		host.Apps = []HostApp{{App: c.App, Product: "sole"}}
+	case OtherApp:
+		host.Apps = []HostApp{{App: c.App, Product: "other"}}
+	default:
+		c.App.Client = ""
+	}
+	return Decide(c, who, use, host, s.Mode)
 }
 
 // Kept says whether whoever signed names may still have what came by the slot while it was permitted (Use.Made).

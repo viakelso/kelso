@@ -385,6 +385,29 @@ func TestConnectionsWarnAboutAnAdminToken(t *testing.T) {
 	}
 }
 
+// Somebody reads why whole histories are closed on a connection before they try, including where this account is unsupported.
+func TestConnectionsShowSaysWhatHistoryNeeds(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	for reason, detail := range map[string]string{
+		"own_app_not_enabled":  "whoever runs kelso can open it",
+		"broker_state_unknown": "kelso doesn't know it yet; check whether its broker is connected",
+		"app_not_verified":     "the app behind this connection isn't known",
+		"not_supported":        "this connector cannot read whole histories",
+	} {
+		h.g.Connections = []gen.Connection{{Id: conID, Label: "team-slack", Connector: "slack", Status: gen.ConnectionStatusActive,
+			Origin: gen.ConnectionOriginTunnel, Scope: gen.ConnectionScopeShared, Health: gen.ConnectionHealthOk, BrokerGroup: "default",
+			Abilities: &gen.ConnectionAbilities{History: &gen.ConnectionAbility{Possible: reason != "not_supported", Reason: &reason, Detail: &detail}}}}
+		r := h.run("connections", "show", "team-slack")
+		if r.code != 0 || !strings.Contains(r.err, "team-slack: whole histories can't be read here: "+detail+".") {
+			t.Errorf("%s: %d %s", reason, r.code, r.err)
+		}
+		if r := h.run("connections", "show", "team-slack", "--json"); r.code != 0 || !strings.Contains(r.out, reason) {
+			t.Errorf("%s: %d %s", reason, r.code, r.out)
+		}
+	}
+}
+
 // A shared connection holding a person's token that the workspace doesn't allow (person_token_shared) is named on
 // stderr by connections list, show and check, with the ways out; the workspace setting is shown and changed (the
 // change with a step-up bound to the request).

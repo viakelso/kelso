@@ -14,20 +14,23 @@ import (
 func TestHostList(t *testing.T) {
 	h := newHost(t)
 	h.join()
-	const list = `{"hosted":true,"products":[{"id":"planner","managing_app":"app_1","apps":["app_2"]}]}`
+	const list = `{"hosted":true,"products":[{"id":"planner","managing_app":"app_1","apps":["app_2"]}],
+		"own_apps":[{"service":"slack","use":"history","rests_on":"their answer"}]}`
 	if out := h.ok(list, "host-list", "apply"); !strings.Contains(out, "This broker is hosted.") {
 		t.Errorf("applied: %s", out)
 	}
 	shown := h.ok("", "host-list", "show")
 	var got hostListJSON
 	if err := json.Unmarshal([]byte(shown), &got); err != nil || !got.Hosted || len(got.Products) != 1 || got.Products[0].ID != "planner" ||
-		got.Products[0].ManagingApp != "app_1" || len(got.Products[0].Apps) != 1 {
+		got.Products[0].ManagingApp != "app_1" || len(got.Products[0].Apps) != 1 ||
+		len(got.OwnApps) != 1 || got.OwnApps[0] != (ownAppJSON{"slack", "history", "their answer"}) {
 		t.Fatalf("%v: %s", err, shown)
 	}
 	if out := h.ok(shown, "host-list", "apply"); !strings.Contains(out, "unchanged") {
 		t.Errorf("applying what was shown: %s", out)
 	}
 	for _, bad := range []string{`{}`, `{"products":[{"id":"planner","app":["app_2"]}]}`, `{"products":[{"id":"planner","apps":["other"]}]}`,
+		`{"products":[],"own_apps":[{"service":"slack","use":"history"}]}`,
 		`{"products":[]} {"products":[]}`, `{"products":[]}]]`, `{"products":[]}` + strings.Repeat(" ", maxJSONInput)} {
 		if _, _, code := h.cmd(bad, "host-list", "apply"); code == 0 {
 			t.Errorf("applied %s", bad)

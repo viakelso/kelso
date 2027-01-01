@@ -1153,7 +1153,7 @@ func (rd *reader) entry(ctx context.Context, kind core.AuditKind, event string, 
 	if ro != nil {
 		f["op"] = manifest.OpRef(*ro)
 		if byTool, _ := rd.m.ByTool(*ro, string(rd.p.Use()), rd.rt.cfg.Clock.Now()); byTool {
-			audit.AddSlots(f, toolSlots(rd.m, *ro))
+			audit.AddSlots(f, rd.m.ToolSlots(*ro))
 		}
 	}
 	if rd.source != nil {

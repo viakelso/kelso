@@ -92,6 +92,7 @@ document: a design change that touches a boundary updates this file in the same 
 | D | a hostile mail server fills the broker's memory with an endless answer or reply, body structures nested thousands deep, or a UID range of a few bytes that names billions | settings bound an answer's size and nesting and a reply's size as they are read, and a range is measured before it is expanded ([32](32-mail.md#response-size)) |
 | D | a service stops reading its WebSocket stream | a write it doesn't take within the read timeout closes the stream, which reconnects |
 | E | a read op or a read-only connection used to write | ceiling and manifest routes: the broker refuses non-read methods/paths on `read` connections whatever the grant says |
+| E | a typed history is requested without the app permission it needs | the broker decides the manifest's tied use from the credential's app and consumer; hosted own use needs the operator's entry, and outside products stay closed through a customer's app. The gateway makes the same decision before approval ([40](40-oauth-app-use.md#permitted-use)) |
 
 ### Content (TB4 → TB1): what services return
 

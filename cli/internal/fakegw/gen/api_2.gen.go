@@ -649,6 +649,9 @@ type ConnectSessionFinal struct {
 
 // Connection defines model for Connection.
 type Connection struct {
+	// Abilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+	Abilities *ConnectionAbilities `json:"abilities,omitempty"`
+
 	// AccountAdmin Chat actors: the identity probe found the account to be the service's administrator (a Mattermost system admin), whose token reads and can change everything on the server. A warning only: nothing is refused.
 	AccountAdmin *bool `json:"account_admin,omitempty"`
 
@@ -763,6 +766,12 @@ type Connection struct {
 
 	// StoredCeiling The broker ceiling (api/cddl/broker-local.cddl).
 	StoredCeiling *Ceiling `json:"stored_ceiling,omitempty"`
+}
+
+// ConnectionAbilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+type ConnectionAbilities struct {
+	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
+	History *ConnectionAbility `json:"history,omitempty"`
 }
 
 // ConnectionCallError The last call that failed after the policy decision, as its audit entry records it.

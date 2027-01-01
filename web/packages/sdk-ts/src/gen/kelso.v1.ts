@@ -5983,6 +5983,7 @@ export interface components {
             account_admin?: boolean;
             /** @description Chat actors: the connection is shared and its account is a person (a user token) while the workspace doesn't allow shared person accounts (WorkspaceSettings.shared_person_accounts): its calls and watch deliveries are refused with person_token_shared until it is made the person's own connection, its token is replaced by a bot's, or the setting allows it. Absent otherwise. */
             person_token_shared?: boolean;
+            abilities?: components["schemas"]["ConnectionAbilities"];
             /** @description On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise. */
             no_access?: boolean;
             app_client_id?: string;
@@ -6016,6 +6017,28 @@ export interface components {
             adopted_at?: components["schemas"]["Time"];
             /** @description The drafts kelso made with the connection that the service holds and would post by itself (09 Items kelso keeps alive). On GET /v1/connections/{connection}, and in the answers to disabling and removing it; absent when there are none. */
             drafts?: components["schemas"]["ConnectionDrafts"];
+        };
+        /** @description On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use. */
+        ConnectionAbilities: {
+            history?: components["schemas"]["ConnectionAbility"];
+        };
+        /** @description history: reading everything from a date on in one go. Ordinary reads don't depend on it. */
+        ConnectionAbility: {
+            /** @description The connector can do it with this account and sign-in. */
+            possible: boolean;
+            /** @description It may be done for whoever asks. An operation that isn't possible and permitted isn't listed. */
+            permitted: boolean;
+            /** @description Why not, when one of both is false. not_supported, the connector can't or not with this kind of account. missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is the reason of use_not_permitted, with which a call would be refused. broker_state_unknown means the broker has not reported app-use state or could not read it; app_not_verified means the credential's app is unknown. Others may be added. */
+            reason?: string;
+            /** @description The same as a sentence that says who can change it. */
+            detail?: string;
+            /** @description The scopes of which the sign-in needs one. */
+            needed?: string[];
+            /**
+             * @description Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+             * @enum {string}
+             */
+            app?: "own" | "shared" | "product" | "other";
         };
         /** @description Drafts at a service without drafts of its own (Slack): messages scheduled far ahead, which kelso moves on before they post. Once nothing moves them on, each posts itself at its time. */
         ConnectionDrafts: {

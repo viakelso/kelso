@@ -53,9 +53,11 @@ type Manifest struct {
 	RateShare *RateShare `json:"rate_share,omitempty"`
 	// ProviderRules (provider_rules.go) are the service's own rules about which callers may take which way.
 	ProviderRules []ProviderRule `json:"provider_rules,omitempty"`
-	Headers       *Headers       `json:"headers,omitempty"`
-	Limits        *Limits        `json:"limits,omitempty"`
-	Files         *Files         `json:"files,omitempty"` // file hosts and download limits (files.go)
+	// TiedUses (tied_uses.go) are the uses that the service ties to the app behind the connection.
+	TiedUses []string `json:"tied_uses,omitempty"`
+	Headers  *Headers `json:"headers,omitempty"`
+	Limits   *Limits  `json:"limits,omitempty"`
+	Files    *Files   `json:"files,omitempty"` // file hosts and download limits (files.go)
 	// Defaults are what a new connection of this connector starts with in the workspace's policy (defaults.go).
 	Defaults *Defaults `json:"defaults,omitempty"`
 	Ops      []Op      `json:"ops"`

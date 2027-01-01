@@ -25,6 +25,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store/storetest"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/cose"
@@ -348,6 +349,6 @@ func (w *world) receipt(r verify.Result) grant.Receipt {
 // anybody lets everybody use every credential, for a test that has a store but no state.
 type anybody struct{}
 
-func (anybody) Permit(store.Credential, []string, []string) error { return nil }
+func (anybody) Permit(store.Credential, []string, appuse.Use) error { return nil }
 
-func (anybody) PermitSlot(context.Context, string, string, []string, []string) error { return nil }
+func (anybody) PermitSlot(context.Context, string, string, []string, appuse.Use) error { return nil }

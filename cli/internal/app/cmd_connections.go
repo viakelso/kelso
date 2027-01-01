@@ -67,6 +67,7 @@ func init() {
 				return err
 			}
 			inv.noteConnections(*r.JSON200)
+			inv.noteHistory(*r.JSON200)
 			return nil
 		},
 	})
@@ -207,6 +208,18 @@ func (inv *invocation) noteConnections(conns ...api.Connection) {
 		inv.note("warning: %s: the token's account%s is a %s administrator; it can read and change everything on the server. Prefer an account that isn't an admin.",
 			c.Label, who, c.Connector)
 	}
+}
+
+// noteHistory says, before somebody tries, why whole histories can't be read on c. Unsupported histories are named too.
+func (inv *invocation) noteHistory(c api.Connection) {
+	if c.Abilities == nil || c.Abilities.History == nil {
+		return
+	}
+	h := c.Abilities.History
+	if h.Possible && h.Permitted || h.Detail == nil {
+		return
+	}
+	inv.note("%s: whole histories can't be read here: %s.", c.Label, *h.Detail)
 }
 
 func runAdopt(ctx context.Context, inv *invocation) error {

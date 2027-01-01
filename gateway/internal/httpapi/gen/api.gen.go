@@ -179,6 +179,22 @@ func (e ConnectSessionState) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the ConnectionAbilityApp enum.
+func (e ConnectionAbilityApp) Valid() bool {
+	switch e {
+	case ConnectionAbilityAppOther:
+		return true
+	case ConnectionAbilityAppOwn:
+		return true
+	case ConnectionAbilityAppProduct:
+		return true
+	case ConnectionAbilityAppShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid indicates whether the value is a known member of the ConnectionHealthFixAction enum.
 func (e ConnectionHealthFixAction) Valid() bool {
 	switch e {

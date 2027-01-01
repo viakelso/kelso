@@ -736,6 +736,11 @@ message SlotConsents {
   repeated SlotConsent consents = 8;
   bool standalone = 9; // StateReport.install_mode as it was for this
   bool occupied = 10; // the slot holds a credential, so an MCP action that can use several goes no further
+  // Whose OAuth app made the credential: "own" (the workspace's), "shared" (the host's), "product" (that of the managed
+  // workspace's one consumer) or "other" (another product's). Empty: not known, as for a pasted token, or a broker from before
+  // this field. The gateway takes a value it doesn't know as not known.
+  string app = 11;
+  bool own_histories = 12; // the host opened long reads at this service to the organisations' own apps
 }
 
 message SlotConsent {

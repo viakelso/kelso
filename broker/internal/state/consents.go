@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // ErrOtherConsumer refuses a sign-in for one consumer on a credential that a person agreed to for another. Its ChangeError's
@@ -168,14 +169,14 @@ func (s *State) notePaste(tx *store.Tx, c Commit) (goesOn bool, err error) {
 	return false, nil
 }
 
-// MayUse says whether whoever a grant or source names may use a slot's credential for an operation with these scopes
-// (manifest.Op.Scopes), none for a raw request or an MCP tool. An error means that it can't be told, and refuses too.
-func (s *State) MayUse(c store.Credential, signed string, scopes []string) (appuse.Reason, error) {
+// MayUse says whether whoever a grant or source names may use a slot's credential for use (appuse.UseFor). An error means that it
+// can't be told, and refuses too.
+func (s *State) MayUse(c store.Credential, signed string, use appuse.Use) (appuse.Reason, error) {
 	slot, err := s.slotOf(c)
 	if err != nil {
 		return "", err
 	}
-	r := slot.Decide(signed, scopes)
+	r := slot.Decide(signed, use)
 	if slot.NoList && r != appuse.Permitted {
 		// With the list it may be permitted, so nobody is told to sign in for it.
 		return "", refuse(grant.RefusalStoreUnavailable, "the host's list")
@@ -199,11 +200,21 @@ func (s *State) slotOf(c store.Credential) (appuse.Slot, error) {
 		}
 	}
 	var states []store.ConsentState
+	connector := ""
 	if err := s.st.View(func(tx *store.Tx) (err error) {
+		rec, _, err := tx.Record(c.Connection)
+		if err != nil {
+			return err
+		}
+		connector = rec.Connector
 		states, err = tx.Consents(c.Connection, c.Slot, c.Consents)
 		return err
 	}); err != nil {
 		return appuse.Slot{}, refuse(grant.RefusalStoreUnavailable, "")
+	}
+	out.OwnHistories = list.OpensOwnApps(connector, manifest.UseHistory)
+	if out.App, lerr = s.whose(c.App, connector); lerr != nil {
+		out.NoList = true // the pool's apps stand beside its list
 	}
 	for _, e := range states {
 		product := e.Consumer.Kind == store.ConsumerProduct
@@ -223,4 +234,26 @@ func (s *State) slotOf(c store.Credential) (appuse.Slot, error) {
 		out.Entries = append(out.Entries, entry)
 	}
 	return out, nil
+}
+
+// whose is whose app made a credential, as far as the host says.
+func (s *State) whose(a *store.App, connector string) (appuse.Whose, error) {
+	if a == nil || a.Client == "" || connector == "" {
+		return "", nil
+	}
+	if s.oauthApp == nil {
+		return appuse.OwnApp, nil
+	}
+	switch owner, known, err := s.oauthApp(connector, a.Client); {
+	case err != nil:
+		return "", err
+	case !known:
+		return appuse.OwnApp, nil
+	case owner == "":
+		return appuse.SharedApp, nil
+	case owner == s.st.ManagingApp():
+		return appuse.SoleApp, nil
+	default:
+		return appuse.OtherApp, nil
+	}
 }

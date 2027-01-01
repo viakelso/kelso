@@ -14,6 +14,13 @@ import (
 type hostListJSON struct {
 	Hosted   bool          `json:"hosted"`
 	Products []productJSON `json:"products"`
+	OwnApps  []ownAppJSON  `json:"own_apps,omitempty"`
+}
+
+type ownAppJSON struct {
+	Service string `json:"service"`
+	Use     string `json:"use"`
+	RestsOn string `json:"rests_on"`
 }
 
 type productJSON struct {
@@ -39,6 +46,9 @@ func hostListOut(l brokerlocal.HostList) hostListJSON {
 	for _, p := range l.Products {
 		out.Products = append(out.Products, productJSON{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
 	}
+	for _, o := range l.OwnApps {
+		out.OwnApps = append(out.OwnApps, ownAppJSON(o))
+	}
 	return out
 }
 
@@ -53,6 +63,9 @@ func hostListIn(raw json.RawMessage) (l brokerlocal.HostList, err error) {
 	l.Hosted = in.Hosted
 	for _, p := range in.Products {
 		l.Products = append(l.Products, brokerlocal.Product{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
+	}
+	for _, o := range in.OwnApps {
+		l.OwnApps = append(l.OwnApps, brokerlocal.OwnAppUse(o))
 	}
 	return l, nil
 }

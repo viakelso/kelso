@@ -1225,6 +1225,12 @@
         "additionalProperties": false
       }
     },
+    "tied_uses": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["history"] },
+      "uniqueItems": true,
+      "description": "Uses tied to the OAuth app and the consumer together (40 Permitted use)."
+    },
     "provider_rules": {
       "type": "array",
       "description": "the service's own rules about which callers may take which way: for calls of use, from a date on, only way is left",

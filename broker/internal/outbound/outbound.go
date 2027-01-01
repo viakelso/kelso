@@ -40,6 +40,7 @@ import (
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -109,8 +110,8 @@ type Refresher interface {
 
 // Permits decides whether a credential may be used for a request (state.State).
 type Permits interface {
-	Permit(c store.Credential, whom, scopes []string) error
-	PermitSlot(ctx context.Context, con, slot string, whom, scopes []string) error
+	Permit(c store.Credential, whom []string, use appuse.Use) error
+	PermitSlot(ctx context.Context, con, slot string, whom []string, use appuse.Use) error
 }
 
 // Outbound implements verify.Outbound and state.Prober. It is safe for concurrent use.
@@ -151,12 +152,12 @@ func (o *Outbound) permitSlot(ctx context.Context, c verify.Call) error {
 	if err := o.providerRule(c); err != nil {
 		return err
 	}
-	whom, scopes := c.Asks()
+	whom, use := c.Asks()
 	p := o.permits.Load()
 	if p == nil {
 		return verify.NotPermitted(errNoPermits)
 	}
-	if err := (*p).PermitSlot(ctx, c.Record.ID, c.Slot, whom, scopes); err != nil {
+	if err := (*p).PermitSlot(ctx, c.Record.ID, c.Slot, whom, use); err != nil {
 		return verify.NotPermitted(err)
 	}
 	return nil
@@ -257,8 +258,8 @@ func (o *Outbound) permit(c verify.Call, cred store.Credential) error {
 	if endsKept(c) {
 		return nil
 	}
-	whom, scopes := c.Asks()
-	if err := (*p).Permit(cred, whom, scopes); err != nil {
+	whom, use := c.Asks()
+	if err := (*p).Permit(cred, whom, use); err != nil {
 		return verify.NotPermitted(err)
 	}
 	return nil

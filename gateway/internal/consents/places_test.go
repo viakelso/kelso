@@ -372,7 +372,7 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 		{"the caller's session", "createSession getSession closeSession kelso_session_info"},
 		{"the agent's own browser session, its state and its address, which the gateway doesn't keep",
 			"openBrowserSession getBrowserSession getBrowserSessionAddress closeBrowserSession"},
-		{"connections, their state and their sign-in", "listConnections getConnection createConnection prepareConnectionConfirmation " +
+		{"connections, their state, abilities and their sign-in", "listConnections getConnection createConnection prepareConnectionConfirmation " +
 			"openConnectionConfirmationHandOff getConnectionConfirmationHandOff adoptConnection renameConnection getConnectionRefresh refreshConnection " +
 			"prepareConnectionRefreshConfirmation checkConnection listConnectionHealth getConnectionHealth disableConnection narrowConnectionCeiling " +
 			"removeConnection getSealTarget putConnectionCredential beginConnectionOAuth getConnectionOAuthFlow getConnectionMembers putConnectionMembers " +

@@ -16,7 +16,7 @@ func TestPermitSlotFollowsTheCredential(t *testing.T) {
 	consentStores(t, func(t *testing.T, e *env, st *store.Store) {
 		ask := func(when string, may bool, whom ...string) {
 			t.Helper()
-			err := e.st.PermitSlot(context.Background(), conA, "default", whom, nil)
+			err := e.st.PermitSlot(context.Background(), conA, "default", whom, appuse.UseFor(false, nil))
 			if may != (err == nil) {
 				t.Errorf("%s, %q: %v, want permitted %v", when, whom, err, may)
 			}
