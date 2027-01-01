@@ -792,7 +792,7 @@ type AuthorizationConsent struct {
 	} `json:"top_session,omitempty"`
 }
 
-// BackupDays How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept.
+// BackupDays How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept.
 type BackupDays = int
 
 // BrokerGroupUpdateRequiredAssurance defines model for BrokerGroupUpdate.RequiredAssurance.

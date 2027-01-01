@@ -15,7 +15,8 @@ import (
 // {items, next, complete}. Op code sees only the service's own cursor; the caller sees only a sealed one: the
 // service cursor encrypted and authenticated with the op, its version, the connection and a hash of the other
 // arguments as associated data. Replaying a cursor on another op, connection or with other arguments fails with
-// cursor_invalid.
+// cursor_invalid. The service's API and its MCP server count their pages apart, so a cursor also says which of them gave it
+// (ByTool), and the other way refuses it (ErrCursorOtherWay).
 //
 // The kit owns the format; the key and the AEAD belong to the runtime, which implements CursorSealer on its Ctx
 // (the gateway with pkg/aead under a per-workspace key: the associated data names no workspace, so the key must). A
@@ -36,10 +37,22 @@ const (
 )
 
 const (
-	cursorPrefix  = issued.CursorPrefix // the screening layers recognise the shape by issued.Cursor, provenance by issued.Mint
-	cursorAADTag  = "kelso-cursor-v1"
-	cursorVersion = 1
+	cursorPrefix = issued.CursorPrefix // the screening layers recognise the shape by issued.Cursor, provenance by issued.Mint
+	cursorAADTag = "kelso-cursor-v1"
 )
+
+// The first byte of a cursor's plaintext: the way its page came by.
+const (
+	cursorByAPI  = 1
+	cursorByTool = 2
+)
+
+func cursorWay(byTool bool) byte {
+	if byTool {
+		return cursorByTool
+	}
+	return cursorByAPI
+}
 
 // cursorAAD binds a cursor: "kelso-cursor-v1" ‖ op id ‖ version ‖ connection id ‖ args hash, each field prefixed with
 // its uint32 big-endian length.
@@ -69,12 +82,12 @@ func argsHash(in map[string]any) ([32]byte, error) {
 	return sha256.Sum256(b), nil
 }
 
-// sealCursor turns a service cursor into the caller's cursor.
-func sealCursor(s CursorSealer, service string, aad []byte) (string, error) {
+// sealCursor turns a service cursor, of a page that came by the tool or by the API, into the caller's cursor.
+func sealCursor(s CursorSealer, service string, byTool bool, aad []byte) (string, error) {
 	if len(service) > MaxServiceCursorLen {
 		return "", &CallError{Code: ErrNoCursorSealer.Code, Reason: "service cursor is too long"}
 	}
-	plain := append([]byte{cursorVersion}, service...)
+	plain := append([]byte{cursorWay(byTool)}, service...)
 	sealed, err := s.SealCursor(plain, aad)
 	if err != nil {
 		return "", &CallError{Code: ErrNoCursorSealer.Code, Reason: "sealing the cursor failed"}
@@ -82,8 +95,9 @@ func sealCursor(s CursorSealer, service string, aad []byte) (string, error) {
 	return cursorPrefix + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-// openCursor turns the caller's cursor back into the service cursor. Every failure is ErrCursorInvalid.
-func openCursor(s CursorSealer, cursor string, aad []byte) (string, error) {
+// openCursor turns the caller's cursor back into the service cursor, for a call that goes by the tool or by the API. A cursor
+// of the other way is ErrCursorOtherWay, every other failure ErrCursorInvalid.
+func openCursor(s CursorSealer, cursor string, byTool bool, aad []byte) (string, error) {
 	if len(cursor) > MaxCursorLen {
 		return "", ErrCursorInvalid
 	}
@@ -96,10 +110,16 @@ func openCursor(s CursorSealer, cursor string, aad []byte) (string, error) {
 		return "", ErrCursorInvalid
 	}
 	plain, err := s.OpenCursor(sealed, aad)
-	if err != nil || len(plain) < 1 || plain[0] != cursorVersion {
+	if err != nil || len(plain) < 1 {
 		return "", ErrCursorInvalid
 	}
-	return string(plain[1:]), nil
+	switch plain[0] {
+	case cursorWay(byTool):
+		return string(plain[1:]), nil
+	case cursorWay(!byTool):
+		return "", ErrCursorOtherWay
+	}
+	return "", ErrCursorInvalid
 }
 
 // Limit clamps a requested page size: def when unset or not positive, at most maxLimit.

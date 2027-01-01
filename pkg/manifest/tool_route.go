@@ -54,8 +54,8 @@ func checkToolRoute(m Manifest, op Op, rt Route) error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w: op %q: "+format, append([]any{ErrInvalidRoutes, OpRef(op)}, a...)...)
 	}
-	if !reflect.DeepEqual(rt, Route{Tool: t, RateGroup: rt.RateGroup}) {
-		return bad("a tool route has only a tool and a rate group")
+	if !reflect.DeepEqual(rt, Route{Tool: t, RateGroup: rt.RateGroup, RateCost: rt.RateCost}) {
+		return bad("a tool route has only a tool, a rate group and a rate cost")
 	}
 	if IsDownload(op) || IsUpload(op) {
 		return bad("a tool carries no file")

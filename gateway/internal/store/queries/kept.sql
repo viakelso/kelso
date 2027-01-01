@@ -185,3 +185,10 @@ ORDER BY 1;
 -- name: KeptCount :one
 -- The items kelso renews, without those of a connection that ends.
 SELECT count(*) FROM kept_items WHERE workspace_id = @workspace_id AND ending_since IS NULL AND left_code IS NULL;
+
+-- name: ScheduledLeftAfter :many
+-- What the workspace's connections left at their services that goes out after @since, or nobody knows when: the first @most, the
+-- first to act first, and how many there are.
+SELECT connection_id, acts_at, count(*) OVER () AS total FROM scheduled_left
+WHERE workspace_id = @workspace_id AND (acts_at IS NULL OR acts_at > @since::timestamptz)
+ORDER BY acts_at NULLS LAST, id LIMIT @most;

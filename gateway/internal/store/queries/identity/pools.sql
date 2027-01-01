@@ -28,6 +28,9 @@ SELECT * FROM broker_pools WHERE id = @id::text;
 -- name: PoolLock :many
 SELECT * FROM broker_pools WHERE id = @id::text FOR UPDATE;
 
+-- name: PoolReadLock :many
+SELECT * FROM broker_pools WHERE id = @id::text FOR SHARE;
+
 -- name: PoolList :many
 SELECT * FROM broker_pools ORDER BY created_at, join_token_id;
 
@@ -57,7 +60,8 @@ ON CONFLICT (workspace_id) DO NOTHING;
 -- knows what became of it, and a deletion of the workspace would call its credentials destroyed.
 INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
 SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id,
-       CASE WHEN s.state = 'removed' AND s.gone_at IS NULL THEN 'active' ELSE s.state END, @now::timestamptz FROM pool_stores s
+       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END,
+       @now::timestamptz FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = @workspace_id AND s.enrolment_id IS NOT NULL;
 
 -- name: PoolStoreForget :exec
@@ -66,6 +70,9 @@ DELETE FROM pool_stores WHERE workspace_id = @workspace_id;
 
 -- name: FormerPoolStore :many
 SELECT * FROM former_pool_stores WHERE enrolment_id = @enrolment_id OR broker_id = @broker_id;
+
+-- name: FormerPoolStoreLock :many
+SELECT * FROM former_pool_stores WHERE enrolment_id = @enrolment_id FOR UPDATE;
 
 -- name: FormerPoolStoreGone :exec
 -- Only by a word of the pool's present connection: a late one of an older may be from before the store came back.

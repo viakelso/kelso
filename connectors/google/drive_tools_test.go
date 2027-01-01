@@ -39,7 +39,7 @@ func TestFileSearchBothWays(t *testing.T) {
 		{`{"modified_after":"2026-01-13T21:30:00+02:00"}`, nil},
 	} {
 		api := e.byAPI(google.FileSearch, c.input).(kit.Page[google.File])
-		out, calls, err := e.byTool(google.FileSearch, c.input)
+		out, calls, err := e.byTool(google.FileSearch, c.input, false)
 		if err != nil {
 			t.Errorf("%s: %v", c.input, err)
 			continue
@@ -63,7 +63,7 @@ func TestFileSearchEmptyPage(t *testing.T) {
 		if cursor == "" {
 			in = []byte(`{"mime_type":"image/png","limit":2}`)
 		}
-		out, _, err := e.byTool(google.FileSearch, string(in))
+		out, _, err := e.byTool(google.FileSearch, string(in), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,12 +87,12 @@ func TestFileByTool(t *testing.T) {
 	e := newEnv(t, fakes.GoogleToken)
 	for _, id := range []string{fakes.DriveDocument, fakes.DriveNotes, fakes.DriveShortcut, fakes.DriveFolder, fakes.DriveTrashed} {
 		input := `{"id":"` + id + `"}`
-		out, _, err := e.byTool(google.FileGet, input)
+		out, _, err := e.byTool(google.FileGet, input, false)
 		if want := e.byAPI(google.FileGet, input); err != nil || !reflect.DeepEqual(out, want) {
 			t.Errorf("%s: %v\n got %+v\nwant %+v", id, err, out, want)
 		}
 	}
-	if _, _, err := e.byTool(google.FileGet, `{"id":"nosuchfile"}`); classOf(err) != string(kit.ErrInvalidInput) {
+	if _, _, err := e.byTool(google.FileGet, `{"id":"nosuchfile"}`, false); classOf(err) != string(kit.ErrInvalidInput) {
 		t.Errorf("a file that isn't there: %v", err)
 	}
 }
@@ -111,7 +111,7 @@ func TestFileTextByTool(t *testing.T) {
 		{fakes.DrivePDF, "Quarterly report\n", "converted", []string{read}},
 		{fakes.DriveImage, "", "none", []string{read, details}},
 	} {
-		out, calls, err := e.byTool(google.FileTextGet, `{"id":"`+c.id+`"}`)
+		out, calls, err := e.byTool(google.FileTextGet, `{"id":"`+c.id+`"}`, false)
 		if err != nil {
 			t.Errorf("%s: %v", c.id, err)
 			continue
@@ -121,12 +121,12 @@ func TestFileTextByTool(t *testing.T) {
 		}
 	}
 	for _, id := range []string{fakes.DriveShortcut, fakes.DriveFolder, "nosuchfile"} {
-		if _, _, err := e.byTool(google.FileTextGet, `{"id":"`+id+`"}`); classOf(err) != string(kit.ErrInvalidInput) {
+		if _, _, err := e.byTool(google.FileTextGet, `{"id":"`+id+`"}`, false); classOf(err) != string(kit.ErrInvalidInput) {
 			t.Errorf("%s: %v", id, err)
 		}
 	}
 	// Past the length that was seen to come whole, kelso can't tell how much there is.
-	out, _, err := e.byTool(google.FileTextGet, `{"id":"1Long","max_chars":10}`)
+	out, _, err := e.byTool(google.FileTextGet, `{"id":"1Long","max_chars":10}`, false)
 	if err != nil {
 		t.Fatal(err)
 	}

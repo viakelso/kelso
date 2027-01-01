@@ -8004,7 +8004,7 @@ export interface components {
             /** @description Cursor after the last event; absent when there are none. */
             cursor?: string;
             more: boolean;
-            /** @description Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this. */
+            /** @description Sources of which events are queued that this reader can't have, with the reason. The page that reaches the end of the queue (`more` is false) names them all; one before it may name none. Absent when there are none to name. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this. */
             held_back?: components["schemas"]["EventsHeldBack"][];
         };
         EventsHeldBack: {
@@ -8657,17 +8657,24 @@ export interface components {
             deleted_by?: "by_app" | "by_operator";
             /** @description In deleting: the end of the grace period. Absent without one, and once the rows are being removed. */
             restorable_until?: components["schemas"]["Time"];
-            /** @description In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none. */
+            /**
+             * @description In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+             * @enum {string}
+             */
+            credentials?: "destroyed" | "not_confirmed" | "none";
+            /** @description With credentials destroyed: when the last of them were gone. */
             credentials_destroyed_at?: components["schemas"]["Time"];
             /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
             /** @description In deleted. */
             rows_removed_at?: components["schemas"]["Time"];
-            /** @description In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing. */
+            /** @description In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing. */
             backups_until?: components["schemas"]["Time"];
         };
         ManagedWorkspaceAnswer: components["schemas"]["ManagedWorkspace"] & {
             history: components["schemas"]["HistoryId"];
+            /** @description In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out. */
+            scheduled_left?: components["schemas"]["ScheduledLeft"];
         };
         ManagedWorkspacePage: components["schemas"]["PageInfo"] & {
             items: components["schemas"]["ManagedWorkspace"][];
@@ -8845,7 +8852,7 @@ export interface components {
             /** @description The connection may do less than the ceiling allows, because of a limit that belongs to the account. */
             limited: boolean;
         };
-        /** @description How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept. */
+        /** @description How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept. */
         BackupDays: number;
         ManagedConnection: {
             id: string;

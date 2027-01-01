@@ -66,6 +66,38 @@ func (q *Queries) FormerPoolStoreGone(ctx context.Context, enrolmentID string, e
 	return err
 }
 
+const formerPoolStoreLock = `-- name: FormerPoolStoreLock :many
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at FROM former_pool_stores WHERE enrolment_id = $1 FOR UPDATE
+`
+
+func (q *Queries) FormerPoolStoreLock(ctx context.Context, enrolmentID string) ([]FormerPoolStore, error) {
+	rows, err := q.db.Query(ctx, formerPoolStoreLock, enrolmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FormerPoolStore{}
+	for rows.Next() {
+		var i FormerPoolStore
+		if err := rows.Scan(
+			&i.EnrolmentID,
+			&i.WorkspaceID,
+			&i.PoolID,
+			&i.AppID,
+			&i.BrokerID,
+			&i.State,
+			&i.ReplacedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const poolApprove = `-- name: PoolApprove :execrows
 UPDATE broker_pools SET status = 'active' WHERE id = $1::text AND status = 'pending'
 `
@@ -318,6 +350,49 @@ func (q *Queries) PoolOfToken(ctx context.Context, joinTokenID string) ([]Broker
 	return items, nil
 }
 
+const poolReadLock = `-- name: PoolReadLock :many
+SELECT join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, used_at, status, id, identity_pub, sealing_pub, sas, version, registered_from, cert_not_after, epoch, run, connected_at, created_at FROM broker_pools WHERE id = $1::text FOR SHARE
+`
+
+func (q *Queries) PoolReadLock(ctx context.Context, id string) ([]BrokerPool, error) {
+	rows, err := q.db.Query(ctx, poolReadLock, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrokerPool{}
+	for rows.Next() {
+		var i BrokerPool
+		if err := rows.Scan(
+			&i.JoinTokenID,
+			&i.WorkspaceID,
+			&i.SecretHash,
+			&i.TrustBundleHash,
+			&i.ExpiresAt,
+			&i.UsedAt,
+			&i.Status,
+			&i.ID,
+			&i.IdentityPub,
+			&i.SealingPub,
+			&i.Sas,
+			&i.Version,
+			&i.RegisteredFrom,
+			&i.CertNotAfter,
+			&i.Epoch,
+			&i.Run,
+			&i.ConnectedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const poolRegister = `-- name: PoolRegister :exec
 UPDATE broker_pools SET status = 'pending', id = $1::text, identity_pub = $2::bytea, sealing_pub = $3::bytea,
                         sas = $4::text, version = $5, registered_from = $6
@@ -493,7 +568,8 @@ func (q *Queries) PoolStoreGone(ctx context.Context, epoch int64, now time.Time,
 const poolStoreKeepFormer = `-- name: PoolStoreKeepFormer :exec
 INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
 SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id,
-       CASE WHEN s.state = 'removed' AND s.gone_at IS NULL THEN 'active' ELSE s.state END, $1::timestamptz FROM pool_stores s
+       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END,
+       $1::timestamptz FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = $2 AND s.enrolment_id IS NOT NULL
 `
 

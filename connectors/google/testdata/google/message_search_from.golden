@@ -19,6 +19,7 @@
             "name": "Bob Colleague"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m07plain",
           "labels": [
             "INBOX"
@@ -46,6 +47,7 @@
             "name": "Bob Colleague"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m06forwarded",
           "labels": [
             "INBOX"

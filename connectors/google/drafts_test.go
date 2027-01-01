@@ -335,7 +335,7 @@ func TestDraftDeletePreviewReadsMetadataOnly(t *testing.T) {
 		t.Fatalf("google.draft.get of a draft with a large attachment: %v", err)
 	}
 	d := got.(google.Draft)
-	if len(d.Attachments) != 1 || d.Attachments[0].Name != "big.bin" || d.Attachments[0].Size != 6<<20 ||
+	if len(d.Attachments) != 1 || d.Attachments[0].Name != "big.bin" || *d.Attachments[0].Size != 6<<20 ||
 		d.Attachments[0].Download == nil || d.Attachments[0].Download.Op != "google.mail.attachment.download" ||
 		d.Attachments[0].Download.Args["id"] != d.Version || d.Attachments[0].Download.Args["part_id"] != "1" || d.Body != "see attached" {
 		t.Fatalf("the draft: %+v", d)

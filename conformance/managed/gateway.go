@@ -351,7 +351,7 @@ func (r *run) connection(ws, id string) map[string]any {
 // gone checks a deleted workspace: its proof, and what it answers. Nothing knows its external_id any more.
 func (r *run) gone(ws, external string) {
 	a := r.is(r.manage(get, "/"+ws, nil), http.StatusOK)
-	r.check(a.text("state") == "deleted" && a.text("credentials_destroyed_at") != "" && a.text("rows_removed_at") != "",
+	r.check(a.text("state") == "deleted" && a.text("credentials") == "destroyed" && a.text("credentials_destroyed_at") != "" && a.text("rows_removed_at") != "",
 		"a deleted workspace has no proof: %v", a.body)
 	r.refused(r.exchange(r.App, ws, "u1", "ops:read"), "workspace_deleted", "")
 	r.refused(r.manage(get, "/"+ws+"/connections", nil), "workspace_deleted", "")

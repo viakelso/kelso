@@ -1104,34 +1104,36 @@ func TestAFormerStoreIsGoneOnlyByItsPoolsWord(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		settled bool
+		stale   bool
 		then    func(p *poolWorld, pool *fakeBroker, c *poolClient, old *brokerv1.StoreRef)
 		former  string
 		want    string
 	}{
-		"its pool removed it":     {false, nil, "removed", "destroyed"},
-		"the operator settled it": {true, nil, "active", "not_confirmed"},
-		"a settled store came back": {true, func(_ *poolWorld, _ *fakeBroker, c *poolClient, old *brokerv1.StoreRef) {
+		"its pool removed it":                {false, false, nil, "removed", "destroyed"},
+		"the operator settled it":            {true, false, nil, "active", "not_confirmed"},
+		"the present confirmation was stale": {false, true, nil, "active", "not_confirmed"},
+		"a settled store came back": {true, false, func(_ *poolWorld, _ *fakeBroker, c *poolClient, old *brokerv1.StoreRef) {
 			back(c, old)
 		}, "removing", "not_confirmed"},
-		"it came back": {false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
+		"it came back": {false, false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
 			back(p.connectPool(pool), old)
 		}, "removing", "not_confirmed"},
-		"it came back and was removed again": {false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
+		"it came back and was removed again": {false, false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
 			c := p.connectPool(pool)
 			back(c, old)
 			c.removed(old)
 		}, "removed", "destroyed"},
-		"the operator was wrong, and its pool removed it": {true, func(_ *poolWorld, _ *fakeBroker, c *poolClient, old *brokerv1.StoreRef) {
+		"the operator was wrong, and its pool removed it": {true, false, func(_ *poolWorld, _ *fakeBroker, c *poolClient, old *brokerv1.StoreRef) {
 			back(c, old)
 			c.removed(old)
 		}, "removed", "destroyed"},
-		"an older connection's word comes late": {false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
+		"an older connection's word comes late": {false, false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
 			back(p.connectPool(pool), old)
 			if err := p.pools().FormerGone(p.ctx, core.WorkspaceID(old.GetWorkspace()), old.GetEnrolmentId(), 1); err != nil {
 				p.t.Fatal(err)
 			}
 		}, "removing", "not_confirmed"},
-		"an older connection names it late": {false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
+		"an older connection names it late": {false, false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
 			p.connectPool(pool)
 			if err := p.pools().FormerBack(p.ctx, core.WorkspaceID(old.GetWorkspace()), old.GetEnrolmentId(), 1); err != nil {
 				p.t.Fatal(err)
@@ -1156,6 +1158,9 @@ func TestAFormerStoreIsGoneOnlyByItsPoolsWord(t *testing.T) {
 				c.removed(old)
 			}
 			p.ends(wsp, true)
+			if tc.stale {
+				c = p.connectPool(pool)
+			}
 			if err := p.hub.WantStore(p.ctx, wsp, pool.id); err != nil {
 				t.Fatal(err)
 			}
