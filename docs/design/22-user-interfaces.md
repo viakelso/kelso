@@ -166,12 +166,17 @@ chooses a change. Stricter and custom settings remain on Permissions.
 
 Changed permissions use their own gateway review and signature; unchanged settings cause neither a write nor a
 confirmation. The connection record and sealed credential retain their existing separate confirmations. A failed
-connection leaves saved permission settings in place and says so. Changing the permission choice discards a prepared
-connection confirmation. An incomplete connection remains at its own URL with the credential form and existing
-provider sign-in flow; it does not offer pairing until its credential works. Websites link to `/connections/website`
+connection leaves saved permission settings in place and says so. Changing any form choice discards its prepared
+confirmation and any preparation still under way. An incomplete connection remains at its own URL with the credential
+form and existing provider sign-in flow; it does not offer pairing until its credential works. Websites link to `/connections/website`
 and its existing browser-worker setup, without another website flow.
 
+A working account offers pairing directly until its person has an agent, even after a provider returns in this tab
+or the first tab closes. Later it keeps a small **Pair your agent** link to the same card (`?for_agent=1`); this
+presentation needs no stored journey marker. The account's health, rather than a callback code, decides when it works.
+
 The working account offers `kelso agent pair` with the gateway identity, account id and a separate agent directory.
+Options come before `--` and the name, so a name beginning with a hyphen remains a name.
 The agent's key is made on its machine. The CLI handles interruptions and offers client registration; the page also
 shows both Claude Code and codex commands with `KELSO_CONFIG_DIR`. The person finishes by asking the agent for an
 available action and one read request. Personal CLI sign-in is optional. Recovery remains available on Account and

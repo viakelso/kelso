@@ -64,7 +64,7 @@ test("only a working connection offers pairing and both clients use a separate a
   const id = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb";
   await go(page, `/connections/${id}?for_agent=1`);
   const pairing = page.getByTestId("first-agent");
-  await expect(pairing.getByTestId("first-agent-command")).toContainText("kelso agent pair my-agent --out");
+  await expect(pairing.getByTestId("first-agent-command")).toContainText("kelso agent pair --out");
   await expect(pairing).toContainText("all of your own accounts, later ones too");
   const commands = await pairing.getByTestId("agent-mcp-clients").locator("[data-command]").allTextContents();
   expect(commands).toHaveLength(2);
@@ -95,4 +95,59 @@ test("changing the permission choice discards a prepared connection review", asy
   expect(writes).toHaveLength(2);
   expect(JSON.parse(writes[0]!.requestBody)).toMatchObject({ write: "allow", high_risk: "allow" });
   expect(JSON.parse(writes[1]!.requestBody)).toMatchObject({ write: "ask", high_risk: "ask" });
+});
+
+for (const change of ["permissions", "host"] as const) {
+  test(`a preparation answered after ${change} changed cannot restore its old confirmation`, async ({ signedIn: page, mockLog }) => {
+    await firstAccount(page);
+    await page.getByLabel("Service", { exact: true }).selectOption("atlassian");
+    await page.getByLabel("Host", { exact: true }).fill("jira.example.com");
+    let waiting = false;
+    let release!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    let first = true;
+    await page.route((u) => u.pathname === "/v1/admin/connections/confirmation", async (route) => {
+      const response = await route.fetch();
+      if (first) {
+        first = false;
+        waiting = true;
+        await held;
+      }
+      await route.fulfill({ response });
+    });
+    await page.getByRole("button", { name: "Continue to confirmation", exact: true }).click();
+    await confirmStepUp(page, "Change what agents may do");
+    await expect.poll(() => waiting).toBe(true);
+    if (change === "permissions") await page.getByTestId("first-account-access").getByRole("button", { name: "Ask for changes", exact: true }).click();
+    else await page.getByLabel("Host", { exact: true }).fill("jira-new.example.com");
+    release();
+    await expect(page.getByRole("button", { name: "Continue to confirmation", exact: true })).toBeEnabled();
+    await expect(page.getByTestId("confirm-host")).toHaveCount(0);
+    await page.getByRole("button", { name: "Continue to confirmation", exact: true }).click();
+    await expect(page.getByTestId("confirm-host")).toContainText(change === "host" ? "jira-new.example.com" : "jira.example.com");
+    await page.getByRole("button", { name: "Confirm and create", exact: true }).click();
+    await expect(page).toHaveURL(/\?for_agent=1$/);
+    const writes = (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.split("?")[0] === "/v1/admin/permissions");
+    expect(JSON.parse(writes.at(-1)!.requestBody)).toMatchObject({ write: change === "permissions" ? "ask" : "allow" });
+  });
+}
+
+test("a working account keeps pairing behind a small link once its person has an agent", async ({ signedIn: page }) => {
+  const id = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb";
+  await go(page, `/connections/${id}`);
+  await expect(page.getByTestId("first-agent")).toHaveCount(0);
+  const link = page.getByRole("link", { name: "Pair your agent", exact: true });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(/\?for_agent=1$/);
+  await expect(page.getByTestId("first-agent-command")).toBeVisible();
+  await page.getByLabel("Agent name", { exact: true }).fill("--help");
+  await expect(page.getByTestId("first-agent-command")).toContainText("kelso agent pair --out");
+  await expect(page.getByTestId("first-agent-command")).toContainText(/ -- --help$/);
+});
+
+test("a leading hyphen in an agent name follows the command's option terminator", async ({ signedIn: page }) => {
+  await go(page, "/connections/con_bbbbbbbbbbbbbbbbbbbbbbbbbb?for_agent=1");
+  await page.getByLabel("Agent name", { exact: true }).fill("-helper");
+  await expect(page.getByTestId("first-agent-command")).toContainText(/ -- -helper$/);
 });

@@ -4,15 +4,17 @@ import { useState } from "react";
 
 import { slug } from "../lib/agent-login";
 import { identityOf, shellArgument } from "../lib/install";
-import { Link } from "../lib/router";
+import { Link, p } from "../lib/router";
 import { useInstall, useSession } from "../lib/session";
 import { ErrorAlert, Loading } from "../lib/ui";
-import { useLoad } from "../lib/use-async";
+import { useLoad, usePoll } from "../lib/use-async";
 import { AgentMCPClients } from "./connect";
 
-export function FirstAgent({ connection }: { connection: Schemas["Connection"] }) {
+export function FirstAgent({ connection, requested = false }: { connection: Schemas["Connection"]; requested?: boolean }) {
   const { api } = useSession();
   const install = useInstall();
+  const clients = useLoad(({ background }) => (background ? api.background : api).listSignedInDevices(), [api, connection.id]);
+  usePoll(() => clients.reload({ background: true }), 30_000);
   const gateway = useLoad(async () => {
     const discovery = await api.getDiscovery();
     return { origin: discovery.issuer || window.location.origin, identity: await identityOf(discovery) };
@@ -21,7 +23,10 @@ export function FirstAgent({ connection }: { connection: Schemas["Connection"] }
   const [copied, setCopied] = useState(false);
   const valid = /^[A-Za-z0-9._-]{1,64}$/.test(name);
   const directory = `"$HOME/.config/kelso-agent-${slug(name)}"`;
-  const command = gateway.data?.identity && valid ? `kelso agent pair ${shellArgument(name)} --out ${directory} --gateway ${shellArgument(gateway.data.origin)} --gateway-identity ${shellArgument(gateway.data.identity)}${install?.private_ca ? " --tls-binding-only" : ""} --connection ${shellArgument(connection.id)}` : undefined;
+  const command = gateway.data?.identity && valid ? `kelso agent pair --out ${directory} --gateway ${shellArgument(gateway.data.origin)} --gateway-identity ${shellArgument(gateway.data.identity)}${install?.private_ca ? " --tls-binding-only" : ""} --connection ${shellArgument(connection.id)} -- ${shellArgument(name)}` : undefined;
+  if (!requested && (!clients.data || clients.data.items.some((x) => x.kind === "agent"))) return (
+    <p className="text-sm"><Link to={p`/connections/${connection.id}` + "?for_agent=1"} className="underline underline-offset-4">Pair your agent</Link></p>
+  );
   return (
     <Card data-testid="first-agent">
       <CardHeader>

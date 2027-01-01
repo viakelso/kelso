@@ -230,8 +230,13 @@ export function NewConnection() {
   const [preset, setPreset] = useState<PresetChoice>("");
   const [config, setConfig] = useState<Record<string, string>>({});
   // A statement the owner is about to confirm (26 Owner-confirmed connections), decoded here from its own bytes.
-  const [confirming, setConfirming] = useState<{ prep: Schemas["ConnectionConfirmation"]; st: connstatement.ConnectionStatement; body: Schemas["ConnectionCreate"] } | null>(null);
-  const firstAccess = useFirstAccountAccess(forAgent, () => setConfirming(null));
+  const [confirming, setConfirming] = useState<{ prep: Schemas["ConnectionConfirmation"]; st: connstatement.ConnectionStatement; body: Schemas["ConnectionCreate"]; revision: number } | null>(null);
+  const revision = useRef(0);
+  const invalidate = () => {
+    revision.current++;
+    setConfirming(null);
+  };
+  const firstAccess = useFirstAccountAccess(forAgent, invalidate);
   const [key] = useState(newKey);
   const stepUp = useStepUp();
   const { lang, t } = useText();
@@ -263,15 +268,22 @@ export function NewConnection() {
   const confirmFirst = (takes && !provider) || confirmOnly;
   const taken = label !== "" && (existing.data ?? []).some((x) => x.label === label && x.status !== "removed");
   const create = useAction(async () => {
+    const preparing = revision.current;
     await firstAccess.save();
+    if (revision.current !== preparing) return;
     const major = connectors.find(([id]) => id === c)?.[1] ?? 1;
     const body: Schemas["ConnectionCreate"] = { connector: c, major, label, broker_group: g, scope, ...(preset ? { shortcut: preset } : {}), ...(fields.length ? { config: sent } : {}) };
     // A self-hosted service, or a broker whose host asks for it: the owner confirms this exact connection with a
     // passkey, and the broker checks it.
     const prepare = async () => {
-      const prep = await api.prepareConnectionConfirmation(body);
-      const st = await connstatement.checkConnectionStatement(prep.statement, webauthn.challengeOf(prep.public_key), { label, connector: c, config: fields.length ? sent : {}, now: new Date() });
-      setConfirming({ prep, st, body });
+      try {
+        const prep = await api.prepareConnectionConfirmation(body);
+        if (revision.current !== preparing) return;
+        const st = await connstatement.checkConnectionStatement(prep.statement, webauthn.challengeOf(prep.public_key), { label, connector: c, config: fields.length ? sent : {}, now: new Date() });
+        if (revision.current === preparing) setConfirming({ prep, st, body, revision: preparing });
+      } catch (e) {
+        if (revision.current === preparing) throw e;
+      }
     };
     if (confirmFirst) return prepare();
     const lines = [{ label: t.fields.label, value: label }, { label: t.fields.connector, value: c }, { label: t.fields.sharedOrPersonal, value: t.scope[scope] ?? scope }, ...fields.filter((f) => sent[f.name] !== undefined).map((f) => ({ label: f.name === "host" ? tc.host : f.name, value: sent[f.name] ?? "" })), { label: t.preset.label, value: preset || t.preset.asWorkspace }];
@@ -284,13 +296,14 @@ export function NewConnection() {
     }
   });
   const confirm = useAction(async () => {
-    if (!confirming) return;
+    if (!confirming || confirming.revision !== revision.current) return;
     const cred = await ceremonies.get(webauthn.requestOptions(confirming.prep.public_key));
+    if (confirming.revision !== revision.current) return;
     const made = await api.createConfirmedConnection({ ...confirming.body, confirmation: { statement: confirming.prep.statement, credential: webauthn.assertionJSON(cred) } }, key);
     navigate(p`/connections/${made.id}` + (forAgent ? "?for_agent=1" : appLinkQuery(link.link)));
   });
   const reset = (f: () => void) => {
-    setConfirming(null);
+    invalidate();
     f();
   };
   return (
@@ -444,7 +457,7 @@ export function NewConnection() {
           </CardFooter>
         </form>
       </Card>
-      {confirming ? <ConfirmHost st={confirming.st} broker={confirming.prep.broker} busy={confirm.busy} error={confirm.error} onConfirm={() => void confirm.run()} onCancel={() => setConfirming(null)} /> : null}
+      {confirming ? <ConfirmHost st={confirming.st} broker={confirming.prep.broker} busy={confirm.busy} error={confirm.error} onConfirm={() => void confirm.run()} onCancel={invalidate} /> : null}
     </Page>
     </div>
     </PageLang>
@@ -620,7 +633,7 @@ export function ConnectionDetail({ id }: { id: string }) {
       } actions={<BackLink to="/connections">{t.allConnections}</BackLink>}>
       {signIn.outcome && (signIn.outcome.result !== "connected" || signIn.verified || confirmed(signIn.pending, c)) ? <OAuthOutcomeBanner c={c} o={signIn.outcome} signIn={signIn} /> : null}
       <ErrorAlert error={conn.error} />
-      {loc.query.get("for_agent") === "1" ? (connState(c) === "ready" && c.health === "ok" ? <FirstAgent connection={c} /> : <Alert>Connect the account below. Pairing your agent comes next; this connection stays here if you need to return later.</Alert>) : null}
+      {connState(c) === "ready" && c.health === "ok" ? <FirstAgent connection={c} requested={loc.query.get("for_agent") === "1"} /> : loc.query.get("for_agent") === "1" ? <Alert>Connect the account below. Pairing your agent comes next; this connection stays here if you need to return later.</Alert> : null}
       {c.no_access ? <Alert data-testid="no-access">{connText[lang].noAccessHint}</Alert> : null}
       <AppAccess c={c} query={loc.query} lang={lang} />
       <AdminTokenWarning c={c} lang={lang} />
