@@ -41,21 +41,21 @@ func TestDeleteOneProfileWithoutStartingABrowser(t *testing.T) {
 	d := &v1.GatewayFrame{Frame: &v1.GatewayFrame_Want{Want: &v1.Want{ProfileId: "p", Number: 2, State: &v1.Want_Deleted{Deleted: &v1.Deleted{}}}}}
 	w.tell(d)
 	w.quiet()
-	w.machine.mu.Lock()
-	if !w.machine.data["p"] || len(w.machine.deleted) != 0 {
+	w.mu.Lock()
+	if !w.data["p"] || len(w.deleted) != 0 {
 		t.Error("profile data deleted before its browser stopped")
 	}
-	w.machine.mu.Unlock()
+	w.mu.Unlock()
 	close(stopped)
 	r := w.next("profile deletion", func(f *v1.HostFrame) bool { return f.GetReached() != nil }).GetReached()
 	if r.GetProfileId() != "p" || !r.GetDataDeleted() || r.GetFailure() != 0 {
 		t.Fatalf("%v", r)
 	}
-	w.machine.mu.Lock()
-	if w.machine.data["p"] || !w.machine.data["other"] || len(w.machine.deleted) != 1 {
-		t.Errorf("data %+v, deleted %+v", w.machine.data, w.machine.deleted)
+	w.mu.Lock()
+	if w.data["p"] || !w.data["other"] || len(w.deleted) != 1 {
+		t.Errorf("data %+v, deleted %+v", w.data, w.deleted)
 	}
-	w.machine.mu.Unlock()
+	w.mu.Unlock()
 	w.tell(want("p", 1, "old"))
 	if m, ok := w.h.cfg.Memory.Profile("p"); !ok || m.Want.GetNumber() != 2 || m.Want.GetDeleted() == nil {
 		t.Fatal("lost the deletion tombstone")
@@ -74,9 +74,9 @@ func TestDeleteOneProfileWithoutStartingABrowser(t *testing.T) {
 	if !r.GetDataDeleted() || r.GetNumber() != 2 {
 		t.Fatal("deletion lost after restart")
 	}
-	w.machine.mu.Lock()
-	started := w.machine.started
-	w.machine.mu.Unlock()
+	w.mu.Lock()
+	started := w.started
+	w.mu.Unlock()
 	if started != 2 {
 		t.Fatalf("deletion started a browser: %d starts", started)
 	}

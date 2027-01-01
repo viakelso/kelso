@@ -41,7 +41,7 @@ var Routes = kinds(map[Kind][]string{
 		PrepareConnectionConfirmation OpenConnectionConfirmationHandOff GetConnectionConfirmationHandOff
 		GetConnectionRefresh PrepareConnectionRefreshConfirmation ListConnectionHealth GetConnectionHealth
 		GetSealTarget GetConnectionOAuthFlow GetWorkspaceSettings ListBrokerGroups ListBrokers GetBroker ListBrowserHosts
-		GetBrowserHost OpenBrowserSession GetBrowserSession
+		GetBrowserHost ListBrowserProfiles GetBrowserProfile GetBrowserProfileUncertain OpenBrowserSession GetBrowserSession
 		ListAuditEntries GetLatestCheckpoint GetInclusionProof GetConsistencyProof GetHealth GetReadiness
 		ListWatchKinds ListWatches GetWatch ListSubscriptions GetSubscription ListDeadLetters GetRecoveryKey ListApps
 		GetApp ListMyApps CheckAppReturn UpstreamCallback ListIdentities ListIdentityProviders GetIdentityProvider
@@ -71,7 +71,7 @@ var Routes = kinds(map[Kind][]string{
 		PutConnectionCredential BeginConnectionOAuth UpdateWorkspaceSettings CreateBrokerGroup UpdateBrokerGroup
 		CreateJoinToken ApproveBroker RevokeBroker RenameBroker MoveBroker NarrowBrokerSettings EraseAuditEntry
 		CreateBrowserHostToken ApproveBrowserHost PauseBrowserHost ResumeBrowserHost WithdrawBrowserHost GiveUpBrowserHost
-		CloseBrowserSession
+		CreateBrowserProfile UpdateBrowserProfile DeleteBrowserProfile ReleaseBrowserProfile CloseBrowserSession
 		CreateWatch DeleteWatch CreateSubscription DeleteSubscription SetRecoveryKey RegisterApp UpdateApp DisableApp
 		RevokeMyApp AddMyAppConnection RemoveMyAppConnection AddMyAppRule RemoveMyAppRule CreateStage UnlinkIdentity
 		LeaveWorkspace CreateIdentityProvider UpdateIdentityProvider DeleteIdentityProvider PutConfirmationSettings

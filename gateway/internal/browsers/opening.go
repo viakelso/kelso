@@ -165,7 +165,10 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 		return s.audit(ctx, q, core.AuditAdmin, EventProfileCreated, map[string]any{"connection": string(ref.ID), "label": in.Label, "scope": ref.Scope, "host": in.Host, "provider": provider.ID, "hosts": in.Hosts, "actor": string(p.ID)})
 	})
 	if err != nil {
-		abandon()
+		// A canceled activation can still be in flight. Keep the pending creation until giveUp's age check.
+		if ctx.Err() == nil {
+			abandon()
+		}
 		return "", err
 	}
 	return ref.ID, nil

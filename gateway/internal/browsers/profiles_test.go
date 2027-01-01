@@ -487,8 +487,11 @@ func TestProfileRetrySettlesAnEarlierApprovalWithdrawal(t *testing.T) {
 // Removal of a personal profile never makes its name or sites visible to another still-current admin.
 func TestProfileDeletionKeepsPersonalSettingsHiddenFromAdmins(t *testing.T) {
 	w := testWorld(t)
-	con := w.profile("private-health")
-	w.exec("UPDATE connections SET scope='personal',owner_user_id='%s' WHERE id='%s'", w.owner.ID, con)
+	id, err := w.s().MakeProfile(w.ctx, w.owner, Profile{Label: "private-health", Personal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	con := string(id)
 	bob := w.owner
 	bob.ID = w.member("bob")
 	bob.Chain = core.Chain{IDs: []core.PrincipalID{bob.ID}}
@@ -623,17 +626,30 @@ func TestProfileReleaseWaitsForMembershipChangeCommit(t *testing.T) {
 
 // Exceptional review of a departed person's provider run survives the private-metadata boundary and still permits its release.
 func TestProfileOrphanedProviderHasOnlyAnExceptionalRunReview(t *testing.T) {
-	w, f, con := provided(t)
+	w, f, _ := provided(t)
+	bob := w.owner
+	bob.ID = w.member("bob")
+	bob.Roles = []string{store.RoleMember}
+	bob.Chain = core.Chain{IDs: []core.PrincipalID{bob.ID}}
+	w.connect("his-provider", string(bob.ID))
+	id, err := w.s().CreateProfile(w.ctx, bob, Profile{Label: "private-shop", Personal: true, Provider: "his-provider", External: "personal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	con := string(id)
+	w.rules(allowed, "private-shop")
 	f.longest = 0
 	f.start = func(Run) (bool, error) { return false, errLost }
-	w.open(w.agent(w.owner.ID))
+	o, err := w.s().Request(w.ctx, w.agent(bob.ID), request(con))
+	if err != nil || o.Approval != nil {
+		t.Fatalf("%+v, %v", o, err)
+	}
+	w.s().starts.Wait()
 	for range 5 {
 		w.round(longestPause)
 	}
-	bob := w.member("bob")
-	w.exec("UPDATE connections SET scope='personal',owner_user_id='%s' WHERE id='%s'", bob, con)
-	w.exec("UPDATE users SET status='left' WHERE id='%s'", bob)
-	_, err := w.s().GetProfile(w.ctx, w.owner, con)
+	w.exec("UPDATE users SET status='left' WHERE id='%s'", bob.ID)
+	_, err = w.s().GetProfile(w.ctx, w.owner, con)
 	w.refused(err, problem.NotFound)
 	review, err := w.s().Uncertain(w.ctx, w.owner, con)
 	if err != nil || len(review) != 1 || review[0].Run == "" || review[0].Reason == "" {

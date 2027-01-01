@@ -4176,6 +4176,7 @@ paths:
     get:
       tags: [browser-sessions]
       operationId: listBrowserProfiles
+      x-kelso-cli: kelso browser profiles list
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: List a person's browser profiles and the workers available for a new one. Asks nobody for approval.
@@ -4190,6 +4191,7 @@ paths:
     post:
       tags: [browser-sessions]
       operationId: createBrowserProfile
+      x-kelso-cli: kelso browser profiles create
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Make a browser profile (person, ordinary connection-management scope and step-up).
@@ -4215,6 +4217,7 @@ paths:
     get:
       tags: [browser-sessions]
       operationId: getBrowserProfile
+      x-kelso-cli: kelso browser profiles show
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: A person's browser profile, including uncertain or unconfirmed deletion state.
@@ -4231,6 +4234,7 @@ paths:
     delete:
       tags: [browser-sessions]
       operationId: deleteBrowserProfile
+      x-kelso-cli: kelso browser profiles delete
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Remove access and request deletion of the worker's profile data (person and step-up).
@@ -4252,6 +4256,7 @@ paths:
     post:
       tags: [browser-sessions]
       operationId: updateBrowserProfile
+      x-kelso-cli: kelso browser profiles pause|resume|set|dismiss
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
@@ -4284,6 +4289,7 @@ paths:
     get:
       tags: [browser-sessions]
       operationId: getBrowserProfileUncertain
+      x-kelso-cli: kelso browser profiles uncertain
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Review only the runs that a person may release, without a personal profile's settings.
@@ -4301,6 +4307,7 @@ paths:
     post:
       tags: [browser-sessions]
       operationId: releaseBrowserProfile
+      x-kelso-cli: kelso browser profiles release
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: Release an uncertain provider profile after acknowledging the risk (person and step-up).

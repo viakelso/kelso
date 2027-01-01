@@ -13,24 +13,28 @@ import (
 )
 
 func init() {
-	register(&command{name: "browser profiles list", summary: "List your browser profiles and their deletion status", run: runBrowserProfiles})
+	register(&command{name: "browser profiles list", summary: "List your browser profiles and their deletion status", examples: []string{"kelso browser profiles list", "kelso --json browser profiles list"}, run: runBrowserProfiles})
 	register(&command{name: "browser profiles create", summary: "Make a browser profile; all public sites and your existing connection permissions apply", spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
 		{Name: "worker", Kind: argv.String, Help: "worker name or id; automatic if only one is available"},
 		{Name: "shared", Kind: argv.Bool, Help: "make a shared profile (owner or admin)"},
 		{Name: "no-browser", Kind: argv.Bool, Help: "paste a passkey code instead of opening the browser"},
-	}}, run: runBrowserProfileCreate})
-	register(&command{name: "browser profiles uncertain", summary: "Review only uncertain runs, without a personal profile's settings", spec: argv.Spec{Args: []argv.Arg{{Name: "profile", Required: true}}}, run: runBrowserProfileUncertain})
-	register(&command{name: "browser profiles show", summary: "Show a profile's settings, uncertainty and data deletion status", spec: argv.Spec{Args: []argv.Arg{{Name: "profile", Required: true}}}, run: runBrowserProfileShow})
+	}}, examples: []string{"kelso browser profiles create personal", "kelso browser profiles create team --shared --worker office"}, run: runBrowserProfileCreate})
+	register(&command{name: "browser profiles uncertain", summary: "Review only uncertain runs, without a personal profile's settings", spec: argv.Spec{Args: []argv.Arg{{Name: "profile", Required: true}}}, examples: []string{"kelso browser profiles uncertain personal", "kelso --json browser profiles uncertain con_example"}, run: runBrowserProfileUncertain})
+	register(&command{name: "browser profiles show", summary: "Show a profile's settings, uncertainty and data deletion status", spec: argv.Spec{Args: []argv.Arg{{Name: "profile", Required: true}}}, examples: []string{"kelso browser profiles show personal", "kelso --json browser profiles show con_example"}, run: runBrowserProfileShow})
 	for _, action := range []string{"pause", "resume", "delete", "release", "dismiss"} {
 		flags := []argv.Flag{{Name: "no-browser", Kind: argv.Bool, Help: "paste a passkey code instead of opening the browser"}}
 		if action == "release" {
 			flags = append(flags, argv.Flag{Name: "run", Kind: argv.String, Help: "the uncertain run shown by profiles uncertain"}, argv.Flag{Name: "accept-risk", Kind: argv.Bool, Help: "accept that the old browser may run and overwrite or mix the profile's state"})
 		}
-		register(&command{name: "browser profiles " + action, summary: map[string]string{"pause": "Pause the profile and end its sessions", "resume": "Resume the profile (passkey step-up)", "delete": "Remove access and ask its worker to delete cookies and site storage; report what is unconfirmed", "release": "Release a provider profile after a warning; the old browser may still run", "dismiss": "Put a removed profile away from the list; data deletion stays unconfirmed"}[action], spec: argv.Spec{Args: []argv.Arg{{Name: "profile", Required: true}}, Flags: flags}, run: func(ctx context.Context, inv *invocation) error { return changeBrowserProfile(ctx, inv, action) }})
+		examples := []string{"kelso browser profiles " + action + " personal", "kelso --json browser profiles " + action + " con_example"}
+		if action == "release" {
+			examples = []string{"kelso browser profiles release personal --run brr_example --accept-risk", "kelso browser profiles release con_example --run brr_example --accept-risk --no-browser"}
+		}
+		register(&command{name: "browser profiles " + action, examples: examples, summary: map[string]string{"pause": "Pause the profile and end its sessions", "resume": "Resume the profile (passkey step-up)", "delete": "Remove access and ask its worker to delete cookies and site storage; report what is unconfirmed", "release": "Release a provider profile after a warning; the old browser may still run", "dismiss": "Put a removed profile away from the list; data deletion stays unconfirmed"}[action], spec: argv.Spec{Args: []argv.Arg{{Name: "profile", Required: true}}, Flags: flags}, run: func(ctx context.Context, inv *invocation) error { return changeBrowserProfile(ctx, inv, action) }})
 	}
 	register(&command{name: "browser profiles set", summary: "Rename a profile or choose its sites for the next session; widening asks for a passkey", spec: argv.Spec{Args: []argv.Arg{{Name: "profile", Required: true}}, Flags: []argv.Flag{
 		{Name: "name", Kind: argv.String, Help: "new profile name"}, {Name: "hosts", Kind: argv.String, Help: "comma-separated host patterns, or * for all public sites"}, {Name: "no-browser", Kind: argv.Bool, Help: "paste a passkey code instead of opening the browser"},
-	}}, run: func(ctx context.Context, inv *invocation) error { return changeBrowserProfile(ctx, inv, "set") }})
+	}}, examples: []string{"kelso browser profiles set personal --name shopping", "kelso browser profiles set personal --hosts shop.example,bank.example"}, run: func(ctx context.Context, inv *invocation) error { return changeBrowserProfile(ctx, inv, "set") }})
 }
 
 var browserProfileColumns = []output.Column{{Header: "NAME", Path: "label"}, {Header: "ID", Path: "id"}, {Header: "STATUS", Path: "status"}, {Header: "WORKER", Path: "worker_name", Else: "worker"}, {Header: "DELETION REQUESTED", Path: "deletion_requested_at"}, {Header: "DATA DELETED", Path: "deleted_at"}}

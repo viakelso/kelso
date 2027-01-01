@@ -1,7 +1,8 @@
 import { axe, confirmStepUp, expect, go, test } from "./fixtures";
 
 test("make a profile with one worker, manage it and see unconfirmed deletion", async ({ signedIn: page, mockLog }) => {
-  await go(page, "/browser-profiles");
+  await go(page, "/connections");
+  await page.getByRole("link", { name: "Browser profiles", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("shop");
   await expect(page.getByText("Worker: home")).toBeVisible();
   await expect(page.getByText(/Sign-ins stay on that machine/)).toBeVisible();

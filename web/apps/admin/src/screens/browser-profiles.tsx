@@ -178,7 +178,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
       <ErrorAlert error={action.error ?? remove.error ?? release.error} />
       <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v.status)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
-      {v.status !== "removed" ? <Command label="Open a browser for an agent:" command={`kelso browser open ${v.label} --purpose "browse"`} /> : null}
+      {v.status !== "removed" ? <Command label="Open a browser for an agent:" command={`kelso browser open ${v.label} --purpose browse`} /> : null}
       {v.deletion_requested_at ? (
         <p role="status">
           {v.deleted_at ? `The worker confirmed data deletion ${when(v.deleted_at)}.` : v.deletion_failed ? "The worker could not delete the data. Access is removed; retry deletion or ask its operator to delete it on the machine." : "Access is removed. Data deletion is unconfirmed until the worker answers."}

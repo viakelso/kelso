@@ -11,8 +11,7 @@ import { SetupModeBanner } from "./screens/setup-mode";
 const nav: { to: keyof ShellText["nav"]; also?: string[] }[] = [
   // Withheld content is about release requests, which wait in the inbox; the team is part of one's account.
   { to: "/approvals", also: ["/content"] },
-  { to: "/connections" },
-  { to: "/browser-profiles" },
+  { to: "/connections", also: ["/browser-profiles"] },
   { to: "/health" },
   { to: "/brokers" },
   { to: "/apps" },
