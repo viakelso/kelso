@@ -112,6 +112,7 @@ gen-openapi: tools
 gen-sdk: tools
 	cd sdk/go/api && $(BIN)/oapi-codegen -config oapi-codegen.models.yaml ../../../api/openapi/kelso.v1.yaml && \
 		$(BIN)/oapi-codegen -config oapi-codegen.client.yaml ../../../api/openapi/kelso.v1.yaml
+	cd api && go run ./internal/cmd/splitgen ../sdk/go/api/client.gen.go
 	cd cli/internal/fakegw/gen && $(BIN)/oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi/kelso.v1.yaml
 
 gen-ts: web-install

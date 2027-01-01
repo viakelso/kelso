@@ -226,6 +226,17 @@ func (q *Queries) RemovalHold(ctx context.Context, workspaceID string) error {
 	return err
 }
 
+const removalOrderAlone = `-- name: RemovalOrderAlone :exec
+SELECT pg_advisory_xact_lock(hashtextextended('kelso_removal_order:' || $1::text, 0))
+`
+
+// Two orders for one workspace, a deletion or a restore, come after each other. It is a lock of its own, always taken before the
+// record's: that one must be the first thing its transaction does with the database's rows.
+func (q *Queries) RemovalOrderAlone(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, removalOrderAlone, workspaceID)
+	return err
+}
+
 const removalSealed = `-- name: RemovalSealed :one
 SELECT EXISTS (SELECT 1 FROM workspace_removals WHERE workspace_id = $1 AND generation = $2 AND state = 'sealed')
 `

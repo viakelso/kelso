@@ -1,5 +1,6 @@
 # oapi-codegen config for the Go SDK's HTTP client (api/openapi/kelso.v1.yaml), over the types of
-# oapi-codegen.models.yaml. Regenerate with `go generate ./...` in sdk/go (see generate.go); a test checks both.
+# oapi-codegen.models.yaml. api/internal/cmd/splitgen cuts the output into several files, each well below what a tracked
+# file may have (scripts/nobinaries.mjs). Regenerate with `go generate ./...` in sdk/go (see generate.go); a test checks both.
 package: api
 generate:
   client: true

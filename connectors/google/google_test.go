@@ -33,7 +33,7 @@ func loadManifest(t testing.TB) manifest.Manifest {
 
 func backend(t testing.TB) *conformance.Backend {
 	env := fakes.Start(t)
-	return &conformance.Backend{Client: env.Client(), Credential: fakes.GoogleToken}
+	return &conformance.Backend{Client: env.Client(), Credential: fakes.GoogleToken, Tools: fakes.GoogleTools{Env: env}}
 }
 
 // TestConformance runs the conformance kit: manifest lint, definitions against the manifest, golden cases per op
@@ -131,6 +131,29 @@ func TestConformance(t *testing.T) {
 			{Name: "event_respond_quietly", Op: "google.calendar.event.respond", Input: `{"calendar":"primary","event":"` + fakes.CalendarInjection + `","response":"declined","organizer":"mallory@outside.example.net","send_updates":"none"}`},
 			{Name: "event_respond_not_invited", Op: "google.calendar.event.respond", Input: `{"calendar":"primary","event":"` + fakes.CalendarHoliday + `","response":"tentative","organizer":"` + fakes.GmailAddress + `"}`, WantError: "conflict"},
 			{Name: "event_respond_bad", Op: "google.calendar.event.respond", Input: `{"calendar":"primary","event":"` + fakes.CalendarReview + `","response":"maybe","organizer":"partner@outside.example.net"}`, WantError: "invalid_input"},
+			// drive
+			{Name: "file_search", Op: "google.drive.file.search", Input: `{"folder":"root"}`},
+			{Name: "file_search_paged", Op: "google.drive.file.search", Input: `{"limit":4}`, Pages: 1},
+			{Name: "file_search_text", Op: "google.drive.file.search", Input: `{"text":"ann's plan"}`},
+			{Name: "file_search_tool", Op: "google.drive.file.search", Input: `{"text":"ann's plan"}`, ByTool: true},
+			{Name: "file_search_blank", Op: "google.drive.file.search", Input: `{"name":"  "}`, WantError: "invalid_input"},
+			{Name: "file_search_bad_time", Op: "google.drive.file.search", Input: `{"modified_after":"yesterday"}`, WantError: "invalid_input"},
+			{Name: "file_get", Op: "google.drive.file.get", Input: `{"id":"` + fakes.DriveNotes + `"}`},
+			{Name: "file_get_shortcut", Op: "google.drive.file.get", Input: `{"id":"` + fakes.DriveShortcut + `"}`},
+			{Name: "file_get_tool", Op: "google.drive.file.get", Input: `{"id":"` + fakes.DriveNotes + `"}`, ByTool: true},
+			{Name: "file_get_not_found", Op: "google.drive.file.get", Input: `{"id":"nosuchfile"}`, WantError: "not_found"},
+			{Name: "file_get_traversal", Op: "google.drive.file.get", Input: `{"id":"../about"}`, WantError: "invalid_input"},
+			{Name: "file_text", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveNotes + `"}`},
+			{Name: "file_text_document", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveDocument + `"}`},
+			{Name: "file_text_sheet", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveSheet + `"}`},
+			{Name: "file_text_injection", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveInjection + `"}`},
+			{Name: "file_text_cut", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveNotes + `","max_chars":5}`},
+			{Name: "file_text_tool", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveDocument + `"}`, ByTool: true},
+			{Name: "file_text_pdf", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DrivePDF + `"}`, WantError: "invalid_input"},
+			{Name: "file_text_folder", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveFolder + `"}`, WantError: "invalid_input"},
+			{Name: "file_text_shortcut", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveShortcut + `"}`, WantError: "invalid_input"},
+			{Name: "file_text_not_utf8", Op: "google.drive.file.text.get", Input: `{"id":"` + fakes.DriveLatin + `"}`, WantError: "invalid_input"},
+			{Name: "file_text_not_found", Op: "google.drive.file.text.get", Input: `{"id":"nosuchfile"}`, WantError: "not_found"},
 			// 1.6.0: trash
 			{Name: "message_trash", Op: "google.message.trash", Input: `{"id":"` + fakes.GmailInvoice + `"}`},
 			{Name: "message_trash_not_found", Op: "google.message.trash", Input: `{"id":"nosuchmessage"}`, WantError: "not_found"},

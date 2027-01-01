@@ -13,11 +13,11 @@ import (
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
 
-// Audit events of an app's suspensions, in the home workspace's log. Its deletions and restores are in the events of package
-// removal, which are written with the order itself and name the key too.
+// Audit events of suspensions by an app or the operator, in the home workspace's log. Deletions and restores are in the events
+// of package removal, which are written with the order itself and name an app's key too.
 const (
-	EventSuspended = "managed_workspace.suspended" // app, workspace, with_kid
-	EventResumed   = "managed_workspace.resumed"   // app, workspace, with_kid
+	EventSuspended = "managed_workspace.suspended" // app, workspace; with_kid, or via=host for the operator
+	EventResumed   = "managed_workspace.resumed"   // as above
 )
 
 // Removals deletes workspaces and takes that back (*removal.Remover). It asks again whether the app may order that, in the

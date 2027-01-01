@@ -1,0 +1,36 @@
+{
+  "args": {
+    "id": "1TextNotes0000000000000000000000"
+  },
+  "input": {
+    "id": "1TextNotes0000000000000000000000"
+  },
+  "op": "google.drive.file.get@1",
+  "outputs": [
+    {
+      "created": "2026-01-14T06:30:00Z",
+      "folder": "0RootOfMyDrive",
+      "id": "1TextNotes0000000000000000000000",
+      "mime_type": "text/plain",
+      "modified": "2026-01-14T06:30:00Z",
+      "name": "Ann's notes.txt",
+      "owner": "alice.tester@example.com",
+      "size": 23,
+      "url": "https://drive.google.com/file/d/1TextNotes0000000000000000000000/view"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "arguments": {
+          "excludeContentSnippets": true,
+          "fileId": "1TextNotes0000000000000000000000"
+        },
+        "tool": "get_file_metadata"
+      },
+      "method": "TOOL",
+      "url": "https://drivemcp.googleapis.com/mcp/v1"
+    }
+  ],
+  "summary": "Read the details of Google Drive file 1TextNotes0000000000000000000000 in work"
+}

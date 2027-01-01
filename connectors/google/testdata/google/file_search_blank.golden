@@ -1,0 +1,16 @@
+{
+  "args": {
+    "name": "  "
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.name: no words"
+  },
+  "input": {
+    "name": "  "
+  },
+  "op": "google.drive.file.search@1",
+  "requests": [],
+  "summary": "Search files in Google Drive in work: – –"
+}

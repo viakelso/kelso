@@ -233,6 +233,9 @@ func (r *runner) hold(ctx context.Context, st stream, account, bot, connector st
 	}
 	r.confirmUnmatched(conn)
 	r.setStatus("", "", 0)
+	r.mu.Lock()
+	r.coverLocked()
+	r.mu.Unlock()
 	return 0, true
 }
 

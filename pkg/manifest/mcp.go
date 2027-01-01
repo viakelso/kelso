@@ -102,7 +102,7 @@ type MCP struct {
 	// "own" says the sign-in is one of the connector's own OAuth variants with a second client, in the slot
 	// brokerlocal.SlotMCPApp: for a service whose MCP servers take only a client of a special kind. Its credential is the
 	// account's as the connection's own is, so the identity probe runs when it is entered, not at a renewal. Several servers
-	// can share that sign-in.
+	// can share that sign-in. They never get the connection's own credential: without that sign-in a call is refused.
 	Client string `json:"client,omitempty"`
 	// Scopes are the scopes the server's sign-in asks for when the owner names none; empty asks for every scope the
 	// server lists. The server must list each one (the broker checks at sign-in).
@@ -216,8 +216,12 @@ func MCPAnswerEncoded() []EncodedField {
 // refuses "/"), and a grant's mcp action needs a tool.
 const ToolsList = "tools/list"
 
-// CredentialSlot returns the slot the server takes.
+// CredentialSlot returns the slot the server takes. A server with a client of its own takes the sign-in made with that one only:
+// the connection's credential belongs to a client that the service doesn't want there.
 func (s *MCP) CredentialSlot() string {
+	if s.Client == MCPClientOwn {
+		return MCPSignIn
+	}
 	if s.Slot == "" {
 		return brokerlocal.SlotDefault
 	}
@@ -549,7 +553,7 @@ func (l *linter) mcpSignIn(at string, s *MCP, own string) {
 		l.add(at+".client", "mcp_client", "the app client belongs to an OAuth variant, and the connector has none")
 	}
 	if s.Client == MCPClientOwn && (s.Slot != "" || own != MCPSignIn || s.Account != "" || len(s.Identity) > 0 || len(s.Scopes) > 0) {
-		l.add(at+".client", "mcp_client", "%s is for a server on the default slot, with a fence for slot %s, and without account, "+
+		l.add(at+".client", "mcp_client", "%s is for a server that names no slot, with a fence for slot %s, and without account, "+
 			"identity and scopes: the connector's OAuth variants say what to ask for", MCPClientOwn, MCPSignIn)
 	}
 	if s.Client == MCPClientOwn {

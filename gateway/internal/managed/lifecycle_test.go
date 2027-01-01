@@ -207,7 +207,7 @@ func TestRestoreIsRefused(t *testing.T) {
 	}
 	m.row(w.ID, "state = 'deleting', deleted_by = 'by_operator', restorable_until = now() + interval '1 day'")
 	refusal(t, "the operator's", restore(), problem.WorkspaceDeleting, "by_operator")
-	m.row(w.ID, "deleted_by = 'by_app', restorable_until = now() - interval '1 second'")
+	m.row(w.ID, "deleted_by = 'by_app', restorable_until = now() - interval '1 hour'")
 	refusal(t, "too late", restore(), problem.WorkspaceDeleting, "by_app")
 	if len(m.restored) != 0 {
 		t.Errorf("ordered %v", m.restored)

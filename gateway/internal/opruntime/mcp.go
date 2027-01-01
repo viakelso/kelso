@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -73,7 +74,7 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 	res := core.RunResult{Grants: grants, Receipts: receipts, Broker: brk, Status: rc.status}
 	rc.addOpenings(&res)
 	if err != nil {
-		return res, emptySlot(ErrorFor(err), conn.Ref.Label, slotToFill(m, srv))
+		return res, emptySlot(ErrorFor(err), conn.Ref.Label, slotToFill(m, srv), srv.Client == manifest.MCPClientOwn)
 	}
 	res.Output = out
 	if mc.Tool != manifest.ToolsList {
@@ -91,11 +92,19 @@ func slotToFill(m *manifest.Manifest, srv *manifest.MCP) string {
 }
 
 // emptySlot names what to do about a refusal for an empty credential slot (credential_missing): the connection's MCP
-// server takes a credential no one has put in yet, so retrying is pointless and only an admin fills it.
-func emptySlot(err error, label, slot string) error {
+// server takes a credential no one has put in yet, so retrying is pointless and only an admin fills it. ownApp says that the
+// sign-in there is made with an OAuth app of its own (manifest.MCPClientOwn), which comes first.
+func emptySlot(err error, label, slot string, ownApp bool) error {
 	var ke *kelso.Error
 	if !errors.As(err, &ke) || ke.Refusal != grant.RefusalCredentialMissing {
 		return err
+	}
+	if ownApp {
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Detail: "connection " + label + " has no sign-in for the service's MCP servers" +
+			" (credential slot " + slot + "), and its other sign-in is never used there: an admin sets the OAuth app for these servers (kelso connections" +
+			" credential " + label + " --slot " + brokerlocal.SlotMCPApp + " --client-id CLIENT_ID) and signs in with it (kelso connections oauth " +
+			label + " --slot " + slot + "), or does both on the connection's page in the admin; a connection that doesn't have these" +
+			" slots yet gets them with kelso connections refresh " + label}
 	}
 	return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Detail: "the " + slot + " credential slot of connection " +
 		label + " is empty: an admin signs in to the MCP server (kelso connections oauth " + label + " --slot " + slot +

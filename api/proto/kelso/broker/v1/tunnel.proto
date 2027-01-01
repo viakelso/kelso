@@ -828,7 +828,8 @@ message WatchAck {
 // SourceStatus reports a change of a source's health, so the gateway can record source.failing and
 // source.degraded as connection status changes (23 Cadence, budgets and backoff): a missed cap is visible, never
 // silent. Sent on every change of state (and reason), at most once a minute per source except for a return to
-// "ok", and again for every source whose state isn't "ok" at the start of each session.
+// "ok", and again for every source whose state isn't "ok" at the start of each session. A change of covering is sent
+// at once, and covering again after each renewal, so that a lost report heals.
 message SourceStatus {
   string source_id = 1;
   // "ok"; "degraded" (a provider hint, a backoff or the poll budget keeps the source past its cap); "failing" (the
@@ -842,6 +843,10 @@ message SourceStatus {
   string reason = 3;
   // The latency the source currently meets, in seconds (degraded: when its next poll is due); 0 when unknown.
   uint32 expected_latency_s = 4;
+  // Whether the source finds every change of its kind from now on, or reports a gap (23 Covering). True: it does.
+  // False: it doesn't yet, or no longer (its first listing hasn't ended, or the stream that alone feeds it isn't up).
+  // Absent: nothing to say (no poll has worked in this run of the broker), and from an earlier broker.
+  optional bool covering = 5;
 }
 
 // BudgetShare reports which poll budget a connection's polls draw on (23 Cadence, budgets and backoff). The

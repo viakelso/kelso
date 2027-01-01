@@ -56,6 +56,9 @@ func (e *Executor) matchTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked
 	g, m := ck.g, &ck.m.Manifest
 	slot := srv.CredentialSlot()
 	if !slices.Contains(ck.rec.Slots, slot) {
+		if srv.Client == manifest.MCPClientOwn { // a connection from before the connector had this sign-in
+			return refusedCode(8, grant.RefusalCredentialMissing)
+		}
 		return bad
 	}
 	ck.slot = slot

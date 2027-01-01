@@ -70,6 +70,18 @@ func Start(spec manifest.WatchSpec) Cursor {
 	return Cursor{V: CursorVersion, Kind: spec.Cursor.Kind}
 }
 
+// Started reports whether a source with this cursor, the one a poll left, delivers every later change. An etag or token
+// source doesn't before its first listing has ended, which is read for its validator or token and not delivered.
+func (c Cursor) Started() bool {
+	switch c.Kind {
+	case manifest.CursorETag:
+		return c.Primed || c.Next == "" && (c.Value != "" || c.Modified != "")
+	case manifest.CursorToken:
+		return c.Primed || c.Value != ""
+	}
+	return true
+}
+
 // Encode returns the cursor's encoding, at most watchwire.MaxCursorBytes.
 func (c Cursor) Encode() ([]byte, error) {
 	if err := c.check(); err != nil {

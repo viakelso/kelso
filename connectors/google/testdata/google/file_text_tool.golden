@@ -1,0 +1,30 @@
+{
+  "args": {
+    "id": "1DocumentRoadmap0000000000000000"
+  },
+  "input": {
+    "id": "1DocumentRoadmap0000000000000000"
+  },
+  "op": "google.drive.file.text.get@1",
+  "outputs": [
+    {
+      "id": "1DocumentRoadmap0000000000000000",
+      "name": "Roadmap 2026",
+      "text": "# Roadmap\n\n- Ship Ann's plan\n",
+      "text_from": "converted"
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "arguments": {
+          "fileId": "1DocumentRoadmap0000000000000000"
+        },
+        "tool": "read_file_content"
+      },
+      "method": "TOOL",
+      "url": "https://drivemcp.googleapis.com/mcp/v1"
+    }
+  ],
+  "summary": "Read the text of Google Drive file 1DocumentRoadmap0000000000000000 in work"
+}

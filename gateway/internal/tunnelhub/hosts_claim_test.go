@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -97,7 +98,7 @@ func TestAHostsKeyIsNoPools(t *testing.T) {
 		var err error
 		switch status {
 		case tunnelhub.HostPaused:
-			_, err = p.hub.PauseHost(p.ctx, p.wsp, id, true)
+			_, err = p.hub.PauseHost(p.ctx, p.wsp, id, true, p.owner)
 		case tunnelhub.HostRemoved:
 			_, err = p.hub.WithdrawHost(p.ctx, p.wsp, id, p.owner)
 		case tunnelhub.HostGone:
@@ -531,5 +532,25 @@ func TestTwoKeysWithOneTokenAtOnce(t *testing.T) {
 	}
 	if roles := storetest.KeyRoles(t, w.db); refused != 1 || len(roles) != 1 {
 		t.Errorf("%d refused, claims %v", refused, roles)
+	}
+}
+
+// A local token refused because its name is taken stays bound to its key, with no record that waits. After its ten
+// minutes it lets that key in no more, also once the name is free.
+func TestARefusedLocalTokenEndsOnTime(t *testing.T) {
+	clock := fakes.NewClock(time.Now())
+	w := newHostWorld(t, func(c *tunnelhub.Config) { c.Clock = clock })
+	first := w.enrolHostOf("", "den")
+	b := newBroker(t)
+	tok := w.hostToken(tunnelhub.HostToken{Name: "den", Local: "den", Key: b.id})
+	if _, err := w.registerHost(b, tok); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Fatalf("with the name taken: %v", err)
+	}
+	clock.Advance(tunnelhub.MaxHostTokenTTL + time.Second)
+	if _, err := w.hub.GiveUpHost(w.ctx, w.wsp, first, w.owner); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := w.registerHost(b, tok); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("the token after its end: %s, %v", r.GetStatus(), err)
 	}
 }
