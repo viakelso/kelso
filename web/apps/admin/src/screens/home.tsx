@@ -48,9 +48,8 @@ export function Home() {
       }),
     [api, may("audit")],
   );
-  // The first run's other steps: the recovery key (the owner's), what agents may do, and a first client.
+  // The first run also reads what agents may do and whether a first client is signed in.
   const owner = isOwner(me);
-  const recovery = useLoad(() => (owner ? api.getRecoveryKey() : Promise.resolve(undefined)), [api, owner]);
   const clients = useLoad(async ({ background }) => {
     const [devices, apps] = await Promise.all([a(background).listSignedInDevices(), may("apps") ? a(background).listApps({ limit: 1 }) : Promise.resolve(undefined)]);
     return { own: devices.items.length, total: devices.items.length + (apps?.items.length ?? 0) };
@@ -60,7 +59,7 @@ export function Home() {
   const unused = !hidden && may("policy") && health.data !== undefined && !health.data.items.some((r) => r.state !== "inactive" && !waitingForAdoption(r));
   const perms = useLoad(() => (unused ? api.getPermissions(lang) : Promise.resolve(undefined)), [api, lang, unused]);
   const all = [approvals, health, brokers, watches, audit];
-  const reload = (background: boolean) => [...all, recovery, clients, perms].forEach((l) => l.reload({ background }));
+  const reload = (background: boolean) => [...all, clients, perms].forEach((l) => l.reload({ background }));
   usePoll(() => reload(true), 30_000);
 
   const pending = approvals.data ? pendingSummary(approvals.data.items, approvals.data.complete) : undefined;
@@ -73,7 +72,7 @@ export function Home() {
   const loaded = all.every((l) => l.data !== undefined || l.error !== undefined);
   // First run: until its steps are done, or the owner hides them, the home leads with them; the verdict joins once a
   // connection works.
-  const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...(recovery.data ? { recoveryKey: recovery.data.set } : {}), ...(clients.data !== undefined ? { clients: clients.data.total } : {}) }) : undefined;
+  const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...(clients.data !== undefined ? { clients: clients.data.total } : {}) }) : undefined;
   const steps = setup && !setup.done && !hidden ? setup : undefined;
   // The shortcut in force is named only on its own step, when that step is next.
   const nameShortcut = steps?.steps.find((x) => x.state !== "done")?.id === "permissions";
@@ -110,7 +109,7 @@ export function Home() {
           </CardContent>
         </Card>
       ) : null}
-      {steps?.steps.some((x) => x.id === "recovery") ? null : <RecoveryKeyPrompt lang={lang} />}
+      <RecoveryKeyPrompt lang={lang} working={health.data?.items.some((r) => r.state === "ok" && !waitingForAdoption(r)) ?? false} />
       <EndingSoon lang={lang} />
       <Ended lang={lang} />
       {steps ? <GetStarted s={steps} lang={lang} shortcut={nameShortcut ? perms.data?.data.shortcut : undefined} onHide={() => setHidden(true)} /> : null}
@@ -145,28 +144,47 @@ export function Home() {
   );
 }
 
-/**
- * RecoveryKeyPrompt leads the owner's home, and the inbox that enrolling at /enrol lands on, until the gateway has a
- * recovery key (ADR-0045): it is made and saved on Account. Anyone else sees nothing.
- */
-export function RecoveryKeyPrompt({ lang = "en" }: { lang?: Lang }) {
-  const { api, me } = useSession();
+/** Recovery is offered after a connection works; Account keeps it available before then. */
+export function RecoveryKeyPrompt({ lang = "en", working }: { lang?: Lang; working?: boolean }) {
+  const { me } = useSession();
+  if (!isOwner(me) || !me) return null;
+  const preference = `kelso.recovery-reminder.${me.workspace}.${me.principal}`;
+  return <RecoveryReminder key={preference} lang={lang} working={working} preference={preference} />;
+}
+
+function RecoveryReminder({ lang, working, preference }: { lang: Lang; working: boolean | undefined; preference: string }) {
+  const { api } = useSession();
   const t = homeText[lang].recovery;
-  const owner = isOwner(me);
-  const status = useLoad(() => (owner ? api.getRecoveryKey() : Promise.resolve(undefined)), [api, owner]);
-  if (!status.data || status.data.set) return null;
+  const offered = useRef(false);
+  const [hidden, setHidden] = useState(false);
+  const status = useLoad(async ({ background }) => {
+    const read = background ? api.background : api;
+    const [key, health] = await Promise.all([read.getRecoveryKey(), working === undefined ? read.listConnectionHealth(lang).catch(() => undefined) : Promise.resolve(undefined)]);
+    let previous: string | null = null;
+    try { previous = localStorage.getItem(preference); } catch { /* storage unavailable: keep the choice for this page */ }
+    if (working ?? health?.items.some((r) => r.state === "ok" && !waitingForAdoption(r))) {
+      offered.current = true;
+      if (previous !== "hidden") {
+        try { localStorage.setItem(preference, "offered"); } catch { /* storage unavailable: the ref keeps this page's reminder */ }
+      }
+    }
+    return { ...key, offered: offered.current || previous === "offered", hidden: previous === "hidden" };
+  }, [api, lang, working, preference]);
+  usePoll(() => status.reload({ background: true }), 30_000);
+  if (hidden || !status.data?.offered || status.data.set || status.data.hidden) return null;
+  const dismiss = () => {
+    setHidden(true);
+    try { localStorage.setItem(preference, "hidden"); } catch { /* storage unavailable: the choice lasts for this page */ }
+  };
   return (
     <div role="status" data-testid="home-recovery-key" className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-foreground/30 bg-warning/40 p-4 shadow-sm">
-      <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-warning text-warning-foreground">
-        <AlertIcon />
-      </span>
+      <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-full bg-warning text-warning-foreground"><AlertIcon /></span>
       <div className="flex min-w-0 grow basis-64 flex-col">
         <p className="font-medium">{t.title}</p>
         <p className="text-sm text-muted-foreground">{t.body}</p>
       </div>
-      <Button asChild size="sm">
-        <Link to="/account#recovery-key">{t.action}</Link>
-      </Button>
+      <Button asChild size="sm"><Link to="/account#recovery-key">{t.action}</Link></Button>
+      <Button size="sm" variant="ghost" onClick={dismiss}>{t.dismiss}</Button>
     </div>
   );
 }
@@ -199,11 +217,6 @@ const setupText: Record<Lang, { title: string; description: (n: number, done: nu
     current: (name) => `Now: ${name}.`,
     custom: "your own settings",
     steps: {
-      recovery: {
-        title: "Save the gateway's recovery key",
-        todo: "Without it, a lost gateway host can't be restored from backup. It takes a minute, and it is shown only once.",
-        action: "Save the recovery key",
-      },
       broker: {
         title: "Join a broker",
         todo: "A broker is a small program on a machine you control (a laptop, a home server) that holds your credentials and makes the calls. Create a join token, then run the command it shows on that machine.",

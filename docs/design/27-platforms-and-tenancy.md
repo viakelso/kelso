@@ -140,8 +140,8 @@ gateway):
 
 | Mode | Over the tunnel, beyond narrowing | Typical use |
 |---|---|---|
-| `remote` (default) | create connections and **widen ceilings up to the remote cap** without a broker-verified confirmation, except ceilings the host set ([below](#host-set-ceilings-are-locks)); configured hosts as in [26](26-owner-confirmed-connections.md) | an operator who wants everything in the UI |
-| `confirmed` | the same, but **every** widening change (a creation, a ceiling raise, a first credential beyond the cap) needs an owner confirmation the broker verifies against its pinned approvers | an operator who trusts the gateway's UI for convenience but not for authority |
+| `remote` (broker command default) | create connections and **widen ceilings up to the remote cap** without a broker-verified confirmation, except ceilings the host set ([below](#host-set-ceilings-are-locks)); configured hosts as in [26](26-owner-confirmed-connections.md) | an operator who wants everything in the UI |
+| `confirmed` (fresh local passkey install) | the same, but **every** widening change (a creation, a ceiling raise, a first credential beyond the cap) needs an owner confirmation the broker verifies against its pinned approvers | an operator who trusts the gateway's UI for convenience but not for authority |
 | `local` | nothing: no creation, no widening, no first credential; re-authorising an account already pinned (`put`, `rotate`, `oauth.begin` for the same account) stays allowed | an operator who manages this broker only on its host |
 
 - **In every mode** narrowing, `disable` and grant execution work: a stop button must always reach the broker.
@@ -189,7 +189,10 @@ back what it narrowed itself.
 This weakens one v1 property, and only in `remote`: a compromised gateway can widen a connection created over the
 tunnel, and never set on the host, up to the remote cap, where in v1 it could only create a new connection at the
 cap for an account no connection holds. It still can't move an account pin, exceed the cap, or lift a lock.
-Operators who want the v1 property choose `confirmed` or `local`, or keep the cap read-only (the default).
+Operators who want the v1 property choose `confirmed` or `local`, or keep the cap read-only (the broker command's
+default). A fresh local passkey installation selects `confirmed` and lets the owner choose access in the first
+connection form; interactive or remote installations retain the host's creation-cap choice
+([16](16-operations.md)). Existing brokers keep their mode and limits.
 [06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index) and
 [04](04-threat-model.md#compromised-gateway) carry this caveat.
 
