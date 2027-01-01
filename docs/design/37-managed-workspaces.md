@@ -1731,8 +1731,9 @@ stores: a store key destroyed there stays destroyed. An encrypted backup of both
 new format, because every store catches up before it is used. It would still have the gap named here.
 
 **Built:** the held store, catching up, enrolment and the offline managed-authority reset. The pool commands and protocol
-use catch-up before admission. The command calls `managed.EndConnectSessionsForRestore` with the workspace and identity
-runtime logins, committing session endings and cleanup before the owner resets authority and publishes the new history.
+use catch-up before admission. Under the restore lock the owner inventories managed workspaces surviving on either side,
+then releases the table locks before `managed.EndConnectSessionsForRestore` uses the workspace runtime login. Session
+endings and cleanup commit before the owner resets authority and publishes the new history.
 
 ## OAuth apps
 
@@ -2084,7 +2085,7 @@ without renewing the staged credential or its five-minute deadline. Once a compl
 person cannot be replaced. Product reads and a consumed link without the cookie have no recovery authority.
 
 User removal and the first disconnect record session endings and drops with the end of access. Restore calls
-`managed.EndConnectSessionsForRestore(ctx, st, idn)` to end every open session without broker contact. A late activation
+`managed.EndConnectSessionsForRestore(ctx, st, workspaces)` to end every open session without broker contact. A late activation
 answer cannot change such a final cancellation: destruction through its generation is recorded, leaving newer
 credentials alone. An ordinary cancellation racing activation still lets the broker decide which committed first.
 The runtime round, browser HTTP adapter and real pool port are not wired yet; the five Connect operations still

@@ -1,10 +1,14 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
@@ -159,5 +163,37 @@ func TestRestoredRefusesAClockBehindEitherDatabaseSide(t *testing.T) {
 				t.Fatal("a refused reset changed the cutoff")
 			}
 		})
+	}
+}
+
+func TestRestoredInventoriesBothSidesWithoutHoldingTheirTableLocks(t *testing.T) {
+	db, _, home, workspaces := restoredWorld(t)
+	called := false
+	cleanup := func(ctx context.Context, got []ids.WorkspaceID) error {
+		called = true
+		want := slices.Clone(workspaces[1:])
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("managed restore inventory: got %v, want %v", got, want)
+		}
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		tx, err := db.Admin.Begin(ctx)
+		must(t, err)
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		_, err = tx.Exec(ctx, `LOCK TABLE `+db.QuotedSchema()+`.workspace_manager, `+db.QuotedSchema()+`.workspaces, `+pgx.Identifier{db.IdentitySchema, "managed_workspaces"}.Sanitize()+` IN ACCESS EXCLUSIVE MODE NOWAIT`)
+		must(t, err)
+		var forced bool
+		err = tx.QueryRow(ctx, `SELECT relforcerowsecurity FROM pg_class WHERE oid=$1::regclass`, db.QuotedSchema()+`.workspace_manager`).Scan(&forced)
+		must(t, err)
+		if !forced {
+			t.Fatal("runtime cleanup could observe workspace_manager without forced RLS")
+		}
+		return nil
+	}
+	_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now, false, cleanup)
+	must(t, err)
+	if !called {
+		t.Fatal("restore skipped runtime cleanup")
 	}
 }

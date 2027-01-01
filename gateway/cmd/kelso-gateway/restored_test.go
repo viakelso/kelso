@@ -195,6 +195,7 @@ func TestRestoredFinishesWithASealedWorkspaceWaitingForItsLog(t *testing.T) {
 	home, other, _ := newSides(t)
 	t.Setenv("KELSO_MIGRATE_DATABASE_URL", home.db.OwnerDSN)
 	t.Setenv("KELSO_MIGRATE_DATABASE_URL_FILE", "")
+	session := restoredConnectSession(t, other)
 	fix := team.New(t, home.db)
 	fix.Exec(`INSERT INTO workspace_fences (workspace_id,generation,state,closed_at,rows_after,log_after,sealed_at) VALUES ($1,1,'sealed',now(),now(),now(),now())`, string(other.cfg.Workspace))
 	var out bytes.Buffer
@@ -203,5 +204,65 @@ func TestRestoredFinishesWithASealedWorkspaceWaitingForItsLog(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Open connect sessions ended: 0") || fix.Count(`SELECT count(*) FROM workspace_fences WHERE workspace_id=$1 AND state='sealed'`, string(other.cfg.Workspace)) != 1 {
 		t.Fatal("the command did not leave the sealed workspace to deletion")
+	}
+	if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND ended_at IS NULL`, session) != 1 {
+		t.Fatal("restore changed a sealed workspace")
+	}
+}
+
+func TestRestoredEndsASessionMissingFromTheIdentityBackup(t *testing.T) {
+	home, other, _ := newSides(t)
+	t.Setenv("KELSO_MIGRATE_DATABASE_URL", home.db.OwnerDSN)
+	t.Setenv("KELSO_MIGRATE_DATABASE_URL_FILE", "")
+	session := restoredConnectSession(t, other)
+	fix := team.New(t, home.db)
+	fix.Exec(`DELETE FROM `+fix.Ident("managed_workspaces")+` WHERE workspace_id=$1`, string(other.cfg.Workspace))
+	fix.Exec(`DELETE FROM `+fix.Ident("workspace_directory")+` WHERE workspace_id=$1`, string(other.cfg.Workspace))
+	var out bytes.Buffer
+	if err := cmdRestored(t.Context(), nil, time.Now, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND state='cancelled' AND ended_at IS NOT NULL AND action='drop'`, session) != 1 {
+		t.Fatal("a session surviving only in the main backup was not ended")
+	}
+	if !strings.Contains(out.String(), "Open connect sessions ended: 1;") {
+		t.Fatalf("wrong cleanup count: %s", out.String())
+	}
+}
+
+func TestRestoredRefusesAnInvalidTimeBeforeEndingSessions(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		args []string
+	}{
+		{"epoch", time.Unix(0, 0), nil},
+		{"before_epoch_with_override", time.Unix(-1, 0), []string{"--earlier-time-was-wrong"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, other, _ := newSides(t)
+			t.Setenv("KELSO_MIGRATE_DATABASE_URL", home.db.OwnerDSN)
+			t.Setenv("KELSO_MIGRATE_DATABASE_URL_FILE", "")
+			session := restoredConnectSession(t, other)
+			fix := team.New(t, home.db)
+			history, identity := fix.Scalar(`SELECT kelso_history()`), fix.Scalar(`SELECT `+fix.Ident("kelso_history")+`() `)
+			var out bytes.Buffer
+			err := cmdRestored(t.Context(), tc.args, func() time.Time { return tc.at }, &out, &out)
+			if err == nil {
+				t.Fatal("accepted an invalid restore time")
+			}
+			if fix.Count(`SELECT count(*) FROM connect_sessions WHERE id=$1 AND ended_at IS NULL`, session) != 1 {
+				t.Fatal("an invalid clock ended a session")
+			}
+			if !strings.Contains(err.Error(), "after 1970-01-01") {
+				t.Fatalf("missing clock diagnostic: %v", err)
+			}
+			if out.Len() != 0 {
+				t.Fatal("an invalid clock printed a cleanup count")
+			}
+			if fix.Scalar(`SELECT kelso_history()`) != history || fix.Scalar(`SELECT `+fix.Ident("kelso_history")+`()`) != identity {
+				t.Fatal("an invalid clock published history")
+			}
+		})
 	}
 }

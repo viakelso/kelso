@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
 )
@@ -67,8 +68,8 @@ func cmdRestored(ctx context.Context, args []string, now func() time.Time, stdou
 	if err := checkInstance(ctx, idn, cfg); err != nil {
 		return err
 	}
-	endSessions := func(ctx context.Context) error {
-		count, err := managed.EndConnectSessionsForRestore(ctx, st, idn)
+	endSessions := func(ctx context.Context, workspaces []ids.WorkspaceID) error {
+		count, err := managed.EndConnectSessionsForRestore(ctx, st, workspaces)
 		if err != nil {
 			return fmt.Errorf("admin restored: ended %d open connect sessions before cleanup failed: %w", count, err)
 		}
