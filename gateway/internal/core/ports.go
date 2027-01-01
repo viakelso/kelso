@@ -804,10 +804,11 @@ func (a Approval) Target() string { return ApprovalTarget(a.Workspace, a.Connect
 
 // Approval is the API view of an approval record.
 type Approval struct {
-	ID        ApprovalID  `json:"id"`
-	Workspace WorkspaceID `json:"workspace"`
-	Call      CallID      `json:"call"`
-	Requester Chain       `json:"requester"`
+	ActingUser *ActingUser `json:"acting_user,omitempty"`
+	ID         ApprovalID  `json:"id"`
+	Workspace  WorkspaceID `json:"workspace"`
+	Call       CallID      `json:"call"`
+	Requester  Chain       `json:"requester"`
 	// App is the registered app the requester's chain acted through (ADR-0031), if any.
 	App        AppID        `json:"app,omitempty"`
 	Session    SessionID    `json:"session,omitempty"`

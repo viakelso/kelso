@@ -393,3 +393,47 @@ func TestIssueForAManagingApp(t *testing.T) {
 		t.Errorf("%d entries", entries())
 	}
 }
+
+// A mismatched pair spends neither signature; a successful pair spends both in the app-wide durable record.
+func TestActingPairUsesOneKeyAndSeparateReplayRecords(t *testing.T) {
+	u := newUse(t)
+	first, second := tokenstest.NewES256(), tokenstest.NewEd25519()
+	a, b := first.JWK(), second.JWK()
+	a["kid"], b["kid"] = "a1", "a2"
+	app := u.add(map[managed.Set]tokens.ClientKeys{managed.SetAct: parse(t, a, b)})
+	raw := func(key *tokenstest.Key, kid string) string {
+		now := u.clock.Now().Unix()
+		return key.Sign(map[string]any{"typ": tokens.UserAssertionType, "kid": kid}, map[string]any{"iss": string(app.ID), "sub": "u1", "aud": gwIssuer, "wsp": ids.New(ids.PrefixWorkspace), "scope": "ops:read", "iat": now, "exp": now + 60, "jti": "same-jti-across-signature-kinds"})
+	}
+	auth1 := u.client(first, "a1", app.ID, "same-jti-across-signature-kinds", nil)
+	client, err := u.reg.VerifyActing(t.Context(), gwIssuer, tokens.ClientAssertionType, auth1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertion := raw(second, "a2")
+	if _, _, err := client.Assertion(t.Context(), assertion); kelso.CodeOf(err) != problem.KeysDiffer {
+		t.Fatalf("different keys: %v", err)
+	}
+	own := raw(first, "a1")
+	_, spend, err := client.Assertion(t.Context(), own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spend(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := spend(t.Context()); kelso.CodeOf(err) != problem.InvalidClient {
+		t.Fatalf("used pair: %v", err)
+	}
+	fresh, err := u.reg.VerifyActing(t.Context(), gwIssuer, tokens.ClientAssertionType, u.client(first, "a1", app.ID, "fresh-auth", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, used, err := fresh.Assertion(t.Context(), own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := used(t.Context()); kelso.CodeOf(err) != problem.AssertionInvalid {
+		t.Fatalf("assertion used with fresh authentication: %v", err)
+	}
+}

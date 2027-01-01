@@ -158,3 +158,14 @@ func TestFakePassesManagement(t *testing.T) {
 		t.Error(f)
 	}
 }
+
+func TestFakePassesAssertions(t *testing.T) {
+	_, tg := target(t)
+	findings, err := managed.Assertions(t.Context(), tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		t.Error(f)
+	}
+}

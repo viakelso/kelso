@@ -294,8 +294,13 @@ of the design.
 
 ### An app that runs managed workspaces
 
-Planned ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
-workspaces for customers who have no kelso account.
+Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
+workspaces for customers who have no kelso account. Management and the user assertion grant work; connecting accounts and
+client-signed approvals are not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
+app-wide durable replay records and DPoP. Ownership precedes state, user and ceiling checks; an hourly user place is taken
+before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
+A copied database backup still forgets later replay records and state: the restore barrier is required before the first
+customer-connect release, as design 37 states.
 
 | Attacker | Can | Can't |
 |---|---|---|

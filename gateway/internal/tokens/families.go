@@ -18,6 +18,7 @@ import (
 
 // familySpec describes a family to create in the caller's transaction.
 type familySpec struct {
+	actingUser  *core.ActingUser
 	wsp         ids.WorkspaceID
 	id          string
 	principal   core.PrincipalID
@@ -139,6 +140,15 @@ func (s *Service) createFamily(ctx context.Context, q *store.Queries, r *refresh
 	fields := map[string]any{
 		"family": f.id, "principal": string(f.principal), "root": string(f.root), "level": string(f.level),
 		"scopes": scopes, "grant": f.grant, "dpop": f.jkt != "", "chain": chain, "reach": reach,
+	}
+	if f.actingUser != nil {
+		fields["acting_user"] = f.actingUser
+	} else if f.parent != nil && f.parent.asserted() {
+		external := f.parent.fams[len(f.parent.fams)-1].RootExternalID
+		if external == "" {
+			return minted{}, core.CheckUnavailable(nil)
+		}
+		fields["acting_user"] = core.ActingUser{ID: core.UserID(f.root), ExternalID: external, StatedBy: f.parent.app()}
 	}
 	if f.follows != nil {
 		fields["follows"] = f.follows
@@ -389,6 +399,9 @@ func (s *Service) Token(ctx context.Context, home core.WorkspaceID, req core.Tok
 	if req.GrantType == GrantClientCredentials && s.managing != nil {
 		return s.grantManaging(ctx, home, req)
 	}
+	if req.GrantType == GrantUserAssertion {
+		return s.grantAssertion(ctx, home, req)
+	}
 	wsp, err := s.grantWorkspace(ctx, home, req)
 	if err != nil {
 		return core.TokenResult{}, asOAuth(err)
@@ -415,8 +428,22 @@ func (s *Service) grant(ctx context.Context, wsp core.WorkspaceID, req core.Toke
 		} else if lacks {
 			return core.TokenResult{}, s.dpopOAuthErr(ctx, wsp, errUseNonce)
 		}
-		c, err := s.apps.AuthenticateClient(ctx, wsp, req.ClientAssertionType, req.ClientAssertion)
+		var c core.AppClient
+		var err error
+		if acting, ok := s.managing.(AssertingApps); ok && s.standing(ctx, wsp).App != "" {
+			var client ActingClient
+			client, err = acting.VerifyActing(ctx, s.issuer, req.ClientAssertionType, req.ClientAssertion)
+			if err == nil {
+				err = client.Spend(ctx)
+				c.ClientID = string(client.App)
+			}
+		} else {
+			c, err = s.apps.AuthenticateClient(ctx, wsp, req.ClientAssertionType, req.ClientAssertion)
+		}
 		if err != nil {
+			if kelso.CodeOf(err) == problem.CheckUnavailable {
+				return core.TokenResult{}, asOAuth(err)
+			}
 			if kelso.CodeOf(err) == problem.Internal {
 				return core.TokenResult{}, oauthInternal(err)
 			}
@@ -762,7 +789,7 @@ func (s *Service) grantRefresh(ctx context.Context, wsp ids.WorkspaceID, req cor
 		// An app's family is re-granted on every refresh: a lowered ceiling or a revoked consent ends it here. Its
 		// connections need no check: a change of the consent is written to the family's constraint in the same
 		// transaction (apps.Registry), and every verification reads that.
-		if app := l.app(); app != "" {
+		if app := l.app(); app != "" && !l.asserted() {
 			g, err := s.appGrant(ctx, q, wsp, core.AppGrantRequest{App: app, User: core.UserID(l.root), Scopes: scopes, Level: core.Level(leaf.Level)})
 			if err != nil {
 				return err

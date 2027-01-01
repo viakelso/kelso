@@ -1072,6 +1072,14 @@ type KeyRole struct {
 	CreatedAt time.Time
 }
 
+type ManagedWork struct {
+	WorkspaceID string
+	UserID      string
+	AppID       string
+	Kind        string
+	SessionID   *string
+}
+
 type ManagedWorkspace struct {
 	WorkspaceID         string
 	AppID               string

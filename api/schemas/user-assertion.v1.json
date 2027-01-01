@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://viakelso.com/schemas/user-assertion-v1.json",
   "title": "kelso user assertion, profile v1",
-  "description": "What a managing app signs to act for one user of one managed workspace (docs/design/37-managed-workspaces.md, Acting for a user), as {header, claims} of the compact JWS. Not built yet. Public contract (docs/design/36-contracts.md): a profile never changes; a new one gets a new typ. What a schema can't state and the gateway checks: the signature under the kid's key of the app's act set; iss is the authenticated client; aud is this gateway's issuer; exp after iat by at most 300 seconds; iat and exp against the clock with 5 seconds allowance; jti used once.",
+  "description": "What a managing app signs to act for one user of one managed workspace (docs/design/37-managed-workspaces.md, Acting for a user), as {header, claims} of the compact JWS. Public contract (docs/design/36-contracts.md): a profile never changes; a new one gets a new typ. What a schema can't state and the gateway checks: the signature under the kid's key of the app's act set; iss is the authenticated client; aud is this gateway's issuer; exp after iat by at most 300 seconds; iat and exp against the clock with 5 seconds allowance; jti used once.",
   "type": "object",
   "required": ["header", "claims"],
   "additionalProperties": false,

@@ -126,7 +126,7 @@ func (s *Standings) Standing(ctx context.Context, wsp core.WorkspaceID) core.Sta
 	}); err != nil {
 		return core.Standing{Refusal: core.CheckUnavailable(err)}
 	}
-	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, Narrowings: r.Narrowings, ActKids: r.ActKids, History: r.History}
+	out := core.Standing{App: core.AppID(r.AppID), Epoch: r.Epoch, Narrowings: r.Narrowings, ActKids: r.ActKids, History: r.History, Automation: core.AppAutomation(r.Automation), MintTaintFloor: core.Taint(r.MintTaintFloor)}
 	out.ComesBack = r.History == s.history && (r.State == "active" || r.State == "deleting" && !r.Final)
 	out.Deleting = r.History == s.history && r.State == "deleting"
 	out.Final = out.Deleting && r.Final

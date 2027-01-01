@@ -10,6 +10,20 @@ import (
 // Management checks the management part of design 37 without requiring user assertions or connect sessions. Gateway
 // and Product still require the whole contract; passing this suite alone is no claim to customer-account support.
 func Management(ctx context.Context, t Target) ([]Failure, error) {
+	return management(ctx, t, []Case{{"management discovery", managementDiscovery}, {"client authentication", caseClient}, {"proof", caseProof}, {"workspace management", managementWorkspaces}})
+}
+
+// Assertions checks the assertion grant independently of account-connection support.
+func Assertions(ctx context.Context, t Target) ([]Failure, error) {
+	return management(ctx, t, []Case{{"assertion discovery", func(r *run) {
+		managementDiscovery(r)
+		a := r.is(r.send("discovery", "getDiscovery", get, r.url("/.well-known/kelso"), func(string) (http.Header, []byte) { return nil, nil }), http.StatusOK)
+		features, _ := a.body["features"].([]any)
+		r.check(slices.Contains(features, any("user_assertion_v1")), "discovery does not advertise user_assertion_v1")
+	}}, {"key sets", caseKeySets}, {"assertion", caseAssertion}, {"stop", caseStop}})
+}
+
+func management(ctx context.Context, t Target, cases []Case) ([]Failure, error) {
 	contract, err := LoadContract()
 	if err != nil {
 		return nil, err
@@ -21,8 +35,7 @@ func Management(ctx context.Context, t Target) ([]Failure, error) {
 	if err != nil {
 		return nil, err
 	}
-	return runCases(ctx, []Case{{"management discovery", managementDiscovery}, {"client authentication", caseClient},
-		{"proof", caseProof}, {"workspace management", managementWorkspaces}}, func(r *run) {
+	return runCases(ctx, cases, func(r *run) {
 		r.Target, r.contract, r.dpop, r.nonces = t, contract, dpop, map[string]string{}
 		for _, app := range []Credentials{t.App, t.Other} {
 			r.order(Order{Do: Start, App: app.ClientID})

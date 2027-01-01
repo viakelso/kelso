@@ -49,7 +49,7 @@ func TestRealManagedWorkspaces(t *testing.T) {
 		if err := json.NewDecoder(res.Body).Decode(&d); err != nil {
 			t.Fatal(err)
 		}
-		if res.StatusCode != http.StatusOK || d.History == "" || !slices.Equal(d.Features, []string{"managed_workspaces"}) {
+		if res.StatusCode != http.StatusOK || d.History == "" || !slices.Equal(d.Features, []string{"managed_workspaces", "user_assertion_v1"}) {
 			t.Fatal("discovery does not name exactly the features served and a history")
 		}
 		return d.History
@@ -57,6 +57,13 @@ func TestRealManagedWorkspaces(t *testing.T) {
 	before := history()
 	for round := range 2 {
 		findings, err := managed.Management(t.Context(), target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range findings {
+			t.Error(f)
+		}
+		findings, err = managed.Assertions(t.Context(), target)
 		if err != nil {
 			t.Fatal(err)
 		}

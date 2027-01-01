@@ -6,6 +6,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
+
 - Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection and user assertions remain unavailable on a real gateway.
 
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless

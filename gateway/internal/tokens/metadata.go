@@ -15,6 +15,19 @@ import (
 
 // Metadata implements core.AuthorizationServer: the RFC 8414 document. It lists only what kelso implements.
 func (s *Service) Metadata(_ context.Context, _ core.WorkspaceID) (map[string]any, error) {
+	grants := []string{GrantAuthorizationCode, GrantRefreshToken, GrantDeviceCode, GrantTokenExchange}
+	methods := []string{"none"}
+	scopes := AllScopes
+	if s.apps != nil || s.managing != nil {
+		methods = append(methods, "private_key_jwt")
+	}
+	if s.managing != nil {
+		grants = append(grants, GrantClientCredentials)
+		scopes = append(append([]string{}, AllScopes...), core.ScopeWorkspacesManage)
+	}
+	if _, ok := s.managing.(AssertingApps); ok {
+		grants = append(grants, GrantUserAssertion)
+	}
 	return map[string]any{
 		"issuer":                                         s.issuer,
 		"authorization_endpoint":                         s.issuer + "/oauth2/authorize",
@@ -24,12 +37,12 @@ func (s *Service) Metadata(_ context.Context, _ core.WorkspaceID) (map[string]an
 		"jwks_uri":                                       s.issuer + "/oauth2/jwks",
 		"response_types_supported":                       []string{"code"},
 		"response_modes_supported":                       []string{"query"},
-		"grant_types_supported":                          []string{GrantAuthorizationCode, GrantRefreshToken, GrantDeviceCode, GrantTokenExchange},
+		"grant_types_supported":                          grants,
 		"code_challenge_methods_supported":               []string{"S256"},
-		"token_endpoint_auth_methods_supported":          []string{"none"},
+		"token_endpoint_auth_methods_supported":          methods,
 		"revocation_endpoint_auth_methods_supported":     []string{"none"},
 		"dpop_signing_alg_values_supported":              []string{AlgES256, AlgEdDSA},
-		"scopes_supported":                               AllScopes,
+		"scopes_supported":                               scopes,
 		"authorization_response_iss_parameter_supported": true,
 		"resource_indicators_supported":                  true,
 	}, nil

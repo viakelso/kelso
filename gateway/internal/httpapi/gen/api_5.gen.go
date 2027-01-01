@@ -1401,7 +1401,7 @@ type TokenForm struct {
 	ActorToken     *string `json:"actor_token,omitempty"`
 	ActorTokenType *string `json:"actor_token_type,omitempty"`
 
-	// Assertion The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet.
+	// Assertion The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json).
 	Assertion           *string `json:"assertion,omitempty"`
 	ClientAssertion     *string `json:"client_assertion,omitempty"`
 	ClientAssertionType *string `json:"client_assertion_type,omitempty"`

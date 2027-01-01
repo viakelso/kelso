@@ -871,7 +871,7 @@ type CallResult struct {
 	// Account The account (connection) a call ran on and the rule that chose it.
 	Account *CallAccount `json:"account,omitempty"`
 
-	// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+	// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
 	ActingUser *ActingUser `json:"acting_user,omitempty"`
 	Call       string      `json:"call"`
 

@@ -671,7 +671,7 @@ type AccessLimitsView struct {
 	Workspace AccessLimits `json:"workspace"`
 }
 
-// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
 type ActingUser struct {
 	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	ExternalId ManagedExternalId `json:"external_id"`
