@@ -846,7 +846,7 @@ cannot consume a staged authorization. An exchange-start marker is committed bef
 broker: losing its in-memory state requires a new attempt, never an uncertain second exchange. Private identity
 metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
 the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
-generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.
+generation. Neither handler accepts a product/app/account selector from a request.
 
 Sealed staged inputs use a separate advertised capability and entry-number namespace; ordinary put/rotate remains
 closed on a managed pool store. The signed digest binds the try, configuration, number and ciphertext. Before an
@@ -856,7 +856,8 @@ the same durable session prepare another. TLS/transport/refusal codes contain no
 remains with the encrypted credential. Staged product consent without an OAuth app is restricted to that generation
 and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
-guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
+guarantee requires a separately trusted client/origin and broker identity. The Connect page offers no
+sealed inputs yet, only sign-ins at the service.
 
 Mail's staged form is bound per try, including its resolved destination, and its private candidate cannot change a
 live connection before activation. A reconnect keeps the canonical server/login/TLS pin and other local settings.
