@@ -26,27 +26,32 @@ import (
 
 // fakeMachine is a Docker that keeps what it was asked to make, and the machine around it.
 type fakeMachine struct {
-	mu         sync.Mutex
-	calls      [][]string
-	stdin      map[int]string // what each call got on standard input, by its index
-	version    string
-	endpoint   string
-	arch       string
-	total      int64
-	free       int64
-	noBuildx   bool
-	images     bool                 // the worker's image is there
-	volumes    map[string]string    // name: the worker it belongs to
-	inUse      map[string]bool      // volumes that a container uses
-	containers map[string][2]string // name: the worker it belongs to, and its setup label
-	args       map[string][]string  // a container's arguments after its image
-	memory     map[string]int64     // a container's memory
-	state      string               // of the worker's container: running, restarting, restarts
-	gateway    string               // the state volume's gateway.json, "" for none
-	enrolOut   string
-	enrolSays  []string // what the worker says while it enrols, before the rest
-	enrolFails bool
-	said       string // the worker's log
+	mu          sync.Mutex
+	calls       [][]string
+	stdin       map[int]string // what each call got on standard input, by its index
+	version     string
+	endpoint    string
+	arch        string
+	total       int64
+	free        int64
+	noBuildx    bool
+	images      bool              // the worker's image is there
+	volumes     map[string]string // name: the worker it belongs to
+	contexts    map[string]map[string]string
+	accepted    int64
+	connects    bool
+	inUse       map[string]bool      // volumes that a container uses
+	containers  map[string][2]string // name: the worker it belongs to, and its setup label
+	args        map[string][]string  // a container's arguments after its image
+	memory      map[string]int64     // a container's memory
+	state       string               // of the worker's container: running, restarting, restarts
+	readFailure string
+	gateway     string // the state volume's gateway.json, "" for none
+	enrolHost   string
+	enrolOut    string
+	enrolSays   []string // what the worker says while it enrols, before the rest
+	enrolFails  bool
+	said        string // the worker's log
 }
 
 // exitErr is a command that ran and failed.
@@ -56,11 +61,13 @@ func (e exitErr) Error() string { return "exit status " + strconv.Itoa(int(e)) }
 func (e exitErr) ExitCode() int { return int(e) }
 
 func newMachine() *fakeMachine {
-	return &fakeMachine{version: "28.3.1", endpoint: "unix:///var/run/docker.sock", arch: "x86_64", total: 32 << 30, free: 16 << 30,
-		volumes: map[string]string{}, inUse: map[string]bool{}, containers: map[string][2]string{}, args: map[string][]string{},
+	return &fakeMachine{version: "28.3.1", endpoint: "unix:///var/run/docker.sock", arch: "x86_64", total: 32 << 30, free: 16 << 30, connects: true,
+		contexts: map[string]map[string]string{},
+		volumes:  map[string]string{}, inUse: map[string]bool{}, containers: map[string][2]string{}, args: map[string][]string{},
 		memory: map[string]int64{}, stdin: map[int]string{}, state: "true false 0", images: true,
-		enrolOut: "worker key brk_den\nenrolled as brh_den in wsp_test\n",
-		said:     `{"time":"2026-12-31T00:00:00Z","level":"INFO","msg":"kelso-browserd runs","name":"den","sandbox":true}` + "\n"}
+		enrolHost: "brh_den",
+		enrolOut:  "worker key brk_den\nenrolled as brh_den in wsp_test\n",
+		said:      `{"time":"2026-12-31T00:00:00Z","level":"INFO","msg":"kelso-browserd runs","name":"den","sandbox":true}` + "\n"}
 }
 
 func (m *fakeMachine) socketGroup() (uint32, error) { return 998, nil }
@@ -202,12 +209,22 @@ func (m *fakeMachine) docker(_ context.Context, stdin io.Reader, args ...string)
 	case "volume":
 		switch args[1] {
 		case "inspect":
-			if _, ok := m.volumes[last]; !ok {
-				return "", exitErr(1)
+			owner, ok := m.volumes[last]
+			if !ok {
+				return "", &dockerError{args: args, err: exitErr(1), said: "no such volume"}
 			}
-			return "", nil
+			labels := map[string]string{browserHostLabel: owner}
+			for k, v := range m.contexts[last] {
+				labels[k] = v
+			}
+			b, _ := json.Marshal(labels)
+			return string(b), nil
 		case "create":
 			m.volumes[last] = labelled(args, browserHostLabel)
+			m.contexts[last] = map[string]string{}
+			for _, key := range []string{setupGatewayLabel, setupIdentityLabel, setupWorkspaceLabel, setupUserLabel} {
+				m.contexts[last][key] = labelled(args, key)
+			}
 			return last + "\n", nil
 		case "rm":
 			if m.inUse[last] {
@@ -233,8 +250,11 @@ func (m *fakeMachine) docker(_ context.Context, stdin io.Reader, args ...string)
 		case slices.Contains(args, "-key"):
 			return "brk_den\n", nil
 		case value(args, "--entrypoint") == "cat":
+			if m.readFailure != "" {
+				return "", &dockerError{args: args, err: exitErr(1), said: m.readFailure}
+			}
 			if m.gateway == "" {
-				return "", exitErr(1)
+				return "", &dockerError{args: args, err: exitErr(1), said: "cat: " + workerStateDir + "/gateway.json: No such file or directory"}
 			}
 			return m.gateway, nil
 		case value(args, "--entrypoint") == "sh":
@@ -243,9 +263,12 @@ func (m *fakeMachine) docker(_ context.Context, stdin io.Reader, args ...string)
 			if m.enrolFails {
 				return "worker key brk_den\n", &dockerError{args: args, err: exitErr(1), said: "the gateway refused this worker's join token"}
 			}
-			m.gateway = `{"host":"brh_den"}`
+			m.gateway = `{"host":"` + m.enrolHost + `"}`
 			return m.enrolOut, nil
 		case slices.Contains(args, "-d"):
+			if m.connects {
+				m.accepted++
+			}
 			name := value(args, "--name")
 			m.containers[name] = [2]string{labelled(args, browserHostLabel), labelled(args, browserSetupLabel)}
 			m.args[name] = after(args, workerImage)
@@ -308,9 +331,13 @@ func checkout(t *testing.T) string {
 
 func setupHarness(t *testing.T) (*harness, *fakeMachine, string) {
 	h := newHarness(t)
+	clock := h.fakeClock()
+	h.g.Now = clock.Now
+	h.g.Checker.Now = clock.Now
 	h.loginAdmin()
 	m := newMachine()
 	h.machine = m
+	h.g.BrowserHostConnection = func(string) int64 { m.mu.Lock(); defer m.mu.Unlock(); return m.accepted }
 	return h, m, checkout(t)
 }
 
@@ -449,6 +476,7 @@ func TestBrowserSetupSignsInAtTheTopFirst(t *testing.T) {
 	h := newHarness(t)
 	h.login()
 	m := newMachine()
+	h.g.BrowserHostConnection = func(string) int64 { m.mu.Lock(); defer m.mu.Unlock(); return m.accepted }
 	h.machine, m.images = m, false
 	src := checkout(t)
 	if r := h.run("browser", "setup", "--source", src, "--yes"); r.code == 0 || !strings.Contains(r.err, "kelso login --admin") ||
@@ -594,6 +622,8 @@ func TestBrowserSetupEnrolsAWorkerAnew(t *testing.T) {
 		t.Run(string(c.status), func(t *testing.T) {
 			h, m, src := setupHarness(t)
 			enrolledHere(h, m, c.status, true)
+			m.enrolHost = "brh_new"
+			m.enrolOut = strings.ReplaceAll(m.enrolOut, "brh_den", "brh_new")
 			r := h.runTTYIn("\ny\n", "browser", "setup", "--source", src)
 			if r.code != 0 || !strings.Contains(r.err, c.want) || r.json(t)["enrolled_now"] != true {
 				t.Fatalf("%d %s", r.code, r.err)
@@ -932,10 +962,11 @@ case "$1 $2" in
 'buildx version'|'buildx build'|'image inspect') echo sha256:test ;;
 'ps -a')
   case "$*" in
+  *'label=com.viakelso.browser.setup.read='*) ;;
   *'label=com.viakelso.browser.setup'*) echo den ;;
   *) printf 'kelso-browserd-den\tkelso-browserd-den-state\n' ;;
   esac ;;
-'volume inspect') echo '[]' ;;
+'volume inspect') echo '{"com.viakelso.browser.host":"den"}' ;;
 'volume ls')
   case "$*" in
   *--quiet*) printf 'kelso-browserd-den-state\nkelso-browser-den-profile-prf_test\n' ;;
@@ -970,6 +1001,12 @@ esac
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	h.machine = realMachine{socket: state}
+	h.g.BrowserHostConnection = func(string) int64 {
+		if _, err := os.Stat(filepath.Join(bin, "logged")); err == nil {
+			return 1
+		}
+		return 0
+	}
 	r := h.run("browser", "setup", "--source", src, "--name", "den", "--yes")
 	if r.code != 0 {
 		t.Fatalf("setup: %d %s", r.code, r.err)

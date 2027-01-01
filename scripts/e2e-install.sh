@@ -21,8 +21,8 @@
 # On CI (CI set), the ubuntu run also sets up kelso's browser worker for real on the machine that runs this, with
 # kelso browser setup and that machine's own Docker, against the installed gateway (the suite's browserWorker). For
 # that it adds a line for the origin's name to the machine's /etc/hosts with sudo, and takes it out again on exit
-# with what the worker left in Docker. Run by hand, nothing of that happens: a developer's Docker and /etc/hosts stay
-# as they are.
+# with what the worker left in Docker. With CI unset, no browser worker or /etc/hosts change is made; the existing
+# install test still builds and runs its disposable containers in Docker.
 #
 # Environment:
 #   KELSO_E2E_INSTALL_KEEP=1   leave the containers running after a failure, to look around (remove them with

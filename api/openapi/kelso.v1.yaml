@@ -11379,7 +11379,7 @@ components:
           description: A WebSocket address for the Chrome DevTools Protocol, with what opens it.
     BrowserHost:
       type: object
-      required: [id, name, status, scope, created_at]
+      required: [id, name, status, scope, created_at, last_connection]
       properties:
         id: { type: string, description: '"brh_" and a random part.' }
         name: { type: string }
@@ -11391,6 +11391,11 @@ components:
           type: string
           description: The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown.
         machine: { type: string, description: The machine that the local token of its last registration named. }
+        last_connection:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The number of the last worker link accepted by the gateway, or zero when none is recorded. Increases only on acceptance, not on pause or withdrawal. A larger value than before a start proves a new acceptance; it does not promise that the link is still open.
         created_at: { $ref: "#/components/schemas/Time" }
         approved_at: { $ref: "#/components/schemas/Time" }
         approved_by: { type: string }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -48,6 +49,7 @@ func init() {
 			{Name: "memory", Kind: argv.String, Help: "the memory of one browser, e.g. 2g (default 2g, or what the worker here has)"},
 			{Name: "worker-memory", Kind: argv.String, Help: "the memory of the worker itself, e.g. 256m (default 256m, or what the worker here has)"},
 			{Name: "ca-file", Kind: argv.String, Help: "the CA (PEM) of the gateway's TLS certificate, when only this machine trusts it"},
+			{Name: "enrol-again", Kind: argv.Bool, Help: "enrol this active worker again, keeping its key, memory and profiles"},
 			{Name: "source", Kind: argv.String, Help: "a checkout of kelso to build the images from (default: the one this runs in)"},
 			{Name: "yes", Kind: argv.Bool, Help: "ask nothing: the flags and the defaults answer"},
 			{Name: "no-browser", Kind: argv.Bool, Help: "open no browser for a passkey: paste the top-level sign-in's code instead, as over ssh"},
@@ -76,11 +78,16 @@ const (
 	browserHostLabel = "com.viakelso.browser.host"
 	// browserSetupLabel is on the worker's own container, with the name of its state volume: a worker that another
 	// state volume's containers carry the name of is somebody else's.
-	browserSetupLabel = "com.viakelso.browser.setup"
-	browserImage      = "kelso-browser"
-	workerImage       = "kelso-browserd"
-	workerStateDir    = "/var/lib/kelso-browserd" // browser/image/Dockerfile
-	workerSocketsDir  = "/run/kelso-browser"
+	browserSetupLabel   = "com.viakelso.browser.setup"
+	browserReadLabel    = "com.viakelso.browser.setup.read"
+	setupGatewayLabel   = "com.viakelso.browser.setup.gateway"
+	setupIdentityLabel  = "com.viakelso.browser.setup.gateway-identity"
+	setupWorkspaceLabel = "com.viakelso.browser.setup.workspace" //nolint:gosec // G101: a Docker label name, not a credential
+	setupUserLabel      = "com.viakelso.browser.setup.user"
+	browserImage        = "kelso-browser"
+	workerImage         = "kelso-browserd"
+	workerStateDir      = "/var/lib/kelso-browserd" // browser/image/Dockerfile
+	workerSocketsDir    = "/run/kelso-browser"
 	// Each browser has its transfer folder (512 MiB) and its egress proxy (512 MiB) beside its own memory
 	// (browser/internal/containers), and the machine keeps 1 GiB (38 Setting up).
 	perBrowserExtra = 1 << 30
@@ -146,6 +153,61 @@ type setupOptions struct {
 	enrolled             *enrolment
 	record               *api.BrowserHost // its record in kelso
 	anew                 anew
+	context, previous    setupContext
+	replacePending       bool
+	deferred             bool
+	enrolAgain           bool
+}
+
+type setupContext struct {
+	gateway, identity, workspace, user string
+}
+
+func contextOf(labels map[string]string) setupContext {
+	return setupContext{labels[setupGatewayLabel], labels[setupIdentityLabel], labels[setupWorkspaceLabel], labels[setupUserLabel]}
+}
+
+func (c setupContext) same(other setupContext) bool {
+	return c.identity != "" && c.workspace != "" && c.user != "" && c.identity == other.identity && c.workspace == other.workspace && c.user == other.user
+}
+
+func (c setupContext) description() string {
+	if c.gateway == "" || c.identity == "" || c.workspace == "" || c.user == "" {
+		return "an unknown context"
+	}
+	return fmt.Sprintf("gateway %s (identity %s), workspace %s, user %s", output.Clean(c.gateway), output.Clean(c.identity), output.Clean(c.workspace), output.Clean(c.user))
+}
+
+// Volume names do not establish ownership: another tool may have made a volume under the same name.
+func volumeLabels(ctx context.Context, m machine, volume, worker string) (map[string]string, bool, error) {
+	out, err := m.docker(ctx, nil, "volume", "inspect", "--format", "{{json .Labels}}", volume)
+	var failure *dockerError
+	if errors.As(err, &failure) && exitCode(err) == 1 && strings.Contains(strings.ToLower(failure.said), "no such volume") {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var labels map[string]string
+	if err := json.Unmarshal([]byte(out), &labels); err != nil {
+		return nil, false, fmt.Errorf("the labels of volume %s can't be read", volume)
+	}
+	if labels[browserHostLabel] != worker {
+		return nil, true, clierr.New("volume_not_yours", clierr.ExitOther,
+			"the volume "+volume+" isn't labelled as belonging to worker "+worker+"; it is left alone", "choose another worker with --name")
+	}
+	return labels, true, nil
+}
+
+func requireVolume(ctx context.Context, m machine, volume, worker string) error {
+	_, exists, err := volumeLabels(ctx, m, volume, worker)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("the volume %s no longer exists; run setup again", volume)
+	}
+	return nil
 }
 
 // current are the limits of the worker that runs here.
@@ -258,15 +320,23 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	hosts := hr.JSON200.Items
+	o.context = setupContext{gateway: s.cfg.Gateway, workspace: me.JSON200.Workspace, user: me.JSON200.Principal}
+	if s.trust != nil && s.trust.Last() != nil {
+		o.context.identity = base64.RawURLEncoding.EncodeToString(s.trust.Last().Checked.GID)
+	}
+	if o.context.identity == "" {
+		return errors.New("the gateway's identity hasn't been verified")
+	}
+	o.enrolAgain = inv.flag("enrol_again")
+	if o.enrolAgain && !o.hasState {
+		return clierr.Usage("--enrol-again needs this worker's completed, active enrolment")
+	}
 	for i := range hosts {
 		if h := &hosts[i]; h.Name == name && h.Status != api.BrowserHostStatusGone {
 			if err := personalHostOwner(h, me.JSON200.Principal); err != nil {
 				return err
 			}
 		}
-	}
-	if err := inv.clearSteps(ctx, m, o.names, []string{"-look"}); err != nil {
-		return err
 	}
 	// gateway.json can be read once the worker's image is there; a setup that finds a state without it reads it after
 	// the build, before it changes the worker.
@@ -277,10 +347,15 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		}
 		looked = true
 	}
+	o.deferred = o.hasState && !looked
 	if looked || !o.hasState {
 		if err := o.decide(inv, s, hosts, me.JSON200); err != nil {
 			return err
 		}
+	}
+	o.replacePending = o.hasState && o.enrolled == nil && !o.previous.same(o.context)
+	if looked && o.enrolAgain && (o.enrolled == nil || o.record == nil || o.record.Status != api.BrowserHostStatusActive) {
+		return clierr.Usage("--enrol-again needs this worker's completed, active enrolment; otherwise use kelso browser setup without that flag")
 	}
 	if o.again {
 		if o.now, err = o.current(ctx, m); err != nil {
@@ -354,6 +429,10 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		if err := o.decide(inv, s, hosts, me.JSON200); err != nil {
 			return err
 		}
+		o.replacePending = o.enrolled == nil && !o.previous.same(o.context)
+		if o.enrolAgain && (o.enrolled == nil || o.record == nil || o.record.Status != api.BrowserHostStatusActive) {
+			return clierr.Usage("--enrol-again needs this worker's completed, active enrolment")
+		}
 	}
 	if err := inv.clearSteps(ctx, m, o.names, steps); err != nil {
 		return err
@@ -368,20 +447,40 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 			return err
 		}
 	}
-	if o.anew != anewNot && o.hasState {
+	if (o.anew != anewNot || o.replacePending) && o.hasState {
 		// A new worker under the old name: its key, certificate and memory were the old one's.
+		if err := requireVolume(ctx, m, o.names.state, o.names.name); err != nil {
+			return err
+		}
 		if _, err := m.docker(ctx, nil, "volume", "rm", o.names.state); err != nil {
 			return err
 		}
 		o.hasState, o.enrolled = false, nil
 	}
 	for _, v := range []string{o.names.state, o.names.sockets} {
-		if _, err := m.docker(ctx, nil, "volume", "inspect", v); err == nil {
+		if _, exists, err := volumeLabels(ctx, m, v, o.names.name); err != nil {
+			return err
+		} else if exists {
 			continue
 		}
-		if _, err := m.docker(ctx, nil, "volume", "create", "--label", browserHostLabel+"="+o.names.name, v); err != nil {
+		args := []string{"volume", "create", "--label", browserHostLabel + "=" + o.names.name}
+		if v == o.names.state {
+			for _, label := range []string{setupGatewayLabel + "=" + o.context.gateway, setupIdentityLabel + "=" + o.context.identity,
+				setupWorkspaceLabel + "=" + o.context.workspace, setupUserLabel + "=" + o.context.user} {
+				args = append(args, "--label", label)
+			}
+		}
+		if _, err := m.docker(ctx, nil, append(args, v)...); err != nil {
 			return err
 		}
+		if _, exists, err := volumeLabels(ctx, m, v, o.names.name); err != nil {
+			return err
+		} else if !exists {
+			return fmt.Errorf("the volume %s wasn't created", v)
+		}
+	}
+	if err := requireVolume(ctx, m, o.names.state, o.names.name); err != nil {
+		return err
 	}
 	key, err := m.docker(ctx, nil, o.step("-key", nil, "-key")...)
 	if err != nil {
@@ -392,6 +491,9 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		return fmt.Errorf("the worker's key: an answer that is no key id")
 	}
 	if o.caPEM != nil {
+		if err := requireVolume(ctx, m, o.names.state, o.names.name); err != nil {
+			return err
+		}
 		if _, err := m.docker(ctx, strings.NewReader(string(o.caPEM)), o.step("-ca", []string{"--entrypoint", "sh"}, "-c",
 			"cat >"+workerStateDir+"/ca.pem.new && mv "+workerStateDir+"/ca.pem.new "+workerStateDir+"/ca.pem")...); err != nil {
 			return fmt.Errorf("the CA for the worker: %w", err)
@@ -401,7 +503,7 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	if o.record != nil && o.anew == anewNot {
 		res.Host, res.Shared = o.record.Id, o.record.Scope == api.BrowserHostScopeShared
 	}
-	if o.enrolled == nil {
+	if o.enrolled == nil || o.enrolAgain {
 		// The top-level sign-in may have ended while the images were built: the touch comes now, when the token is due.
 		if err := inv.topLevel(ctx, s, "to enrol the worker"); err != nil {
 			return err
@@ -414,9 +516,19 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		if res.Host, err = inv.enrolWorker(ctx, s, m, o, key); err != nil {
 			return err
 		}
+		if o.enrolAgain && res.Host != o.record.Id {
+			return errors.New("enrolling the retained key returned a different worker id; the worker was not started")
+		}
 		res.Enrolled = true
 	}
+	before, err := s.admin().GetBrowserHostWithResponse(ctx, res.Host)
+	if err := check(before, err, http.StatusOK); err != nil {
+		return err
+	}
 	if res.Sandbox, err = inv.startWorker(ctx, m, o); err != nil {
+		return err
+	}
+	if err := inv.waitForWorker(ctx, s, m, o.names, res.Host, before.JSON200.LastConnection); err != nil {
 		return err
 	}
 	if res.Sandbox {
@@ -424,9 +536,6 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	} else {
 		inv.note("The worker %s runs. Chromium's own sandbox doesn't work on this machine, so each browser runs without it, "+
 			"in its container only.", o.names.name)
-	}
-	if o.record != nil && o.record.Status == api.BrowserHostStatusPaused && o.anew == anewNot {
-		inv.note("It is paused in kelso: it is let in again once somebody resumes it.")
 	}
 	inv.note("Next: a profile to sign in with. kelso can't make one on this worker yet; this command goes on to it once it can.")
 	return inv.print(res, nil)
@@ -633,8 +742,13 @@ func (o *setupOptions) findWorker(ctx context.Context, m machine) error {
 			others = append(others, c)
 		}
 	}
-	if _, err := m.docker(ctx, nil, "volume", "inspect", o.names.state); err == nil {
-		o.hasState = true
+	labels, exists, err := volumeLabels(ctx, m, o.names.state, o.names.name)
+	if err != nil {
+		return err
+	}
+	o.hasState, o.previous = exists, contextOf(labels)
+	if _, _, err := volumeLabels(ctx, m, o.names.sockets, o.names.name); err != nil {
+		return err
 	}
 	if !o.hasState && len(others) != 0 {
 		return clierr.New("worker_name_taken", clierr.ExitOther, "browsers of another worker named "+o.names.name+" are on this Docker, one that "+
@@ -653,8 +767,15 @@ func (o *setupOptions) findWorker(ctx context.Context, m machine) error {
 // clearSteps removes what an interrupted setup left of its own short containers: one still enrolling holds the
 // worker's state, and the next one would find it taken.
 func (inv *invocation) clearSteps(ctx context.Context, m machine, n workerNames, suffixes []string) error {
+	readers, err := m.docker(ctx, nil, "ps", "-a", "--filter", "label="+browserReadLabel+"="+n.state, "--format", "{{.Names}}")
+	if err != nil {
+		return err
+	}
+	containers := strings.Fields(readers)
 	for _, s := range suffixes {
-		c := n.container + s
+		containers = append(containers, n.container+s)
+	}
+	for _, c := range containers {
 		label, err := m.docker(ctx, nil, "container", "inspect", "--format", `{{index .Config.Labels "`+browserHostLabel+`"}}`, c)
 		if err != nil || strings.TrimSpace(label) != n.name {
 			continue
@@ -674,9 +795,20 @@ func imageThere(ctx context.Context, m machine, image string) bool {
 
 // readEnrolment reads the worker's gateway.json, which enrolment writes last: nil when it isn't enrolled.
 func (o *setupOptions) readEnrolment(ctx context.Context, m machine) (*enrolment, error) {
-	out, err := m.docker(ctx, nil, o.step("-look", []string{"--entrypoint", "cat"}, workerStateDir+"/gateway.json")...)
+	if err := requireVolume(ctx, m, o.names.state, o.names.name); err != nil {
+		return nil, err
+	}
+	args := o.step("-look", []string{"--entrypoint", "cat", "--label", browserReadLabel + "=" + o.names.state}, workerStateDir+"/gateway.json")
+	for i, arg := range args {
+		if arg == "--name" {
+			args[i+1] += "-" + rand.Text()
+			break
+		}
+	}
+	out, err := m.docker(ctx, nil, args...)
+	var failure *dockerError
 	switch {
-	case exitCode(err) == 1:
+	case errors.As(err, &failure) && exitCode(err) == 1 && strings.Contains(failure.said, workerStateDir+"/gateway.json") && strings.Contains(failure.said, "No such file or directory"):
 		return nil, nil
 	case err != nil:
 		return nil, err
@@ -800,6 +932,16 @@ func (o *setupOptions) plan(gateway string, need, free int64) []string {
 	if o.shared {
 		kind = "a shared worker"
 	}
+	if o.replacePending {
+		if o.deferred {
+			say("The volume %s records setup for %s; its enrolment can be checked after the worker image is built. Only an unfinished setup is replaced after your yes, with a new key; its helpers are cleared then. Profile volumes stay.", o.names.state, o.previous.description())
+		} else {
+			say("The volume %s holds an unfinished setup for %s. It is replaced after your yes, with a new key; its helpers are cleared then. Profile volumes stay.", o.names.state, o.previous.description())
+		}
+	}
+	if o.enrolAgain {
+		say("It enrols this active worker again with its existing key, memory and profile volumes. It receives a new certificate from this gateway after a passkey step-up.")
+	}
 	makes := func() {
 		say("kelso browser setup makes, on this machine's Docker:")
 		say("  - the images %s and %s, built from %s; Docker also keeps its build cache;", browserImage, workerImage, o.source)
@@ -834,7 +976,7 @@ func (o *setupOptions) plan(gateway string, need, free int64) []string {
 	default:
 		makes()
 		say("It enrols the worker with %s as %s %s, on the machine %s.", gateway, kind, o.names.name, o.machine)
-		if o.hasState {
+		if o.hasState && !o.replacePending {
 			say("The volume %s is here from before, with the worker's key and memory: it goes on as the same worker.", o.names.state)
 		}
 	}
@@ -858,6 +1000,13 @@ func (o *setupOptions) step(suffix string, before []string, args ...string) []st
 	}
 	if suffix == "-enrol" {
 		a = append(a, "--network", "host") // as the worker: a gateway on this machine is reached too
+	}
+	if suffix == "-look" {
+		for i, arg := range a {
+			if arg == "--mount" {
+				a[i+1] += ",readonly"
+			}
+		}
 	}
 	a = append(a, before...)
 	return append(append(a, workerImage), args...)
@@ -887,6 +1036,9 @@ var unknownCA = regexp.MustCompile(`x509: certificate signed by unknown authorit
 // enrolWorker makes a local join token for the worker's key and hands it to the worker without showing it. What the worker
 // says meanwhile is shown as it comes.
 func (inv *invocation) enrolWorker(ctx context.Context, s *session, m machine, o setupOptions, key string) (string, error) {
+	if err := requireVolume(ctx, m, o.names.state, o.names.name); err != nil {
+		return "", err
+	}
 	scope := api.BrowserHostTokenRequestScope("personal")
 	if o.shared {
 		scope = "shared"
@@ -919,6 +1071,9 @@ func (inv *invocation) enrolWorker(ctx context.Context, s *session, m machine, o
 		args = append(args, "-binding-only")
 	}
 	inv.note("Enrolling the worker; what it says:")
+	if err := requireVolume(ctx, m, o.names.state, o.names.name); err != nil {
+		return "", err
+	}
 	sctx, stop := context.WithCancel(ctx)
 	defer stop()
 	unknown := false
@@ -971,6 +1126,11 @@ func workerSaid(line string) string {
 // startWorker starts the worker's container and waits until it runs: it tries Chromium's sandbox first, which can take
 // a minute. It reports whether the sandbox works.
 func (inv *invocation) startWorker(ctx context.Context, m machine, o setupOptions) (bool, error) {
+	for _, v := range []string{o.names.state, o.names.sockets} {
+		if err := requireVolume(ctx, m, v, o.names.name); err != nil {
+			return false, err
+		}
+	}
 	gid, err := m.socketGroup()
 	if err != nil {
 		return false, fmt.Errorf("docker's socket: %w", err)
@@ -1016,6 +1176,38 @@ func (inv *invocation) startWorker(ctx context.Context, m machine, o setupOption
 		}
 		if err := inv.env.Sleep(ctx, time.Second); err != nil {
 			return false, err
+		}
+	}
+}
+
+func (inv *invocation) waitForWorker(ctx context.Context, s *session, m machine, n workerNames, host string, before int64) error {
+	inv.note("The process runs; waiting for the gateway to accept this start.")
+	poll, cancel := context.WithTimeout(ctx, workerStarts)
+	defer cancel()
+	for end := inv.env.Now().Add(workerStarts); ; {
+		r, err := s.admin().GetBrowserHostWithResponse(poll, host)
+		if err = check(r, err, http.StatusOK); err == nil && r.JSON200.LastConnection > before && r.JSON200.Status == api.BrowserHostStatusActive {
+			return nil
+		}
+		if err != nil || inv.env.Now().After(end) {
+			logCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			logs, _ := m.logs(logCtx, n.container)
+			cancel()
+			inv.note("The gateway hasn't accepted this worker since this start; its last messages:")
+			lines := strings.Split(strings.TrimRight(logs, "\n"), "\n")
+			for _, line := range lines[max(0, len(lines)-15):] {
+				if line = workerSaid(line); line != "" {
+					inv.note("  %s", line)
+				}
+			}
+			if err != nil {
+				inv.note("The gateway's connection report couldn't be read: %s", err)
+			}
+			return clierr.New("worker_not_connected", clierr.ExitOther, "the process started, but the gateway hasn't confirmed a connection from this start (at most three minutes)",
+				"check the worker's gateway address, network and CA with `docker logs "+n.container+"`; if paused, resume it in kelso; after a replaced worker CA, run `kelso browser setup --name "+n.name+" --enrol-again` to enrol again with its key, memory and profiles kept")
+		}
+		if err := inv.env.Sleep(poll, time.Second); err != nil && ctx.Err() != nil {
+			return ctx.Err()
 		}
 	}
 }
@@ -1086,12 +1278,19 @@ func runBrowserRemove(ctx context.Context, inv *invocation) error {
 		return clierr.Usage("--name: " + err.Error())
 	}
 	n := namesOf(name)
+	stateLabels, stateExists, err := volumeLabels(ctx, m, n.state, name)
+	if err != nil {
+		return err
+	}
+	if _, _, err := volumeLabels(ctx, m, n.sockets, name); err != nil {
+		return err
+	}
 	vols, err := m.docker(ctx, nil, "volume", "ls", "--quiet", "--filter", "label="+browserHostLabel+"="+name)
 	if err != nil {
 		return err
 	}
 	var profiles []string
-	hasState := false
+	hasState := stateExists
 	for v := range strings.Lines(vols) {
 		v = strings.TrimSpace(v)
 		if p, ok := strings.CutPrefix(v, n.profilePrefix()); ok {
@@ -1115,6 +1314,9 @@ func runBrowserRemove(ctx context.Context, inv *invocation) error {
 	}
 	gone := "It stays listed in kelso, and its name stays taken there, until somebody says that it doesn't come back."
 	inv.note("kelso browser remove stops the worker %s (its browsers end first) and removes its container.", name)
+	if gateway := stateLabels[setupGatewayLabel]; gateway != "" {
+		inv.note("The state volume records gateway %s, workspace %s, user %s. Remove is local maintenance and doesn't check who is signed in there.", gateway, stateLabels[setupWorkspaceLabel], stateLabels[setupUserLabel])
+	}
 	switch {
 	case del && len(profiles) != 0:
 		inv.note("It deletes the data of its %d profile(s), with their sign-ins: %s. Then the worker's key and memory.",
@@ -1188,7 +1390,9 @@ func runBrowserRemove(ctx context.Context, inv *invocation) error {
 	remove = append(remove, n.sockets)
 	var stayed []string
 	for _, v := range remove {
-		if _, err := m.docker(ctx, nil, "volume", "inspect", v); err != nil {
+		if _, exists, err := volumeLabels(ctx, m, v, name); err != nil {
+			return err
+		} else if !exists {
 			continue
 		}
 		if _, err := m.docker(ctx, nil, "volume", "rm", v); err != nil {
@@ -1197,6 +1401,9 @@ func runBrowserRemove(ctx context.Context, inv *invocation) error {
 		}
 	}
 	if del && len(stayed) == 0 && hasState {
+		if err := requireVolume(ctx, m, n.state, name); err != nil {
+			return err
+		}
 		if _, err := m.docker(ctx, nil, "volume", "rm", n.state); err != nil {
 			inv.note("%s stays: %v", n.state, err)
 			stayed = append(stayed, n.state)

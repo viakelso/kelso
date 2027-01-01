@@ -47,6 +47,9 @@ type Gateway struct {
 	Checker *dpopcheck.Checker
 	Now     func() time.Time
 
+	// BrowserHostConnection reports accepted worker connections in machine-backed CLI tests.
+	BrowserHostConnection func(id string) int64
+
 	// Staged are the files CreateStage received (stages.go).
 	Staged []StagedFile
 

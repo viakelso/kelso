@@ -469,6 +469,7 @@ type BrowserHost struct {
 	WithdrawnBy       *string
 	WithdrawnAt       *time.Time
 	ProfilesDeletedAt *time.Time
+	LastConnection    int64
 }
 
 type BrowserProfile struct {

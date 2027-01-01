@@ -5870,6 +5870,9 @@ type BrowserHost struct {
 	// Id "brh_" and a random part.
 	Id string `json:"id"`
 
+	// LastConnection The number of the last worker link accepted by the gateway, or zero when none is recorded. Increases only on acceptance, not on pause or withdrawal. A larger value than before a start proves a new acceptance; it does not promise that the link is still open.
+	LastConnection int64 `json:"last_connection"`
+
 	// Machine The machine that the local token of its last registration named.
 	Machine *string `json:"machine,omitempty"`
 	Name    string  `json:"name"`

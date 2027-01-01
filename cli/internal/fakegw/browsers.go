@@ -55,6 +55,22 @@ func (g *Gateway) ListBrowserHosts(_ context.Context, req gen.ListBrowserHostsRe
 	return out, nil
 }
 
+func (g *Gateway) GetBrowserHost(_ context.Context, req gen.GetBrowserHostRequestObject) (gen.GetBrowserHostResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	h := gen.BrowserHost{Id: req.Host, Status: gen.BrowserHostStatusActive}
+	for _, candidate := range g.BrowserHosts {
+		if candidate.Id == req.Host {
+			h = candidate
+			break
+		}
+	}
+	if g.BrowserHostConnection != nil {
+		h.LastConnection = g.BrowserHostConnection(req.Host)
+	}
+	return gen.GetBrowserHost200JSONResponse(h), nil
+}
+
 // GiveUpBrowserHost says that a host doesn't come back, after a step-up.
 func (g *Gateway) GiveUpBrowserHost(_ context.Context, req gen.GiveUpBrowserHostRequestObject) (gen.GiveUpBrowserHostResponseObject, error) {
 	if !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "POST", Route: "/v1/admin/browser-hosts/" + req.Host + "/give-up"}) {

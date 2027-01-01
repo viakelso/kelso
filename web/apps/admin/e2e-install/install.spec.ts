@@ -366,13 +366,12 @@ async function step(title: string, body: () => Promise<void>) {
 /**
  * browserWorker runs kelso browser setup for real on the machine that runs this suite, against the installed gateway:
  * its own Docker builds the images from this checkout, and the worker's container runs on its network, as on a
- * person's machine. scripts/e2e-install.sh asks for it only on CI and for one distribution, so that make
- * e2e-install leaves a developer's Docker alone; it also maps the origin's name to the host's address in the
+ * person's machine. scripts/e2e-install.sh asks for this worker only on CI and Ubuntu; the existing install
+ * containers still use Docker on a developer's machine. The CI worker test also maps the origin's name to the host's address in the
  * machine's /etc/hosts, which the worker's container sees. The passkey is the browser's virtual authenticator.
  *
  * A session in a browser of the worker that opens a page of the suite's own, and setup again with that browser open,
- * are not here yet: nothing can open a browser on a worker so far. They come with the pull request that brings the
- * first route able to open one.
+ * are not here yet: a profile on a worker cannot be created through the API yet.
  */
 async function browserWorker(page: Page, procs: Proc[], login: string) {
   const started = Date.now();
@@ -475,6 +474,12 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
     // The worker's link reached the gateway: each connection takes the next number.
     await expect.poll(async () => (await record()).connection, { timeout: 120_000 }).toBeGreaterThan(0);
     expect(await record()).toMatchObject({ id, status: "active" });
+    const labels = JSON.parse(await docker(["volume", "inspect", "--format", "{{json .Labels}}", state])) as Record<string, string>;
+    expect(labels["com.viakelso.browser.host"]).toBe(name);
+    expect(labels["com.viakelso.browser.setup.gateway"]).toBe(origin);
+    expect(labels["com.viakelso.browser.setup.gateway-identity"]).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(labels["com.viakelso.browser.setup.workspace"]).toMatch(/^wsp_/);
+    expect(labels["com.viakelso.browser.setup.user"]).toMatch(/^usr_/);
     const made = await docker(["volume", "create", "--label", `com.viakelso.browser.host=${name}`, profile]);
     expect(made).toBe(profile);
   });
@@ -487,6 +492,19 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
     expect(await running()).toBe("true 0");
     await expect.poll(async () => (await record()).connection, { timeout: 120_000 }).toBeGreaterThan(before);
     expect((await record()).id).toBe(id);
+  });
+
+  await step("kelso browser setup --enrol-again keeps the active worker's key, state and profiles", async () => {
+    const before = (await record()).connection;
+    const created = await docker(["volume", "inspect", "--format", "{{.CreatedAt}}", state]);
+    const p = setup("--enrol-again");
+    await confirmHandOff(p, name);
+    expect(await ok(p)).toContain(`The worker is enrolled as ${id}.`);
+    expect((await record()).id).toBe(id);
+    expect((await record()).connection).toBeGreaterThan(before);
+    expect(await docker(["volume", "inspect", "--format", "{{.CreatedAt}}", state])).toBe(created);
+    expect(await volumes()).toEqual([profile, state, `${container}-sockets`].sort());
+    expect(await running()).toBe("true 0");
   });
 
   await step("kelso browser remove keeps the key and the profiles; with --delete-profiles nothing stays", async () => {

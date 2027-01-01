@@ -7817,6 +7817,11 @@ export interface components {
             registered_from?: string;
             /** @description The machine that the local token of its last registration named. */
             machine?: string;
+            /**
+             * Format: int64
+             * @description The number of the last worker link accepted by the gateway, or zero when none is recorded. Increases only on acceptance, not on pause or withdrawal. A larger value than before a start proves a new acceptance; it does not promise that the link is still open.
+             */
+            last_connection: number;
             created_at: components["schemas"]["Time"];
             approved_at?: components["schemas"]["Time"];
             approved_by?: string;

@@ -104,21 +104,30 @@ a line each, what it makes, how much memory that takes, that the worker gets Doc
 the open browsers end; and asks once. It builds with BuildKit's default builder into this Docker (`buildx`, which it checks
 first) and never pulls an image by that name. The step-up of the local token comes when the token is due, after the build,
 with a new top-level sign-in if the first one ended meanwhile. It then enrols the worker, showing what the worker says, and
-starts it, and ends when the worker runs, saying whether Chromium's sandbox works; a worker that Docker starts again and
-again is said at once. A gateway whose TLS certificate is from a CA that only the machine trusts takes `--ca-file`, which goes
+starts it, and waits at most three minutes for the gateway to report an accepted connection from this start, saying
+whether Chromium's sandbox works. A process that runs without the gateway's acceptance is a failure, with its last messages
+and recovery advice. `--enrol-again` enrols an owned active worker with its existing key, memory and profiles, after the
+plan's confirmation and a passkey step-up; it can repair a refused certificate after a worker CA replacement. A worker
+that Docker starts again and again is said at once. A gateway whose TLS certificate is from a CA that only the machine trusts takes `--ca-file`, which goes
 into the worker's state; a certificate from a CA that the worker doesn't know ends the enrolment at once. If the start fails
 after the token was made, the token is not withdrawn: it lasts ten minutes and only that worker's key can use it. A worker that
 was withdrawn, or said not to come back, or whose key is lost on this machine, it enrols anew under its name after a yes, with
 a new key: first it says in kelso that the old record doesn't come back. It reaches Docker only through its default socket,
 which is the one the worker gets, and refuses another; so does remove. Stopped half-way, it stops what it runs as Ctrl-C
-would, and the next run removes what its own short containers left. The profile, the sites question and the live view come
+would, and the next run removes what its own short containers left only after confirmation. State volumes record the
+gateway's public identity and address, workspace and user as labels. An unfinished setup in the same context resumes;
+a different or unknown unfinished context is named in the plan and replaced after confirmation, keeping profiles.
+Completed enrolments of another gateway, workspace or person stay refused. Existing state and sockets volumes must bear
+the chosen worker's label before they are reused, mounted or reset; their names alone give no authority. The profile, the sites question and the live view come
 with the routes for profiles.
 
 `kelso browser remove` stops the worker, which ends its browsers first, and removes its container. It keeps the profiles and
 the worker's state volume, so that setup brings the same worker back, unless the person says yes to deleting them, with the
 profiles named, or gives `--delete-profiles` (on a terminal it still asks, with no as the default). It deletes the profiles
 first and the worker's key last, goes on after a volume that is in use and names it, and finds a worker by its volumes
-too. In kelso the worker stays listed, and its name taken, until somebody withdraws it or says that it doesn't come back.
+too. Before deleting a volume, including disposable sockets when keeping profiles, it verifies the worker's ownership
+label; an absent or different one stops removal and names `--name`. Its plan names the gateway and context recorded in
+state labels, when present. Remove is local maintenance and does not check the gateway's signed-in person. In kelso the worker stays listed, and its name taken, until somebody withdraws it or says that it doesn't come back.
 
 Updating builds a new image and starts the worker anew, which stops every browser cleanly first. Profiles stay. Three words
 are kept apart in every text, each with one sentence about what stays:
