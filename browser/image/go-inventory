@@ -1,0 +1,16 @@
+#!/bin/bash
+# Called in the module that built the programs. The release's collector includes package-level licence overrides.
+set -euo pipefail
+out=${1:?usage: go-inventory OUTPUT COPIED_NOTICES PROGRAM...}
+copied=$2
+shift 2
+mkdir -p "$out"
+format='{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{"\t"}}{{$.Dir}}{{end}}{{end}}'
+go list -deps -f "$format" "$@" | awk 'NF && $1 !~ /^viakelso.com\/kelso\//' | sort -u > "$out/packages.tsv"
+printf '[]\n' > "$out/npm.json"
+image-notices notices -go-packages "$out/packages.tsv" -goroot "$(go env GOROOT)" -npm "$out/npm.json" -copied "$copied" -out "$out/NOTICES.md"
+# The output keeps module versions and checksums, without retaining build-machine directory names.
+cut -f 1,2 "$out/packages.tsv" | sort -u > "$out/modules.tsv"
+rm "$out/packages.tsv" "$out/npm.json"
+go list -m -f '{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Sum}}' all | awk -F '\t' 'NR == FNR { used[$1] = 1; next } $1 in used' "$out/modules.tsv" - > "$out/module-checksums.tsv"
+go version > "$out/go-version.txt"

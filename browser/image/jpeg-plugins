@@ -1,0 +1,15 @@
+#!/bin/sh
+# Neko's screencast pipeline needs these four plugins, not the audio/video streaming bundles.
+set -eu
+root=${1:?usage: jpeg-plugins ROOT OUTPUT}
+root=${root%/}
+out=${2:?usage: jpeg-plugins ROOT OUTPUT}
+mkdir -p "$out/lib" "$out/inventory"
+: > "$out/inventory/files.sha256"
+for plugin in app videoconvertscale jpeg ximagesrc; do
+  set -- "$root"/usr/lib/*/gstreamer-1.0/libgst$plugin.so
+  [ "$#" = 1 ] && [ -f "$1" ] || { echo "missing or ambiguous plugin: $plugin" >&2; exit 1; }
+  cp "$1" "$out/lib/"
+  (cd "$out/lib" && sha256sum "libgst$plugin.so") >> "$out/inventory/files.sha256"
+done
+package-inventory "${root:-/}" "$out/inventory" gstreamer1.0-plugins-base gstreamer1.0-plugins-good

@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"image/jpeg"
 	"io"
 	"maps"
 	"net"
@@ -27,15 +28,18 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/browser/internal/backend"
 	"viakelso.com/kelso/browser/internal/backend/backendtest"
 	"viakelso.com/kelso/browser/internal/deadline"
+	"viakelso.com/kelso/browser/internal/screen"
 )
 
 const (
@@ -84,7 +88,7 @@ func browserd(raw string) {
 	check(err)
 	br, err := b.Start(context.Background(), backend.Spec{Profile: "p", Hosts: []string{p.Site}, Until: deadline.Now() + lease})
 	check(err)
-	check(json.NewEncoder(os.Stdout).Encode(started{Session: br.(*session).name, Password: br.(*session).password, Sandbox: b.Sandbox()}))
+	check(json.NewEncoder(os.Stdout).Encode(started{Session: br.(*session).name, Password: br.(*session).password, Sandbox: b.Sandbox()})) //nolint:gosec // G117: an ephemeral credential sent only to the parent test through its private pipe.
 	for ; ; time.Sleep(time.Second) {
 		_ = br.Move(deadline.Now() + lease)
 	}
@@ -92,7 +96,7 @@ func browserd(raw string) {
 
 func run(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("docker", args...).CombinedOutput()
+	out, err := exec.Command("docker", args...).CombinedOutput() //nolint:gosec // G204: arguments constructed by this isolated container test.
 	if err != nil {
 		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
@@ -105,7 +109,7 @@ var images = sync.OnceValue(func() error {
 		{"../../../scripts/browser-image.sh", shipped, shipped + "-worker"},
 		{"docker", "build", "-q", "--build-arg", "IMAGE=" + shipped, "-t", tools, "testdata"},
 	} {
-		if out, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
+		if out, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil { //nolint:gosec // G204: fixed image-build commands and repository paths.
 			return fmt.Errorf("%w\n%s", err, out)
 		}
 	}
@@ -119,6 +123,7 @@ const (
 
 // site is the one host the browser may reach.
 type site struct {
+	mux   *http.ServeMux
 	mu    sync.Mutex
 	typed []string
 	beat  time.Time // the last request of the page
@@ -131,6 +136,7 @@ type site struct {
 func newSite(t *testing.T, socket string) *site {
 	s := &site{}
 	mux := http.NewServeMux()
+	s.mux = mux
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, `<!doctype html><title>site</title><textarea autofocus style="width:90vw;height:80vh"></textarea><script>
@@ -232,9 +238,8 @@ type running struct {
 
 // The ports of the container "doors", behind which the test itself is.
 const (
-	sitePort   = "8000"
-	viewerPort = "8001"
-	viewPort   = 8002
+	sitePort = "8000"
+	viewPort = 8002
 )
 
 // broken is set when a session didn't start: the next ones wouldn't either.
@@ -269,7 +274,7 @@ func start(t *testing.T) *running {
 	t.Helper()
 	r := prepare(t)
 	raw, _ := json.Marshal(r.plan(tools))
-	r.daemon = exec.Command(os.Args[0])
+	r.daemon = exec.Command(os.Args[0]) //nolint:gosec // G204: this test executable is its own worker stand-in.
 	r.daemon.Env = append(os.Environ(), asHost+"="+string(raw))
 	r.daemon.Stderr = os.Stderr
 	out, err := r.daemon.StdoutPipe()
@@ -344,10 +349,11 @@ func (r *running) door(name string) string { return filepath.Join(r.dir, "doors"
 // the test, because then its input does.
 func (r *running) doors() {
 	r.Helper()
+	//nolint:gosec // G204: this test owns the named container and private socket directory.
 	cmd := exec.Command("docker", "run", "-i", "--rm", "--name", r.name+"-doors", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"--network", r.outside(), "-v", filepath.Join(r.dir, "doors")+":/run/doors",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "2000", "--memory", "1g", "--cpus", "1.5",
-		tools, "start-doors", sitePort+"=site", viewerPort+"=viewer", fmt.Sprint(viewPort)+"=view")
+		tools, "start-doors", sitePort+"=site", fmt.Sprint(viewPort)+"=view")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		r.Fatal(err)
@@ -365,10 +371,8 @@ func (r *running) doors() {
 
 // reaches says whether a container can open a connection.
 func (r *running) reaches(which, user, to string) bool {
-	return exec.Command("docker", "exec", "-u", user, r.full(which), "timeout", "4", "bash", "-c", "exec 3<>/dev/tcp/"+to).Run() == nil
+	return exec.Command("docker", "exec", "-u", user, r.full(which), "timeout", "4", "bash", "-c", "exec 3<>/dev/tcp/"+to).Run() == nil //nolint:gosec // G204: fixed connectivity probes against the test's own network.
 }
-
-var watcher = map[string]any{"can_login": true, "can_connect": true, "can_watch": true, "can_host": true}
 
 func (r *running) clean() {
 	if r.Failed() && r.Session != "" {
@@ -383,8 +387,8 @@ func (r *running) clean() {
 		b, _ := os.ReadFile(filepath.Join(r.dir, "log"))
 		r.Logf("log:\n%s", b[max(0, len(b)-6000):])
 	}
-	for _, c := range []string{"-people", "-doors", "-ip", "-load"} {
-		_ = exec.Command("docker", "rm", "-f", r.name+c).Run()
+	for _, c := range []string{"-doors", "-ip", "-load"} {
+		_ = exec.Command("docker", "rm", "-f", r.name+c).Run() //nolint:gosec // G204: only the containers named by this test are removed.
 	}
 	b := Backend{cfg: Config{Name: r.name}}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -411,7 +415,7 @@ func (r *running) until(limit time.Duration, what string, ok func() bool) {
 }
 
 func (r *running) alive(which string) bool {
-	return exec.Command("docker", "inspect", r.full(which)).Run() == nil
+	return exec.Command("docker", "inspect", r.full(which)).Run() == nil //nolint:gosec // G204: a container owned by this test.
 }
 
 // in runs a command in the browser's container.
@@ -421,7 +425,7 @@ func (r *running) in(user, script string) (string, error) {
 		// Not `docker exec -u`: that adds the group of the sockets, which the browser doesn't have.
 		args = append(args, "setpriv", "--reuid", user, "--regid", user, "--clear-groups")
 	}
-	out, err := exec.Command("docker", append(args, "bash", "-c", script)...).CombinedOutput()
+	out, err := exec.Command("docker", append(args, "bash", "-c", script)...).CombinedOutput() //nolint:gosec // G204: fixed probes inside this test's own container.
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -555,7 +559,7 @@ func TestLimits(t *testing.T) {
 	}
 	t.Log(run(t, "exec", r.full("-egress"), "sh", "-c", "cd /sys/fs/cgroup && echo peak $(cat memory.peak), $(grep -E '^(anon|kernel|sock) ' memory.stat), threads $(cat pids.peak)"))
 	if !r.held() {
-		_ = exec.Command("docker", "rm", "-f", r.name+"-load").Run() // or its connections fill what the proxy says
+		_ = exec.Command("docker", "rm", "-f", r.name+"-load").Run() //nolint:gosec // G204: only this test's load is stopped, or its connections fill the proxy's report.
 		time.Sleep(2 * time.Second)                                  // for the page's word, and the proxy's
 		r.site.mu.Lock()
 		defer r.site.mu.Unlock()
@@ -673,7 +677,7 @@ func TestNoWayAround(t *testing.T) {
 			t.Errorf("the rights of %s: %v\n%q", who, err, out)
 		}
 	}
-	other, err := net.Listen("tcp4", "0.0.0.0:0")
+	other, err := net.Listen("tcp4", "0.0.0.0:0") //nolint:gosec // G102: a connectivity control reachable from the test bridge, with no application data.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -823,294 +827,269 @@ func unixClient(socket string) *http.Client {
 	}}}
 }
 
-type look struct {
-	Frames, Sound, Signals int
-	Answered               bool
-	Media, Input           string
-	Name                   string // how the picture's connection names itself in its first message (the ICE ufrag)
-}
-
-func lookOf(p *backendtest.Page, who string) (l look) {
-	p.Helper()
-	p.JS(&l, "look(%q)", who)
-	return l
-}
-
-// neko stands in front of Neko like kelso-browserd: pages and signals on one port, the picture on another one.
-type neko struct {
-	client *http.Client
-	token  string
-
-	mu     sync.Mutex
-	views  map[net.Conn]string // the first message of each picture connection
-	ended  []string            // the names whose connections are refused
-	held   chan struct{}       // when set, new picture connections wait for it
-	url    string
-	waited int
-}
-
-func (r *running) neko() *neko {
+// The production screen client uses authenticated JPEG requests and Neko's HTTP/WebSocket control path.
+func (r *running) keeper(door screen.Door) *screen.Keeper {
 	r.Helper()
-	n := &neko{views: map[net.Conn]string{}, client: unixClient(r.socket(backend.View))}
-	proxy := &httputil.ReverseProxy{Transport: n.client.Transport, Rewrite: func(pr *httputil.ProxyRequest) {
-		pr.SetURL(&url.URL{Scheme: "http", Host: pr.In.Host})
-		pr.Out.Host = pr.In.Host
-	}}
-	mux := http.NewServeMux()
-	mux.Handle("/api/", proxy)
-	mux.HandleFunc("/viewer", func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, "testdata/viewer.html") })
-	serve(r.T, r.door("viewer"), mux)
-	n.url = "http://" + r.far + ":" + viewerPort
+	var k *screen.Keeper
+	r.until(30*time.Second, "Neko admits the keeper", func() bool {
+		var err error
+		k, err = screen.Login(r.Context(), door, keeper, r.Password)
+		return err == nil
+	})
+	return k
+}
 
-	media := listen(r.T, r.door("view"))
-	go func() {
-		for {
-			c, err := media.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				hello := make([]byte, 2)
-				if _, err := io.ReadFull(c, hello); err != nil {
-					return
-				}
-				hello = append(hello, make([]byte, int(hello[0])<<8|int(hello[1]))...)
-				if _, err := io.ReadFull(c, hello[2:]); err != nil {
-					return
-				}
-				n.mu.Lock()
-				if slices.ContainsFunc(n.ended, func(name string) bool { return named(string(hello), name) }) {
-					n.mu.Unlock()
-					return
-				}
-				n.views[c] = string(hello)
-				held := n.held
-				if held != nil {
-					n.waited++
-				}
-				n.mu.Unlock()
-				if held != nil {
-					<-held
-				}
-				b, err := net.Dial("unix", r.socket(backend.Picture))
-				if err != nil {
-					return
-				}
-				defer b.Close()
-				if _, err := b.Write(hello); err != nil {
-					return
-				}
-				go func() { _, _ = io.Copy(b, c); _ = b.Close() }()
-				_, _ = io.Copy(c, b)
-			}()
-		}
-	}()
-	r.until(60*time.Second, "Neko lets the keeper in", func() bool {
-		resp, err := n.client.Post("http://neko/api/login", "application/json", strings.NewReader(`{"username":"`+keeper+`","password":"`+r.Password+`"}`))
+func (r *running) viewer(k *screen.Keeper) *screen.Viewer {
+	r.Helper()
+	v := k.Account()
+	if err := k.Make(r.Context(), v); err != nil {
+		r.Fatal(err)
+	}
+	r.Cleanup(v.Close)
+	return v
+}
+
+func (r *running) viewDoor(ctx context.Context) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "unix", r.socket(backend.View))
+}
+
+func (r *running) picture(v *screen.Viewer) {
+	r.Helper()
+	r.until(30*time.Second, "the viewer receives a JPEG", func() bool {
+		b, err := v.Picture(r.Context())
 		if err != nil {
 			return false
 		}
-		defer resp.Body.Close()
-		var l struct{ Token string }
-		_ = json.NewDecoder(resp.Body).Decode(&l)
-		n.token = l.Token
-		return n.token != ""
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(b))
+		return err == nil && cfg.Width == 1280 && cfg.Height == 720
 	})
-	for _, name := range []string{"ann", "bob"} {
-		body, _ := json.Marshal(map[string]any{"username": name, "password": "p", "profile": watcher})
-		r.admin(n, http.MethodPost, "/members", body)
-	}
-	return n
 }
 
-// named reports whether a first message, a STUN binding request, comes from this viewer: its user name is
-// "Neko's name:the viewer's name".
-func named(hello, name string) bool { return name != "" && strings.Contains(hello, ":"+name) }
-
-// end closes a viewer's picture for good.
-func (n *neko) end(name string) (closed int) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.ended = append(n.ended, name)
-	for c, hello := range n.views {
-		if named(hello, name) {
-			_ = c.Close()
-			closed++
-		}
-	}
-	return closed
-}
-
-func (r *running) admin(n *neko, method, path string, body []byte) {
+// Refused input can fail at the connection or be dropped by Neko. What matters is what reaches the actual page.
+func (r *running) types(who map[*screen.Viewer]uint32) string {
 	r.Helper()
-	req, _ := http.NewRequestWithContext(r.Context(), method, "http://neko/api"+path, bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+n.token)
-	resp, err := n.client.Do(req)
-	if err != nil {
-		r.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		b, _ := io.ReadAll(resp.Body)
-		r.Fatalf("%s %s: %s %s", method, path, resp.Status, b)
-	}
-}
-
-// people starts a second browser, for the people who watch.
-func (r *running) people(n *neko) *backendtest.Page {
-	r.Helper()
-	dir := filepath.Join(r.dir, "people")
-	_ = os.Mkdir(dir, 0o700)
-	if err := os.Chmod(dir, 0o770|os.ModeSetgid); err != nil {
-		r.Fatal(err)
-	}
-	cmd := exec.Command("docker", "run", "-i", "--rm", "--name", r.name+"-people", "--network", r.outside(), "-v", dir+":/run/kelso", "--group-add", fmt.Sprint(os.Getgid()),
-		"--cap-drop", "ALL", "--cap-add", "SETUID", "--cap-add", "SETGID", "--security-opt", "no-new-privileges", "--pids-limit", "400",
-		"--memory", "1g", "--memory-swap", "1g", "--cpus", "1.5", tools, "kelso-browser-init", "-user", browserUser, "-relay", "/run/kelso/cdp.sock=9222", "--", "start-viewer")
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		r.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		r.Fatal(err)
-	}
-	stop := make(chan struct{})
-	r.Cleanup(func() { close(stop); _ = in.Close(); _ = cmd.Wait() })
-	go func() {
-		for {
-			_ = deadline.Send(in, deadline.Now()+time.Minute)
-			select {
-			case <-stop:
-				return
-			case <-time.After(20 * time.Second):
-			}
-		}
-	}()
-	p := r.page(filepath.Join(dir, "cdp.sock"))
-	r.ip("-people", "route", "add", r.far, "via", r.gate)
-	p.Go(n.url + "/viewer")
-	r.until(30*time.Second, "the viewers' page is open", func() bool {
-		var ready bool
-		p.JS(&ready, "typeof watch === 'function'")
-		return ready
-	})
-	return p
-}
-
-// types lets people type, everybody a key of their own, and returns what arrived.
-func (r *running) types(p *backendtest.Page, who map[string]string) string {
-	r.Helper()
-	time.Sleep(300 * time.Millisecond)
 	_ = r.site.keys()
 	for range 3 {
-		for name, key := range who {
-			p.JS(nil, "type(%q, %q)", name, key)
+		for v, key := range who {
+			for _, down := range []bool{true, false} {
+				_ = v.Input(r.Context(), &v1.Input{Event: &v1.Input_Key_{Key: &v1.Input_Key{Keysym: key, Down: down}}})
+			}
 		}
 	}
 	time.Sleep(time.Second)
 	return r.site.keys()
 }
 
-// One person types, nobody else, and one who is ended sees, hears and types nothing any more while the other goes on.
+// hungUp waits until Neko has closed a viewer's WebSocket. It accepts one before it checks the sign-in, so opening it says
+// nothing.
+func (r *running) hungUp(v *screen.Viewer) {
+	r.Helper()
+	r.until(5*time.Second, "Neko hangs up on a revoked viewer", func() bool {
+		return v.Input(r.Context(), &v1.Input{Event: &v1.Input_Pointer_{Pointer: &v1.Input_Pointer{X: 1, Y: 1}}}) != nil
+	})
+}
+
+// Only the admitted person controls the page. Revocation immediately stops its pictures and input, not another viewer's.
 func TestViewers(t *testing.T) {
 	r := start(t)
-	n := r.neko()
-	p := r.people(n)
-	both := map[string]string{"ann": "a", "bob": "b"}
-	for name := range maps.Keys(both) {
-		p.JS(nil, "watch(%q, 'p')", name)
+	k := r.keeper(r.viewDoor)
+	ann, bob := r.viewer(k), r.viewer(k)
+	for _, v := range []*screen.Viewer{ann, bob} {
+		if _, err := v.Connect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.picture(v)
 	}
-	sees := func(name string) func() bool {
-		before := lookOf(p, name)
-		return func() bool {
-			l := lookOf(p, name)
-			return l.Media == "connected" && l.Input == "open" && l.Frames > before.Frames && l.Sound > before.Sound
+	both := map[*screen.Viewer]uint32{ann: 'a', bob: 'b'}
+	if got := r.types(both); got != "" {
+		t.Fatalf("input without control reached the page: %q", got)
+	}
+	for _, turn := range []struct {
+		viewer *screen.Viewer
+		key    string
+	}{{ann, "a"}, {bob, "b"}, {ann, "a"}} {
+		if err := k.Give(t.Context(), turn.viewer); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.types(both); got == "" || strings.Trim(got, turn.key) != "" {
+			t.Fatalf("input with control for %s: %q", turn.key, got)
 		}
 	}
-	for name := range both {
-		r.until(30*time.Second, name+" sees and hears", sees(name))
+	if err := k.Remove(t.Context(), ann); err != nil {
+		t.Fatal(err)
 	}
-
-	if got := r.types(p, both); got != "" {
-		t.Errorf("nobody has control, but %q arrived", got)
+	// No retry or grace period: a command sent after the removal must do nothing.
+	if got := r.types(both); got != "" {
+		t.Fatalf("input after revocation: %q", got)
 	}
-	for _, turn := range []struct{ name, key, other string }{{"ann", "a", "bob"}, {"bob", "b", "ann"}, {"ann", "a", "bob"}} {
-		r.admin(n, http.MethodPost, "/room/control/give/"+turn.name, nil)
-		if got := r.types(p, both); strings.Trim(got, turn.key) != "" || got == "" {
-			t.Errorf("%s has control, but %q arrived", turn.name, got)
-		}
-		var codes []int
-		p.JS(&codes, "grab(%q)", turn.other)
-		if got := r.types(p, both); strings.Trim(got, turn.key) != "" || got == "" {
-			t.Errorf("%s has control and %s grabs it (%v), %q arrived", turn.name, turn.other, codes, got)
-		}
+	if _, err := ann.Picture(t.Context()); err == nil {
+		t.Fatal("a revoked viewer receives a picture")
 	}
-
-	// The one in control is ended.
-	r.admin(n, http.MethodDelete, "/sessions/ann", nil)
-	r.until(10*time.Second, "ann's connections are closed", func() bool {
-		l := lookOf(p, "ann")
-		return l.Signals == 3 && l.Input == "closed" && l.Media != "connected"
-	})
-	ann := lookOf(p, "ann")
-	if got := r.types(p, both); got != "" {
-		t.Errorf("after the one in control was ended, %q arrived", got)
+	_, _ = ann.Connect(t.Context())
+	r.hungUp(ann)
+	if err := k.Give(t.Context(), ann); err == nil {
+		t.Fatal("a revoked viewer gets control")
 	}
-	if now := lookOf(p, "ann"); now.Frames != ann.Frames || now.Sound != ann.Sound {
-		t.Errorf("ann still sees or hears: %+v, then %+v", ann, now)
+	r.picture(bob)
+	if err := k.Give(t.Context(), bob); err != nil {
+		t.Fatal(err)
 	}
-	r.until(10*time.Second, "bob goes on", sees("bob"))
-	var code int
-	if p.JS(&code, "call('ann', 'GET', '/api/whoami')"); code != http.StatusUnauthorized {
-		t.Errorf("ann's token still answers %d", code)
+	if got := r.types(map[*screen.Viewer]uint32{bob: 'b'}); got == "" || strings.Trim(got, "b") != "" {
+		t.Fatalf("the other viewer lost control too: %q", got)
 	}
 }
 
-// Bob is ended while his picture is still connecting. Neko forgets such a connection without closing it, so whoever
-// stands in front of it has to close it.
+// A viewer can't take control by asking Neko for it: only the keeper gives it. The viewer's own sign-in asks over HTTP
+// and its WebSocket, while somebody else has control and while nobody has.
+func TestViewerCannotTakeControl(t *testing.T) {
+	r := start(t)
+	var mu sync.Mutex
+	seen := "" // the newest sign-in that came through
+	direct := unixClient(r.socket(backend.View))
+	proxy := &httputil.ReverseProxy{Transport: direct.Transport, Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(&url.URL{Scheme: "http", Host: "neko"})
+	}}
+	socket := r.door("viewer-sign-in")
+	serve(t, socket, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if a := q.Header.Get("Authorization"); a != "" {
+			mu.Lock()
+			seen = a
+			mu.Unlock()
+		}
+		proxy.ServeHTTP(w, q)
+	}))
+	k := r.keeper(func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", socket) })
+	ann, bob := r.viewer(k), r.viewer(k)
+	if _, err := ann.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.picture(ann)
+	r.picture(bob)
+	mu.Lock()
+	sign := seen
+	mu.Unlock()
+	ws, resp, err := websocket.Dial(t.Context(), "ws://127.0.0.1/api/ws", &websocket.DialOptions{HTTPClient: direct,
+		HTTPHeader: http.Header{"Authorization": {sign}}})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	ws.SetReadLimit(1 << 20)
+	go func() {
+		for {
+			if _, _, err := ws.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
+	say := func(event string, payload any) {
+		b, _ := json.Marshal(map[string]any{"event": event, "payload": payload})
+		if err := ws.Write(t.Context(), websocket.MessageText, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grab := func() (codes []int) {
+		say("control/request", nil)
+		for _, path := range []string{"request", "take", "give/" + bob.Name()} {
+			q, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/room/control/"+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q.Header.Set("Authorization", sign)
+			a, err := direct.Do(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = a.Body.Close()
+			codes = append(codes, a.StatusCode)
+		}
+		for range 3 {
+			say("control/keypress", map[string]uint32{"keysym": 'b'})
+		}
+		return codes
+	}
+	_ = r.site.keys()
+	codes := grab()
+	time.Sleep(time.Second)
+	if got := r.site.keys(); got != "" {
+		t.Fatalf("a viewer took free control (%v): %q", codes, got)
+	}
+	if !slices.Equal(codes, []int{http.StatusForbidden, http.StatusForbidden, http.StatusForbidden}) {
+		t.Fatalf("a viewer's requests for control: %v", codes)
+	}
+	if err := k.Give(t.Context(), ann); err != nil {
+		t.Fatal(err)
+	}
+	codes = grab()
+	if got := r.types(map[*screen.Viewer]uint32{ann: 'a'}); got == "" || strings.Trim(got, "a") != "" {
+		t.Fatalf("a viewer took control from another (%v): %q", codes, got)
+	}
+	// The same sign-in types once the keeper gives it control: the refusals above weren't a dead connection.
+	if err := k.Give(t.Context(), bob); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.site.keys()
+	say("control/keypress", map[string]uint32{"keysym": 'b'})
+	r.until(5*time.Second, "the viewer that was given control types", func() bool { return strings.Contains(r.site.keys(), "b") })
+}
+
+// A WebSocket held before admission gets neither pictures nor control if its viewer is removed before it arrives.
 func TestEndedWhileConnecting(t *testing.T) {
 	r := start(t)
-	n := r.neko()
-	p := r.people(n)
-	held := make(chan struct{})
-	n.mu.Lock()
-	n.held = held
-	n.mu.Unlock()
-	// Ann isn't ended: she shows that a picture that waited this long still comes.
-	for _, name := range []string{"ann", "bob"} {
-		p.JS(nil, "watch(%q, 'p')", name)
+	held, arrived := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
+	var hold atomic.Bool
+	var first sync.Once
+	proxy := &httputil.ReverseProxy{Transport: unixClient(r.socket(backend.View)).Transport, Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(&url.URL{Scheme: "http", Host: "neko"})
+	}}
+	socket := r.door("late-viewer")
+	serve(t, socket, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/api/ws" && hold.Load() {
+			first.Do(func() { close(arrived) })
+			select {
+			case <-held:
+			case <-q.Context().Done():
+				return
+			}
+		}
+		proxy.ServeHTTP(w, q)
+	}))
+	k := r.keeper(func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", socket) })
+	ann, bob := r.viewer(k), r.viewer(k)
+	if _, err := ann.Connect(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	r.until(30*time.Second, "both pictures are connecting", func() bool {
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		return n.waited > 1 && lookOf(p, "ann").Answered && lookOf(p, "bob").Answered
-	})
-	r.admin(n, http.MethodDelete, "/sessions/bob", nil)
-	r.until(10*time.Second, "bob's signals are closed", func() bool { return lookOf(p, "bob").Signals == 3 })
-	close(held)
-	r.until(30*time.Second, "ann sees", func() bool { return lookOf(p, "ann").Frames > 0 })
-	// Picture and sound have to be running, or closing the connection below would show nothing. When this fails with a
-	// newer Neko, it may close such a connection itself by now.
-	var l look
-	r.until(30*time.Second, "Neko alone shows bob the picture although he was ended", func() bool {
-		before := l
-		l = lookOf(p, "bob")
-		return before.Frames > 0 && l.Frames > before.Frames && before.Sound > 0 && l.Sound > before.Sound
-	})
-	t.Logf("ended while connecting, bob then has: %+v", l)
-	closed := n.end(l.Name)
-	time.Sleep(time.Second)
-	before, ann := lookOf(p, "bob"), lookOf(p, "ann")
-	time.Sleep(5 * time.Second)
-	if now := lookOf(p, "bob"); closed == 0 || now.Frames != before.Frames || now.Sound != before.Sound {
-		t.Errorf("%d connections closed, and bob still sees or hears: %+v, then %+v", closed, before, now)
+	r.picture(ann)
+	if err := k.Give(t.Context(), ann); err != nil {
+		t.Fatal(err)
 	}
-	if now := lookOf(p, "ann"); now.Frames == ann.Frames {
-		t.Errorf("ann's picture stopped too: %+v", now)
+	hold.Store(true)
+	done := make(chan error, 1)
+	go func() { _, err := bob.Connect(t.Context()); done <- err }()
+	select {
+	case <-arrived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the late connection never reached the barrier")
 	}
-	if got := r.types(p, map[string]string{"bob": "b"}); got != "" {
-		t.Errorf("an ended viewer typed %q", got)
+	if err := k.Remove(t.Context(), bob); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	<-done
+	r.hungUp(bob)
+	if _, err := bob.Picture(t.Context()); err == nil {
+		t.Fatal("the late viewer receives a picture")
+	}
+	if got := r.types(map[*screen.Viewer]uint32{bob: 'b'}); got != "" {
+		t.Fatalf("the late viewer typed %q", got)
+	}
+	r.picture(ann)
+	if got := r.types(map[*screen.Viewer]uint32{ann: 'a'}); got == "" || strings.Trim(got, "a") != "" {
+		t.Fatalf("the admitted viewer stopped too: %q", got)
 	}
 }
