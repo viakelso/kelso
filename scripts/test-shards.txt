@@ -2,48 +2,12 @@
 # scripts/ci-guard.mjs (make ci-guard) fails when a package is in no shard or in two. A new gateway package goes into
 # the gateway shard that takes the least time; new packages of most other modules are matched already.
 
-e2e-core ./conformance/e2e
-e2e-core ./conformance/e2e/agentiface
-e2e-core ./conformance/e2e/exampleapp
-e2e-apps ./conformance/e2e/apps
+e2e-core ./gateway/internal/stall
+e2e-apps ./gateway/internal/reach
 
-gateway-1 ./gateway/internal/authn
-gateway-1 ./gateway/internal/approvals
-gateway-1 ./gateway/internal/opruntime
-gateway-1 ./gateway/internal/store/...
-gateway-1 ./gateway/internal/content
-gateway-1 ./gateway/internal/tunnelhub
-gateway-1 ./gateway/internal/notify/...
-gateway-1 ./gateway/internal/system
 gateway-1 ./gateway/internal/attribution
-gateway-1 ./gateway/internal/keeper
-gateway-1 ./gateway/internal/webauthn/...
-gateway-1 ./gateway/internal/webadmin
 
-gateway-2 ./gateway/cmd/kelso-gateway
-gateway-2 ./gateway/internal/events
-gateway-2 ./gateway/internal/httpapi
-gateway-2 ./gateway/internal/httpapi/apitest
-gateway-2 ./gateway/internal/policy
-gateway-2 ./gateway/internal/files
-gateway-2 ./gateway/internal/team
-gateway-2 ./gateway/internal/twoperson
-gateway-2 ./gateway/internal/mcpserver
-gateway-2 ./gateway/internal/pipeline
-gateway-2 ./gateway/internal/core/...
-gateway-2 ./gateway/internal/catalog
-gateway-2 ./gateway/internal/ratelimit
-gateway-2 ./gateway/internal/reqbody
-gateway-2 ./gateway/internal/stall
 gateway-2 ./gateway/internal/routes
-gateway-2 ./gateway/internal/reach
-gateway-2 ./gateway/internal/downloads
-gateway-2 ./gateway/internal/jobs
-gateway-2 ./gateway/internal/brokerpools
-gateway-2 ./gateway/internal/managed
-gateway-2 ./gateway/internal/removal
-gateway-2 ./gateway/internal/accounts
-gateway-2 ./gateway/internal/view
 
 gateway-3 ./gateway/internal/admin
 gateway-3 ./gateway/internal/confirm
@@ -65,19 +29,3 @@ gateway-3 ./gateway/internal/upstream
 gateway-3 ./gateway/internal/lograte
 
 rest ./conformance/browserhost
-rest ./conformance/cmd/...
-rest ./conformance/fakes/...
-rest ./conformance/managed/...
-rest ./conformance/mcp
-rest ./conformance/pool
-rest ./conformance/testkit/...
-rest ./conformance/watch
-rest ./api/...
-rest ./pkg/...
-rest ./broker/...
-rest ./browser/...
-rest ./screen/...
-rest ./connectors/...
-rest ./cli/...
-rest ./gateway/internal/httpapi/gen
-rest ./sdk/go/...

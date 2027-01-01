@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os/exec"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,12 +118,36 @@ func working(t *testing.T, set ...func(*Service)) (r *remote, p core.Principal, 
 // message is the next one that the host gets, put together from its pieces.
 func message(t *testing.T, c *carried) (msg []byte, pieces int) {
 	t.Helper()
+	begun := time.Now()
+	var have atomic.Int64
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for i := 1; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(3 * time.Second):
+			}
+			fmt.Printf("MEASURE after %v: %d bytes\n", time.Since(begun), have.Load())
+			if i == 2 || i == 5 {
+				b := make([]byte, 4<<20)
+				fmt.Printf("%s\n", b[:runtime.Stack(b, true)])
+				for _, c := range []string{"ss -tnmio src 127.0.0.1", "nstat -az | grep -iE 'Retrans|Prune|Drop|Collaps|Zero|Timeout'", "uptime; vmstat 1 2; uname -r; sysctl net.ipv4.tcp_rmem net.ipv4.tcp_wmem"} {
+					out, err := exec.Command("sh", "-c", c).CombinedOutput()
+					fmt.Printf("$ %s\n%s%v\n", c, out, err)
+				}
+			}
+		}
+	}()
+	defer func() { fmt.Printf("MEASURE %d bytes in %v\n", len(msg), time.Since(begun)) }()
 	for {
 		f, err := c.Receive()
 		if err != nil || f.GetCdp() == nil {
 			t.Fatalf("%v, %v", f, err)
 		}
 		msg = append(msg, f.GetCdp().GetData()...)
+		have.Store(int64(len(msg)))
 		if pieces++; !f.GetCdp().GetMore() {
 			return msg, pieces
 		}
@@ -129,6 +157,13 @@ func message(t *testing.T, c *carried) (msg []byte, pieces int) {
 // An agent's tool and its browser talk through the gateway for as long as they like, in messages of any size that is allowed. The
 // session is in use from then on, or it would end as one that nobody used.
 func TestAgentDrivesItsBrowser(t *testing.T) {
+	t.Error("only for measuring")
+	for i := range 4 {
+		t.Run(fmt.Sprint(i), drives)
+	}
+}
+
+func drives(t *testing.T) {
 	r, _, session, agent, host := working(t)
 	if b := r.row(session); b.State != stateActive || b.ActiveAt == nil {
 		t.Errorf("the session is %s", b.State)
