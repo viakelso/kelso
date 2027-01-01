@@ -710,3 +710,19 @@ test("a login that began to follow while the deletion was open is shown before t
   await dialog.getByRole("button", { name: "Delete bundle" }).click();
   await expect(page.getByTestId("bundle")).toHaveCount(0);
 });
+
+test("a container address is what the gateway saw, not a device identity", async ({ signedIn: page }) => {
+  await page.route("**/v1/device-authorizations/WDJB-MJHT", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), client_address: "172.21.0.1" } });
+  });
+  await go(page, "/device?user_code=WDJB-MJHT");
+  await page.getByRole("button", { name: "Look up", exact: true }).click();
+  const request = page.getByTestId("device-request");
+  await expect(request).toContainText("Address seen by gateway");
+  await expect(request).toContainText("172.21.0.1");
+  await expect(request.getByTestId("address-hint")).toContainText("container or proxy");
+  await expect(request.getByTestId("address-hint")).toContainText("does not identify a computer or person");
+  await expect(request.getByTestId("address-hint")).toContainText("Confirm only a code you just started yourself");
+  await axe(page, "a device request seen through a container");
+});
