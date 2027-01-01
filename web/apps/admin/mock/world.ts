@@ -2022,6 +2022,17 @@ export function handlers(w: World) {
       if (b.pinAll) for (const p of w.passkeys) w.pinned.add(p.id);
       return json({ ok: true });
     }),
+    // The installer has joined its broker; the owner has not connected an account or a client yet.
+    http.post("*/__mock/first-account", () => {
+      w.connections.clear();
+      w.approvals.clear();
+      w.devices.clear();
+      w.signedIn = [];
+      w.appsWorld.apps.clear();
+      w.permissions.settings = { read: "allow", write: "allow", outward: "ask", high_risk: "ask" };
+      w.permissions.version = 0;
+      return json({ ok: true });
+    }),
     // A fresh install (the design pass's first run): no broker, connection, approval, device, app or watch yet.
     http.post("*/__mock/fresh", () => {
       w.brokers.clear();

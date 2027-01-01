@@ -580,7 +580,7 @@ export function IssuedLogin({ issued, at = { to: "/devices", label: "Devices" },
 }
 
 
-function AgentMCPClients({ name }: { name: string }) {
+export function AgentMCPClients({ name, paired = false }: { name: string; paired?: boolean }) {
   const [copied, setCopied] = useState<string>();
   // Only the slug enters shell syntax; the original name may contain quotes or substitutions.
   const dir = `"$HOME/.config/kelso-agent-${slug(name)}"`;
@@ -590,7 +590,7 @@ function AgentMCPClients({ name }: { name: string }) {
   ];
   return (
     <div className="flex flex-col gap-3" data-testid="agent-mcp-clients">
-      <p className="text-sm text-muted-foreground">After import, with kelso on PATH, add it to your client. These commands use the imported agent login.</p>
+      <p className="text-sm text-muted-foreground">{paired ? "These commands use the agent’s separate login directory. They never use your personal CLI login." : "After import, with kelso on PATH, add it to your client. These commands use the imported agent login."}</p>
       {commands.map(({ client, command }) => (
         <div key={client} className="flex flex-col gap-1.5">
           <span className="text-sm font-medium">{client}</span>

@@ -154,6 +154,29 @@ accounts is a separate choice. One passkey confirmation shows the gateway's exac
 The agent's machine then collects its own login and offers the shown Claude Code and codex setup commands. A personal
 CLI login is not a prerequisite. The existing login-file flow remains available.
 
+### First account for an agent
+
+When the installer has joined a broker and there is no connection or client yet, Home leads with **Connect an account
+for my agent**. The ordinary pages remain available. The new-connection form keeps its service, broker and account
+controls; it suggests a label and folds the permission choice into this visit. A first, unset workspace offers
+**Full access** with **Ask for changes** one click away. The full-access warning names reading, changes, sending,
+deleting and sharing without asking, including direct requests and service tools, the workspace defaults and future
+connections, and the broker limits and policy refusals that still apply. Existing settings stay unless the owner
+chooses a change. Stricter and custom settings remain on Permissions.
+
+Changed permissions use their own gateway review and signature; unchanged settings cause neither a write nor a
+confirmation. The connection record and sealed credential retain their existing separate confirmations. A failed
+connection leaves saved permission settings in place and says so. Changing the permission choice discards a prepared
+connection confirmation. An incomplete connection remains at its own URL with the credential form and existing
+provider sign-in flow; it does not offer pairing until its credential works. Websites link to `/connections/website`
+and its existing browser-worker setup, without another website flow.
+
+The working account offers `kelso agent pair` with the gateway identity, account id and a separate agent directory.
+The agent's key is made on its machine. The CLI handles interruptions and offers client registration; the page also
+shows both Claude Code and codex commands with `KELSO_CONFIG_DIR`. The person finishes by asking the agent for an
+available action and one read request. Personal CLI sign-in is optional. Recovery remains available on Account and
+is offered on Home once a connection works.
+
 ### Agent permissions
 
 Built in the web admin ([30](30-agent-permissions.md#permission-settings),
