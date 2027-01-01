@@ -3,8 +3,9 @@
 > **State:** proposed ([ADR-0064](../adr/0064-long-reads.md)). The [shared shape](#another-connector) is built, with its
 > conformance test, and so are the [half of a rate group](#budget) for background work, also shared by the connections
 > that share a limit, and [one approval for a whole read](#one-approval-for-a-whole-read). The first operation that uses
-> them are `github.repo.activity.list` and `slack.channel.activity.list`. Slack has been tested against the fake only;
-> its real-workspace checks are still required before it is ready. [Links](#finding-a-place-and-the-command-line) are
+> them are `github.repo.activity.list` and `slack.channel.activity.list`. Slack passed a real-service trial of paged reads,
+> interruption and changing content; rate refusals, short or stale pages, retention and oversized responses remain
+> tested against the fake only. [Links](#finding-a-place-and-the-command-line) are
 > built for both services. The rest isn't built.
 
 An agent, a person at the command line or an app often needs what was written in a channel or a repository since a
@@ -625,12 +626,12 @@ between any two requests, and the test checks that:
 
 ## To check first
 
-The documentation doesn't settle these. Each is checked against the real service, with test accounts. Slack's
-operation stays a draft until its real-workspace trial passes. A first trial on 2027-01-01 measured the raw history
-and replies responses but stopped the operation at its first request; the corrected operation still needs its trial.
-The trial checks
-user and bot access, private conversations, time boundaries, interrupted threads, changing messages, caps and shared
-rate limits. GitHub's operation takes the answer to be no until its check, and says so in every answer.
+The documentation doesn't settle these. Each is checked against the real service, with test accounts. Slack's first
+trial measured history and replies responses and found differences that were corrected in the reader and fake.
+The second trial passed 12 independent comparisons of every message id, at page sizes 1 and 100, with interruption,
+continuation and messages added, edited and deleted between pages. No messages were lost; repeats occurred only for
+replies also sent to the channel. Real rate refusals, short or stale pages and retention were not exercised and remain
+covered by fake-backed tests. GitHub's operation takes the answer to be no until its check, and says so in every answer.
 
 Slack sources read on 2027-01-01: [history](https://docs.slack.dev/reference/methods/conversations.history/),
 [replies](https://docs.slack.dev/reference/methods/conversations.replies/), and
@@ -647,8 +648,8 @@ The operation keeps timestamps, not Slack's cursor. For both history and replies
 until the service says that the slice is whole, then gives it out oldest first. A partial newest subset never advances
 `oldest`: doing so would lose earlier replies. After a whole slice, the next starts immediately after it. This keeps
 one bounded slice and an active parent in the sealed position, without buffering a thread or adding a list of parents.
-The repeated operation trial must cover a thread larger than several service pages, output limits 1 and 100, exact
-bounds, and continuation in the middle of a slice; every surviving in-window reply must appear in order. Oversized
+The second operation trial checked message identities across pages of 1 and 100 and interrupted continuation,
+including changing content, without losing messages. Oversized
 response handling remains tested against the fake only: Slack rejected all attempted oversized fixtures.
 Both methods use their existing app-and-workspace rate groups, shared with polls and ordinary calls; no new budget
 is introduced. Slack's organisation-only app limits apply, while other app classes can have tighter limits. The

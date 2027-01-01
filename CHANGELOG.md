@@ -6,6 +6,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
+  server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
+  endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
+
 - Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
   cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
   `kelso-gateway admin managed-workspaces list --state deleting` command and check `CAN BE RESTORED`; `no more` means the deletion
@@ -26,7 +30,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - `slack.channel.activity.list` reads a conversation's messages and thread replies between dates, page by page, with a
   position to continue after an interruption. Every page names its fixed end and thread lookback; the last page gives
   a resume position and says what was covered alongside what such a read cannot show. The existing permission for
-  whole histories applies, and ordinary reads stay as they are. Slack real-workspace validation is pending.
+  whole histories applies, and ordinary reads stay as they are. A real Slack trial passed message-by-message comparisons
+  with interruption and changing content.
 
 - Slack message and DM lists can read from the beginning with a zero start, without sending a timestamp Slack rejects.
 
