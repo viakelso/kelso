@@ -18,11 +18,16 @@ for stamp in "$normal" "$security"; do
   # A future date would keep resolving to newer imports rather than fixing the package inputs.
   if [[ $stamp > $now ]]; then echo 'snapshot dates must not be in the future' >&2; exit 2; fi
 done
-curl --fail --silent --show-error --location --output /dev/null "https://snapshot.debian.org/archive/debian/$normal/dists/trixie/Release"
-curl --fail --silent --show-error --location --output /dev/null "https://snapshot.debian.org/archive/debian-security/$security/dists/trixie-security/Release"
+for release in "debian/$normal/dists/trixie" "debian-security/$security/dists/trixie-security"; do
+  curl --fail --silent --show-error --location --output /dev/null "https://snapshot.debian.org/archive/$release/Release" || {
+    echo "Debian's archive has no complete $release. It can lag by an hour or more: try an earlier date." >&2
+    exit 1
+  }
+done
 file=$root/browser/image/Dockerfile
 tmp=$(mktemp "${file}.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
+cp -p "$file" "$tmp" # keeps the mode
 sed -E "s/^(ARG DEBIAN_SNAPSHOT=).*/\\1$normal/; s/^(ARG DEBIAN_SECURITY_SNAPSHOT=).*/\\1$security/" "$file" > "$tmp"
-cat "$tmp" > "$file" # in place, so that the file keeps its mode
+mv "$tmp" "$file"
 printf 'Debian: %s\nSecurity: %s\nRebuild and run make browser-sign-in before publishing an image.\n' "$normal" "$security"

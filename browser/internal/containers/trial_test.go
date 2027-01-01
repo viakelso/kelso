@@ -939,8 +939,8 @@ func TestViewers(t *testing.T) {
 	}
 }
 
-// A viewer can't take control by asking Neko for it: only the keeper gives it. The viewer's own sign-in asks in every way
-// that Neko has, over HTTP and its WebSocket, while somebody else has control and while nobody has.
+// A viewer can't take control by asking Neko for it: only the keeper gives it. The viewer's own sign-in asks over HTTP
+// and its WebSocket, while somebody else has control and while nobody has.
 func TestViewerCannotTakeControl(t *testing.T) {
 	r := start(t)
 	var mu sync.Mutex
@@ -1016,6 +1016,9 @@ func TestViewerCannotTakeControl(t *testing.T) {
 	time.Sleep(time.Second)
 	if got := r.site.keys(); got != "" {
 		t.Fatalf("a viewer took free control (%v): %q", codes, got)
+	}
+	if !slices.Equal(codes, []int{http.StatusForbidden, http.StatusForbidden, http.StatusForbidden}) {
+		t.Fatalf("a viewer's requests for control: %v", codes)
 	}
 	if err := k.Give(t.Context(), ann); err != nil {
 		t.Fatal(err)
