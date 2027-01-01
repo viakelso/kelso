@@ -191,10 +191,49 @@ func (e HomeEntry) enqueue(ctx context.Context, q *identitydb.Queries) error {
 	return err
 }
 
+// AppOrder is that a managing app orders a deletion or a restore with its key Kid. NoGrace is that it needs the operator's
+// permission to skip the grace period.
+type AppOrder struct {
+	App, Kid string
+	NoGrace  bool
+}
+
+// Why an app may not give an order, at the moment in which it would be recorded.
+var (
+	ErrAppStopped   = errors.New("the operator stopped the app")
+	ErrAppKey       = errors.New("the app's key doesn't stand")
+	ErrAppNeedGrace = errors.New("the app may not skip the grace period")
+)
+
+// stands asks whether the app may give the order, and keeps the answer true until tx ends. It comes after the workspace's own
+// lock, so that stopping an app waits for no workspace.
+func (o *AppOrder) stands(ctx context.Context, tx pgx.Tx) error {
+	if o == nil {
+		return nil
+	}
+	q := identitydb.New(tx)
+	a, err := q.HoldManagingAppForOrder(ctx, o.App)
+	if err != nil {
+		return err
+	}
+	key, err := q.ManageKeyStands(ctx, o.App, o.Kid)
+	switch {
+	case err != nil:
+		return err
+	case !key:
+		return ErrAppKey
+	case a.Status != "active":
+		return ErrAppStopped
+	case o.NoGrace && !a.WithoutGrace:
+		return ErrAppNeedGrace
+	}
+	return nil
+}
+
 // BeginRemoval closes the workspace on the identity side and writes the record of its deletion, which stays for good. Called
 // again for the same gen it can only end the grace period sooner, and for the app that runs the workspace only while the
-// deletion is its own.
-func (i *Identity) BeginRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, grace, logStays time.Duration, askedBy string, e HomeEntry) error {
+// deletion is its own. as is the app that orders it, nil for everybody else.
+func (i *Identity) BeginRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, grace, logStays time.Duration, askedBy string, as *AppOrder, e HomeEntry) error {
 	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT kelso_removal_begin($1, $2, $3, $4, $5)`, string(wsp), gen, grace, logStays, askedBy); err != nil {
 			return err
@@ -204,6 +243,9 @@ func (i *Identity) BeginRemoval(ctx context.Context, wsp ids.WorkspaceID, gen in
 			return err
 		} else if askedBy == r.AppID && r.ByOperator {
 			return ErrOperatorsDeletion
+		}
+		if err := as.stands(ctx, tx); err != nil {
+			return err
 		}
 		return e.write(ctx, tx) // a new row, so nobody waits for it while this has the lock alone
 	})
@@ -275,14 +317,14 @@ func (i *Identity) MarkRestored(ctx context.Context, wsp ids.WorkspaceID, gen in
 // ErrOperatorsDeletion is that an app may neither restore what the operator deleted nor end its grace period.
 var ErrOperatorsDeletion = errors.New("the operator ordered the deletion")
 
-// UndoRemoval lifts BeginRemoval, under the next gen. With asApp it doesn't when the operator ordered the deletion too, up to
+// UndoRemoval lifts BeginRemoval, under the next gen. For an app (as) it doesn't when the operator ordered the deletion too, up to
 // this moment.
-func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, asApp bool, e HomeEntry) error {
+func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, as *AppOrder, e HomeEntry) error {
 	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT kelso_removal_undo($1, $2)`, string(wsp), gen); err != nil {
 			return err
 		}
-		if asApp {
+		if as != nil {
 			// Read under the lock, which every change of the record needs.
 			operators, err := identitydb.New(tx).RestoredFromOperator(ctx, &gen, string(wsp))
 			if err != nil {
@@ -291,6 +333,9 @@ func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int
 			if operators {
 				return ErrOperatorsDeletion
 			}
+		}
+		if err := as.stands(ctx, tx); err != nil {
+			return err
 		}
 		return e.write(ctx, tx)
 	})

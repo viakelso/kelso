@@ -744,7 +744,7 @@ func TestNoStoreForAWorkspaceBeingDeleted(t *testing.T) {
 	c.wanted(workspace)
 	late := storetest.NewWorkspace(t, p.db, p.st, "late", p.km.Provision).ID
 	for _, wsp := range []ids.WorkspaceID{ids.WorkspaceID(workspace), late} {
-		if err := p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}); err != nil {
+		if err := p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}); err != nil {
 			t.Fatal(err)
 		}
 	}

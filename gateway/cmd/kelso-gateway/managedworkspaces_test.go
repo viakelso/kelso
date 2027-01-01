@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -9,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	contract "viakelso.com/kelso/conformance/managed"
 	"viakelso.com/kelso/conformance/testkit/team"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/removal"
@@ -242,7 +246,7 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	if w := order(del, "", http.StatusAccepted); w.DeletedBy != "by_operator" || w.Restorable.IsZero() {
 		t.Errorf("a repeat after the operator's order: %+v", w)
 	}
-	if err := home.removal.Restore(t.Context(), other.cfg.Workspace, "operator"); err != nil {
+	if err := home.removal.Restore(t.Context(), other.cfg.Workspace, "operator", ""); err != nil {
 		t.Fatal(err)
 	}
 	if w := order(del, "?grace=none", http.StatusAccepted); w.State != "deleting" || !w.Restorable.IsZero() {
@@ -263,10 +267,91 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	}
 	refused(post, "/restore", http.StatusForbidden, "workspace_deleted", "history")
 
-	for event, want := range map[string]int{managed.EventSuspended: 1, managed.EventResumed: 1, managed.EventDeletionOrdered: 3, managed.EventRestoreOrdered: 1} {
-		if n := fix.Count(`SELECT count(*) FROM `+fix.Ident("audit_outbox")+` WHERE entry->>'event' = $1 AND entry->'fields'->>'app' = $2
-			AND entry->'fields'->>'workspace' = $3 AND entry->'fields'->>'with_kid' = 'm1'`, event, app, wsp); n != want {
+	for event, want := range map[string]int{managed.EventSuspended: 1, managed.EventResumed: 1, removal.EventBegun: 3, removal.EventRestored: 1} {
+		if n := fix.Count(`SELECT count(*) FROM `+fix.Ident("audit_outbox")+` WHERE entry->>'event' = $1 AND entry->'fields'->>'workspace' = $2
+			AND entry->'fields'->>'with_kid' = 'm1' AND $3 IN (entry->'fields'->>'app', entry->'fields'->>'asked_by', entry->'fields'->>'by')`,
+			event, wsp, app); n != want {
 			t.Errorf("%s: %d entries of the app's key, want %d", event, n, want)
 		}
 	}
+}
+
+// between does something after a request was checked and before its order is recorded.
+type between struct {
+	managed.Removals
+	do func()
+}
+
+func (b between) Begin(ctx context.Context, o removal.Order) error {
+	b.do()
+	return b.Removals.Begin(ctx, o)
+}
+
+func (b between) Restore(ctx context.Context, wsp core.WorkspaceID, by, kid string) error {
+	b.do()
+	return b.Removals.Restore(ctx, wsp, by, kid)
+}
+
+// What is taken from an app after its request was checked still counts: nothing is ordered, and the log tells of no order.
+func TestOrderWithARightThatIsGone(t *testing.T) {
+	home, other, _ := newSides(t)
+	p, fix := newProduct(t, home), team.New(t, home.db)
+	wsp, app := other.cfg.Workspace, p.app.ID
+	storetest.Manage(t, home.db, string(wsp), string(app))
+	ctx := t.Context()
+	must := func(_ managed.App, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	grace := func(without bool) {
+		must(p.reg.SetCeiling(ctx, app, func(c *managed.Ceiling) { c.WithoutGrace = without }))
+	}
+	stop := func() { must(p.reg.Stop(ctx, app)) }
+	retire := func(kid string) func() { return func() { must(p.reg.RetireKey(ctx, app, kid)) } }
+	try := func(what string, want problem.Code, detail, kid string, do func(), order func(*managed.Workspaces, core.ManagingCaller) error) {
+		t.Helper()
+		look := func() (state string, told int) {
+			state, _ = fix.Scalar(`SELECT state FROM `+fix.Ident("managed_workspaces")+` WHERE workspace_id = $1`, string(wsp)).(string)
+			return state, fix.Count(`SELECT count(*) FROM ` + fix.Ident("audit_outbox") + ` WHERE entry->>'event' IN ('` + removal.EventBegun + `', '` + removal.EventRestored + `')`)
+		}
+		state, told := look()
+		err := order(managed.NewWorkspaces(p.reg, home.st, nil, nil, between{home.removal, do}), core.ManagingCaller{App: app, Kid: kid})
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != want || ke.Detail != detail {
+			t.Errorf("%s: %v, want %s %q", what, err, want, detail)
+		}
+		if s, n := look(); s != state || n != told {
+			t.Errorf("%s: %s with %d orders in the log, before it %s with %d", what, s, n, state, told)
+		}
+	}
+	del := func(noGrace bool) func(*managed.Workspaces, core.ManagingCaller) error {
+		return func(w *managed.Workspaces, by core.ManagingCaller) error {
+			_, _, err := w.Delete(ctx, by, wsp, noGrace)
+			return err
+		}
+	}
+	restore := func(w *managed.Workspaces, by core.ManagingCaller) error {
+		_, _, err := w.Restore(ctx, by, wsp)
+		return err
+	}
+
+	grace(true)
+	try("delete without grace, no longer permitted", problem.CeilingDenied, "grace", "m1", func() { grace(false) }, del(true))
+	try("delete, the app stopped", problem.AppStopped, "", "m1", stop, del(false))
+	must(p.reg.Start(ctx, app))
+	try("delete, the key retired", problem.Unauthenticated, "", "m2", retire("m2"), del(false))
+	if may, err := home.live.MayUse(ctx, wsp); err != nil || !may {
+		t.Errorf("the workspace can't be used: %v", err)
+	}
+
+	if err := home.removal.Begin(ctx, removal.Order{Workspace: wsp, By: string(app), Kid: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	grace(true)
+	try("ending the grace period, no longer permitted", problem.CeilingDenied, "grace", "m1", func() { grace(false) }, del(true))
+	try("restore, the app stopped", problem.AppStopped, "", "m1", stop, restore)
+	must(p.reg.Start(ctx, app))
+	try("restore, the key retired", problem.Unauthenticated, "", "m1", retire("m1"), restore)
 }

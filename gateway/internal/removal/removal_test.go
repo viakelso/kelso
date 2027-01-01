@@ -103,8 +103,13 @@ func newWorld(t *testing.T, opts ...keys.Option) *world {
 		"operations": [], "raw_http": false, "raw_graphql": false, "mcp_tools": false, "loosest_read": "allow", "loosest_write": "ask", "loosest_outward": "ask",
 		"loosest_high_risk": "ask", "users_per_hour": -1, "destructions_per_hour": -1, "without_grace": true, "stops": 0, "narrowings": 0,
 		"created_at": "2026-01-01T00:00:00Z", "changed_at": "2026-01-01T00:00:00Z"}')).*`)
+	w.fix.Exec(`INSERT INTO ` + w.fix.Ident("managing_app_keys") + ` (app_id, kid, key_set, jwk, thumbprint, added_at)
+		VALUES ('app_one', 'k1', 'manage', '{}', 'k1', now()), ('app_one', 'a1', 'act', '{}', 'a1', now())`)
 	return w
 }
+
+// byAppOne is an order of the managing app that runs the workspaces here.
+var byAppOne = &store.AppOrder{App: "app_one", Kid: "k1"}
 
 func (w *world) must(err error) {
 	w.t.Helper()
@@ -157,7 +162,7 @@ func (w *world) append(wsp core.WorkspaceID, i int) {
 func (w *world) begin(wsp core.WorkspaceID, grace time.Duration) {
 	w.t.Helper()
 	storetest.SetManaged(w.t, w.db, string(wsp), `state = 'deleting', deleted_by = 'by_app'`)
-	w.must(w.idn.BeginRemoval(w.t.Context(), wsp, 1, grace, 0, "app_one", store.HomeEntry{}))
+	w.must(w.idn.BeginRemoval(w.t.Context(), wsp, 1, grace, 0, "app_one", nil, store.HomeEntry{}))
 	w.must(w.st.CloseWorkspace(w.t.Context(), wsp, 1, grace, 0))
 }
 
@@ -255,7 +260,7 @@ func TestDeletion(t *testing.T) {
 			w.due(a, "rows")
 			w.outside = func(core.WorkspaceID) (string, error) { return "", nil }
 			w.round(-1, -1)
-			if err := w.idn.UndoRemoval(ctx, a, 2, false, store.HomeEntry{}); err == nil {
+			if err := w.idn.UndoRemoval(ctx, a, 2, nil, store.HomeEntry{}); err == nil {
 				t.Fatal("restored although what is outside is being removed")
 			}
 			if w.rows(a)["users"] == "" {
@@ -453,11 +458,11 @@ func TestDeletionWithoutThePin(t *testing.T) {
 		}
 	}
 	stops()
-	w.must(w.idn.UndoRemoval(t.Context(), a, 2, false, store.HomeEntry{}))
+	w.must(w.idn.UndoRemoval(t.Context(), a, 2, nil, store.HomeEntry{}))
 	w.must(w.st.ReopenWorkspace(t.Context(), a, 2))
 	w.append(a, 9)
 
-	w.must(w.idn.BeginRemoval(t.Context(), a, 3, 0, 0, "app_one", store.HomeEntry{}))
+	w.must(w.idn.BeginRemoval(t.Context(), a, 3, 0, 0, "app_one", nil, store.HomeEntry{}))
 	w.must(w.st.CloseWorkspace(t.Context(), a, 3, 0, 0))
 	stops()
 	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NULL`, string(a)); n != 1 {
@@ -617,17 +622,17 @@ func TestAnOrderOfAnotherProcessIsFound(t *testing.T) {
 		w.must(err)
 	}
 	found("nothing", 0)
-	w.order(removal.Order{Workspace: a, By: "app_one"})
+	w.order(removal.Order{Workspace: a, By: "app_one", Kid: "k1"})
 	found("a deletion", 1)
 	round()
 	found("known", 0)
-	w.order(removal.Order{Workspace: a, By: "app_one", NoGrace: true})
+	w.order(removal.Order{Workspace: a, By: "app_one", Kid: "k1", NoGrace: true})
 	found("without the rest of its grace period", 1)
 	round()
 	b := w.workspace("bob")
-	w.order(removal.Order{Workspace: b, By: "app_one"})
+	w.order(removal.Order{Workspace: b, By: "app_one", Kid: "k1"})
 	round()
-	w.must(w.idn.UndoRemoval(t.Context(), b, 2, true, store.HomeEntry{}))
+	w.must(w.idn.UndoRemoval(t.Context(), b, 2, byAppOne, store.HomeEntry{}))
 	found("a restore", 1)
 	round()
 	found("restored", 0)

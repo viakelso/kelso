@@ -2573,7 +2573,8 @@ type ClientInterface interface {
 	// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
 	// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
 	// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-	// (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+	// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+	// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
 	//
 	// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
 	DeleteManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8166,7 +8167,8 @@ func (c *Client) CreateManagedWorkspace(ctx context.Context, body CreateManagedW
 // A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
 // the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
 // the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-// (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
 //
 // Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
 func (c *Client) DeleteManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -23367,7 +23369,8 @@ type ClientWithResponsesInterface interface {
 	// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
 	// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
 	// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-	// (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+	// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+	// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -39295,7 +39298,8 @@ func (c *ClientWithResponses) CreateManagedWorkspaceWithResponse(ctx context.Con
 // A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
 // the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
 // the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-// (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -3936,7 +3936,8 @@ export interface paths {
          *     A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
          *     the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
          *     the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-         *     (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+         *     (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+         *     destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
          */
         delete: operations["deleteManagedWorkspace"];
         options?: never;

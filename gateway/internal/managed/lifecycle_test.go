@@ -25,7 +25,7 @@ func (o *orders) Begin(_ context.Context, b removal.Order) error {
 	return o.answer
 }
 
-func (o *orders) Restore(_ context.Context, wsp core.WorkspaceID, _ string) error {
+func (o *orders) Restore(_ context.Context, wsp core.WorkspaceID, _, _ string) error {
 	o.restored = append(o.restored, wsp)
 	return o.answer
 }
@@ -131,29 +131,47 @@ func TestDeletionIsRefused(t *testing.T) {
 	}
 	_, _, err = m.ws.Delete(ctx, m.by, b.ID, false)
 	refusal(t, "over the limit", err, problem.AppLimitReached, "destructions")
-	if n := m.logged(managed.EventDeletionOrdered); n != 1 {
-		t.Errorf("%d orders in the log, want 1", n)
-	}
 	m.row(a.ID, "state = 'deleting', deleted_by = 'by_app', restorable_until = now() + interval '7 days'")
-	if _, _, err := m.ws.Delete(ctx, m.by, a.ID, false); err != nil {
-		t.Errorf("a repeat: %v", err)
+	// Its own place has run out, and the other workspace took the only one: a repeat orders nothing, so it needs none.
+	m.fix.Exec(`UPDATE ` + m.fix.Ident("managing_app_counts") + ` SET last_at = last_at - interval '2 hours'`)
+	if _, _, err := m.ws.Delete(ctx, m.by, b.ID, false); err != nil {
+		t.Fatal(err)
 	}
+	places := func() int {
+		return m.fix.Count(`SELECT count(*) FROM ` + m.fix.Ident("managing_app_counts") + ` WHERE last_at > now() - interval '1 hour'`)
+	}
+	repeat := func(what string, noGrace bool) {
+		t.Helper()
+		if _, _, err := m.ws.Delete(ctx, m.by, a.ID, noGrace); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	repeat("a repeat", false)
 	ceiling(func(c *managed.Ceiling) { c.WithoutGrace = true })
-	if _, _, err := m.ws.Delete(ctx, m.by, a.ID, true); err != nil {
-		t.Errorf("ending the grace period: %v", err)
+	_, _, err = m.ws.Delete(ctx, m.by, a.ID, true)
+	refusal(t, "ending the grace period over the limit", err, problem.AppLimitReached, "destructions")
+	ceiling(func(c *managed.Ceiling) { c.DestructionsPerHour = 2 })
+	repeat("ending the grace period", true)
+	if n := places(); n != 2 {
+		t.Errorf("%d places taken, want 2", n)
 	}
-	want := []removal.Order{{Workspace: a.ID, By: string(m.by.App)}, {Workspace: a.ID, By: string(m.by.App)}, {Workspace: a.ID, By: string(m.by.App), NoGrace: true}}
+	want := []removal.Order{{Workspace: a.ID, By: string(m.by.App), Kid: "m1"}, {Workspace: b.ID, By: string(m.by.App), Kid: "m1"},
+		{Workspace: a.ID, By: string(m.by.App), Kid: "m1", NoGrace: true}}
 	if !slices.Equal(m.begun, want) {
 		t.Errorf("ordered %+v", m.begun)
-	}
-	if n := m.logged(managed.EventDeletionOrdered); n != 2 {
-		t.Errorf("%d orders in the log, want 2: a repeat is none", n)
 	}
 	m.row(a.ID, "deleted_by = 'by_operator'")
 	_, _, err = m.ws.Delete(ctx, m.by, a.ID, true)
 	refusal(t, "ending the operator's grace period", err, problem.WorkspaceDeleting, "by_operator")
-	if n := m.logged(managed.EventDeletionOrdered); n != 2 || len(m.begun) != 3 {
-		t.Errorf("a refused end of the grace period was ordered: %d in the log, %+v", n, m.begun)
+	m.row(a.ID, "restorable_until = NULL")
+	repeat("without a grace period", true)
+	m.row(a.ID, "state = 'deleted', external_id = NULL")
+	repeat("the proof", false)
+	m.fix.Exec(`DELETE FROM ` + m.fix.Ident("managing_app_counts") + ` WHERE last_at < now() - interval '1 hour'`)
+	ceiling(func(c *managed.Ceiling) { c.DestructionsPerHour = 3 })
+	repeat("the proof, with a place left", false)
+	if n := places(); n != 2 || len(m.begun) != 3 {
+		t.Errorf("what changes nothing was ordered or counted: %d places, %+v", n, m.begun)
 	}
 	if _, err := m.reg.Stop(ctx, m.by.App); err != nil {
 		t.Fatal(err)
@@ -191,7 +209,7 @@ func TestRestoreIsRefused(t *testing.T) {
 	refusal(t, "the operator's", restore(), problem.WorkspaceDeleting, "by_operator")
 	m.row(w.ID, "deleted_by = 'by_app', restorable_until = now() - interval '1 second'")
 	refusal(t, "too late", restore(), problem.WorkspaceDeleting, "by_app")
-	if len(m.restored) != 0 || m.logged(managed.EventRestoreOrdered) != 0 {
+	if len(m.restored) != 0 {
 		t.Errorf("ordered %v", m.restored)
 	}
 	m.row(w.ID, "restorable_until = now() + interval '1 day'")

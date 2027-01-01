@@ -1629,7 +1629,9 @@ allow is refused with that state's code:
   disconnects that connection, before the deletion or while it runs: that destroys it at once, and no restore brings it
   back. If the operator allows it, the product can skip the grace period for everything (`grace=none`), for one that already
   gave its customer time to reconsider. A repeated delete never starts a new grace period; with `grace=none` it ends a
-  running one, unless the operator ordered the deletion too, and after the grace period it carries the destruction out again.
+  running one, unless the operator ordered the deletion too, and after the grace period it carries the destruction out again. Only a new deletion and an ended grace
+  period count for the hourly limit: a repeat that changes nothing, or asks for the proof, is never refused because of it.
+  Whether the app, its key and `grace=none` still stand is asked again in the transaction that records a deletion or a restore.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's

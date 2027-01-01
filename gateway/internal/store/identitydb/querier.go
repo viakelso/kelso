@@ -124,6 +124,9 @@ type Querier interface {
 	GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error)
 	// The gateway processes that run on this database (16 Background work, gateway_leases), by the database's clock.
 	HoldGatewayLease(ctx context.Context, instance string, secs float64) error
+	// Keeps the app, its keys and its ceiling as they are until the order that asks is recorded: every change of them holds this row
+	// for itself. Whether the key stands is asked afterwards, in a statement of its own, which sees what it waited for here.
+	HoldManagingAppForOrder(ctx context.Context, id string) (HoldManagingAppForOrderRow, error)
 	InsertAccount(ctx context.Context, iD string, displayName string) (Account, error)
 	InsertAccountPasskey(ctx context.Context, arg InsertAccountPasskeyParams) (AccountPasskey, error)
 	InsertAccountSession(ctx context.Context, arg InsertAccountSessionParams) (AccountSession, error)
@@ -178,6 +181,7 @@ type Querier interface {
 	// Locks the account's row for the transaction: removals of its passkeys run one at a time, so two at once can't
 	// take the last one.
 	LockAccount(ctx context.Context, id string) (string, error)
+	ManageKeyStands(ctx context.Context, appID string, kid string) (bool, error)
 	// When each managed workspace and its app were last changed.
 	ManagedChanges(ctx context.Context) ([]ManagedChangesRow, error)
 	// A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
