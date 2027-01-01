@@ -72,7 +72,7 @@ func TestInstallMode(t *testing.T) {
 }
 
 // newPoolEnv is newEnv with a broker pool's store, of an ordinary workspace when app is "".
-func newPoolEnv(t *testing.T, app string) (*env, *store.Store) {
+func newPoolEnv(t *testing.T, app string, opts ...func(*state.Config)) (*env, *store.Store) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -94,7 +94,7 @@ func newPoolEnv(t *testing.T, app string) (*env, *store.Store) {
 	if err := st.CatchUp(ctx, store.Standing{}, false); err != nil {
 		t.Fatal(err)
 	}
-	return newEnv(t, func(c *state.Config) { c.Store, c.Limits = st, storetest.Limits(t, st, kr) }), st
+	return newEnv(t, append(opts, func(c *state.Config) { c.Store, c.Limits = st, storetest.Limits(t, st, kr) })...), st
 }
 
 // In a managed workspace the enrolment names the product, whatever the gateway signs or an operator does. Without a line for

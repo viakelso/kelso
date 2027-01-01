@@ -173,6 +173,7 @@ const (
 	CodeSealMismatch           = "seal_mismatch"
 	CodeEntryUsed              = "entry_used"         // the same sealed credential came before
 	CodeEntryEnded             = "entry_ended"        // the number it is sealed with is no longer good
+	CodeChangesMissing         = "changes_missing"    // of a pool's host list: changes between the two digests aren't in this log
 	CodeConnectionUnknown      = "connection_unknown" // the broker has no such connection; for NARROW nothing else
 )
 

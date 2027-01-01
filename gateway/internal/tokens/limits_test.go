@@ -17,7 +17,7 @@ import (
 const dayS = int32(86400)
 
 func (e *env) limiter() *tokens.AccessLimiter {
-	return tokens.NewAccessLimiter(e.st, e.audit, e.clock.Now)
+	return tokens.NewAccessLimiter(e.st, e.audit, e.clock.Now).Under(&limitRule{})
 }
 
 func (e *env) ask(want tokens.AccessLimits) tokens.LimitsState {

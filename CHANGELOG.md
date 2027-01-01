@@ -318,6 +318,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - While the two-person rule holds, it covers every role but `member`. An admin who gives themselves `approver` or `auditor`, or
   gives it to anybody else, waits for a second owner or admin, and so does letting a disabled one back in. New users join as
   `member` only. With the rule off nothing changes.
+- Raising an approval limit while the two-person rule holds waits for a second owner or admin. It failed with an internal
+  error before, so it couldn't be raised at all.
 - Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
   others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
   Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.
@@ -371,8 +373,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - **A workspace can set shorter times for the access of agents, apps and devices:** the longest time without use, and
   the longest time in all, also for accesses that somebody keeps until they end them. Nothing is set at first. An
   access that a new limit would end within 7 days goes on for those days, or until the end it had, and its person is
-  told. A longer time takes the admin's passkey and brings nothing back that has ended. The permissions page says whom
-  a shorter time reaches before you save it, and so does the API (`/v1/admin/settings/access-limits`). `limited_by`
+  told. A longer time takes the admin's passkey, waits for a second owner or admin where the two-person rule is on, and
+  brings nothing back that has ended. The permissions page says whom a shorter time reaches before you save it, and so does the API (`/v1/admin/settings/access-limits`). `limited_by`
   says of each access whether its person, whoever runs kelso or the workspace set its end, and `idle_limit_s` how long
   it lasts without use.
 - **A token or an agent's login that is limited to connections keeps their ids.** You still write names or ids; what the API
@@ -390,6 +392,11 @@ This will be the first public release. **There is no upgrade path from an instal
   `kelso devices list` and the API (`limits_unreadable`) say so, and don't show it as a login without a limit.
 - The CLI and the Go SDK keep an agent's login for `/mcp` when the gateway refuses it for a while, for example while it is
   being updated. Before, the agent needed a new login.
+- **Access bundles:** save the connections you often give together under a name, on the Devices page or with `kelso bundle`, and
+  choose them at once when you give an agent a login (`kelso agent token --bundle work`). The agent gets the connections the
+  bundle holds then; a later change of the bundle reaches no agent.
+- Every login says what it reaches (`reach` in the API): `fixed`, the connections named, or `all`, also those you add later. A
+  login from before the update gets the word for what it already has.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
   else.
 - **A shared connection with members is hidden from everybody else**, their agents and apps too: it isn't listed, and by
@@ -416,6 +423,12 @@ This will be the first public release. **There is no upgrade path from an instal
   it. In the output, `expires_at` is there
   only with a chosen end, `lent` says which of the two it is, and `connections` and `ops` take the place of `constraints` for a login
   of its own. Agents set up before go on as they are.
+- `kelso profile init` gives a child profile a login of its own too. You confirm it once in a browser, and the child then goes on
+  without you and without its parent's sign-in, where it needed `kelso session new` at least every 7 days. **This breaks scripts:**
+  `--lent` makes a child as before. When you change the child's `connections` or `ops` in `config.toml`, run the command again;
+  until then kelso refuses the child. `kelso init` asks for such a login as well and no longer asks for a token lifetime;
+  `--child-ttl` lends. In the output of both, `lent` or an absent `ttl` say which it is. A child without a `ttl` in `config.toml`
+  that never had a login isn't lent one at its first use on a terminal any more. Children that exist go on as they are.
 - `kelso agent list` and `kelso agent remove` also cover your agents with a login of their own, whichever way they were made.
 - A person can take the end that they chose off an agent's login, on the Devices page or with `kelso devices keep agt_…
   --without-end`; both take a confirmation. The agent needs no new login for it, and the longest times that whoever runs kelso

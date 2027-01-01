@@ -141,6 +141,17 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			summarise(&v, live, ends, stopped, refused)
 			out = append(out, v)
 		}
+		notes, err := q.ListAgentBundles(ctx, string(p.Workspace), user)
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		for i := range out {
+			for _, n := range notes {
+				if n.AgentID == string(out[i].ID) {
+					out[i].Bundles = append(out[i].Bundles, core.Named{ID: n.BundleID, Name: n.BundleName})
+				}
+			}
+		}
 		return nameConnections(ctx, q, p.Workspace, user, out)
 	})
 	return out, asKelso(err)
@@ -229,12 +240,15 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 	conns := map[string]bool{}
 	may, open := map[string][]string{}, map[string]bool{} // open: a family has no limit of what it may do there
 	unrestricted, never := false, false
-	v.Level, v.Stopped = core.LevelStandard, true
+	v.Level, v.Stopped, v.Reach = core.LevelStandard, true, core.ReachFixed
 	for _, row := range fams {
 		f, exp := row.TokenFamily, endOf(row.EndsAt, nil)
 		v.Stopped = v.Stopped && slices.Contains(stopped, f.ID)
 		for _, sc := range f.Scopes {
 			scopes[sc] = true
+		}
+		if f.Reach == core.ReachAll && !refused[f.ID] { // one login that reaches later connections is enough
+			v.Reach = core.ReachAll
 		}
 		if f.Level == string(core.LevelTop) || (f.Level == string(core.LevelReviewer) && v.Level == core.LevelStandard) {
 			v.Level = core.Level(f.Level)

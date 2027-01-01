@@ -481,6 +481,8 @@ const (
 	OpSettingsIdP           = "kelso.settings.idp@1"
 	// OpSettingsLimits is a raise of the workspace's approval limits held under the two-person rule (LimitWidens).
 	OpSettingsLimits = "kelso.settings.limits@1"
+	// OpSettingsAccess is a longer time for the workspace's accesses held under the two-person rule.
+	OpSettingsAccess = "kelso.settings.access@1"
 )
 
 // EvidenceVerifier verifies a decision's evidence set inside gateway/internal/approvals: each evidence by kind, and the

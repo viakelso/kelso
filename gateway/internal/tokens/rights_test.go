@@ -95,11 +95,11 @@ func TestALoginWithUnreadableLimitsIsListedAsRefused(t *testing.T) {
 	work := e.connection("work")
 	dev, dk, dp := e.device("ops:read ops:write")
 	a, ak := e.agent(dp, "lent")
-	lent := e.mustExchange(dev.AccessToken, a, ak, exch{constraints: `{"connections":["work"]}`})
+	lent := e.mustExchange(dev.AccessToken, a, ak, exch{})
 	_, _, other := e.device("ops:read")
 	store := func(entries string) {
 		t.Helper()
-		if err := storetest.TryAdmin(t, e.db, `UPDATE token_families SET constraints = '{"connections":[`+entries+`],"ops":null,"ip_allow":null}' WHERE id = '`+string(dp.Family)+`'`); err != nil {
+		if err := storetest.TryAdmin(t, e.db, `UPDATE token_families SET reach = 'fixed', constraints = '{"connections":[`+entries+`],"ops":null,"ip_allow":null}' WHERE id = '`+string(dp.Family)+`'`); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -119,7 +119,7 @@ func TestALoginWithUnreadableLimitsIsListedAsRefused(t *testing.T) {
 		}
 		for _, d := range devices {
 			refused := d.ID != other.ID
-			if d.LimitsUnreadable != refused || refused && (d.Connections == nil || len(d.Connections) != 0 || d.May != nil) || !refused && d.Connections != nil {
+			if d.LimitsUnreadable != refused || refused && (d.Connections == nil || len(d.Connections) != 0 || d.May != nil || d.Reach != core.ReachFixed) || !refused && d.Connections != nil {
 				t.Errorf("%s: %s %s is listed as unreadable %v, reaching %v, %v", bad, d.Kind, d.ID, d.LimitsUnreadable, d.Connections, d.May)
 			}
 		}

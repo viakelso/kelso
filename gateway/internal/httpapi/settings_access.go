@@ -13,7 +13,8 @@ import (
 	"viakelso.com/kelso/gateway/internal/tokens"
 )
 
-// The workspace's own limits on accesses (05 The clock). A shorter time holds at once, a longer one or none needs step-up.
+// The workspace's own limits on accesses (05 The clock). A shorter time holds at once, a longer one or none needs step-up,
+// and a second person where the two-person rule is on.
 
 // accessLimitsETag names the limits themselves: the same ones again are no conflict.
 func accessLimitsETag(l tokens.WorkspaceLimits) string {
@@ -84,6 +85,9 @@ func (s *Server) PutAccessLimits(ctx context.Context, req gen.PutAccessLimitsReq
 		return nil, kelso.New(problem.Conflict, "these limits changed; reload them")
 	}
 	done, err := s.cfg.AccessLimits.SetOwnLimits(ctx, p, cur.Own, want, stepped)
+	if a, held := heldApproval(err); held {
+		return gen.PutAccessLimits202JSONResponse(genApproval(a, nil)), nil
+	}
 	if err != nil {
 		return nil, err
 	}

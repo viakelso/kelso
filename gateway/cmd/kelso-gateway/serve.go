@@ -666,7 +666,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.tokens = tok
-	limiter := tokens.NewAccessLimiter(st, alog, clock.Now)
+	limiter := tokens.NewAccessLimiter(st, alog, clock.Now).Under(tp)
 	if err := g.askAccessLimits(ctx, cfg.Workspace, limiter, f.accessLimits); err != nil {
 		return err
 	}
@@ -699,8 +699,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.lease = g.idn.NewLease()
 	results := pipeline.NewResults(clock, resultsTTL, 10000)
 	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
-		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), admin.OpNames()...),
-		RuleOps: append(append(append(twoperson.RuleOps(), confirm.RuleOps()...), upstream.OpNames()...), admin.OpNames()...), Approvers: approvals.NewResolver(st),
+		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), append(admin.OpNames(), tokens.LimitOpNames()...)...),
+		RuleOps: ruleOps(), Approvers: approvals.NewResolver(st),
 		MemberRuleOps: confirm.RuleOps(), // a member asks for their own first passkey
 		Brokers:       hub, Audit: alog, Clock: clock, InUse: inUse,
 		Directory: an.Directory(), Sessions: an, // account passkeys, web sessions on the identity side
@@ -812,7 +812,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Used: tok.Used, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
 		Filter: tg.Filter(filter.New()),
 		Taints: g.taint, Delimiter: tg.Delimiter(),
-		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
+		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), limiter.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,
 		Outbound:       ownTokens,
@@ -973,7 +973,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			}
 			return out
 		},
-		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
+		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Bundles: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
 		Catalog: cat, Describer: tg.Runtime(rt), Pipeline: pl, Results: results, Discovery: disc, Admin: adm,
 		RP: webauthn.RelyingParty{ID: u.Hostname(), Origin: cfg.Origin, Name: "Kelso"}, TrustedProxies: proxies,
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,
@@ -1962,6 +1962,11 @@ func agentName(st *store.Store) func(context.Context, core.WorkspaceID, core.Pri
 		})
 		return name
 	}
+}
+
+// ruleOps are the ops held under the two-person rule. The database names them too (approvals_workspace_ops).
+func ruleOps() []string {
+	return slices.Concat(twoperson.RuleOps(), confirm.RuleOps(), upstream.OpNames(), admin.OpNames(), tokens.LimitOpNames())
 }
 
 // mergeOps is the internal ops of several services in one map.

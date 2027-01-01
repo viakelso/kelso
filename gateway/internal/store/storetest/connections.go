@@ -49,5 +49,5 @@ func AddConnectionMember(t testing.TB, db *testkit.DB, wsp, connection, user, ro
 // LimitFamily gives a family's limit these connections, as they are stored.
 func LimitFamily(t testing.TB, db *testkit.DB, family string, connections ...string) {
 	t.Helper()
-	exec(t, db, `UPDATE token_families SET constraints = jsonb_set(constraints, '{connections}', to_jsonb($2::text[])) WHERE id = $1`, family, connections)
+	exec(t, db, `UPDATE token_families SET reach = 'fixed', constraints = jsonb_set(constraints, '{connections}', to_jsonb($2::text[])) WHERE id = $1`, family, connections)
 }

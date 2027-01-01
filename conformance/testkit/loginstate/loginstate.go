@@ -23,7 +23,7 @@ func LimitLender(ctx context.Context, db *testkit.DB, agent string, connections 
 	if err != nil {
 		return err
 	}
-	tag, err := db.Admin.Exec(ctx, `UPDATE token_families p SET constraints = jsonb_set(p.constraints, '{connections}', $1::jsonb),
+	tag, err := db.Admin.Exec(ctx, `UPDATE token_families p SET constraints = jsonb_set(p.constraints, '{connections}', $1::jsonb), reach = 'fixed',
 		constraints_version = p.constraints_version + 1 FROM token_families c WHERE c.principal_id = $2 AND p.id = c.parent_family_id`,
 		string(only), agent)
 	if err != nil {

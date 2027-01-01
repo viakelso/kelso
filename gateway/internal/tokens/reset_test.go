@@ -168,13 +168,19 @@ func TestAResetHoldsTheWatchesOfAnEndedLogin(t *testing.T) {
 // token_families fails this until FollowFamily carries it over, or it is named here.
 func TestAResetCarriesEverythingOver(t *testing.T) {
 	e := setup(t)
-	l, k := e.ownAgent(0)
-	p := e.mustVerify(e.mustRefreshAt(k, l.RefreshTokens["/v1"]).AccessToken, k)
-	storetest.FillFamily(t, e.db, string(p.Access))
-	e.reset(l.Agent.ID)
 	want := []string{"awaits_key", "counts_for", "id", "revoked_at", "revoked_reason", "wsid"} // its own id, and the next session
-	if got := storetest.FamiliesDiffer(t, e.db, string(p.Access)); !slices.Equal(got, want) {
-		t.Errorf("they differ in %v, want %v", got, want)
+	for name, limit := range map[string][]string{"everything": nil, "limited": {e.connection("work")}} {
+		a, k := e.agent(e.web(e.owner), name)
+		l, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, core.AgentLoginRequest{Connections: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := e.mustVerify(e.mustRefreshAt(k, l.RefreshTokens["/v1"]).AccessToken, k)
+		storetest.FillFamily(t, e.db, string(p.Access))
+		e.reset(a.ID)
+		if got := storetest.FamiliesDiffer(t, e.db, string(p.Access)); !slices.Equal(got, want) {
+			t.Errorf("%s: they differ in %v, want %v", name, got, want)
+		}
 	}
 }
 

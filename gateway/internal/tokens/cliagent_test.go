@@ -234,7 +234,7 @@ func TestAnAgentLoginGivesWhatWasConfirmed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			set(`constraints = '{"connections":[{"id":"` + mail + `","may":["read"]}],"ops":["mail.*"],"ip_allow":["10.0.0.0/8"]}'`)
+			set(`reach = 'fixed', constraints = '{"connections":[{"id":"` + mail + `","may":["read"]}],"ops":["mail.*"],"ip_allow":["10.0.0.0/8"]}'`)
 			lines, err := e.svc.AgentLoginStepUpDetails(e.ctx, dp, a.ID, core.AgentLoginRequest{})
 			if err != nil {
 				t.Fatal(err)
@@ -261,4 +261,29 @@ func TestAnAgentLoginGivesWhatWasConfirmed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A child profile keeps its key when its login is replaced: the one it was lent and the new one of its own live side by side until the
+// CLI removes the old one, which leaves the new one alone.
+func TestALoginOfItsOwnReplacesALentOneWithTheSameKey(t *testing.T) {
+	e := setup(t)
+	dev, _, dp := e.device(cliScope)
+	lent, k := e.agent(dp, "child")
+	old := e.mustExchange(dev.AccessToken, lent, k, exch{scope: "ops:read", session: "new"})
+	own, err := e.svc.CreateAgent(e.ctx, dp, "child-2", k.JKT())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := e.svc.CreateAgentLogin(e.ctx, dp, own.ID, core.AgentLoginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mustVerify(old.AccessToken, k)
+	if err := e.svc.DeleteAgent(e.ctx, dp, lent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.verify(old.AccessToken, k, "/v1"); err == nil {
+		t.Error("the replaced login works on")
+	}
+	e.mustVerify(e.mustRefreshAt(k, l.RefreshTokens["/v1"]).AccessToken, k)
 }

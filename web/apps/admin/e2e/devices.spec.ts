@@ -275,3 +275,68 @@ test("stating that no AI agent uses a sign-in takes a confirmation, and taking i
   await expect(who).toContainText("May be an AI agent");
   expect((await mockLog()).stepUps).toHaveLength(before + 1);
 });
+
+// Somebody who has no bundle isn't asked about one when they give an agent a login.
+test("the login form says nothing about bundles to somebody who has none", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  await expect(page.getByRole("checkbox", { name: "work-github", exact: true })).toBeVisible();
+  await expect(page.getByText(/bundle/i)).toHaveCount(0);
+});
+
+test("a bundle is saved on Devices, and an agent's login gets its connections as they are then", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/devices");
+  await page.getByRole("button", { name: "New bundle" }).click();
+  const edit = page.getByRole("dialog");
+  await edit.getByLabel("Name").fill("work");
+  await expect(edit.getByRole("button", { name: "Save bundle" })).toBeDisabled(); // empty, it could be taken for everything
+  await edit.getByRole("checkbox", { name: "work-github" }).check();
+  await axe(page, "a new bundle");
+  await edit.getByRole("button", { name: "Save bundle" }).click();
+  await expect(page.getByTestId("bundle")).toContainText("work-github");
+
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Bundle bot");
+  const create = page.getByRole("button", { name: "Create login with passkey" });
+  await expect(create).toBeDisabled();
+  await page.getByTestId("agent-bundles").getByRole("checkbox", { name: "work" }).check();
+  await expect(page.getByRole("checkbox", { name: "work-github", exact: true })).toBeChecked();
+  await expect(page.getByTestId("agent-sum")).toContainText("It can use: work-github.");
+  await axe(page, "a login from a bundle");
+  await create.click();
+  await confirmStepUp(page, "Give an agent a login");
+  await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
+  const { log, stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("Connections: work-github");
+  // The passkey covers the connections themselves: a bundle that changes meanwhile changes nothing of what was shown.
+  const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody);
+  expect(sent.connections).toHaveLength(1);
+  expect(sent.connections[0]).toMatch(/^con_/);
+
+  await go(page, "/devices");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle bot" })).toContainText("work-github (made from work, as it was then)");
+  const bundle = page.getByTestId("bundle");
+  await expect(bundle).toContainText("Agents made from it: Bundle bot");
+  await bundle.getByRole("button", { name: "Edit work" }).click();
+  await expect(edit).toContainText("Agents made earlier keep what they have");
+  await edit.getByRole("button", { name: "Cancel" }).click();
+  await bundle.getByRole("button", { name: "Delete work" }).click();
+  await edit.getByRole("button", { name: "Delete bundle" }).click();
+  await expect(bundle).toHaveCount(0);
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle bot" })).toContainText("work-github");
+});
+
+test("what a bundle holds but nobody can use now is named and not given", async ({ signedIn: page }) => {
+  const at = new Date().toISOString();
+  const gone = { connection: "con_gonegonegonegonegonegonego", state: "removed" };
+  const base = { version: 1, agents: [], created_at: at, updated_at: at };
+  const r = await page.request.post(`${origin()}/__mock/bundles`, {
+    data: { items: [{ ...base, id: "bdl_oldoldoldoldoldoldoldoldol", name: "old", entries: [gone] }] },
+  });
+  expect(r.ok()).toBe(true);
+  await go(page, "/connect");
+  const old = page.getByTestId("agent-bundles");
+  await expect(old).toContainText("nothing in it can be used now");
+  await expect(old.getByRole("checkbox")).toBeDisabled();
+  await go(page, "/devices");
+  await expect(page.getByTestId("bundle")).toContainText("con_gonegonegonegonegonegonego (removed)");
+});

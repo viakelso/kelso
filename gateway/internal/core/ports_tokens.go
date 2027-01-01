@@ -321,7 +321,8 @@ type TokenAdmin interface {
 	ListAgents(ctx context.Context, p Principal, page TokenPage) ([]AgentRecord, string, error)
 	// CreateAgent registers an agent principal under p with the RFC 7638 thumbprint of its DPoP key (05 Agent identity,
 	// step 2). p is a user's web session, a device or an agent token, never an app.
-	CreateAgent(ctx context.Context, p Principal, name, jkt string) (AgentRecord, error)
+	// bundles are the ids of the person's access bundles it is authorized from: a note, which gives nothing.
+	CreateAgent(ctx context.Context, p Principal, name, jkt string, bundles ...string) (AgentRecord, error)
 	// DeleteAgent revokes an agent p registered (or one in p's tree) and every family it holds.
 	DeleteAgent(ctx context.Context, p Principal, agent AgentID) error
 	// CreateSession creates a work session (users and devices only; an app gets insufficient_scope, an agent session_inherit_required).
@@ -496,6 +497,12 @@ const (
 	LimitedByWorkspace LimitedBy = "workspace"
 )
 
+// What a login reaches, chosen when it is made (token_families.reach).
+const (
+	ReachFixed = "fixed" // the connections in its list, no later one
+	ReachAll   = "all"   // every connection its person can use, later ones too
+)
+
 // SignedInDevice is a device or an agent with what its live families allow.
 type SignedInDevice struct {
 	ID               PrincipalID
@@ -513,6 +520,8 @@ type SignedInDevice struct {
 	Connections      []string            // ids; nil: not limited, empty: it reaches none
 	May              map[string][]string // as Constraints.May, its families together
 	ConnectionLabels map[string]string   // the present labels of Connections, by id, of those the user can use
+	Reach            string              // ReachFixed or ReachAll
+	Bundles          []Named             // agents: the access bundles they were authorized from
 	ExpiresAt        *time.Time
 	Families         int
 	Access           *AccessEnd // nil: it holds none of its own, but was lent one
