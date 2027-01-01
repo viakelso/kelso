@@ -78,6 +78,8 @@ type Notification struct {
 	Ends      *time.Time // the first end (KindEnding)
 	// IdleLimit is the workspace's longest time without use, when one of these ends comes from it (KindEnding).
 	IdleLimit time.Duration
+	// OfWorkspace is how many of these are of agents of the workspace, which the user looks after with others (KindEnding).
+	OfWorkspace int
 	// ID is the same when a message is sent again because nobody knows whether it arrived; empty where that isn't known.
 	ID string
 	// Keep is what kelso can't renew, released or left (KindKeepFailing, KindKeepReleased, KindKeepLeft): ids, times

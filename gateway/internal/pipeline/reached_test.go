@@ -99,7 +99,7 @@ func failedInternalOp(t *testing.T, opErr error, code problem.Code) {
 	t.Helper()
 	w := newWorld(t)
 	p := w.principal()
-	ap, err := w.approvals.Hold(context.Background(), core.HoldRequest{Call: "call_internal",
+	ap, err := w.approvals.Hold(context.Background(), core.HoldRequest{Origin: core.OfNoService(), Call: "call_internal",
 		Descriptor: core.Descriptor{Workspace: w.wsp, Tier: core.TierOp, Principal: p, Connection: w.conn.Ref,
 			Op: &core.OpRef{ID: "kelso.demo.run", Version: 1, Kind: "write"}},
 		Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"r"}}, Input: []byte(`{}`)})

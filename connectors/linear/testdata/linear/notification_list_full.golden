@@ -30,7 +30,7 @@
           "type": "issueStatusChanged",
           "unread": true,
           "updated_at": "2026-01-15T04:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/ops-1"
+          "url": "https://linear.app/kelso-test/issue/ops-1/rotate-the-database-password"
         },
         {
           "actor": {
@@ -53,7 +53,7 @@
           "type": "issueCommentReaction",
           "unread": true,
           "updated_at": "2026-01-14T09:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-1"
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk"
         },
         {
           "actor": {
@@ -75,7 +75,7 @@
           "type": "issueCommentMention",
           "unread": true,
           "updated_at": "2026-01-14T08:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-2"
+          "url": "https://linear.app/kelso-test/issue/eng-2/docs-setup-guide"
         },
         {
           "actor": {
@@ -97,7 +97,7 @@
           "type": "issueCommentMention",
           "unread": true,
           "updated_at": "2026-01-13T09:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-1"
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk"
         },
         {
           "actor": {
@@ -116,7 +116,7 @@
           "type": "issueNewComment",
           "unread": false,
           "updated_at": "2026-01-12T08:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-3"
+          "url": "https://linear.app/kelso-test/issue/eng-3/retry-on-503"
         },
         {
           "actor": {
@@ -134,7 +134,7 @@
           "type": "issueAssignedToYou",
           "unread": false,
           "updated_at": "2026-01-12T09:30:00Z",
-          "url": "https://linear.app/kelso-test/issue/eng-1"
+          "url": "https://linear.app/kelso-test/issue/eng-1/uploader-drops-the-last-chunk"
         }
       ],
       "omitted": 1

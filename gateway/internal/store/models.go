@@ -115,6 +115,16 @@ type AgentConnection struct {
 	AgentID      string
 	ConnectionID string
 	CreatedAt    time.Time
+	May          []string
+}
+
+type AgentEndsTold struct {
+	WorkspaceID string
+	FamilyID    string
+	UserID      string
+	ToldEnd     time.Time
+	ToldIdleS   *int32
+	ToldCount   int32
 }
 
 type AgentKeyCode struct {
@@ -353,6 +363,13 @@ type BrokerCa struct {
 	CreatedAt   time.Time
 }
 
+type BrokerConsent struct {
+	WorkspaceID string
+	BrokerID    string
+	Run         int64
+	Number      int64
+}
+
 type BrokerGroup struct {
 	WorkspaceID       string
 	ID                string
@@ -430,27 +447,28 @@ type BrokerSession struct {
 }
 
 type BrowserHost struct {
-	WorkspaceID    string
-	ID             string
-	Name           string
-	Status         string
-	EventsStored   int64
-	Connection     int64
-	CreatedAt      time.Time
-	KeyID          *string
-	IdentityPub    []byte
-	Scope          string
-	OwnerUserID    *string
-	JoinTokenID    *string
-	JoinGid        []byte
-	Sas            string
-	Version        string
-	RegisteredFrom string
-	CertNotAfter   *time.Time
-	ApprovedBy     *string
-	ApprovedAt     *time.Time
-	WithdrawnBy    *string
-	WithdrawnAt    *time.Time
+	WorkspaceID       string
+	ID                string
+	Name              string
+	Status            string
+	EventsStored      int64
+	Connection        int64
+	CreatedAt         time.Time
+	KeyID             *string
+	IdentityPub       []byte
+	Scope             string
+	OwnerUserID       *string
+	JoinTokenID       *string
+	JoinGid           []byte
+	Sas               string
+	Version           string
+	RegisteredFrom    string
+	CertNotAfter      *time.Time
+	ApprovedBy        *string
+	ApprovedAt        *time.Time
+	WithdrawnBy       *string
+	WithdrawnAt       *time.Time
+	ProfilesDeletedAt *time.Time
 }
 
 type BrowserProfile struct {
@@ -745,6 +763,13 @@ type ContentSessionEvent struct {
 	ExpiresAt   time.Time
 }
 
+type CredentialConsent struct {
+	WorkspaceID  string
+	ConnectionID string
+	Slot         string
+	Consents     json.RawMessage
+}
+
 type CredentialLocator struct {
 	Kind        string
 	PublicID    string
@@ -776,6 +801,12 @@ type CredentialsSealed struct {
 	AadVersion     int32
 	CredentialHead []byte
 	CreatedAt      time.Time
+}
+
+type DestroyedConnection struct {
+	WorkspaceID  string
+	ConnectionID string
+	DestroyedAt  time.Time
 }
 
 type Device struct {
@@ -1333,6 +1364,13 @@ type RoleBinding struct {
 	CreatedAt   time.Time
 }
 
+type ScheduledLeft struct {
+	WorkspaceID  string
+	ID           int64
+	ConnectionID string
+	ActsAt       *time.Time
+}
+
 type Service struct {
 	WorkspaceID string
 	ID          string
@@ -1655,6 +1693,7 @@ type WithheldItem struct {
 	EventID        *string
 	ShreddedAt     *time.Time
 	Way            *string
+	Origin         json.RawMessage
 }
 
 type WorkSession struct {

@@ -269,7 +269,8 @@ func TestAGatewayThatDoesntAnswerIsSaidOnce(t *testing.T) {
 	}
 }
 
-// A worker that was enrolled and has lost its key makes no new one: that would be another worker with this one's memory.
+// A worker that was enrolled and has lost its key makes no new one, with -enrol or with -key: that would be another worker
+// with this one's memory.
 func TestAWorkerThatLostItsKeySaysSo(t *testing.T) {
 	g := browserhost.NewFakeGateway(t, clock.NewFake(time.Now()))
 	state := newState(t, g)
@@ -282,5 +283,10 @@ func TestAWorkerThatLostItsKeySaysSo(t *testing.T) {
 	err := enrolWith(t.Context(), state, tok, tok.Token+"\n", io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "key is missing") || g.Registrations() != n || exists(filepath.Join(state, keyFile)) {
 		t.Fatalf("%v after %d registrations", err, g.Registrations()-n)
+	}
+	// -key first, as setup runs it: it makes none either.
+	if err := run(options{key: true, state: state}, quiet(), nil, io.Discard); err == nil || !strings.Contains(err.Error(), "key is missing") ||
+		exists(filepath.Join(state, keyFile)) {
+		t.Fatalf("-key: %v", err)
 	}
 }

@@ -491,6 +491,7 @@ ORDER BY accepted_at DESC LIMIT 1;
 -- canonical argument set: the source key is its hash), for the delivery-time policy check of the event queue; whether a
 -- subscription has a watch on it at all, and whether the policy has paused every one it has.
 SELECT connection_id, kind, args,
+       (SELECT s.consumer FROM sources s WHERE s.workspace_id = @workspace_id AND s.id = @source_id)::text AS consumer,
        EXISTS (SELECT 1 FROM watches o WHERE o.workspace_id = @workspace_id AND o.source_id = @source_id
                AND o.subscription_id = @subscription_id) AS watched,
        coalesce((SELECT bool_and(o.status = 'paused' AND o.paused_reason = 'policy') FROM watches o WHERE o.workspace_id = @workspace_id

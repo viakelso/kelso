@@ -24,6 +24,8 @@ type sealedInput struct {
 	// re-decision at claim applies "Send as you" to a call that speaks as a person, so a narrowed setting fails an
 	// approval made before it.
 	Actor *sealedActor `json:"actor,omitempty"`
+	// Slots keeps Descriptor.Slots, which its JSON leaves out.
+	Slots []string `json:"slots,omitempty"`
 }
 
 // sealedActor is the gateway-only part of core.ConnectionRef.
@@ -42,7 +44,7 @@ type sealedFile struct {
 
 // newSealedInput is the sealed form of a held call.
 func newSealedInput(input json.RawMessage, d core.Descriptor) sealedInput {
-	in := sealedInput{Input: input, Descriptor: d}
+	in := sealedInput{Input: input, Descriptor: d, Slots: d.Slots}
 	if d.File != nil {
 		in.File = &sealedFile{Type: d.File.Type, Bind: d.File.Bind, Stage: d.File.Stage, More: d.File.More}
 	}
@@ -52,9 +54,10 @@ func newSealedInput(input json.RawMessage, d core.Descriptor) sealedInput {
 	return in
 }
 
-// descriptor is the sealed descriptor with its file and actor fields restored.
+// descriptor is the sealed descriptor with what its JSON leaves out restored.
 func (in sealedInput) descriptor() core.Descriptor {
 	d := in.Descriptor
+	d.Slots = in.Slots
 	if d.File != nil && in.File != nil {
 		f := *d.File
 		f.Type, f.Bind, f.Stage, f.More = in.File.Type, in.File.Bind, in.File.Stage, in.File.More

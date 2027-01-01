@@ -103,12 +103,18 @@ func (w *Workspaces) user(ctx context.Context, by core.ManagingCaller, id core.W
 }
 
 // RemoveUser ends a user's access and what depends on them, which takes a place in the hourly limit as a deletion of the
-// workspace does. When nobody is there it changes nothing and answers the one removed last. The entry is in the workspace's own
-// log, written with the removal.
+// workspace does. When nobody is there it orders the credentials of the one removed last destroyed once more, and answers that one.
+// The entry is in the workspace's own log, written with the removal.
 func (w *Workspaces) RemoveUser(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, external string) (core.ExternalUser, error) {
 	u, _, err := w.user(ctx, by, id, external)
-	if err != nil || u.Removed != nil {
-		return u, err
+	if err == nil {
+		err = w.keepsConnections()
+	}
+	if err != nil {
+		return core.ExternalUser{}, err
+	}
+	if u.Removed != nil {
+		return u, w.deleting(ctx, by, id, w.conns.DestroyAgain(ctx, id, by, u.ID))
 	}
 	if err := w.r.CountDestruction(ctx, by.App, id); err != nil {
 		return core.ExternalUser{}, err

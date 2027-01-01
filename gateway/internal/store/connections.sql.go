@@ -257,6 +257,16 @@ func (q *Queries) ConnectionEnd(ctx context.Context, now time.Time, workspaceID 
 	return items, nil
 }
 
+const connectionEndsAtOnce = `-- name: ConnectionEndsAtOnce :exec
+UPDATE connections SET end_stop = 0 WHERE workspace_id = $1 AND id = $2 AND end_stop IS NOT NULL
+`
+
+// Nothing holds the end of a connection back any more: who ended it doesn't wait for what is kept with it.
+func (q *Queries) ConnectionEndsAtOnce(ctx context.Context, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, connectionEndsAtOnce, workspaceID, iD)
+	return err
+}
+
 const connectionGet = `-- name: ConnectionGet :many
 SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision, browser_provider_id, browsers_unknown FROM connections WHERE workspace_id = $1 AND (id = $2 OR label = $2)
 `
@@ -1623,6 +1633,89 @@ func (q *Queries) ConnectionsOwed(ctx context.Context, arg ConnectionsOwedParams
 	return items, nil
 }
 
+const connectionsOwnedBy = `-- name: ConnectionsOwnedBy :many
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision, browser_provider_id, browsers_unknown FROM connections WHERE workspace_id = $1 AND scope = 'personal' AND owner_user_id = $2::text ORDER BY id
+`
+
+// A user's personal connections, removed ones included.
+func (q *Queries) ConnectionsOwnedBy(ctx context.Context, workspaceID string, userID string) ([]Connection, error) {
+	rows, err := q.db.Query(ctx, connectionsOwnedBy, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Connection{}
+	for rows.Next() {
+		var i Connection
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.Label,
+			&i.Connector,
+			&i.ConnectorMajor,
+			&i.ConnectorVersion,
+			&i.Scope,
+			&i.OwnerUserID,
+			&i.BrokerGroupID,
+			&i.Config,
+			&i.Fence,
+			&i.Env,
+			&i.Status,
+			&i.Health,
+			&i.Origin,
+			&i.RequestedCeiling,
+			&i.StoredCeiling,
+			&i.RecordDigest,
+			&i.AccountID,
+			&i.AccountLabel,
+			&i.AppClientID,
+			&i.PresetHint,
+			&i.AdoptedBy,
+			&i.AdoptedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.BrokerID,
+			&i.Record,
+			&i.FormerLabels,
+			&i.HealthCheckedAt,
+			&i.HealthCode,
+			&i.AppState,
+			&i.AccountKind,
+			&i.AccountContext,
+			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
+			&i.RecordRun,
+			&i.RecordRevision,
+			&i.Stops,
+			&i.StopsConfirmed,
+			&i.StopsNoted,
+			&i.AccountActsAs,
+			&i.ActsAsRun,
+			&i.ActsAsRevision,
+			&i.BrowserHostID,
+			&i.EndStop,
+			&i.AccountIDSteady,
+			&i.SteadyAccountID,
+			&i.AbsentRun,
+			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
+			&i.BrowserProviderID,
+			&i.BrowsersUnknown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const connectionsStopAgain = `-- name: ConnectionsStopAgain :execrows
 UPDATE connections SET stops = stops + 1, updated_at = $1
 WHERE workspace_id = $2 AND broker_id = $3::text AND status IN ('disabled', 'removed')
@@ -1681,6 +1774,114 @@ func (q *Queries) ConnectionsStopLost(ctx context.Context, workspaceID string, b
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const managedConnections = `-- name: ManagedConnections :many
+SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, c.browsers_unknown, u.external_id::text AS external_id
+FROM connections c JOIN users u ON u.workspace_id = c.workspace_id AND u.id = c.owner_user_id
+WHERE c.workspace_id = $1 AND c.scope = 'personal' AND c.account_id IS NOT NULL AND u.external_id IS NOT NULL
+  AND ($2::text = '' OR u.external_id = $2) AND ($3::text = '' OR c.id = $3)
+  AND c.id > $4::text
+ORDER BY c.id LIMIT $5
+`
+
+type ManagedConnectionsParams struct {
+	WorkspaceID string
+	ExternalID  string
+	ID          string
+	After       string
+	Lim         int32
+}
+
+type ManagedConnectionsRow struct {
+	Connection Connection
+	ExternalID string
+}
+
+// The connections of a managed workspace's users as its app sees them, removed ones included: never one without an account.
+func (q *Queries) ManagedConnections(ctx context.Context, arg ManagedConnectionsParams) ([]ManagedConnectionsRow, error) {
+	rows, err := q.db.Query(ctx, managedConnections,
+		arg.WorkspaceID,
+		arg.ExternalID,
+		arg.ID,
+		arg.After,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ManagedConnectionsRow{}
+	for rows.Next() {
+		var i ManagedConnectionsRow
+		if err := rows.Scan(
+			&i.Connection.WorkspaceID,
+			&i.Connection.ID,
+			&i.Connection.Label,
+			&i.Connection.Connector,
+			&i.Connection.ConnectorMajor,
+			&i.Connection.ConnectorVersion,
+			&i.Connection.Scope,
+			&i.Connection.OwnerUserID,
+			&i.Connection.BrokerGroupID,
+			&i.Connection.Config,
+			&i.Connection.Fence,
+			&i.Connection.Env,
+			&i.Connection.Status,
+			&i.Connection.Health,
+			&i.Connection.Origin,
+			&i.Connection.RequestedCeiling,
+			&i.Connection.StoredCeiling,
+			&i.Connection.RecordDigest,
+			&i.Connection.AccountID,
+			&i.Connection.AccountLabel,
+			&i.Connection.AppClientID,
+			&i.Connection.PresetHint,
+			&i.Connection.AdoptedBy,
+			&i.Connection.AdoptedAt,
+			&i.Connection.CreatedAt,
+			&i.Connection.UpdatedAt,
+			&i.Connection.BrokerID,
+			&i.Connection.Record,
+			&i.Connection.FormerLabels,
+			&i.Connection.HealthCheckedAt,
+			&i.Connection.HealthCode,
+			&i.Connection.AppState,
+			&i.Connection.AccountKind,
+			&i.Connection.AccountContext,
+			&i.Connection.AccountAdmin,
+			&i.Connection.CredentialScopes,
+			&i.Connection.ScopesRun,
+			&i.Connection.ScopesRevision,
+			&i.Connection.RecordRun,
+			&i.Connection.RecordRevision,
+			&i.Connection.Stops,
+			&i.Connection.StopsConfirmed,
+			&i.Connection.StopsNoted,
+			&i.Connection.AccountActsAs,
+			&i.Connection.ActsAsRun,
+			&i.Connection.ActsAsRevision,
+			&i.Connection.BrowserHostID,
+			&i.Connection.EndStop,
+			&i.Connection.AccountIDSteady,
+			&i.Connection.SteadyAccountID,
+			&i.Connection.AbsentRun,
+			&i.Connection.AbsentRevision,
+			&i.Connection.ConfirmedStop,
+			&i.Connection.ConfirmedRun,
+			&i.Connection.ConfirmedRevision,
+			&i.Connection.BrowserProviderID,
+			&i.Connection.BrowsersUnknown,
+			&i.ExternalID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

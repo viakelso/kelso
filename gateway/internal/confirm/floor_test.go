@@ -266,7 +266,7 @@ func (w *world) holdFloorOf(body, repo string) core.Approval {
 		Args:       map[string]any{"owner": "acme", "repo": "api", "body": body},
 		Targets:    map[string][]string{"repo": {"acme/api"}},
 		Session:    core.SessionRef{ID: w.agent.Session, Taint: core.TaintNone}}
-	a, err := w.apr.Hold(w.ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh),
+	a, err := w.apr.Hold(w.ctx, core.HoldRequest{Origin: core.CameBy(d.Connection.ID, d.Principal.Consumer()), Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, DH: [32]byte(dh),
 		Bind: map[string]string{"repo": repo}, N: 1,
 		Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"floor"}, Floor: true, Taint: core.TaintNone,
 			Approvers: core.ApproverSpec{Roles: []string{"owner", "approver"}}},

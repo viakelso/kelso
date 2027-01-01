@@ -321,6 +321,35 @@ func (q *Queries) KeptGivenUp(ctx context.Context, workspaceID string) ([]KeptIt
 	return items, nil
 }
 
+const keptHolding = `-- name: KeptHolding :many
+SELECT c.id FROM connections c
+WHERE c.workspace_id = $1 AND c.end_stop = c.stops AND c.stops_confirmed = c.stops - 1
+  AND (EXISTS (SELECT 1 FROM kept_items k
+               WHERE k.workspace_id = c.workspace_id AND k.connection_id = c.id AND k.left_code IS NULL)
+       OR kelso_browsers_left(c.workspace_id, c.id, now()))
+`
+
+// The workspace's connections for which KeptHoldsStop says so.
+func (q *Queries) KeptHolding(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, keptHolding, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const keptHoldsStop = `-- name: KeptHoldsStop :one
 SELECT EXISTS (SELECT 1 FROM connections c
                WHERE c.workspace_id = $1 AND c.id = $2
@@ -339,10 +368,17 @@ func (q *Queries) KeptHoldsStop(ctx context.Context, workspaceID string, connect
 	return exists, err
 }
 
-const keptLeave = `-- name: KeptLeave :execrows
-UPDATE kept_items SET left_code = $1::text, acts_at = $2, attempts = 0, last_error = NULL, next_try = $3
-WHERE workspace_id = $4 AND connection_id = $5 AND op = $6 AND item = $7
-  AND next_try = $8 AND left_code IS NULL
+const keptLeave = `-- name: KeptLeave :one
+WITH given AS (
+  UPDATE kept_items k SET left_code = $1::text, acts_at = $2, attempts = 0, last_error = NULL, next_try = $3
+  WHERE k.workspace_id = $4 AND k.connection_id = $5 AND k.op = $6 AND k.item = $7
+    AND k.next_try = $8 AND k.left_code IS NULL
+  RETURNING k.workspace_id, k.connection_id, k.acts_at
+), recorded AS (
+  INSERT INTO scheduled_left (workspace_id, connection_id, acts_at)
+  SELECT g.workspace_id, g.connection_id, g.acts_at FROM given g JOIN workspace_manager m ON m.workspace_id = g.workspace_id
+)
+SELECT count(*) FROM given
 `
 
 type KeptLeaveParams struct {
@@ -357,9 +393,10 @@ type KeptLeaveParams struct {
 }
 
 // Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
-// moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.
+// moved it since it was read (as KeptClaim), so one of several gateways records it: then it returns 1, else 0. acts_at: NULL
+// when it isn't known. In a managed workspace it is recorded for the app too, which asks later than people are told.
 func (q *Queries) KeptLeave(ctx context.Context, arg KeptLeaveParams) (int64, error) {
-	result, err := q.db.Exec(ctx, keptLeave,
+	row := q.db.QueryRow(ctx, keptLeave,
 		arg.Code,
 		arg.ActsAt,
 		arg.Until,
@@ -369,10 +406,9 @@ func (q *Queries) KeptLeave(ctx context.Context, arg KeptLeaveParams) (int64, er
 		arg.Item,
 		arg.Was,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const keptOf = `-- name: KeptOf :many
@@ -646,4 +682,39 @@ func (q *Queries) KeptWaiting(ctx context.Context, workspaceID string, connectio
 	var i KeptWaitingRow
 	err := row.Scan(&i.Items, &i.FirstActs)
 	return i, err
+}
+
+const scheduledLeft = `-- name: ScheduledLeft :many
+SELECT connection_id, acts_at, total FROM (
+  SELECT l.connection_id, l.acts_at, count(*) OVER (PARTITION BY l.connection_id) AS total,
+    row_number() OVER (PARTITION BY l.connection_id ORDER BY l.acts_at NULLS LAST, l.id) AS place
+  FROM scheduled_left l WHERE l.workspace_id = $1 AND l.connection_id = ANY($2::text[])) s
+WHERE place <= $3::bigint ORDER BY connection_id, place
+`
+
+type ScheduledLeftRow struct {
+	ConnectionID string
+	ActsAt       *time.Time
+	Total        int64
+}
+
+// What these connections left at their services: for each the first @most, the first to act first, and how many there are.
+func (q *Queries) ScheduledLeft(ctx context.Context, workspaceID string, connectionIds []string, most int64) ([]ScheduledLeftRow, error) {
+	rows, err := q.db.Query(ctx, scheduledLeft, workspaceID, connectionIds, most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ScheduledLeftRow{}
+	for rows.Next() {
+		var i ScheduledLeftRow
+		if err := rows.Scan(&i.ConnectionID, &i.ActsAt, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

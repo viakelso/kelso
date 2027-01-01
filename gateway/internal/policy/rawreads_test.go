@@ -3,6 +3,7 @@ package policy
 import (
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/core"
@@ -245,6 +246,44 @@ func TestRawReadWithASlashAtTheEndAndWhatItCovers(t *testing.T) {
 			if got := decide(p, d); got.Outcome != want {
 				t.Errorf("GET %s with a deny of %s: %+v, want %s", path, denied, got, want)
 			}
+		}
+	}
+}
+
+// A raw request doesn't show which operations it counts as, so the decision names those whose rules refuse or ask: the person who is
+// to approve it sees why they are asked.
+func TestRawReadNamesTheOperationWhoseRuleDecides(t *testing.T) {
+	ms := catalogManifests(t)
+	ix := NewCoverIndex(ms...)
+	m := ms[slices.IndexFunc(ms, func(m *manifest.Manifest) bool { return m.ID == "github" })]
+	router, err := manifest.NewRouter(*m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, rules string
+		want        core.Outcome
+		as          []string
+	}{
+		{"/repos/acme/api/pulls/", "github.pull.list: ask", core.OutcomeAsk, []string{"github.pull.list"}},
+		{"/repos/acme/api/pulls/", "github.pull.list: deny", core.OutcomeDeny, []string{"github.pull.list"}},
+		{"/repos/acme/api/pulls/", "github.repo.get: deny", core.OutcomeAllow, nil},
+		{"/repos/acme/api/pulls", "github.pull.list: ask", core.OutcomeAsk, nil}, // its own operation
+		{"/repos/acme/api", "github.repo.get: ask", core.OutcomeAsk, []string{"github.repo.get"}},
+		{"/repos/acme/api", "github.pull.list: ask", core.OutcomeAllow, nil},
+		{"/repos/acme/api/", "github.repo.get: ask", core.OutcomeAsk, []string{"github.repo.get"}},
+	} {
+		id, outcome, _ := strings.Cut(c.rules, ": ")
+		p := coversPolicy(t, ix, "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access, unknown: reads }\n"+
+			"rules: [ { id: r, match: { op: { id: ["+id+"] } }, outcome: "+outcome+" } ]\n")
+		call, err := reach.HTTP(m, router, nil, reach.HTTPRequest{Method: "GET", Path: c.path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := desc(op("", "read", 1))
+		d.Tier, d.Op, d.HTTP = core.TierHTTP, &call.Op, call.HTTP
+		if got := decide(p, d); got.Outcome != c.want || !slices.Equal(got.DecidedAs, c.as) {
+			t.Errorf("GET %s with %s: %s as %v, want %s as %v", c.path, c.rules, got.Outcome, got.DecidedAs, c.want, c.as)
 		}
 	}
 }

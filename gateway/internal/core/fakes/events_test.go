@@ -313,14 +313,14 @@ func TestWithheldOwners(t *testing.T) {
 	call := core.WithheldOwner{Session: "ws_a", Call: "call_a", Connection: "con_a"}
 	for _, bad := range []core.WithheldOwner{{}, {Session: "ws_a", Subscription: "sub_a", Connection: "con_a"},
 		{Session: "ws_a", Call: "call_a"}} {
-		if err := w.Put(ctx, nil, wsp, bad, vals); err == nil {
+		if err := w.Put(ctx, nil, wsp, bad, core.CameBy("con_a", ""), vals); err == nil {
 			t.Fatalf("owner %+v accepted", bad)
 		}
 	}
-	if err := w.Put(ctx, nil, wsp, ev, vals); err != nil {
+	if err := w.Put(ctx, nil, wsp, ev, core.CameBy("con_a", ""), vals); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Put(ctx, nil, wsp, call, vals); err != nil {
+	if err := w.Put(ctx, nil, wsp, call, core.CameBy("con_a", ""), vals); err != nil {
 		t.Fatal(err)
 	}
 	evID, callID := w.IDs[0], w.IDs[1]
@@ -352,14 +352,14 @@ func TestWithheldRefusesDuplicateIDs(t *testing.T) {
 	vals := []screen.WithheldValue{{ID: "w_abcdefghijklmnop", Path: "body", Reason: "bodies", Value: []byte(`"x"`)}}
 	a := core.WithheldOwner{Subscription: "sub_a", Event: "evt_a", Connection: "con_a"}
 	b := core.WithheldOwner{Subscription: "sub_b", Event: "evt_a", Connection: "con_a"}
-	if err := w.Put(ctx, nil, wsp, a, vals); err != nil {
+	if err := w.Put(ctx, nil, wsp, a, core.CameBy("con_a", ""), vals); err != nil {
 		t.Fatal(err)
 	}
 	fresh := screen.WithheldValue{ID: "w_qrstuvwxyzabcdef", Path: "title", Reason: "bodies", Value: []byte(`"y"`)}
-	if err := w.Put(ctx, nil, wsp, b, append([]screen.WithheldValue{fresh}, vals...)); err == nil {
+	if err := w.Put(ctx, nil, wsp, b, core.CameBy("con_a", ""), append([]screen.WithheldValue{fresh}, vals...)); err == nil {
 		t.Fatal("a second subscriber's Put reused an id")
 	}
-	if err := w.Put(ctx, nil, wsp, b, []screen.WithheldValue{fresh, fresh}); err == nil {
+	if err := w.Put(ctx, nil, wsp, b, core.CameBy("con_a", ""), []screen.WithheldValue{fresh, fresh}); err == nil {
 		t.Fatal("one Put repeated an id")
 	}
 	if len(w.IDs) != 1 {

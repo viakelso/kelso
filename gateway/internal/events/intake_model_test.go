@@ -68,7 +68,7 @@ type modelSub struct {
 // at its position).
 func TestIntakeSubscribersModel(t *testing.T) {
 	w := newWorld(t)
-	pl, err := pipeline.New(pipeline.Config{Catalog: w.cat, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: w.cat, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
 		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), Filters: roleRules{}, Audit: w.audit,
 		Tx: w.st.WithWorkspace, Clock: w.clock})
 	if err != nil {

@@ -356,7 +356,7 @@ func (w *world) approve(key *webauthntest.Key, id core.ApprovalID) error {
 		ChallengeID: sts.ChallengeID, Evidence: ev, PreviewSeen: true, PreviewMS: 1500}); err != nil {
 		w.Fatal(err)
 	}
-	pl, err := pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.cfg.Policy, Approvals: w.apr,
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.cfg.Policy, Approvals: w.apr,
 		Filter: filter.New(), Audit: w.audit, Tx: w.st.WithWorkspace, Clock: w.clock, InternalOps: w.s().Ops()})
 	if err != nil {
 		w.Fatal(err)

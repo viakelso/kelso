@@ -2,6 +2,8 @@ package policy
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/core"
@@ -127,5 +129,52 @@ masking:
 	}
 	if _, err := RunFixtures(p, []byte(fmt.Sprintf(content, "    principal: { of: workspce }\n", masked)), cons); err == nil {
 		t.Error("a fixture with another value of principal.of is accepted")
+	}
+}
+
+// Before an agent of the workspace is made, and in an explanation, kelso names the rules about roles that hold for it, and those that
+// allow by role and so open nothing for it. None that leave it out, that are for another level or for another connection.
+func TestRoleRulesThatHoldForAnAgentOfTheWorkspace(t *testing.T) {
+	p := mustPolicy(t, `version: 1
+defaults: { unmatched: ask }
+rules:
+  - { id: matcher, match: { principal: { roles: [guest] } }, outcome: deny }
+  - { id: condition, match: { connection: github-org }, outcome: ask, when: '!("admin" in principal.roles)' }
+  - { id: whole, match: { connection: github-org }, outcome: ask, when: '[principal].exists(p, p.kind == "agent")' }
+  - { id: people, match: { principal: { of: person, roles: [guest] } }, outcome: deny }
+  - { id: users, match: { principal: { kind: user, roles: [guest] } }, outcome: deny }
+  - { id: allows, match: { principal: { roles: [member] } }, outcome: allow }
+  - { id: allows-people, match: { principal: { of: person, roles: [member] } }, outcome: allow }
+  - { id: top, match: { connection: github-org, principal: { level: top, roles: [guest] } }, outcome: deny }
+  - { id: standard, match: { connection: github-org, principal: { level: [standard, top], roles: [guest] } }, outcome: deny }
+  - { id: elsewhere, match: { connection: slack, principal: { roles: [guest] } }, outcome: deny }
+  - { id: no-roles, match: { connection: github-org }, outcome: ask, when: 'principal.kind == "agent"' }
+masking:
+  rules:
+    - { name: emails, match: { principal: { roles: [guest] }, detector: email }, action: mask }
+    - { name: keeps, match: { principal: { roles: [guest] }, detector: phone }, action: keep }
+`)
+	github := desc().Connection
+	var got []string
+	for _, r := range p.RoleRules([]core.ConnectionRef{github}) {
+		got = append(got, fmt.Sprintf("%s %s %v %v", r.Rule, r.Outcome, r.Data, len(r.Connections) == 1 && r.Connections[0] == github.ID))
+	}
+	want := []string{"matcher deny false true", "condition ask false true", "whole ask false true", "allows allow false true",
+		"standard deny false true", "emails mask true true"}
+	if !slices.Equal(got, want) {
+		t.Errorf("rules %q\nwant  %q", got, want)
+	}
+	x := Evaluate(p, desc(ofWorkspace), core.DecisionContext{})
+	if !slices.Contains(x.Decision.Reasons, noRoleReason) {
+		t.Errorf("the decision doesn't say why: %q", x.Decision.Reasons)
+	}
+	for _, m := range x.Matched {
+		if about := m.ID != "no-roles"; strings.Contains(m.Reason, noRoleReason) != about {
+			t.Errorf("%s: reason %q", m.ID, m.Reason)
+		}
+	}
+	guest := desc(func(d *core.Descriptor) { d.Principal.Roles = []string{"guest"} })
+	if x := Evaluate(p, guest, core.DecisionContext{}); slices.Contains(x.Decision.Reasons, noRoleReason) {
+		t.Errorf("a person's agent: %q", x.Decision.Reasons)
 	}
 }

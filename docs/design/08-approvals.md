@@ -131,6 +131,11 @@ without the preview, and hands the decision to the passkey page. Its `approval.*
 subscriptions and to the user's own, never to another app's. Approvals an app held before apps were recorded on them
 count as the user's own until they expire.
 
+**A request of an [agent of the workspace](05-identity-and-tokens.md#agents-of-the-workspace)** has no person who asked. Whoever the
+rule names decides, by the role they have at that moment, and without a name the workspace's owners. Nobody is left out as the one who
+asked, also not whoever made the agent, so a rule that wants two people has to say so with `min: 2`. The agent sees, waits for and
+cancels its own requests only.
+
 **Empty approver set:** when the approver sets of several asking rules intersect to nobody, the outcome becomes `deny`
 with reason `no_eligible_approver`, shown by `kelso policy explain`. It never silently falls back to admins.
 
@@ -306,5 +311,9 @@ The same machinery covers non-write approvals ([10](10-content-pipeline.md)):
   stricter of those recorded with the request and the current ones, so tightening a rule while a release waits
   applies to it and loosening one does not. kelso keeps with the value by which way it was read, for a
   [provider's rule](09-connectors.md#a-providers-rule) about who may get what came by the API.
+- **No approval is asked for when the caller may not [use the connection's
+  credential](40-oauth-app-use.md#where-it-is-decided)** (`use_not_permitted`). If that ends while one is open, it
+  can be denied and not approved, also with a statement that was made before. Once whoever it came for withdrew, or the
+  credential is for others only, its preview and result aren't shown: `withheld` says why and who can change it.
 - `detokenize`: a write carrying pseudonyms to a target other than their origin. The preview shows the
   real values highlighted.

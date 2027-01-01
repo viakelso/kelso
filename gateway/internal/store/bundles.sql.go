@@ -49,6 +49,16 @@ func (q *Queries) FollowBundles(ctx context.Context, workspaceID string, familyI
 	return err
 }
 
+const forgetAgentBundles = `-- name: ForgetAgentBundles :exec
+DELETE FROM agent_bundles WHERE workspace_id = $1 AND agent_id = $2
+`
+
+// For an agent whose connections were chosen anew: they are no longer those of the bundles.
+func (q *Queries) ForgetAgentBundles(ctx context.Context, workspaceID string, agentID string) error {
+	_, err := q.db.Exec(ctx, forgetAgentBundles, workspaceID, agentID)
+	return err
+}
+
 const getAccessBundle = `-- name: GetAccessBundle :one
 SELECT workspace_id, id, owner_user_id, name, description, version, created_at, updated_at FROM access_bundles WHERE workspace_id = $1 AND owner_user_id = $2 AND id = $3
 `

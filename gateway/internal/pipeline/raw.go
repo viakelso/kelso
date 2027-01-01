@@ -74,7 +74,7 @@ func isRaw(t core.Tier) bool { return t == core.TierHTTP || t == core.TierGraphQ
 // a held one returns StatusApprovalRequired.
 func (p *Pipeline) CallRaw(ctx context.Context, req RawCallRequest) (CallResponse, error) {
 	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: req.Principal}
-	ctx = core.WithCall(ctx, r.call)
+	ctx = r.with(ctx)
 	resp, err := r.raw1to6(ctx, req)
 	if err != nil {
 		return CallResponse{}, r.refuse(ctx, err)
@@ -123,6 +123,9 @@ func (r *run) raw1to6(ctx context.Context, req RawCallRequest) (*CallResponse, e
 	r.enter(StepDecide)
 	r.decision = p.cfg.Policy.Decide(ctx, r.desc, core.DecisionContext{DryRun: req.DryRun})
 	r.decided = true
+	if err := r.usable(ctx); err != nil {
+		return nil, err
+	}
 	if req.DryRun {
 		if err := r.logDryRun(ctx); err != nil {
 			return nil, err
@@ -140,6 +143,7 @@ func (r *run) raw1to6(ctx context.Context, req RawCallRequest) (*CallResponse, e
 	r.enter(StepApprove)
 	h := core.HoldRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, DH: r.dh, Summary: r.summary,
 		Input: r.input, N: 1, RH: r.raw.RH, Preview: r.maskPreview(ctx, kit.Preview{Text: rawPreview(r.raw)})}
+	h.Origin, h.Scopes = r.origin(), r.def.Scopes
 	a, err := p.cfg.Approvals.Hold(ctx, h)
 	if err != nil {
 		return nil, err

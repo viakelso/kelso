@@ -1014,7 +1014,8 @@ func (x *StoreStanding) GetParts() uint32 {
 	return 0
 }
 
-// StoreWord is what the gateway knows: its highest number and every order of the workspace, confirmed or not.
+// StoreWord is what the gateway knows: its highest number and every order of the workspace, confirmed or not,
+// except one that still waits for what the gateway has to do with the credential first.
 //
 // An order that is recorded before the permit is given is part of the word: if anything changed since the word was sent, the
 // gateway answers StoreCaughtUp with a new word instead of a permit, and the store catches up again. An order recorded after

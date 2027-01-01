@@ -48,7 +48,7 @@ type Attachment struct {
 	PartID       string       `json:"part_id" doc:"MIME part id; pass it to google.mail.attachment.download."`
 	Name         string       `json:"name" doc:"File name as the sender wrote it (screened free text)."`
 	Type         string       `json:"type,omitempty" doc:"Declared media type, lower case, without parameters."`
-	Size         int64        `json:"size,omitempty" doc:"Decoded size in bytes; absent when it is empty or Google doesn't say."`
+	Size         *int64       `json:"size,omitempty" doc:"Decoded size in bytes; absent when Google doesn't say."`
 	AttachmentID string       `json:"attachment_id,omitempty" kelso:"view=full" doc:"Gmail's attachment id of this read; it may differ on the next read."`
 	Download     *kit.FileRef `json:"download,omitempty" doc:"The download op and arguments for this attachment."`
 }
@@ -68,8 +68,9 @@ func attachmentsOf(msgID string, p *gmailPart) ([]Attachment, int) {
 			total++
 		}
 		if p.isAttachment() && partIDPattern.MatchString(p.PartID) && len(out) < maxAttachments {
+			size := int64(max(p.Body.Size, 0))
 			a := Attachment{PartID: p.PartID, Name: oneLine(decodeWords(p.Filename)), Type: kit.NormalizeMediaType(p.MimeType),
-				Size: int64(max(p.Body.Size, 0))}
+				Size: &size}
 			if validAttachmentID(p.Body.AttachmentID) {
 				a.AttachmentID = p.Body.AttachmentID
 				a.Download = &kit.FileRef{Op: "google.mail.attachment.download", Args: map[string]any{"id": msgID, "part_id": p.PartID}}
@@ -126,7 +127,11 @@ var AttachmentDownload = kit.Op[AttachmentDownloadIn, kit.FileResult]{
 			return kit.FileResult{}, &kit.CallError{Code: problem.NotFound,
 				Reason: "this attachment is stored inside the message, not as a separate attachment; read it with google.message.get"}
 		}
-		meta := kit.FileMeta{Name: fitName(att.Name, "attachment"), Size: att.Size, Type: att.Type, Author: fitField(m.From.Address),
+		size := int64(-1)
+		if att.Size != nil {
+			size = *att.Size
+		}
+		meta := kit.FileMeta{Name: fitName(att.Name, "attachment"), Size: size, Type: att.Type, Author: fitField(m.From.Address),
 			Item: &kit.FileItem{Type: "google.mail.message", ID: m.ID}}
 		req := ctx.Request("GET", routeAttachment, kit.PathParam("message", in.ID), kit.PathParam("attachment_id", att.AttachmentID))
 		d, err := kit.Download(ctx, req, meta)

@@ -285,14 +285,16 @@ export const draftKinds: { kind: Exclude<Schemas["PolicyRuleDraft"]["kind"], "tr
 
 /** The what-if caller of the Explain card: empty fields keep the signed-in admin's own attributes. */
 export interface WhatIf {
-  kind: "" | NonNullable<Schemas["ExplainPrincipal"]["kind"]>;
+  kind: "" | "workspace" | NonNullable<Schemas["ExplainPrincipal"]["kind"]>; // workspace: an agent of the workspace
   level: "" | Schemas["Level"];
   app: string;
 }
 
 /** explainPrincipal turns the card's what-if into the request's principal; undefined explains as the admin. */
 export function explainPrincipal(w: WhatIf): Schemas["ExplainPrincipal"] | undefined {
-  const p: Schemas["ExplainPrincipal"] = { ...(w.kind ? { kind: w.kind } : {}), ...(w.level ? { level: w.level } : {}), ...(w.app ? { app: w.app } : {}) };
+  const level = w.level ? { level: w.level } : {};
+  if (w.kind === "workspace") return { of: "workspace", ...level };
+  const p: Schemas["ExplainPrincipal"] = { ...(w.kind ? { kind: w.kind } : {}), ...level, ...(w.app ? { app: w.app } : {}) };
   return Object.keys(p).length ? p : undefined;
 }
 

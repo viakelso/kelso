@@ -70,6 +70,9 @@ type Config struct {
 	Drafts interface {
 		End(ctx context.Context, wsp core.WorkspaceID, cons []core.ConnectionID, lim keeper.Limits) (core.KeptEnded, error)
 	}
+	// Destroy orders the credentials of connections destroyed in the transaction that ends them (*admin.Admin.OrderDestroyed). It is
+	// asked only for the users of a managed workspace: an ordinary one's host destroys them.
+	Destroy func(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, cons []store.Connection) error
 	// Reassigner moves a leaving member's pending approvals; optional.
 	Reassigner core.ApprovalReassigner
 	// TwoPerson holds the member changes the two-person rule covers (twoperson.go); optional.
@@ -292,6 +295,20 @@ func (s *Service) Self(ctx context.Context, p core.Principal) (handle, displayNa
 		return "", "", nil
 	}
 	return handle, displayName, internal(err)
+}
+
+// WithOthers reports whether the person p stands for has colleagues in the workspace, who could go on with what it runs. It is false in
+// a workspace that an app manages, whose people have no automation of the workspace's own.
+func (s *Service) WithOthers(ctx context.Context, p core.Principal) (bool, error) {
+	root, out := p.Root(), false
+	if root.Kind() != ids.KindUser {
+		return false, nil
+	}
+	err := s.tx(ctx, p.Workspace, func(q *store.Queries) (err error) {
+		out, err = q.TeamHasOthers(ctx, string(p.Workspace), string(root))
+		return err
+	})
+	return out, internal(err)
 }
 
 // User implements core.TeamService. Admins see the membership (handle, display name, roles, its account id),

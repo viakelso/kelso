@@ -339,7 +339,7 @@ type ThreadGetIn struct {
 type Thread struct {
 	ID string `json:"id" doc:"Gmail thread id."`
 	kit.Page[MessageSummary]
-	Total int `json:"total" doc:"How many messages the thread has, on every page."`
+	Total int `json:"total" doc:"How many messages the thread has, on every page. Google's MCP server leaves drafts out; when it counts more messages than it gives, complete is false on every page."`
 }
 
 type gmailThread struct {
@@ -400,7 +400,7 @@ var ThreadGet = kit.Op[ThreadGetIn, Thread]{
 		if kit.ByTool(ctx) {
 			read = threadByTool
 		}
-		id, all, err := read(ctx, in.ID, sz)
+		id, all, count, err := read(ctx, in.ID, sz)
 		if err != nil {
 			return Thread{}, err
 		}
@@ -420,6 +420,10 @@ var ThreadGet = kit.Op[ThreadGetIn, Thread]{
 			}
 		}
 		out.Total = len(msgs)
+		if count != len(all) { // which ones are missing, and so on which page, isn't known
+			out.Total = max(count, len(msgs))
+			out.Short(kit.IncompleteServiceCap)
+		}
 		slices.SortStableFunc(msgs, func(a, b threadMessage) int {
 			switch {
 			case a.key.before(b.key):
@@ -453,17 +457,18 @@ type threadMessage struct {
 	MessageSummary
 }
 
-func threadByAPI(ctx kit.Ctx, id string, sz summarySizes) (threadID string, msgs []threadMessage, err error) {
+// threadByAPI returns a thread's messages and how many it has by Google's count, which is theirs: the API gives them all.
+func threadByAPI(ctx kit.Ctx, id string, sz summarySizes) (threadID string, msgs []threadMessage, count int, err error) {
 	opts := []kit.RequestOption{kit.Path(id), kit.Query("format", "metadata")}
 	for _, h := range metadataHeaders {
 		opts = append(opts, kit.Query("metadataHeaders", h))
 	}
 	var raw gmailThread
 	if err := do(ctx, ctx.Request("GET", routeThread, opts...), &raw); err != nil {
-		return "", nil, err
+		return "", nil, 0, err
 	}
 	for i := range raw.Messages {
 		msgs = append(msgs, threadMessage{key: keyOf(&raw.Messages[i]), MessageSummary: summarize(&raw.Messages[i], sz)})
 	}
-	return raw.ID, msgs, nil
+	return raw.ID, msgs, len(msgs), nil
 }

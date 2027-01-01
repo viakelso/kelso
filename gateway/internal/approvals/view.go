@@ -12,6 +12,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -96,7 +97,7 @@ func (s *Service) Get(ctx context.Context, wsp core.WorkspaceID, id core.Approva
 	if err != nil {
 		return core.Approval{}, err
 	}
-	return s.known(rec).view(decs, true), nil
+	return s.shown(ctx, s.known(rec).view(decs, true))
 }
 
 // known is rec as its readers may be told: an end this gateway is still recording isn't one yet, so the call executes.
@@ -183,15 +184,62 @@ func (s *Service) look(ctx context.Context, p core.Principal, id core.ApprovalID
 		return seen{}, kelso.New(problem.NotFound, "approval")
 	}
 	open := rec.status() == core.ApprovalPending || rec.status() == core.ApprovalApproved
-	v := rec.view(decs, decider)
+	v, err := s.shown(ctx, rec.view(decs, decider))
+	if err != nil {
+		return seen{}, err
+	}
 	if decider {
-		s.livePreview(ctx, p, &v)
+		if v.Withheld == nil {
+			s.livePreview(ctx, p, &v)
+		}
 		if d, err := ResolveDecider(p); err == nil {
 			s.viewerReason(ctx, d, &v)
 		}
 	}
 	return seen{rec: rec, grant: grant,
 		view: core.ApprovalView{Approval: v, CanDecide: decider && open, ByPasskey: open && byPasskey(p, rec)}}, nil
+}
+
+// shown is a without the service's content if whoever it came for withdrew from the connection's credential (40 Where it is
+// decided): then a says so, and why.
+func (s *Service) shown(ctx context.Context, a core.Approval) (core.Approval, error) {
+	if a.Origin.NoService {
+		return a, nil
+	}
+	return withhold(a, s.tx(ctx, a.Workspace, func(q *store.Queries) error { return consents.Kept(ctx, q, a.Workspace, a.Origin) }))
+}
+
+// approvable refuses, in q's transaction, a yes to rec whose content is withheld or whose call the broker would refuse. It can
+// only be denied then.
+func approvable(ctx context.Context, q *store.Queries, rec record) error {
+	o := rec.origin()
+	known, err := consents.Load(ctx, q, rec.workspace(), rec.connection())
+	if err != nil {
+		return err
+	}
+	if err := known.Kept(o); err != nil {
+		return err
+	}
+	if rec.ctx.Use != nil {
+		_, err = known.ToCome(*rec.ctx.Use)
+	}
+	return err
+}
+
+func withhold(a core.Approval, err error) (core.Approval, error) {
+	w := consents.Withheld(err)
+	if w == nil {
+		return a, err
+	}
+	a.Withheld, a.Preview, a.File = w, kit.Preview{}, nil
+	if a.Result != nil {
+		r := *a.Result
+		r.Summary, a.Result = "", &r
+	}
+	a.Escapes = slices.DeleteFunc(slices.Clone(a.Escapes), func(e string) bool {
+		return strings.HasPrefix(e, "preview.") || strings.HasPrefix(e, "file.") || strings.HasPrefix(e, "result.")
+	})
+	return a, nil
 }
 
 // access is what p, who was shown sn, may be told of the approval. A right that can't be read isn't there.
@@ -362,13 +410,25 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 				break
 			}
 		}
+		cons := make([]core.ConnectionID, 0, len(page))
+		for _, x := range page {
+			cons = append(cons, x.rec.connection())
+		}
+		known, err := consents.Load(ctx, q, wsp, cons...)
+		if err != nil {
+			return err
+		}
 		for _, x := range page[:min(len(page), limit)] {
 			decs, err := q.ApprovalDecisions(ctx, string(wsp), x.rec.row.ID)
 			if err != nil {
 				return internal("decisions", err)
 			}
 			pending := x.rec.status() == core.ApprovalPending
-			out = append(out, core.ApprovalView{Approval: x.rec.view(decs, x.decider),
+			a := x.rec.view(decs, x.decider)
+			if a, err = withhold(a, known.Kept(a.Origin)); err != nil {
+				return err
+			}
+			out = append(out, core.ApprovalView{Approval: a,
 				CanDecide: x.decider && pending, ByPasskey: pending && byPasskey(p, x.rec)})
 		}
 		return nil

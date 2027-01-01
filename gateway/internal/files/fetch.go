@@ -175,7 +175,7 @@ func (f *Fetcher) Fetch(ctx context.Context, w http.ResponseWriter, p core.Princ
 		return err
 	}
 	ft := &fetch{f: f, p: p, id: id, claim: claim}
-	ctx = core.WithCall(ctx, claim.Call)
+	ctx = core.WithUsedSlots(core.WithCall(ctx, claim.Call), new(core.UsedSlots))
 	err = ft.run(ctx, w)
 	return err
 }
@@ -647,7 +647,7 @@ func (f *Fetcher) Blob(ctx context.Context, p core.Principal, id core.FileHandle
 	}
 	sink := &blobSink{max: max}
 	ft := &fetch{f: f, p: p, id: id, claim: claim, blob: sink}
-	ctx = core.WithCall(ctx, claim.Call)
+	ctx = core.WithUsedSlots(core.WithCall(ctx, claim.Call), new(core.UsedSlots))
 	if err := ft.run(ctx, discardWriter{}); err != nil {
 		return Blob{}, err
 	}

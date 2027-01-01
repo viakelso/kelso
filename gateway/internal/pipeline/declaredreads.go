@@ -66,16 +66,17 @@ func (p *Pipeline) AuthorizeDownloadRead(ctx context.Context, pr core.Principal,
 
 // AuthorizeWriteRead decides a declared read a write makes in its Preview, Plan or Run (opruntime write_reads.go) by a
 // pre-decision of the read op opID@version on connection con by pr with input: the read op must resolve on the
-// connection (visibility and connection constraints; the token's op constraints are not applied: the write's call
-// covers the read) and be a read, its Describe must accept the input, the outbound checks must pass, and policy must
-// not deny it (allow or ask permit it, as a download's pre-decision does). A deny is the error, with its rule. bound
+// connection (visibility and connection constraints; the token's op constraints and a limit that leaves reading out are
+// not applied: the write's call covers the read) and be a read, its Describe must accept the input, the outbound checks
+// must pass, and policy must not deny it (allow or ask permit it, as a download's pre-decision does). A deny is the error, with its rule. bound
 // reports whether the read's canonical targets are bound to the write's (writeTargets): a read that isn't is decided
 // again as the requester's own read by the runtime. A renewal's bound read and an ending's reads don't ask the policy
 // (KeeperRule). ops:read is not required here. It implements
 // opruntime.WriteReadAuthorizer.
 func (p *Pipeline) AuthorizeWriteRead(ctx context.Context, pr core.Principal, con core.ConnectionID, opID string,
 	version int, input json.RawMessage, writeTargets map[string][]string) (bool, error) {
-	pr.Constraints.Ops = nil                // the write's call covers its declared read ops; connection constraints still apply
+	pr.Constraints.Ops = nil // the write's call covers its declared read ops; connection constraints still apply
+	pr.Constraints = pr.Constraints.WithRead(con)
 	pr.Ceiling = pr.Ceiling.Including(opID) // likewise; its connectors and permissions still apply
 	if core.IsRenewal(ctx) {
 		pr.Ceiling = nil // a draft that isn't moved on posts by itself, whatever its app may do by now

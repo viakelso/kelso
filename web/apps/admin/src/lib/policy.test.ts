@@ -110,6 +110,8 @@ describe("explain helpers", () => {
     expect(explainPrincipal({ kind: "", level: "", app: "" })).toBeUndefined();
     expect(explainPrincipal({ kind: "agent", level: "", app: "app_triage" })).toEqual({ kind: "agent", app: "app_triage" });
     expect(explainPrincipal({ kind: "", level: "top", app: "" })).toEqual({ level: "top" });
+    // An agent of the workspace comes from no app: the gateway refuses the two together.
+    expect(explainPrincipal({ kind: "workspace", level: "top", app: "app_triage" })).toEqual({ of: "workspace", level: "top" });
   });
   it("reads the input as a JSON object or says why not", () => {
     expect(parseInput("  ")).toEqual({});

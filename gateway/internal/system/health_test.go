@@ -310,8 +310,8 @@ func apiServer(t *testing.T, wsp core.WorkspaceID, ready func(context.Context) m
 		Authenticator: &fakes.Authenticator{}, Tokens: &fakes.TokenService{}, Passkeys: &fakes.PasskeyService{},
 		AS: &fakes.AuthorizationServer{}, TokenAdmin: &fakes.TokenAdmin{}, Policy: &fakes.PolicyEngine{},
 		PolicyStore: &fakes.PolicyStore{}, Approvals: &fakes.ApprovalService{}, Audit: &fakes.AuditLog{},
-		AuditMembers: &fakes.Membership{},
-		Catalog:      &fakes.Catalog{}, Pipeline: new(pipeline.Pipeline),
+		AuditMembers: &fakes.Membership{}, Consents: fakes.NoConsents,
+		Catalog: &fakes.Catalog{}, Pipeline: new(pipeline.Pipeline),
 		RP:    webauthn.RelyingParty{ID: "gw.test", Origin: "https://gw.test"},
 		Ready: ready})
 	if err != nil {

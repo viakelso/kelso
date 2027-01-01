@@ -422,9 +422,10 @@ provider that never answers would keep a workspace from ever being deleted. If t
 all. The provider's connection and its key are removed after the browsers, not before.
 
 A profile on kelso's own worker counts as well, from the moment a session gets it until the worker has said that no browser is
-left. So a worker that is away holds up the deletion, unless it is given up as one that [doesn't come
+left. And every worker with profiles of the workspace has to [confirm that it deleted them](38-browser-host.md#setting-up), also an
+idle one. So a worker that is away holds up the deletion, unless it is given up as one that [doesn't come
 back](38-browser-host.md#setting-up). Nobody of the workspace may be left to say that either, so `browser-gone` lists these
-workers too, with the profiles that hold up the deletion, and `--worker <worker>` gives one up as the operator's word. That is
+workers too, with their profiles and those that may have a browser, and `--worker <worker>` gives one up as the operator's word. That is
 as final as the statement on the page. The command takes either word only while the workspace is being deleted.
 
 ### The grants that end and find sessions

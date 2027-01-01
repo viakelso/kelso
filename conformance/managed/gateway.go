@@ -948,6 +948,11 @@ func caseBrokerAway(r *run) {
 	r.ended(r.read(ws, id), "failed", "account_busy")
 	r.operator(BrokerOn)
 	r.check(r.connection(ws, con)["state"] == "destroyed", "the destruction isn't carried out once the broker is back")
+	first := r.connection(ws, con)["destroyed_at"]
+	r.operator(BrokerOff)
+	again := r.is(r.manage(del, "/"+ws+"/connections/"+con, nil), http.StatusAccepted)
+	r.check(again.text("state") == "destroyed" && again.text("destroyed_at") == first, "a repeated order takes the first confirmation back")
+	r.operator(BrokerOn)
 
 	id, back = r.browser().connect(ws, "u1", octocat)
 	r.operator(BrokerOff)

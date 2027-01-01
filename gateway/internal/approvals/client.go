@@ -398,7 +398,7 @@ func (s *Service) clientDecide(ctx context.Context, p core.Principal, id core.Ap
 		return core.Approval{}, err
 	}
 	s.emit(ctx, p.Workspace, r.audience(), SystemDecided, id, map[string]any{"verdict": verdict})
-	return r.view(decs, true), nil
+	return s.shown(ctx, r.view(decs, true))
 }
 
 // clientDecideTx is ClientDecide's transaction.
@@ -429,6 +429,11 @@ func (s *Service) clientDecideTx(ctx context.Context, q *store.Queries, dec Deci
 	}
 	if cd.StatementHash == nil && verdict != VerdictDeny {
 		return kelso.New(problem.Conflict, "statement")
+	}
+	if verdict != VerdictDeny {
+		if err := approvable(ctx, q, rec); err != nil { // as in approveOne
+			return err
+		}
 	}
 	var (
 		row  store.ApprovalStatement // empty for a reject that names no statement

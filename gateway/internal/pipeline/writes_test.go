@@ -9,6 +9,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -29,7 +30,7 @@ func (r *recordedWrites) RecordWrite(_ context.Context, _ *store.Queries, call c
 // withWrites is the world's pipeline with a write marker.
 func withWrites(t *testing.T, w *world, m pipeline.WriteMarker) *pipeline.Pipeline {
 	t.Helper()
-	p, err := pipeline.New(pipeline.Config{Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy,
+	p, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy,
 		Approvals: w.approvals, Filter: w.filter, FieldMaps: w.cat, Audit: w.audit, Results: w.results,
 		Tx:     func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) },
 		Writes: m})

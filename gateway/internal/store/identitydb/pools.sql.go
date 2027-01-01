@@ -346,16 +346,17 @@ func (q *Queries) PoolRevoke(ctx context.Context, id string) (int64, error) {
 }
 
 const poolStoreAdmission = `-- name: PoolStoreAdmission :many
-SELECT s.state, s.broker_id, p.status AS pool_status, p.epoch, p.run FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+SELECT s.state, s.broker_id, p.status AS pool_status, p.epoch, p.run, p.connected_at FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = $1
 `
 
 type PoolStoreAdmissionRow struct {
-	State      string
-	BrokerID   *string
-	PoolStatus string
-	Epoch      int64
-	Run        string
+	State       string
+	BrokerID    *string
+	PoolStatus  string
+	Epoch       int64
+	Run         string
+	ConnectedAt *time.Time
 }
 
 // What a store's tunnel is admitted by on this side.
@@ -374,6 +375,7 @@ func (q *Queries) PoolStoreAdmission(ctx context.Context, workspaceID string) ([
 			&i.PoolStatus,
 			&i.Epoch,
 			&i.Run,
+			&i.ConnectedAt,
 		); err != nil {
 			return nil, err
 		}

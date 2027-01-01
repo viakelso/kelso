@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,16 @@ func ruleEnv(t *testing.T, clock core.Clock) *capEnv {
 				}
 				return byAPI(ctx, "GET", in)
 			}},
+		kit.Op[pagesIn, kit.Page[toolOut]]{ID: "demo.page.list", Version: 1, Title: "List", Summary: "List",
+			Run: func(ctx kit.Ctx, in pagesIn) (out kit.Page[toolOut], err error) {
+				var page toolOut
+				if kit.ByTool(ctx) {
+					err = kit.CallTool(ctx, "docs/get", map[string]any{"name": in.Cursor}, &page)
+				} else {
+					err = ctx.Do(&kit.Request{Method: "GET", PathTemplate: "/pages"}, &page)
+				}
+				return kit.Page[toolOut]{Items: []toolOut{page}, Next: "2"}, err
+			}},
 		kit.Op[toolIn, toolOut]{ID: "demo.page.drop", Version: 1, Title: "Drop", Summary: "Drop {title}",
 			Run:     func(ctx kit.Ctx, in toolIn) (toolOut, error) { return byAPI(ctx, "DELETE", in) },
 			Preview: func(_ kit.Ctx, in toolIn) (kit.Preview, error) { return kit.Preview{Text: in.Title}, nil }},
@@ -56,6 +67,8 @@ func ruleEnv(t *testing.T, clock core.Clock) *capEnv {
 	m.Ops = []manifest.Op{
 		{ID: "demo.page.get", Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{}, Routes: []manifest.Route{
 			{Method: "GET", Path: "/pages/{title}"}, {Tool: &manifest.ToolRoute{Name: "docs/get"}}}},
+		{ID: "demo.page.list", Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{}, Routes: []manifest.Route{
+			{Method: "GET", Path: "/pages"}, {Tool: &manifest.ToolRoute{Name: "docs/get"}}}},
 		{ID: "demo.page.drop", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle,
 			Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Method: "DELETE", Path: "/pages/{title}"}}},
 	}
@@ -71,6 +84,8 @@ func ruleEnv(t *testing.T, clock core.Clock) *capEnv {
 	}
 	return e
 }
+
+type pagesIn struct{ kit.PageInput }
 
 func withoutAgent(p core.Principal) core.Principal {
 	p.WithoutAgent = true
@@ -97,6 +112,37 @@ func TestProviderRuleChoosesTheWay(t *testing.T) {
 		if err != nil || string(res.Output) != c.want || res.Way != c.way || e.sent() != 1 {
 			t.Errorf("%s: %s by %q, %d sent, %v", name, res.Output, res.Way, e.sent(), err)
 		}
+	}
+}
+
+// A read that began by the API before the rule can't go on by the tool after it: the refusal says to begin again, and nothing
+// is sent.
+func TestReadThatTheRuleInterrupts(t *testing.T) {
+	clock := testkit.NewClock(ruleStart.Add(-time.Minute))
+	e := ruleEnv(t, clock)
+	page := func(input string) (string, error) {
+		res, err := e.run(t, "demo.page.list", input, core.OutcomeAllow)
+		var p struct{ Next string }
+		_ = json.Unmarshal(res.Output, &p)
+		return `{"cursor":"` + p.Next + `"}`, err
+	}
+	next, err := page(`{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := page(next); err != nil || e.sent() != 2 {
+		t.Fatalf("before the rule: %v, %d sent", err, e.sent())
+	}
+	clock.Advance(time.Minute)
+	var ke *kelso.Error
+	if _, err := page(next); !errors.As(err, &ke) || ke.Code != problem.CursorInvalid || !strings.Contains(ke.Detail, "begin the read again") || e.sent() != 2 {
+		t.Errorf("after it: %v, %d sent", err, e.sent())
+	}
+	if next, err = page(`{}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := page(next); err != nil || e.sent() != 4 {
+		t.Errorf("begun again: %v, %d sent", err, e.sent())
 	}
 }
 
@@ -273,17 +319,19 @@ func TestAnAnswerThatCameBothWaysCountsAsTheAPIs(t *testing.T) {
 		return kit.CallTool(ctx, "docs/get", map[string]any{"name": in.Title}, nil)
 	}
 	read := func(ctx kit.Ctx, in toolIn) error { return kit.ReadOp(ctx, "demo.page.get", in, nil) }
+	both := []string{"default", manifest.MCPSignIn} // whoever agreed to either sign-in has a say in what came by both
 	for name, c := range map[string]struct {
 		steps     []func(kit.Ctx, toolIn) error
 		readsTool bool
 		way, kept string
+		slots     []string
 	}{
-		"the API, then a tool":      {[]func(kit.Ctx, toolIn) error{api, tool}, false, manifest.WayTool, manifest.WayAPI},
-		"a tool, then the API":      {[]func(kit.Ctx, toolIn) error{tool, api}, false, manifest.WayAPI, manifest.WayAPI},
-		"tools":                     {[]func(kit.Ctx, toolIn) error{tool, tool}, false, manifest.WayTool, manifest.WayTool},
-		"a read by the API, a tool": {[]func(kit.Ctx, toolIn) error{read, tool}, false, manifest.WayTool, manifest.WayAPI},
-		"a read by a tool, a tool":  {[]func(kit.Ctx, toolIn) error{read, tool}, true, manifest.WayTool, manifest.WayTool},
-		"a read by a tool alone":    {[]func(kit.Ctx, toolIn) error{read}, true, "", manifest.WayTool},
+		"the API, then a tool":      {[]func(kit.Ctx, toolIn) error{api, tool}, false, manifest.WayTool, manifest.WayAPI, both},
+		"a tool, then the API":      {[]func(kit.Ctx, toolIn) error{tool, api}, false, manifest.WayAPI, manifest.WayAPI, both},
+		"tools":                     {[]func(kit.Ctx, toolIn) error{tool, tool}, false, manifest.WayTool, manifest.WayTool, both[1:]},
+		"a read by the API, a tool": {[]func(kit.Ctx, toolIn) error{read, tool}, false, manifest.WayTool, manifest.WayAPI, both},
+		"a read by a tool, a tool":  {[]func(kit.Ctx, toolIn) error{read, tool}, true, manifest.WayTool, manifest.WayTool, both[1:]},
+		"a read by a tool alone":    {[]func(kit.Ctx, toolIn) error{read}, true, "", manifest.WayTool, both[1:]},
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn := kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{
@@ -306,6 +354,7 @@ func TestAnAnswerThatCameBothWaysCountsAsTheAPIs(t *testing.T) {
 					Preview: func(_ kit.Ctx, in toolIn) (kit.Preview, error) { return kit.Preview{Text: in.Title}, nil }},
 			}}
 			m := ruleManifest()
+			m.Fence[manifest.MCPSignIn] = []string{"https://mcp.demo.example/docs"}
 			by := func(method string) []manifest.Route {
 				return []manifest.Route{{Method: method, Path: "/pages/{title}"}, {Tool: &manifest.ToolRoute{Name: "docs/get", Hints: map[string]bool{"readOnlyHint": true}}}}
 			}
@@ -318,9 +367,18 @@ func TestAnAnswerThatCameBothWaysCountsAsTheAPIs(t *testing.T) {
 				cfg.Clock, cfg.Audit = testkit.NewClock(ruleStart.Add(-time.Hour)), (&auditSink{}).append
 			})
 			e.byTool(`{"result":{"structuredContent":{"id":"tool"}}}`)
-			res, err := e.run(t, "demo.page.sum", `{"title":"a"}`, core.OutcomeAllow)
-			if err != nil || res.Way != c.way || res.KeptWay != c.kept {
-				t.Errorf("way %q, kept as %q, %v; want %q and %q", res.Way, res.KeptWay, err, c.way, c.kept)
+			next := e.router.Func
+			e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				res, err := next(req)
+				if req.Exec.GetMcp() != nil {
+					res.Result.CredentialSlot = manifest.MCPSignIn
+				}
+				return res, err
+			}
+			var used core.UsedSlots
+			res, err := e.runIn(core.WithUsedSlots(t.Context(), &used), t, "demo.page.sum", `{"title":"a"}`, core.OutcomeAllow)
+			if err != nil || res.Way != c.way || res.KeptWay != c.kept || !slices.Equal(used.List(), c.slots) {
+				t.Errorf("way %q, kept as %q, by %q, %v; want %q, %q and %q", res.Way, res.KeptWay, used.List(), err, c.way, c.kept, c.slots)
 			}
 		})
 	}

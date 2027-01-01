@@ -75,7 +75,7 @@ func TestAChangedBundleReachesNoAgent(t *testing.T) {
 		t.Fatalf("%+v %v", b, err)
 	}
 	same("after a change of the bundle")
-	if err := e.svc.DeleteBundle(e.ctx, me, b.ID); err != nil {
+	if err := e.svc.DeleteBundle(e.ctx, me, b.ID, core.ShownFollowers{}); err != nil {
 		t.Fatal(err)
 	}
 	same("after its deletion")
@@ -113,7 +113,7 @@ func TestABundleIsItsPersonsAlone(t *testing.T) {
 			_, get := e.svc.GetBundle(e.ctx, x.p, b.ID)
 			_, put := e.svc.UpdateBundle(e.ctx, x.p, b.ID, core.BundleWrite{Name: "mine", Connections: []string{work}, Version: b.Version})
 			_, from := e.svc.CreateAgent(e.ctx, x.p, "made", tokenstest.NewES256().JKT(), b.ID)
-			errs := map[string]error{"read": get, "change": put, "delete": e.svc.DeleteBundle(e.ctx, x.p, b.ID)}
+			errs := map[string]error{"read": get, "change": put, "delete": e.svc.DeleteBundle(e.ctx, x.p, b.ID, core.ShownFollowers{})}
 			if name != "an app" { // refused before, as it isn't a login that exists
 				errs["make an agent from"] = from
 			}
@@ -246,7 +246,7 @@ func TestNobodyWhoLeftHasBundles(t *testing.T) {
 	_, errs["read"] = e.svc.GetBundle(e.ctx, me, b.ID)
 	_, errs["create"] = e.svc.CreateBundle(e.ctx, me, write)
 	_, errs["change"] = e.svc.UpdateBundle(e.ctx, me, b.ID, write)
-	errs["delete"] = e.svc.DeleteBundle(e.ctx, me, b.ID)
+	errs["delete"] = e.svc.DeleteBundle(e.ctx, me, b.ID, core.ShownFollowers{})
 	for what, err := range errs {
 		if code(err) != problem.Unauthenticated {
 			t.Errorf("%s: %v", what, err)

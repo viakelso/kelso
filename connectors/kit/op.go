@@ -320,6 +320,7 @@ func (op Op[In, Out]) Invoke(ctx Ctx, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	var aad []byte
+	byTool := ByTool(ctx)
 	if m.paginated {
 		h, err := argsHash(in.generic)
 		if err != nil {
@@ -336,7 +337,7 @@ func (op Op[In, Out]) Invoke(ctx Ctx, raw json.RawMessage) (any, error) {
 			if !ok {
 				return nil, ErrNoCursorSealer
 			}
-			svc, err := openCursor(sealer, cur.String(), aad)
+			svc, err := openCursor(sealer, cur.String(), byTool, aad)
 			if err != nil {
 				return nil, err
 			}
@@ -358,7 +359,7 @@ func (op Op[In, Out]) Invoke(ctx Ctx, raw json.RawMessage) (any, error) {
 			if !ok {
 				return nil, ErrNoCursorSealer
 			}
-			sealed, err := sealCursor(sealer, next.String(), aad)
+			sealed, err := sealCursor(sealer, next.String(), byTool, aad)
 			if err != nil {
 				return nil, err
 			}
@@ -781,6 +782,9 @@ func CheckConnector(c Connector, m manifest.Manifest) []string {
 // hasField reports whether the object n has a field at path, its names joined by dots.
 func hasField(n *node, path string) bool {
 	for _, name := range strings.Split(path, ".") {
+		for n != nil && n.kind == kArray {
+			n = n.elem
+		}
 		if n == nil || n.kind != kObject || n.byName[name] == nil {
 			return false
 		}

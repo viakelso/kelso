@@ -147,6 +147,8 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   one instance is supported) → screening. A new broker works with the gateway one release behind, and brokers carry
   their own manifests ([06](06-broker-protocol-and-grants.md)). A release that needs another order says so in the
   [changelog](../../CHANGELOG.md) (e.g. gateways first when a write's lookups move to declared reads).
+  A broker set back to a release before it reports consents can't tell the gateway that somebody [agreed
+  again](40-oauth-app-use.md#where-it-is-decided) after a withdrawal: update the broker, and the gateway permits it.
   The broker on the gateway's own host is upgraded together with the gateway, by the installer's re-run. Later,
   the gateway reports brokers outside the window as outdated and refuses tunnels from brokers two minors behind; R2
   doesn't check broker versions.
@@ -653,10 +655,14 @@ ended.
 - **When:** a job runs for a workspace soon after something happened there (an audit entry, an event put into a queue, a
   broker that connected or went), when something is due, and otherwise about once an hour. What is due is the earliest
   end the job looks after, such as an approval's, a kept file's or a source's next renewal, and is asked with one query
-  after each round. An idle workspace therefore costs next to nothing. A gateway that starts spreads the first rounds
-  over at most a minute.
+  after each round. An idle workspace therefore costs little. A gateway that starts spreads the first rounds
+  over at most a minute; with very many workspaces they take longer ([measured](#background-work-with-many-workspaces)).
 - **Being late only delays tidying.** Everything that ends (a token, an approval, a file, a dead letter) is refused or
   left out from its end on by whoever is asked for it, whether or not a job has removed it yet.
+- **What happened goes first.** A workspace where something happened doesn't wait behind those that only have their first or hourly
+  round to come, as all do when a gateway starts: with very many of them, a watch whose access was taken away would otherwise
+  be paused minutes late. While both kinds wait they take turns, so constant work leaves every second round to the others.
+  The same holds for a workspace that a starting gateway hasn't come to in the directory yet: it is looked at next.
 - **Failures stay where they are.** A job that fails or panics in one workspace, or is stopped because it took too long,
   is tried again there after a pause that grows with each failure, and the others go on. A job that doesn't stop when it
   is told to can't be ended from outside: it gives up its place, so that other workspaces are served, but its own
@@ -673,8 +679,9 @@ ended.
 - **When one of them ends,** the others find what it left. Each looks into all workspaces at once for audit entries
   without a number every 5 s, and every 15 s for notifications that are due (an approval nobody was told of, new
   settings, a reminder), for interrupted calls and approvals, and for an order to delete or restore a workspace. A lost notification
-  is therefore sent within about 15 s, plus the time notifications always wait for more requests. A search takes one step for each workspace; how long
-  that is with very many workspaces has not been measured. Other work it left is noticed through its audit entry, or
+  is therefore sent within about 15 s, plus the time notifications always wait for more requests. The searches for entries,
+  notifications, calls and approvals take one step for each workspace, and keep these times
+  [with 10,000 workspaces](#background-work-with-many-workspaces). Other work it left is noticed through its audit entry, or
   waits for its due time or the hourly round.
 - **A call and an approval belong to the gateway that runs them.** Each running process has a random id and a lease of
   30 s in `gateway_leases`, by the database's clock, which it renews every 10 s and gives up when it stops. Executing an
@@ -723,6 +730,38 @@ is compared with the clock of the gateway that is asked. If the clocks differ, a
 accepts what another already refuses, one whose clock is ahead refuses or removes it too early, and proofs a client has
 just signed can be refused as too old or too new. Only a few comparisons use the database's clock instead, such as which
 run of a broker is the current one.
+
+#### Background work with many workspaces
+
+Measured on Postgres 17 with 3 processors, for quiet workspaces. Each had an owner, a device, a connection, notification settings,
+50 audit entries and 20 closed approvals. `TestMeasureBackgroundWork` in `gateway/cmd/kelso-gateway` repeats it when it is asked to.
+
+**The searches are fine up to 10,000 workspaces.** The median time of one search, by itself and with three gateways searching at the
+same moment:
+
+| Search | Every | 1,000 workspaces: one gateway / three | 10,000 workspaces: one gateway / three |
+|---|---|---|---|
+| audit entries without a number | 5 s | 0.07 s / 0.07 s | 0.63 s / 0.65 s |
+| notifications that are due | 15 s | 0.05 s / 0.05 s | 0.49 s / 0.54 s |
+| interrupted calls and approvals | 15 s | 0.02 s / 0.03 s | 0.22 s / 0.25 s |
+
+The time grows with the number of workspaces. 100 busy ones among them add less than 0.1 s. At 10,000 workspaces each gateway's searches
+keep about 16 % of one processor of the database busy, so three gateways about half of one. The other searches are one query each and took at most
+0.05 s.
+
+**A start takes minutes with 10,000 workspaces.** The time until every job has had its first round in every workspace, and the
+database's processor time for it:
+
+| | 1,000 workspaces | 10,000 workspaces |
+|---|---|---|
+| one gateway starts | 1 min, 42 s | 5 min, 7 min |
+| three start together | 1.5 min, 2.5 min | more than 12 min, more than 19 min |
+
+With that many workspaces, start several gateways one after another, each when the one before has done its first rounds. The hourly rounds
+cost about the same once more, spread over the hour: by calculation about 12 % of one processor for each gateway at 10,000 workspaces.
+
+These are single runs on a machine that had other work too, without durable commits and without a network between the gateway and the database: the
+order of magnitude holds, the exact times don't. Workspaces with long histories, or with watches, were not measured.
 
 ### Audit outbox
 
