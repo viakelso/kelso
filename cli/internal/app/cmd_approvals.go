@@ -16,7 +16,45 @@ import (
 
 var approvalColumns = []output.Column{
 	{Header: "ID", Path: "id"}, {Header: "STATUS", Path: "status"}, {Header: "CONNECTION", Path: "connection_label"}, {Header: "OP", Path: "op"},
-	{Header: "SUMMARY", Path: "summary"}, {Header: "EXPIRES", Path: "expires_at"},
+	{Header: "SUMMARY", Path: "summary"}, {Header: "ASKED BY", Path: "requester.leaf_name", Whole: true}, {Header: "REQUESTER ID", Path: "requester.leaf", Whole: true}, {Header: "FOR", Path: "requester.root_name", Whole: true}, {Header: "FOR ID", Path: "requester.root", Whole: true}, {Header: "THROUGH", Path: "requester.app_name", Whole: true}, {Header: "APP ID", Path: "requester.app", Whole: true}, {Header: "EXPIRES", Path: "expires_at"},
+}
+
+// Names are chosen text; the columns beside them retain the independent IDs.
+func (inv *invocation) approvalText(a api.Approval) api.Approval {
+	if inv.mode == output.JSON {
+		return a
+	}
+	name := func(id string, value *string) *string {
+		if value == nil || *value == "" {
+			return nil
+		}
+		kind := "requester"
+		switch {
+		case strings.HasPrefix(id, "dev_"):
+			kind = "device"
+		case strings.HasPrefix(id, "agt_"):
+			kind = "agent"
+		case strings.HasPrefix(id, "app_"):
+			kind = "app"
+		case strings.HasPrefix(id, "usr_"):
+			kind = "person"
+		}
+		text := output.Clean(*value)
+		if inv.mode == output.Table {
+			runes := []rune(text)
+			if len(runes) > 48 {
+				text = string(runes[:47]) + "…"
+			}
+		}
+		text = fmt.Sprintf("%s %q", kind, text)
+		return &text
+	}
+	a.Requester.LeafName = name(a.Requester.Leaf, a.Requester.LeafName)
+	a.Requester.RootName = name(a.Requester.Root, a.Requester.RootName)
+	if a.Requester.App != nil {
+		a.Requester.AppName = name(*a.Requester.App, a.Requester.AppName)
+	}
+	return a
 }
 
 var approvalStatuses = []string{"pending", "approved", "denied", "expired", "cancelled", "executing", "executed", "failed", "unknown"}
@@ -103,7 +141,7 @@ func runApprovalsCancel(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	inv.note("Cancelled %s. To ask for something else, send a new request.", id)
-	return inv.print(r.JSON200, approvalColumns)
+	return inv.print(inv.approvalText(*r.JSON200), approvalColumns)
 }
 
 func runApprovalsList(ctx context.Context, inv *invocation) error {
@@ -142,6 +180,9 @@ func runApprovalsList(ctx context.Context, inv *invocation) error {
 	}
 	if all == nil {
 		all = []api.Approval{}
+	}
+	for i := range all {
+		all[i] = inv.approvalText(all[i])
 	}
 	cols := approvalColumns
 	if inv.mode == output.Table {
@@ -241,13 +282,15 @@ func runApprovalsShow(ctx context.Context, inv *invocation) error {
 	}
 	cols := []output.Column{
 		{Header: "id", Path: "id"}, {Header: "status", Path: "status"}, {Header: "summary", Path: "summary"}, {Header: "connection", Path: "connection_label"}, {Header: "op", Path: "op"},
-		{Header: "critical", Path: "critical"}, {Header: "effects", Path: "effects"}, {Header: "requester", Path: "requester.root"}, {Header: "via", Path: "requester.leaf"},
+		{Header: "critical", Path: "critical"}, {Header: "effects", Path: "effects"}, {Header: "asked by", Path: "requester.leaf_name"}, {Header: "via", Path: "requester.leaf", Whole: true},
+		{Header: "for", Path: "requester.root_name"}, {Header: "requester", Path: "requester.root", Whole: true},
+		{Header: "through", Path: "requester.app_name"}, {Header: "app", Path: "requester.app", Whole: true},
 		{Header: "preview", Path: "preview.text"}, {Header: "before", Path: "preview.before"}, {Header: "after", Path: "preview.after"},
 		{Header: "taint", Path: "context.taint"}, {Header: "expires", Path: "expires_at"}, {Header: "can decide", Path: "can_decide"},
 		{Header: "decide with passkey", Path: "can_decide_with_passkey"},
 		{Header: "result", Path: "result_code"}, {Header: "reason", Path: "result_summary"},
 	}
-	if err := inv.print(a, cols); err != nil {
+	if err := inv.print(inv.approvalText(*a), cols); err != nil {
 		return err
 	}
 	if a.Bind != nil {
@@ -267,7 +310,7 @@ func runApprovalsApprove(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	if a.Status != api.ApprovalStatusPending {
-		if err := inv.print(a, approvalColumns); err != nil {
+		if err := inv.print(inv.approvalText(*a), approvalColumns); err != nil {
 			return err
 		}
 		return clierr.New("approval_closed", clierr.ExitDenied, "this approval is not pending", "")
@@ -327,15 +370,15 @@ func runApprovalsApprove(ctx context.Context, inv *invocation) error {
 		n := mine(cur)
 		switch {
 		case cur.Status == api.ApprovalStatusDenied || cur.Status == api.ApprovalStatusExpired || cur.Status == api.ApprovalStatusCancelled:
-			if err := inv.print(cur, approvalColumns); err != nil {
+			if err := inv.print(inv.approvalText(*cur), approvalColumns); err != nil {
 				return err
 			}
 			inv.note("approval %s: %s", id, cur.Status)
 			return exitStatus(clierr.ExitDenied)
 		case cur.Status != api.ApprovalStatusPending:
-			return inv.print(cur, approvalColumns)
+			return inv.print(inv.approvalText(*cur), approvalColumns)
 		case n > before:
-			if err := inv.print(cur, approvalColumns); err != nil {
+			if err := inv.print(inv.approvalText(*cur), approvalColumns); err != nil {
 				return err
 			}
 			inv.note("your approval is recorded; more approvers are needed")
@@ -368,5 +411,5 @@ func runApprovalsDeny(ctx context.Context, inv *invocation) error {
 	if err := check(r, err, http.StatusOK); err != nil {
 		return err
 	}
-	return inv.print(r.JSON200, approvalColumns)
+	return inv.print(inv.approvalText(*r.JSON200), approvalColumns)
 }

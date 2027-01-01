@@ -9,7 +9,7 @@ import { useState } from "react";
 
 import { Link } from "../lib/router";
 import { leaveTo, useSession } from "../lib/session";
-import { Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
+import { Command, ErrorAlert, HostCode, Loading, Page, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { brokerName } from "./brokers";
 import { NotificationsCard } from "./notifications";
@@ -207,7 +207,7 @@ function UnpinSteps() {
         <Command label="See the pins and the gateway's current offer with its digest:" command="kelso-broker approvers show" />
       </li>
       <li>
-        Pin the current offer, which no longer has the removed passkey, with the digest it printed: <Code>kelso-broker approvers pin --expect DIGEST</Code>
+        Pin the current offer, which no longer has the removed passkey, with the digest it printed: <HostCode command="kelso-broker approvers pin --expect DIGEST" />
       </li>
       <li>
         <Command label="Or, with no owner passkey left to pin, clear the pins (self-hosted connections then need the host):" command="kelso-broker approvers clear" />

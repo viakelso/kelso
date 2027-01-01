@@ -14,7 +14,7 @@ func TestApprovalTableOmitsEmptyColumns(t *testing.T) {
 	a.ConnectionLabel = nil
 	h.g.Approvals[a.Id] = a
 	r := h.run("approvals", "list")
-	if r.code != 0 || strings.Contains(r.out, "CONNECTION") || !strings.Contains(r.out, a.Summary) {
+	if r.code != 0 || strings.Contains(r.out, "CONNECTION") || strings.Contains(r.out, "THROUGH") || strings.Contains(r.out, "APP ID") || !strings.Contains(r.out, a.Summary) {
 		t.Fatalf("empty table column: %d %s", r.code, r.out)
 	}
 	r = h.run("approvals", "list", "--plain")
@@ -25,9 +25,11 @@ func TestApprovalTableOmitsEmptyColumns(t *testing.T) {
 	label := "work"
 	b := approval("apr_bbbbbbbbbbbbbbbbbbbbbbbbbb", "Another request")
 	b.ConnectionLabel = &label
+	appID, appName := "app_bbbbbbbbbbbbbbbbbbbbbbbbbb", "Console"
+	b.Requester.App, b.Requester.AppName = &appID, &appName
 	h.g.Approvals[b.Id] = b
 	r = h.run("approvals", "list")
-	if r.code != 0 || !strings.Contains(r.out, "CONNECTION") || !strings.Contains(r.out, label) {
+	if r.code != 0 || !strings.Contains(r.out, "CONNECTION") || !strings.Contains(r.out, label) || !strings.Contains(r.out, "THROUGH") || !strings.Contains(r.out, "APP ID") || !strings.Contains(r.out, appID) {
 		t.Fatalf("a populated column was lost: %d %s", r.code, r.out)
 	}
 	h.g.Approvals = nil

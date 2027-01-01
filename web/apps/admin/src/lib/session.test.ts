@@ -29,6 +29,46 @@ describe("the way back from a sign-in at the provider", () => {
 });
 
 describe("web session", () => {
+  it.each(["none", "503", "network"])("keeps a successful sign-in or enrolment when the session read fails: %s", async (failure) => {
+    const bytes = new ArrayBuffer(0);
+    const credential = {
+      id: "credential", type: "public-key", rawId: bytes,
+      response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes, attestationObject: bytes },
+      getClientExtensionResults: () => ({}),
+    } as unknown as PublicKeyCredential;
+    const ceremonies = { get: async () => credential, create: async () => credential };
+    const install = { compose: true, private_ca: true };
+    for (const enrol of [false, true]) {
+      const seen: Request[] = [];
+      let reads = 0;
+      const f = (input: RequestInfo | URL, init?: RequestInit) => {
+        const r = new Request(input, init);
+        seen.push(r);
+        if (r.url.endsWith("/v1/me") && reads++ === 0) {
+          if (failure === "network") return Promise.reject(new TypeError("offline"));
+          if (failure === "503") return Promise.resolve(new Response(JSON.stringify({ code: "internal", status: 503, title: "Unavailable", type: "about:blank" }), { status: 503, headers: { "Content-Type": "application/problem+json" } }));
+        }
+        const body = r.url.endsWith("/options") ? {
+          challenge_id: "challenge", public_key: { challenge: "YQ", user: { id: "YQ", name: "owner", displayName: "Owner" }, rp: { name: "kelso" }, pubKeyCredParams: [] },
+        } : r.url.endsWith("/v1/me") ? me({ install }) : me();
+        return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
+      };
+      const store = keystore.memoryStore();
+      const c = new Core("https://gw.example", ceremonies, () => {}, store, f as typeof fetch);
+      const result = enrol ? await c.enrol("ENR-MOCK-CODE", "Owner", "laptop") : await c.signIn();
+      expect(result.principal).toBe("usr_a");
+      expect(store.value).toBeDefined();
+      if (failure === "none") expect(result.install).toEqual(install);
+      else {
+        expect(result.install).toBeUndefined();
+        expect((await c.api.background.getMe()).install).toEqual(install);
+      }
+      expect(seen.filter((r) => r.method === "POST" && !r.url.endsWith("/options"))).toHaveLength(1);
+      expect(seen.at(-1)?.url).toBe("https://gw.example/v1/me");
+      expect(seen.at(-1)?.headers.get("DPoP")).toMatch(/^ey/);
+    }
+  });
+
   it("restores from a stored key and proves possession of it", async () => {
     const store = keystore.memoryStore();
     const key = await dpop.createDPoPKey();

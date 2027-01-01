@@ -12,6 +12,8 @@ func (g GoogleTools) ListTools(server string) []json.RawMessage {
 		return g.Env.Drive.ListTools(server)
 	case "gmail":
 		return g.Env.Gmail.ListTools(server)
+	case "calendar":
+		return g.Env.Calendar.ListTools(server)
 	}
 	return nil
 }
@@ -23,6 +25,8 @@ func (g GoogleTools) CallTool(server, tool string, args json.RawMessage) json.Ra
 		return g.Env.Drive.CallTool(server, tool, args)
 	case "gmail":
 		return g.Env.Gmail.CallTool(server, tool, args)
+	case "calendar":
+		return g.Env.Calendar.CallTool(server, tool, args)
 	}
 	return toolError("Unknown server " + server)
 }
