@@ -99,6 +99,21 @@ are kept apart in every text, each with one sentence about what stays:
 let in no more; a withdrawal also ends its certificate. Whoever doesn't want to wait does it at once. The page then says that what still runs ends with its
 lease, and names the profiles that stay uncertain until the worker is back.
 
+**Through the API** (`/v1/admin/browser-hosts`, a step-up for every change) there are the list and one worker, pause and
+resume, and withdraw. A pause or a withdrawal changes the record first,
+which also raises the number of the worker's connection, so that nothing the connection says counts any more on any
+gateway. A connection gets its number only from an active worker, in one statement, so one that was let in just before
+the change gets none. Then every gateway process on the database is told to cut the connections numbered below the new
+number, so that one after a resume stays, and the answer names the processes, seen alive, that didn't confirm within 5
+seconds. Each process also looks every 5 seconds, each look for at most 3 seconds and again after 1 second when one
+failed, whether the worker is still let in on that very connection. It ends a connection that no look begun in the last
+30 seconds has confirmed, also while a look hangs or a frame doesn't get out; when its listener for the cuts is back, it
+looks at once. So an outage of the database of up to 15 seconds ends no connection, whenever it begins, if the database
+answers within 3 seconds once it is back: the last look that confirmed began at most 8 seconds before the outage, and
+the first that can confirm after it begins within 4 seconds. An ended connection stops no browser, only the streams on
+it: the worker connects again by itself. For now pause and withdraw are the way at once: the order that waits for the
+browsers comes with the message in which the worker confirms that they ended.
+
 **"This worker doesn't come back"** is a statement of whoever may manage the worker, with a step-up, and it is final: its
 key is never accepted again, not even to come back. A shared worker that holds other people's personal profiles names them
 first. After it nothing can start in its profiles any more, so their records may be closed and deleted, and the deletion of

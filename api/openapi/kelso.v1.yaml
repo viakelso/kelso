@@ -92,6 +92,8 @@ tags:
   - name: content
   - name: policy
   - name: brokers
+  - name: browser-hosts
+    description: Machines that run browsers for agents and people (38 The browser host).
   - name: audit
   - name: events
     description: Watches, subscriptions and event delivery (23 Events from services).
@@ -4015,6 +4017,115 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Broker" }
+        default: { $ref: "#/components/responses/Problem" }
+
+  /v1/admin/browser-hosts:
+    get:
+      tags: [browser-hosts]
+      operationId: listBrowserHosts
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: >-
+        Browser hosts: every one for an owner or admin, a member's own personal ones for a member. The code that a
+        waiting host shows is never in the answer: a person types it from the host. At most 1,000, by name;
+        complete is false when there are more.
+      x-kelso-stability: beta
+      parameters:
+        - name: include_removed
+          in: query
+          required: false
+          description: List withdrawn hosts and those that don't come back too. Off by default.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Hosts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHostPage" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/browser-hosts/{host}:
+    get:
+      tags: [browser-hosts]
+      operationId: getBrowserHost
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: One browser host, for whoever may manage it.
+      x-kelso-stability: beta
+      parameters:
+        - { name: host, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Host.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHost" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/browser-hosts/{host}/pause:
+    post:
+      tags: [browser-hosts]
+      operationId: pauseBrowserHost
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: >-
+        Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and
+        their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the
+        answer names those that didn't say so in time.
+      x-kelso-stability: beta
+      x-kelso-step-up:
+        summary: "Pause browser host {host}"
+      parameters:
+        - { name: host, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "200":
+          description: Paused.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHostCut" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/browser-hosts/{host}/resume:
+    post:
+      tags: [browser-hosts]
+      operationId: resumeBrowserHost
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: Let a paused browser host in again (step-up).
+      x-kelso-stability: beta
+      x-kelso-step-up:
+        summary: "Resume browser host {host}"
+      parameters:
+        - { name: host, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "200":
+          description: Resumed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHost" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/browser-hosts/{host}/withdraw:
+    post:
+      tags: [browser-hosts]
+      operationId: withdrawBrowserHost
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: >-
+        Withdraw a browser host (step-up): it is taken out of kelso, and its certificate opens nothing any more. Its
+        profiles stay as records, and their data on its machine, until somebody deletes them. Owners and admins may
+        withdraw any host. The record is changed first; then its connection is cut on every gateway process, and the
+        answer names those that didn't say so in time.
+      x-kelso-stability: beta
+      x-kelso-step-up:
+        summary: "Withdraw browser host {host}"
+      parameters:
+        - { name: host, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "200":
+          description: Withdrawn.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHostCut" }
         default: { $ref: "#/components/responses/Problem" }
 
   # -------------------------------------------------------------------------------------------------------------
@@ -10474,6 +10585,52 @@ components:
           properties:
             items: { type: array, items: { $ref: "#/components/schemas/Broker" } }
 
+    BrowserHostStatus:
+      type: string
+      enum: [pending, active, paused, leaving, removed, gone]
+      description: |
+        pending: registered with a token to paste, and waits until a person types its code. paused: let in no more until
+        resumed. removed: withdrawn; its certificate opens nothing. gone: final, said not to come back. leaving isn't
+        used yet.
+    BrowserHost:
+      type: object
+      required: [id, name, status, scope, created_at]
+      properties:
+        id: { type: string, description: '"brh_" and a random part.' }
+        name: { type: string }
+        status: { $ref: "#/components/schemas/BrowserHostStatus" }
+        scope: { type: string, enum: [personal, shared] }
+        owner: { type: string, description: Whose personal host it is; absent for a shared one. }
+        version: { type: string, description: What kelso-browserd said of its version when it registered. }
+        registered_from:
+          type: string
+          description: The TCP peer address of the host's first registration, as the gateway saw it; absent when unknown.
+        machine: { type: string, description: The machine that the local token of its last registration named. }
+        created_at: { $ref: "#/components/schemas/Time" }
+        approved_at: { $ref: "#/components/schemas/Time" }
+        approved_by: { type: string }
+        withdrawn_at: { $ref: "#/components/schemas/Time" }
+        withdrawn_by: { type: string }
+        certificate_expires_at: { $ref: "#/components/schemas/Time" }
+    BrowserHostPage:
+      allOf:
+        - $ref: "#/components/schemas/PageInfo"
+        - type: object
+          required: [items]
+          properties:
+            items: { type: array, items: { $ref: "#/components/schemas/BrowserHost" } }
+    BrowserHostCut:
+      type: object
+      required: [host, unreached]
+      properties:
+        host: { $ref: "#/components/schemas/BrowserHost" }
+        unreached:
+          type: array
+          items: { type: string }
+          description: |
+            The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
+            What that connection says counts for nothing already, and it ends there within 30 seconds.
+            "*" stands for every other process, when the cut couldn't be sent.
     AuditKind:
       type: string
       enum: [call, refusal, approval, content, admin, auth, config, staff, system]
@@ -10723,6 +10880,16 @@ components:
         last_gap_at:
           $ref: "#/components/schemas/Time"
           description: When the source's last batch marked as a gap was accepted; kept on the source row.
+        covering_since:
+          $ref: "#/components/schemas/Time"
+          description: >-
+            Since when each change of the watch's kind reaches it as an event, or shows as a gap (subscription.gap). To join a read
+            of the past to the watch, note the first covering_since you see and read until covered_until is later than that noted
+            time; don't compare with a newer covering_since. A gap moves the field forward, and what the gap left out is found only
+            by reading again from resume, after every gap and at intervals. The full procedure is "From reading to watching" in
+            docs/design/39-long-reads.md. Absent while the watch is paused, until its source has polled once or its stream is up,
+            and with a broker of an earlier release. A client can't join a read of the past to the watch then: it waits, or reads
+            again later. That the field is absent never says that nothing is missing.
     WatchPage:
       allOf:
         - $ref: "#/components/schemas/PageInfo"

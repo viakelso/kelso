@@ -201,15 +201,42 @@ func (q *Queries) BrowserHostCertificateIssued(ctx context.Context, certNotAfter
 	return err
 }
 
-const browserHostConnected = `-- name: BrowserHostConnected :one
-UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = $1 AND id = $2 RETURNING connection
+const browserHostConnected = `-- name: BrowserHostConnected :many
+UPDATE browser_hosts SET connection = connection + 1 WHERE workspace_id = $1 AND id = $2 AND status = 'active'
+RETURNING connection
 `
 
-func (q *Queries) BrowserHostConnected(ctx context.Context, workspaceID string, iD string) (int64, error) {
-	row := q.db.QueryRow(ctx, browserHostConnected, workspaceID, iD)
-	var connection int64
-	err := row.Scan(&connection)
-	return connection, err
+// A new connection's number, for an active host only. A pause or a withdrawal raises the number under the same row
+// lock, so a connection either gets its number before it, and counts for nothing after it, or gets none.
+func (q *Queries) BrowserHostConnected(ctx context.Context, workspaceID string, iD string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, browserHostConnected, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var connection int64
+		if err := rows.Scan(&connection); err != nil {
+			return nil, err
+		}
+		items = append(items, connection)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const browserHostCutNotify = `-- name: BrowserHostCutNotify :exec
+SELECT pg_notify('browser_host_cut', $1::text || ' ' || $2::text || ' ' || $3::text)
+`
+
+// Tells every gateway process on the database to cut a host's connection, or that one has, at the commit
+// (browsers.CutChannel).
+func (q *Queries) BrowserHostCutNotify(ctx context.Context, kind string, workspaceID string, rest string) error {
+	_, err := q.db.Exec(ctx, browserHostCutNotify, kind, workspaceID, rest)
+	return err
 }
 
 const browserHostGet = `-- name: BrowserHostGet :many
@@ -259,7 +286,7 @@ func (q *Queries) BrowserHostGet(ctx context.Context, workspaceID string, iD str
 }
 
 const browserHostGiveUp = `-- name: BrowserHostGiveUp :many
-UPDATE browser_hosts SET status = 'gone', withdrawn_by = COALESCE(withdrawn_by, $1::text),
+UPDATE browser_hosts SET status = 'gone', connection = connection + 1, withdrawn_by = COALESCE(withdrawn_by, $1::text),
   withdrawn_at = COALESCE(withdrawn_at, $2::timestamptz)
 WHERE workspace_id = $3 AND id = $4 AND status <> 'gone'
 RETURNING workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at
@@ -387,40 +414,67 @@ func (q *Queries) BrowserHostInsert(ctx context.Context, arg BrowserHostInsertPa
 }
 
 const browserHostList = `-- name: BrowserHostList :many
-SELECT workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at FROM browser_hosts WHERE workspace_id = $1 ORDER BY name, id LIMIT 1000
+SELECT h.workspace_id, h.id, h.name, h.status, h.events_stored, h.connection, h.created_at, h.key_id, h.identity_pub, h.scope, h.owner_user_id, h.join_token_id, h.join_gid, h.sas, h.version, h.registered_from, h.cert_not_after, h.approved_by, h.approved_at, h.withdrawn_by, h.withdrawn_at, t.local_machine FROM browser_hosts h
+  LEFT JOIN broker_join_tokens t ON t.workspace_id = h.workspace_id AND t.id = h.join_token_id
+WHERE h.workspace_id = $1 AND ($2::text IS NULL OR h.id = $2)
+  AND ($3::text IS NULL OR h.scope = 'personal' AND h.owner_user_id = $3)
+  AND ($4::boolean OR h.status NOT IN ('removed', 'gone'))
+ORDER BY h.name, h.id LIMIT $5
 `
 
-func (q *Queries) BrowserHostList(ctx context.Context, workspaceID string) ([]BrowserHost, error) {
-	rows, err := q.db.Query(ctx, browserHostList, workspaceID)
+type BrowserHostListParams struct {
+	WorkspaceID string
+	Pick        *string
+	Owner       *string
+	Removed     bool
+	Max         int32
+}
+
+type BrowserHostListRow struct {
+	BrowserHost  BrowserHost
+	LocalMachine *string
+}
+
+// Hosts with the machine that their local token named, if any. pick, if given, picks one; owner, if given, keeps only
+// that user's personal hosts. Withdrawn hosts and those that don't come back only with removed.
+func (q *Queries) BrowserHostList(ctx context.Context, arg BrowserHostListParams) ([]BrowserHostListRow, error) {
+	rows, err := q.db.Query(ctx, browserHostList,
+		arg.WorkspaceID,
+		arg.Pick,
+		arg.Owner,
+		arg.Removed,
+		arg.Max,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []BrowserHost{}
+	items := []BrowserHostListRow{}
 	for rows.Next() {
-		var i BrowserHost
+		var i BrowserHostListRow
 		if err := rows.Scan(
-			&i.WorkspaceID,
-			&i.ID,
-			&i.Name,
-			&i.Status,
-			&i.EventsStored,
-			&i.Connection,
-			&i.CreatedAt,
-			&i.KeyID,
-			&i.IdentityPub,
-			&i.Scope,
-			&i.OwnerUserID,
-			&i.JoinTokenID,
-			&i.JoinGid,
-			&i.Sas,
-			&i.Version,
-			&i.RegisteredFrom,
-			&i.CertNotAfter,
-			&i.ApprovedBy,
-			&i.ApprovedAt,
-			&i.WithdrawnBy,
-			&i.WithdrawnAt,
+			&i.BrowserHost.WorkspaceID,
+			&i.BrowserHost.ID,
+			&i.BrowserHost.Name,
+			&i.BrowserHost.Status,
+			&i.BrowserHost.EventsStored,
+			&i.BrowserHost.Connection,
+			&i.BrowserHost.CreatedAt,
+			&i.BrowserHost.KeyID,
+			&i.BrowserHost.IdentityPub,
+			&i.BrowserHost.Scope,
+			&i.BrowserHost.OwnerUserID,
+			&i.BrowserHost.JoinTokenID,
+			&i.BrowserHost.JoinGid,
+			&i.BrowserHost.Sas,
+			&i.BrowserHost.Version,
+			&i.BrowserHost.RegisteredFrom,
+			&i.BrowserHost.CertNotAfter,
+			&i.BrowserHost.ApprovedBy,
+			&i.BrowserHost.ApprovedAt,
+			&i.BrowserHost.WithdrawnBy,
+			&i.BrowserHost.WithdrawnAt,
+			&i.LocalMachine,
 		); err != nil {
 			return nil, err
 		}
@@ -479,12 +533,14 @@ func (q *Queries) BrowserHostLock(ctx context.Context, workspaceID string, iD st
 }
 
 const browserHostPause = `-- name: BrowserHostPause :many
-UPDATE browser_hosts SET status = CASE WHEN $1::boolean THEN 'paused' ELSE 'active' END
+UPDATE browser_hosts SET status = CASE WHEN $1::boolean THEN 'paused' ELSE 'active' END,
+  connection = connection + CASE WHEN $1::boolean THEN 1 ELSE 0 END
 WHERE workspace_id = $2 AND id = $3 AND status IN ('active', 'paused')
 RETURNING workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at
 `
 
-// Pausing and resuming change nothing but whether the host is let in.
+// Pausing and resuming change nothing but whether the host is let in. A pause, a withdrawal and giving up raise the
+// number of the host's connection, so that whatever its connection of before says counts for nothing on any gateway.
 func (q *Queries) BrowserHostPause(ctx context.Context, pause bool, workspaceID string, iD string) ([]BrowserHost, error) {
 	rows, err := q.db.Query(ctx, browserHostPause, pause, workspaceID, iD)
 	if err != nil {
@@ -617,7 +673,8 @@ func (q *Queries) BrowserHostSetEvents(ctx context.Context, eventsStored int64, 
 }
 
 const browserHostWithdraw = `-- name: BrowserHostWithdraw :many
-UPDATE browser_hosts SET status = 'removed', withdrawn_by = $1::text, withdrawn_at = $2::timestamptz
+UPDATE browser_hosts SET status = 'removed', withdrawn_by = $1::text, withdrawn_at = $2::timestamptz,
+  connection = connection + 1
 WHERE workspace_id = $3 AND id = $4 AND status NOT IN ('removed', 'gone')
 RETURNING workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at
 `
@@ -1961,4 +2018,28 @@ func (q *Queries) BrowsersUnknownSet(ctx context.Context, n int32, workspaceID s
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const gatewayInstancesSeen = `-- name: GatewayInstancesSeen :many
+SELECT instance FROM gateway_instances WHERE workspace_id = $1 AND seen_at >= $2 ORDER BY instance
+`
+
+func (q *Queries) GatewayInstancesSeen(ctx context.Context, workspaceID string, since time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, gatewayInstancesSeen, workspaceID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var instance string
+		if err := rows.Scan(&instance); err != nil {
+			return nil, err
+		}
+		items = append(items, instance)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

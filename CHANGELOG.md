@@ -170,6 +170,9 @@ This will be the first public release. **There is no upgrade path from an instal
   page shows a watch that falls behind as degraded. Remove watches you don't need, or give them a longer
   `max_latency_s`. A Slack app used in several workspaces now has a budget in each. kelso no longer refuses a call because
   another connection of the same Slack app was busy.
+- A watch shows `covering_since`: from then on each change reaches it as an event or shows as a gap, so a client knows
+  when a read of the past and the watch meet. It is absent until the watch's source has polled once or its stream is up,
+  and with a broker of an earlier release: update the brokers to get it.
 - Slack and Mattermost watches report edits, deletions and reactions, added and removed. Slack's come only over Socket
   Mode and need the `reactions:read` scope for reactions; the setup guides say what is lost when a stream is down.
 - Slack drafts no longer post by themselves after their connection is removed or the member who made them leaves: kelso

@@ -429,6 +429,7 @@ func TestRetryAfterBeyondCapDegrades(t *testing.T) {
 		t.Fatalf("status after Retry-After %+v", st)
 	}
 	_, _, sts := h.gw.received()
+	sts = changes(sts)
 	if len(sts) != 2 || sts[0].GetState() != watch.StateDegraded || sts[0].GetExpectedLatencyS() < 600 ||
 		sts[1].GetState() != watch.StateOK {
 		t.Fatalf("statuses %v", sts)
@@ -601,6 +602,7 @@ func TestLapseAndRenew(t *testing.T) {
 		}
 	}
 	_, _, sts := h.gw.received()
+	sts = changes(sts)
 	if len(sts) != 1 || sts[0].GetSourceId() != gone.ID || sts[0].GetState() != watch.StateLapsed {
 		t.Fatalf("statuses %v", sts)
 	}

@@ -95,6 +95,9 @@ func (s *Scheduler) StreamState(id string, up bool) {
 	s.streams[id] = up
 }
 
+// StreamCovers implements watch.Scheduler; it records nothing.
+func (s *Scheduler) StreamCovers(string, bool) {}
+
 // Recorded returns copies of what was recorded.
 func (s *Scheduler) Recorded() (acks []*brokerv1.WatchAck, renews []*brokerv1.SourceRenew, connects int) {
 	s.mu.Lock()

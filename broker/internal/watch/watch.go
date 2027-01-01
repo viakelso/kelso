@@ -49,6 +49,8 @@ type Scheduler interface {
 	// StreamState tells the scheduler whether a source's stream is up. While it is missing or down, the scheduler
 	// polls the source at its cap; while it is up, at the manifest's reconcile cadence.
 	StreamState(sourceID string, up bool)
+	// StreamCovers tells the scheduler whether a standing stream has taken a source on, for SourceStatus.covering.
+	StreamCovers(sourceID string, up bool)
 }
 
 // StreamHost keeps the streams of a connection's manifest open for the sources that use them (WebSocket, socket

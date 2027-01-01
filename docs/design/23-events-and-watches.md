@@ -798,6 +798,34 @@ a group DM gets nothing; a channel message named for the bot reaches the user's 
 `TestNormalizeDMStreamed`, `TestNormalizeEnvelopes` (connectors/slack);
 `TestSlackDMStreamedAndPolledAreOneEvent` (gateway/internal/events).
 
+### Covering
+
+A watch shows `covering_since`: from that time on, each change of its kind reaches it as an event, or shows as a gap
+(`subscription.gap`). A client that also wants what was written before joins a read of the past to the watch there
+([39](39-long-reads.md#from-reading-to-watching)). It is the gateway's clock, read when the news arrives, so it is never
+earlier than the poll or the stream behind it.
+
+| Kind | Covers from |
+|---|---|
+| polled, with or without a stream | the end of its first poll that worked. Where the first listing is only read for where to start (cursors `etag` and `token`), the end of the whole listing |
+| read by a stream only (cursor `stream`, or a long poll) | the stream is up and has taken the source on. For a long poll: once the service has answered it |
+
+- **A gap moves it** to when the gap's batch was accepted. A source that reports a gap with every poll moves it with
+  every poll.
+- **It ends** when the source lapses or another broker takes it over, and for a kind read by a stream only while the
+  stream is down, fails or doesn't bring the source everything (`stream_shared`). A polled kind keeps it: its polls go
+  on, and after a restart of the broker they go on from the stored cursor.
+- **Only the broker that has the source can say it.** A report is checked and stored with the source's row locked, so one
+  of the broker before that arrives late changes nothing.
+- **A watch that joins a source** others had before it, is resumed, or gets other events or another subscription covers
+  from then on at the earliest. That time is set after the watch's own commit, because a batch taken in before the
+  commit passes the watch by. If that step is lost, the next round sets it.
+- **Absent** means not yet: the watch is paused, the above has not happened, or the broker is older than the field. A
+  client then waits, or reads again later. It never means that nothing is missing.
+- **Not in it** is what the broker can't see: polls that fail for longer than the service keeps its history, where the
+  service doesn't say so. Replies in a Slack thread reach `slack.message.created` only over the stream, and each connect
+  of the stream is a gap.
+
 ### Batches over the tunnel
 
 The exact limits, how a large batch is cut into chunks, and how streamed pages are receipted are in
@@ -835,6 +863,7 @@ message SourceStatus {         // BrokerFrame 14: a source's health changed
   string state = 2;            // ok, degraded (past its cap), failing (401/403, refused poll; retried every max_s × 4), lapsed
   string reason = 3;           // a short code: retry_after, backoff, poll_budget, unauthorized, ceiling_denied, …
   uint32 expected_latency_s = 4;
+  optional bool covering = 5;  // the source finds every change from now on; absent: no news (Covering)
 }
 message BudgetShare {          // BrokerFrame 17: which poll budget a connection's polls draw on
   string connection_id = 1;
@@ -848,6 +877,9 @@ state it kept from before, such as one an older broker reported); the gateway re
 `source.degraded` from it as connection status changes, and a return to `ok` from either as `source.recovered`. A
 source that leaves `failing` is proposed again: `failing` may be a proposal the broker refused while it still polls the
 source as it had it, and a report that its polls are fine doesn't answer that refusal.
+
+A change of `covering` goes out at once, and `covering` goes out again after each renewal, so that a lost report heals
+within the hour.
 
 The broker sends `BudgetShare` when a connection starts or stops sharing a budget, and at the start of each
 session for every connection that shares one or has sources (`""` for a budget of its own, so the gateway drops a
