@@ -173,3 +173,28 @@ test("held pointer moves precede later keys, wheels and scroll-button input", as
     else expect(inputs[1]?.wheel?.dy).toBe(kind === "up" ? -120 : 120);
   }
 });
+
+test("generated text sets Shift only around shifted ASCII and refuses unsupported Unicode without partial input", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  for (const sample of ["A!az", "Ж", "ü", "😀", "prefixЖ"]) {
+    const before = messages.length;
+    await page.getByLabel("Type into the browser").fill(sample);
+    if (/[^\x20-\x7e]/.test(sample)) {
+      await expect(page.getByRole("alert")).toHaveText(/Nothing was typed.*non-ASCII/);
+      expect(messages.slice(before).some((m) => m.input?.key)).toBe(false);
+    } else {
+      await expect.poll(() => messages.slice(before).filter((m) => m.input?.key).length).toBe(12);
+      let shift = false;
+      let correct = true;
+      for (const m of messages.slice(before)) {
+        const k = m.input?.key;
+        if (!k) continue;
+        if (k.keysym === 65505) shift = k.down;
+        else if (k.down && k.keysym < 256) correct &&= shift === /[A-Z!]/.test(String.fromCodePoint(k.keysym));
+      }
+      expect(correct && !shift).toBe(true);
+    }
+  }
+});
