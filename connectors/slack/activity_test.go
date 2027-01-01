@@ -618,3 +618,72 @@ func TestChannelActivityLargeProbeKeepsProgressAtRateRefusal(t *testing.T) {
 		t.Fatal("retried excluded body instead of access check")
 	}
 }
+
+// A newest subset must never advance oldest past replies Slack has not returned.
+func TestChannelActivityCompleteBoundedReplies(t *testing.T) {
+	for _, limit := range []int{1, 100} {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			r := newChannelReads(t)
+			since := r.now.Add(-time.Hour)
+			parent := r.channel.Write("", since.Add(-time.Hour), 10)
+			var want []string
+			for i := range 205 {
+				ts := r.channel.Write(parent, since.Add(time.Duration(i+1)*time.Second), 10)
+				want = append(want, activityChannel+":"+ts)
+			}
+			items, last := r.read(map[string]any{"since": since.Format(time.RFC3339), "limit": limit})
+			var got []string
+			for _, item := range items {
+				got = append(got, item.ID)
+			}
+			if !slices.Equal(got, want) || !last.Complete {
+				t.Fatalf("got %d replies, want %d, complete %v", len(got), len(want), last.Complete)
+			}
+		})
+	}
+}
+
+// A hidden deleted parent still discovers surviving replies on either side of since.
+func TestChannelActivityDeletedParentHints(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		r := newChannelReads(t)
+		since := r.now.Add(-time.Hour)
+		at := since.Add(time.Minute)
+		if before {
+			at = since.Add(-time.Hour)
+		}
+		parent := r.channel.Write("", at, 10)
+		reply := r.channel.Write(parent, since.Add(2*time.Minute), 10)
+		r.channel.RemoveParent(parent)
+		items, last := r.read(map[string]any{"since": since.Format(time.RFC3339), "limit": 1})
+		if len(items) != 1 || items[0].ID != activityChannel+":"+reply || items[0].Parent != activityChannel+":"+parent || before && !last.Complete || !before && (last.Complete || last.Omitted != 1) {
+			t.Fatalf("old parent %v: %+v, %+v", before, items, last)
+		}
+	}
+}
+
+// A beginning read omits oldest, and even an empty epoch window uses real positive equal bounds to check access.
+func TestChannelActivityBeginningAndEpochEmpty(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		r := newChannelReads(t)
+		r.channel.Write("", r.now.Add(-time.Hour), 10)
+		in := map[string]any{"since": "1970-01-01T00:00:00Z"}
+		if empty {
+			in["until"] = in["since"]
+		}
+		items, last := r.read(in)
+		want := 1
+		if empty {
+			want = 0
+		}
+		if len(items) != want || !last.Complete {
+			t.Fatalf("empty %v: %+v, %+v", empty, items, last)
+		}
+		for _, req := range r.requests {
+			q := req.URL.Query()
+			if q.Get("oldest") == "0.000000" || empty && (q.Get("oldest") == "" || q.Get("oldest") != q.Get("latest")) {
+				t.Fatalf("bounds: %s", req.URL.RawQuery)
+			}
+		}
+	}
+}

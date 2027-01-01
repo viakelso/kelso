@@ -107,9 +107,12 @@ func (a *SlackActivity) Broadcast(ts string) {
 	}
 }
 
-// RemoveParent leaves orphaned replies available for observations of Slack's deletion behavior.
+// RemoveParent preserves Slack's hidden discovery entry and surviving thread hints.
 func (a *SlackActivity) RemoveParent(ts string) {
 	a.s.mu.Lock()
 	defer a.s.mu.Unlock()
-	a.s.messages[a.channel] = slices.DeleteFunc(a.s.messages[a.channel], func(m SlackMessage) bool { return m.TS == ts })
+	if m := a.s.message(a.channel, ts); m != nil {
+		m.Hidden, m.Subtype, m.Text = true, "tombstone", ""
+		m.Blocks, m.Attachments = nil, nil
+	}
 }

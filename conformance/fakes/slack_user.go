@@ -6,6 +6,7 @@ package fakes
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -420,8 +421,8 @@ func (s *Slack) LastRead(user, channel string) string {
 	return s.lastRead[user+"/"+channel]
 }
 
-// threadPage counts the parent against limit on the first cursor page, even outside the time range.
-// A new time query repeats it; cursor pages continue through the remaining replies.
+// Slack repeats the parent outside the reply limit and bounds on every page.
+// A latest bound selects the newest replies; oldest alone selects the earliest.
 func threadPage(msgs []SlackMessage, ts string, p map[string][]string) ([]SlackMessage, string, bool) {
 	var parent *SlackMessage
 	var replies []SlackMessage
@@ -444,11 +445,18 @@ func threadPage(msgs []SlackMessage, ts string, p map[string][]string) ([]SlackM
 		p = clonedParams(p)
 		p["limit"] = []string{"1000"}
 	}
-	items := replies
-	if parent != nil {
-		items = append([]SlackMessage{*parent}, replies...)
+	oldest, latest := url.Values(p).Get("oldest"), url.Values(p).Get("latest")
+	newest := latest != "" && latest != "0" || oldest == "" || oldest == "0"
+	if newest {
+		slices.Reverse(replies)
 	}
-	page, next := cursorPage(items, p)
+	page, next := cursorPage(replies, p)
+	if newest {
+		slices.Reverse(page)
+	}
+	if parent != nil {
+		page = append([]SlackMessage{*parent}, page...)
+	}
 	return page, next, true
 }
 

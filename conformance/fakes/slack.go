@@ -83,6 +83,7 @@ type SlackChannel struct {
 type SlackMessage struct {
 	Type        string           `json:"type"`
 	Subtype     string           `json:"subtype,omitempty"`
+	Hidden      bool             `json:"hidden,omitempty"`
 	User        string           `json:"user,omitempty"`
 	BotID       string           `json:"bot_id,omitempty"`
 	Text        string           `json:"text"`
@@ -379,6 +380,10 @@ func (s *Slack) conversationsHistory(w http.ResponseWriter, r *http.Request, g G
 	}
 	var top []SlackMessage
 	p := params(r)
+	if oldest := p.Get("oldest"); oldest != "" && oldest != "0" && strings.Trim(oldest, "0.") == "" {
+		slackErr(w, "invalid_ts_oldest")
+		return
+	}
 	msgs := s.messages[c.ID]
 	for i := len(msgs) - 1; i >= 0; i-- { // newest first, thread replies excluded unless sent to the channel
 		m := msgs[i]
@@ -387,7 +392,7 @@ func (s *Slack) conversationsHistory(w http.ResponseWriter, r *http.Request, g G
 		}
 	}
 	items, next := cursorPage(top, p)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "messages": items, "has_more": next != "", "response_metadata": map[string]string{"next_cursor": next}})
+	writeSlackPage(w, items, next)
 }
 
 func (s *Slack) conversationsReplies(w http.ResponseWriter, r *http.Request, g Grant) {
@@ -401,8 +406,15 @@ func (s *Slack) conversationsReplies(w http.ResponseWriter, r *http.Request, g G
 		slackErr(w, "thread_not_found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "messages": out, "has_more": next != "",
-		"response_metadata": map[string]string{"next_cursor": next}})
+	writeSlackPage(w, out, next)
+}
+
+func writeSlackPage(w http.ResponseWriter, messages []SlackMessage, next string) {
+	body := map[string]any{"ok": true, "messages": messages, "has_more": next != ""}
+	if next != "" {
+		body["response_metadata"] = map[string]string{"next_cursor": next}
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Slack) chatPostMessage(w http.ResponseWriter, r *http.Request, g Grant) {
@@ -439,12 +451,12 @@ func inWindow(ts string, p map[string][]string) bool {
 		return ""
 	}
 	incl := get("inclusive") == "true" || get("inclusive") == "1"
-	if o := get("oldest"); o != "" {
+	if o := get("oldest"); o != "" && o != "0" {
 		if c := cmpTS(ts, o); c < 0 || (c == 0 && !incl) {
 			return false
 		}
 	}
-	if l := get("latest"); l != "" {
+	if l := get("latest"); l != "" && l != "0" {
 		if c := cmpTS(ts, l); c > 0 || (c == 0 && !incl) {
 			return false
 		}

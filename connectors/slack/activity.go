@@ -159,8 +159,12 @@ type slackActivity struct {
 var errActivityThreadGone = errors.New("slack: the recorded thread is gone")
 
 func (a *slackActivity) page(path string, r slackRange, parent string, size int) ([]activityMessage, bool, error) {
+	oldest := ""
+	if r.At > 1 {
+		oldest = slackStamp(r.At - 1)
+	}
 	req := a.t.Request("GET", path, kit.Query("channel", a.channel), kit.QueryIf("ts", parent),
-		kit.Query("oldest", slackStamp(max(0, r.At-1))), kit.Query("latest", slackStamp(max(1, r.To))), kit.Query("limit", size))
+		kit.QueryIf("oldest", oldest), kit.Query("latest", slackStamp(max(1, r.To))), kit.Query("limit", size))
 	resp, err := a.t.DoRaw(req)
 	if err != nil {
 		return nil, false, err
@@ -225,9 +229,9 @@ func (a *slackActivity) read() error {
 		var messages []activityMessage
 		more := s.Older
 		var err error
-		if s.Older {
+		if s.Older || boundary(w.Since) >= boundary(w.Until) {
 			// Equal exclusive bounds establish access without reading the excluded body again.
-			_, _, err = a.page("/conversations.history", slackRange{At: boundary(w.Since) + 1, To: boundary(w.Since)}, "", 1)
+			_, _, err = a.page("/conversations.history", slackRange{At: max(1, boundary(w.Since)) + 1, To: max(1, boundary(w.Since))}, "", 1)
 		} else {
 			messages, more, err = a.page("/conversations.history", newSlackRange(0, max(1, from)), "", 1)
 			if errors.Is(err, kit.ErrResponseTooLarge) {
@@ -310,7 +314,7 @@ func (a *slackActivity) read() error {
 			return kit.ErrUpstreamBody
 		}
 		s.Range.At = at + 1
-		if m.Hidden || m.Type != "" && m.Type != "message" {
+		if m.Type != "" && m.Type != "message" {
 			a.t.Withhold(s, "")
 			continue
 		}
@@ -331,7 +335,9 @@ func (a *slackActivity) read() error {
 			if readThread {
 				s.Thread = &slackThreadAt{TS: parent, Range: newSlackRange(boundary(w.Since), boundary(w.Until))}
 			}
-			if err := a.t.Give(a.item(m), s, a.within(s)); err != nil {
+			if m.Hidden {
+				a.t.Withhold(s, a.within(s))
+			} else if err := a.t.Give(a.item(m), s, a.within(s)); err != nil {
 				return err
 			}
 		}
@@ -370,9 +376,9 @@ func (a *slackActivity) thread(s slackActivityAt) error {
 	}
 	var messages []activityMessage
 	var more bool
-	_, err := a.t.Fetch(99, func(size int) error {
+	_, err := a.t.Fetch(100, func(size int) error {
 		var err error
-		messages, more, err = a.page("/conversations.replies", *r, s.Thread.TS, size+1)
+		messages, more, err = a.page("/conversations.replies", *r, s.Thread.TS, size)
 		return err
 	})
 	if errors.Is(err, errActivityThreadGone) {
@@ -404,7 +410,15 @@ func (a *slackActivity) thread(s slackActivityAt) error {
 	if err != nil {
 		return err
 	}
-	before := r.At
+	// With latest set Slack selects the newest subset, even though it sorts that subset ascending.
+	// Emit only complete time slices, so advancing oldest cannot skip unseen earlier replies.
+	if more {
+		if !r.narrow() {
+			return kit.ErrUpstreamBody
+		}
+		a.t.Move(s, a.within(s))
+		return nil
+	}
 	for _, m := range messages {
 		if m.TS == s.Thread.TS {
 			continue
@@ -426,11 +440,7 @@ func (a *slackActivity) thread(s slackActivityAt) error {
 			return err
 		}
 	}
-	if !more {
-		r.next(end)
-	} else if r.At == before && !r.narrow() {
-		return kit.ErrUpstreamBody
-	}
+	r.next(end)
 	if r.At >= end {
 		s.Thread = nil
 	}

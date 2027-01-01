@@ -50,7 +50,7 @@
     {
       "method": "GET",
       "status": 200,
-      "url": "https://slack.com/api/conversations.history?channel=C0KELSOGEN&latest=1759449600.000000&limit=1&oldest=0.000000"
+      "url": "https://slack.com/api/conversations.history?channel=C0KELSOGEN&latest=1759449600.000000&limit=1"
     },
     {
       "method": "GET",
