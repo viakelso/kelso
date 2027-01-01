@@ -19,7 +19,9 @@ func TestLinkOfAnotherWorkspaceSendsNothingOfIt(t *testing.T) {
 	}{
 		{"another team", "https://app.slack.com/client/T0OTHERWS1/" + general, "invalid_input", 0},
 		{"another address", "https://other.slack.com/archives/" + general, "invalid_input", 1},
-		{"the browser's own address as a workspace", "https://app.slack.com/archives/" + general, "invalid_input", 1},
+		{"the browser's own address as a workspace", "https://app.slack.com/archives/" + general, "invalid_input", 0},
+		{"an organisation's address", "https://acme.enterprise.slack.com/archives/" + general, "invalid_input", 1},
+		{"an organisation in the browser", "https://app.slack.com/client/E0KELSOORG/" + general, "invalid_input", 0},
 		{"a path that a browser changes", "https://kelso-test.slack.com/archives/" + general + "/../C0KELSOFIN", "invalid_input", 0},
 		{"its own team", "https://app.slack.com/client/T0KELSO01/" + general, "", 1},
 		{"its own address", "https://kelso-test.slack.com/archives/" + general, "", 2},

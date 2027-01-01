@@ -130,7 +130,11 @@ func TestLintRules(t *testing.T) {
 		{"op_raw_reads", func(m *Manifest) {
 			longList(m, []string{"github.issue.get"}).Covers = []string{"github.issue.get", "github.issue.list"}
 		}}, // one that no route returns
-		{"op_raw_reads", func(m *Manifest) { op(m, "github.issue.get").Routes[0].RawReads = []string{"github.repo.get"} }}, // not itself
+		{"op_raw_reads", func(m *Manifest) { op(m, "github.issue.get").Routes[0].RawReads = []string{"github.repo.get"} }}, // not itself, and the other has another route
+		{"op_raw_reads", func(m *Manifest) {
+			o := op(m, "github.issue.get")
+			o.Routes = append(o.Routes, Route{Method: "GET", Path: op(m, "github.repo.get").Routes[0].Path, RawReads: []string{"github.repo.get", "github.issue.list"}})
+		}}, // not itself, and only one of the others has the route
 		{"op_raw_reads", func(m *Manifest) {
 			op(m, "github.issue.get").Routes[0].RawReads = []string{"github.issue.get", "github.issue.comment.create"}
 		}}, // a write among them
@@ -456,6 +460,9 @@ func TestLintRawReads(t *testing.T) {
 	longList(&m, []string{"github.issue.get"})
 	list := slices.IndexFunc(m.Ops, func(o Op) bool { return o.ID == "github.issue.list" })
 	m.Ops[list].Routes[0].RawReads = []string{"github.issue.list", "github.issue.get"}
+	get := slices.IndexFunc(m.Ops, func(o Op) bool { return o.ID == "github.issue.get" })
+	// One that asks on its way for what another read's route gives leaves itself out there.
+	m.Ops[list].Routes = append(m.Ops[list].Routes, Route{Method: "GET", Path: m.Ops[get].Routes[0].Path, RawReads: []string{"github.issue.get"}})
 	for _, f := range Lint(m) {
 		if f.Code == "op_raw_reads" {
 			t.Errorf("%+v", f)

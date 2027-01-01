@@ -296,8 +296,10 @@ runs no connector code, so a watch kind is data only:
   op. A raw request on the route counts as all of those reads and what they cover, not as the long read, for the policy and
   for the operations that a token or a ceiling allows, also where the route of another op fits the path. Lint
   refuses a route without it, and a covered read that no route returns;
-- `raw_reads` also on a route of another read where a raw request can return more than the op does: it names the op and the other
-  reads of the connector. Google Drive answers a file's details and, with `alt=media`, its content on one path, so a raw
+- `raw_reads` also on a route of another read, in two cases. An op that asks for something on its way, as `slack.link.resolve`
+  asks who the connection is, names the reads that have the same route and not itself: a raw request there gives what those
+  give, so the rules on the op don't hold for it. Where a raw request can return more than the op does, it names the op and the
+  other reads of the connector. Google Drive answers a file's details and, with `alt=media`, its content on one path, so a raw
   request there counts as both, and whoever may have only the details can't fetch the content. So do a request for a revision
   of a file, which has its content too, and one for its comments, which quote it. The refusal names the operations,
   so that the caller can call the one it may;
@@ -1011,15 +1013,19 @@ comes from the link's text alone: that it exists, and that the account may read 
 | `github.link.resolve` | `id`, `full_name`, `owner`, `name`, `visibility` | `kind`: `repo`, `issue`, `pull`, `comment`, `review`, `review_comment` or `other`; `number`, `item_id`. GitHub opens the address of an issue for a pull request too, so `issue` and `pull` are what the link says |
 | `slack.link.resolve` | `channel`, `name`, `creator`, `channel_kind`, `user`, `is_member` | `kind`: `channel`, `message`, `reply` or `other`; `ts`, `thread_ts` |
 
-`other` is something else in the place, such as a file. White space around the link, `<…>` and a marked text (`:~:`) are
-left off. A link without a repository (`/orgs/…`, `/settings/…`) is refused before anything is sent, and so is one whose
-path a browser changes before it opens it (`..`, an empty part). The summary names the place, never the link, whose
-query can hold a token. A link from before a repository was renamed or moved is `not_found`, although a browser still
-opens it: GitHub's redirect isn't followed, and the rules were asked about the old name.
+`other` is something else in the place, such as a file in a repository. What often comes with a pasted link is left off:
+white space around it, `<…>` and a name after `|` in those, a full stop or a bracket of the sentence it stood in, and a
+marked text (`:~:`). A full stop right after a repository's name stays, because a name can end in one. `&amp;` in the
+query is read as `&`. A link without a repository (`/orgs/…`, `/settings/…`) is refused before anything is sent, and so
+is one whose path a browser changes before it opens it (`..`, an empty part). The summary names the place, never the
+link, whose query can hold a token. A link from before a repository was renamed or moved is `not_found`, although a
+browser still opens it: GitHub's redirect isn't followed, and the rules were asked about the old name.
 
-A Slack link of an organisation's own address (`acme.enterprise.slack.com`) works only where that is the address of the
-connection's workspace. Its parts must fit together: a link that names two conversations, or a thread that begins after
-its reply, is refused.
+A Slack link of an organisation (`acme.enterprise.slack.com`, or `E…` in the browser's address) works only where the
+connection itself is known by that. Otherwise kelso can't tell whether it is of the connection's workspace, and the
+refusal says so and how to read the conversation by its id. It says the same where Slack gives no address of the
+connection's own. Links to files, canvases and profiles aren't taken. The parts of a link must fit together: a link that
+names two conversations, or a thread that begins after its reply, is refused, and so is one whose message isn't one.
 
 ### Links between items
 

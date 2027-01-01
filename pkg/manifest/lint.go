@@ -962,15 +962,16 @@ func (l *linter) opRawAnswersWith(p string, op Op) {
 
 // lintRawReads checks raw_reads: every route of a long read has it, it names only reads the op covers, and the routes
 // together name or cover all of them. Another read has it on a route where a raw request can return more than the op does, and
-// names itself among them. A missing one would let a raw request past a rule on what it returns.
+// names itself among them, unless every read it names has the same route: those say what a request there returns, and the op
+// uses it only on its way. A missing one would let a raw request past a rule on what it returns.
 func (l *linter) lintRawReads(p string, op Op) {
 	named := map[string]bool{}
 	for j, rt := range op.Routes {
 		rp := fmt.Sprintf("%s.routes[%d].raw_reads", p, j)
 		switch {
 		case !op.LongRead && len(rt.RawReads) > 0:
-			if op.Kind != KindRead || !slices.Contains(rt.RawReads, op.ID) {
-				l.add(rp, "op_raw_reads", "raw_reads are of a read, and name it too")
+			if op.Kind != KindRead || !slices.Contains(rt.RawReads, op.ID) && !l.allHaveRoute(rt.RawReads, rt) {
+				l.add(rp, "op_raw_reads", "raw_reads are of a read, and name it too or only reads that have the same route")
 			}
 			for _, id := range rt.RawReads {
 				if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == id && o.Kind == KindRead }) {
@@ -996,6 +997,19 @@ func (l *linter) lintRawReads(p string, op Op) {
 			l.add(p+".covers", "op_raw_reads", "no route names %q, or a read that covers it, in raw_reads", c)
 		}
 	}
+}
+
+// allHaveRoute reports whether each op of ids has route rt itself, without raw_reads of its own.
+func (l *linter) allHaveRoute(ids []string, rt Route) bool {
+	rt.RawReads = nil
+	for _, id := range ids {
+		if !slices.ContainsFunc(l.m.Ops, func(o Op) bool {
+			return o.ID == id && slices.ContainsFunc(o.Routes, func(r Route) bool { return sameRoute(r, rt) })
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // coversReach reports whether op id from covers op id to, through any number of steps.
