@@ -443,6 +443,13 @@ broker CA that lasts 24 hours, renews itself and is kept on the worker's own vol
 **What a key may do follows from the records:** a worker's key opens only the link of browser workers, a broker's or a
 pool's key never opens it, and no key is both: whichever registers a key first has it for good, also when two do at once.
 A key that isn't in the records, or is there as something else, is refused on every link, and tests try each way.
+**Who may let a worker in is read when it counts:** when the token is made, when a worker is approved, and when the key
+registers, the gateway reads in that same transaction whether the person who made the token, or who approves, is still
+an active member who may manage such a worker (an owner or admin for a shared one, the owner for a personal one). A
+token's session or an earlier step-up doesn't count. A worker is found by its key, not by the name the token asks for:
+a token takes over the worker of its key only if its maker may manage that worker, so a copy of somebody else's key
+and a token for a new name take nothing over. Running the setup again on one's own worker, also under another name,
+stays one touch.
 
 Two things don't carry over from a broker, and one does:
 

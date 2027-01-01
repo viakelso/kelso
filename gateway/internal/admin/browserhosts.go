@@ -75,7 +75,7 @@ func (a *Admin) CreateBrowserHostToken(ctx context.Context, req gen.CreateBrowse
 	}); err != nil {
 		return nil, err
 	}
-	tok, err := hs.NewHostToken(ctx, a.cfg.Workspace, p.ID, t, 0)
+	tok, err := hs.NewHostToken(ctx, a.cfg.Workspace, p.Root(), t, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (a *Admin) ApproveBrowserHost(ctx context.Context, req gen.ApproveBrowserHo
 		return nil, kelso.New(problem.InvalidInput, "code")
 	}
 	h, _, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
-		return hs.ApproveHost(ctx, a.cfg.Workspace, req.Host, req.Body.Code, p.ID)
+		return hs.ApproveHost(ctx, a.cfg.Workspace, req.Host, req.Body.Code, p.Root())
 	})
 	if err != nil {
 		return nil, err
