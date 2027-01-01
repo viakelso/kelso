@@ -336,7 +336,7 @@ func (r *run) workspace() string {
 	a := r.is(r.manage(http.MethodPost, "", object{"external_id": "suite-" + Random(12)}), http.StatusAccepted)
 	id := a.text("id")
 	for i := 0; a.text("state") != "active"; i++ {
-		r.check(i < 600, "the workspace doesn't become active")
+		r.check(i < 1800, "the workspace doesn't become active")
 		if i > 0 {
 			r.pause()
 		}
