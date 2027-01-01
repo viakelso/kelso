@@ -15,7 +15,9 @@ import (
 // CutChannel carries to every gateway process on the database that a host's connection must end ("cut <workspace> <host>
 // <request> <number>": every connection numbered below number), and each process's word that it has ended it there
 // ("done <workspace> <request> <instance>"). A host may be connected to any of them, and the one that is asked to pause
-// or withdraw it doesn't know which.
+// or withdraw it doesn't know which. It also carries the order to delete the profiles of the workspace on a host ("delete
+// <workspace> <host> <request> <deletion>") and the host's answer ("deleted <workspace> <request> <profiles> <failed>",
+// failed the parts that are left, joined by commas, or "-"): DeleteProfiles.
 const CutChannel = "browser_host_cut"
 
 // AllOthers is CutEverywhere's word for every other gateway process.
@@ -116,6 +118,20 @@ func (s *Service) Heard(payload string) {
 				s.cfg.Log.Warn("browser host: can't say that its connection is cut", "host", f[2], "err", err.Error())
 			}
 		}()
+	case len(f) == 5 && f[0] == "delete" && f[1] == string(s.cfg.Workspace):
+		if deletion, err := strconv.ParseInt(f[4], 10, 64); err == nil {
+			go s.deleteHere(f[2], f[3], deletion)
+		}
+	case len(f) == 5 && f[0] == "deleted" && f[1] == string(s.cfg.Workspace):
+		s.mu.Lock()
+		answer := s.deletes[f[2]]
+		s.mu.Unlock()
+		if answer != nil {
+			select {
+			case answer <- f[3] + " " + f[4]:
+			default:
+			}
+		}
 	case len(f) == 4 && f[0] == "done" && f[1] == string(s.cfg.Workspace):
 		s.mu.Lock()
 		heard := s.cuts[f[2]]

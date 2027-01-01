@@ -9503,6 +9503,9 @@ type SignedInDevice struct {
 	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
 	AppName *string `json:"app_name,omitempty"`
 
+	// AwaitsKey Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
 	// Bundles Agents: the access bundles it was authorized from, as far as the page or the command line said so.
 	Bundles  *[]NamedRef `json:"bundles,omitempty"`
 	ClientId *string     `json:"client_id,omitempty"`
@@ -12983,7 +12986,7 @@ type ServerInterface interface {
 	// PauseWatch Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
 	// (POST /v1/watches/{watch}/pause)
 	PauseWatch(w http.ResponseWriter, r *http.Request, watch WatchPath)
-	// ResumeWatch Resume a paused watch (policy is evaluated again; only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 	// (POST /v1/watches/{watch}/resume)
 	ResumeWatch(w http.ResponseWriter, r *http.Request, watch WatchPath)
 }
@@ -32814,7 +32817,7 @@ type StrictServerInterface interface {
 	// PauseWatch Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
 	// (POST /v1/watches/{watch}/pause)
 	PauseWatch(ctx context.Context, request PauseWatchRequestObject) (PauseWatchResponseObject, error)
-	// ResumeWatch Resume a paused watch (policy is evaluated again; only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
 	// (POST /v1/watches/{watch}/resume)
 	ResumeWatch(ctx context.Context, request ResumeWatchRequestObject) (ResumeWatchResponseObject, error)
 }

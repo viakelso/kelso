@@ -120,6 +120,8 @@ Whoever can still sign in keeps their account, in a workspace or not. A disabled
   id of its own, and an existing one joins only by a confirmation with one of its passkeys, which has to be there still when it is
   checked. An account with a passkey isn't waiting, so that confirmation would have to be 30 days old. Even then the member
   would keep their membership: writing its index row makes the account again if it is missing, and an enrol code gives a way in.
+- **An account that can't be removed doesn't hold up the others.** Its next try is put off before each one, by 5 minutes and then for
+  longer each time, up to an hour. Until it is gone, the log names its id and since when it is due.
 - **The operator sees it before it happens:** `kelso-gateway admin unreachable-accounts` lists how many accounts may be removed,
   which, and the earliest time for each. They are candidates by the identity side's index; the workspaces are asked only before a
   removal. The gateway also logs a warning when it finds new ones.
@@ -641,7 +643,7 @@ named after the install's own (`<schema>_identity`, `public_identity` by default
 | `workspace_directory` | workspace id and when it was listed; planned: slug, display name, sign-in summary (passkeys accepted, provider display names, discovery on/off), verified domains with discovery on |
 | `gateway_leases` | the running gateway processes: a random id each, and until when it counts as running ([16](16-operations.md#background-work)) |
 | `webauthn_ceremonies` | sign-in and registration challenges that run before a workspace is known |
-| `unreachable_accounts` | accounts that belong to no workspace and that nobody can sign in to, since when, and how much of that time counts ([Accounts nobody can reach](#accounts-nobody-can-reach)) |
+| `unreachable_accounts` | accounts that belong to no workspace and that nobody can sign in to, since when, how much of that time counts, and the next try to remove them ([Accounts nobody can reach](#accounts-nobody-can-reach)) |
 | `credential_locators` | the public `<id>` of an opaque credential (refresh token, PAT, join token, invite, enrol code, device code), its kind and workspace id; never a secret or its hash |
 | `managing_apps`, `managing_app_keys` | the apps that may run workspaces, with ceiling and stop, and their public keys, retired ones included ([37](37-managed-workspaces.md#the-ceiling-and-the-stop)) |
 | `managing_app_jtis`, `managing_app_counts` | the signatures an app has used, until they can't be accepted any more, and whom and what its hourly limits have counted, as hashes ([37](37-managed-workspaces.md#keys)) |

@@ -246,6 +246,54 @@ func (b *Backend) DeleteProfile(ctx context.Context, profile string) error {
 	return err
 }
 
+// DeleteAll implements backend.Backend. It also removes what sessions left when their removal failed: containers,
+// networks and folders.
+func (b *Backend) DeleteAll(ctx context.Context) ([]string, error) {
+	b.mu.Lock()
+	busy := len(b.busy) > 0
+	b.mu.Unlock()
+	if busy {
+		return nil, backend.ErrBusy
+	}
+	if err := b.remove(ctx, sessionLabel); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(b.sockets())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			if err := os.RemoveAll(filepath.Join(b.sockets(), e.Name())); err != nil {
+				return nil, err
+			}
+		}
+	}
+	var deleted []string
+	for range 2 { // the second list shows that none is left
+		out, err := docker(ctx, "volume", "ls", "-q", "--filter", "label="+hostLabel+"="+b.cfg.Name)
+		if err != nil {
+			return deleted, err
+		}
+		var left []string
+		for _, v := range strings.Fields(out) {
+			if profile, ok := strings.CutPrefix(v, b.volume("")); ok {
+				left = append(left, profile)
+			}
+		}
+		if len(left) == 0 {
+			return deleted, nil
+		}
+		for _, profile := range left {
+			if err := b.DeleteProfile(ctx, profile); err != nil {
+				return deleted, err
+			}
+			deleted = append(deleted, profile)
+		}
+	}
+	return deleted, errors.New("containers: volumes of profiles are still there")
+}
+
 // remove removes this host's containers and networks with a label, and returns nil only when Docker says that none is
 // left.
 func (b *Backend) remove(ctx context.Context, label string) error {

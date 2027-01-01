@@ -1,0 +1,27 @@
+{
+  "args": {
+    "link": "https://github.com/kelso-test/widgets/%2E./other/issues/7"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the link's path has empty parts, dots or characters that a browser changes before it opens the link; give the address that the browser shows"
+  },
+  "input": {
+    "link": "https://github.com/kelso-test/widgets/%2E./other/issues/7"
+  },
+  "op": "github.link.resolve@1",
+  "requests": [],
+  "summary": "Find what a link into kelso-test/widgets points to",
+  "targets": {
+    "name": [
+      "widgets"
+    ],
+    "owner": [
+      "kelso-test"
+    ],
+    "repo": [
+      "kelso-test/widgets"
+    ]
+  }
+}

@@ -101,6 +101,7 @@ const opTitles: Record<string, string> = {
   "github.user.get": "Get the authenticated user",
   "github.repo.list": "List repositories",
   "github.repo.get": "Get a repository",
+  "github.link.resolve": "Find what a link (URL) points to",
   "github.repo.activity.list": "Read a repository's activity since a time",
   "github.repo.delete": "Delete a repository",
   "github.issue.list": "List issues",
@@ -1660,6 +1661,14 @@ export function handlers(w: World) {
     w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, reach: picked ? "fixed" : "all", ...made(a.id), ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
     return { agent: a, scopes, ...reach, session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
   });
+  route("POST", "/v1/agents/{agent}/reset", { stepUp: true, status: 201 }, (c) => {
+    const d = w.signedIn.find((x) => x.id === c.params.agent && x.kind === "agent");
+    if (!d) throw new MockError(404, "not_found", "agent");
+    if (!d.access) throw new MockError(409, "conflict", "the agent has no login of its own, or it has ended: give it a new one");
+    d.awaits_key = true;
+    for (const x of w.appsWorld.watches.values()) if (x.owner === d.id) Object.assign(x, { status: "paused", paused_reason: "reset" });
+    return { code: "BCDF-GHJK", expires_at: iso(Date.now() + 10 * 60e3) } satisfies S["AgentKeyCode"];
+  });
   route("DELETE", "/v1/agents/{agent}", { status: 204 }, (c) => {
     if (!w.agents.delete(c.params.agent!)) throw new MockError(404, "not_found");
     w.signedIn = w.signedIn.filter((d) => d.id !== c.params.agent);
@@ -1709,7 +1718,7 @@ export function handlers(w: World) {
     return { items, complete, pending: 0, ...(complete ? {} : { next: String(items[items.length - 1]!.seq) }) };
   });
 
-  appRoutes(w.appsWorld, w, () => [...w.connections.values()], route);
+  appRoutes(w.appsWorld, w, () => [...w.connections.values()], route, (agent) => w.signedIn.some((d) => d.id === agent && d.awaits_key === true));
   const team = teamRoutes(w.team, w, route);
   changeSetRoutes(
     w.changeSets,
@@ -1788,7 +1797,9 @@ export function handlers(w: World) {
       return json({});
     }),
     http.post("*/__mock/signed-in", async ({ request }) => {
-      const b = (await request.json()) as { items?: S["SignedInDevice"][]; ended?: S["EndedAccess"][] };
+      const b = (await request.json()) as { items?: S["SignedInDevice"][]; ended?: S["EndedAccess"][]; watches?: S["Watch"][] };
+      for (const x of b.watches ?? []) w.appsWorld.watches.set(x.id, x);
+      for (const x of b.items ?? []) if (!x.awaits_key) w.signedIn = w.signedIn.filter((d) => d.id !== x.id);
       w.ended.push(...(b.ended ?? []));
       w.signedIn.push(...(b.items ?? []).map((d) => (d.parent === "me" ? { ...d, parent: w.user } : d)));
       return json({});

@@ -852,6 +852,8 @@ Two examples, in hours. In both, the use at hour 23 must not be lost:
   shown stays the true one. A chosen or an absolute end isn't moved, an access that was over before the pause stays over, and
   a client that sends bearer tokens still has to renew once a day. The stored time never goes back: a start with a clock
   that is behind counts no pause. A database restored from a backup counts as a pause since the backup.
+  The pause is added to all accesses at once, so while another transaction holds one of them, the round marks no access as ended
+  and signs no device out. Going on without it could end accesses too early; those that are over are refused all the same.
 - **A use is written only while the access lives,** on its locked row, so a use and an end at the same time have one
   order. A change of limits has an order too, against every access it judges: a use is either recorded before it, under
   the old limits, and seen by it, or after it, under the new ones.
@@ -1016,8 +1018,7 @@ Otherwise it fails as today, nothing is sent, and the reason is given.
 
 ### Resetting an agent's credentials
 
-**Built:** the reset, the code and the new key, in the API. **Not built yet:** the button and the list in the web admin, the
-command that enters the code, and the person's yes to a paused watch. Until then the agent deletes such a watch and makes a new one.
+**Built:** on the Devices page and with `kelso agent key`.
 
 For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the web or after
 `kelso login --admin`, with a [confirmation](#confirmations) that names the agent and says what stops at once and what stays.
@@ -1030,16 +1031,19 @@ reset them: whoever redeems the code acts for that person, also on their persona
    taint and confidentiality mark. It **waits for a key:** no token names it, none is given for it, and every check refuses it
    (`token_families.awaits_key`). The person gets a code: 8 characters, single use, good for 10 minutes, stored as a hash. After
    five wrong ones it is over.
-2. **The agent's machine** makes a new key and redeems the code with a proof by that key (`POST /v1/agents/{agent}/key`). The
+2. **The agent's machine** makes a new key and redeems the code with a proof by that key: `kelso agent key`, which asks for the
+   code and replaces the login in the agent's directory, or `POST /v1/agents/{agent}/key`. The command sends the code only to a
+   gateway whose identity is pinned or named, and refuses a directory whose login still works. The
    accesses are bound to it, and get new tokens for the same resources in the same line of sessions. The old key is refused.
 3. **What was begun under the old key** belongs to a family that is revoked, so the checks that ask whether an access lives refuse
    it for good, also when the agent has a new key long since: a running call before its next order, a stream, a held approval, a
    file link. No check has to know of resets.
 4. **The page lists what the agent had set up,** its watches, with the time each was made. Whoever had the old key may have made
    some of them. The reset marks them all in its transaction (`watches.before_reset`), also those whose login had ended before,
-   and they pause with the reason `reset`. They go on when the person says so, and not before: nobody
-   [takes them over](#the-live-check), and the agent can't resume or change them. Whatever writes that a watch goes on asks for the
-   mark in that same statement, since the reset may come after the watch was chosen.
+   and they pause with the reason `reset`, also those that were paused before. They go on when the person says so in their web
+   session, and not before: nobody [takes them over](#the-live-check), and the agent can't resume or change them. The policy
+   decides then for the access that has the new key and reaches the connection. Whatever else writes that a watch goes
+   on asks for the mark in that same statement, since the reset may come after the watch was chosen.
 
 - **Why the key in the agent's record isn't enough:** each token family has a key of its own, and that is the one a
   request is checked against. Changing only the record would leave the old tokens working.
@@ -1179,7 +1183,6 @@ Done once, in the migration, and not again at a later start:
 |---|---|
 | a stricter limit that applies by itself after 7 days | the command that shows the number and applies it |
 | shortening long lines of sessions | walking along them |
-| the web admin's part of [the reset](#resetting-an-agents-credentials) and its command | the API; or ending the access and authorizing the agent anew |
 
 ### Tests that the build has to bring
 

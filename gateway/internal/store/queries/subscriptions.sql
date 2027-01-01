@@ -245,9 +245,11 @@ WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND po
 -- name: EventExpiredSubs :many
 -- Subscriptions with events whose time is up (the sweeper then expires each under its row lock). A gap event no
 -- reader has been given doesn't expire on its own (it is carried into the next gap when other events expire), so it
--- doesn't name its subscription here.
+-- doesn't name its subscription here. From an id on, so that those that can't be expired aren't read again and again.
 SELECT DISTINCT subscription_id FROM event_queue
 WHERE workspace_id = @workspace_id AND expires_at <= @now AND NOT (type = 'subscription.gap' AND deliveries = 0)
+  AND subscription_id > @after
+ORDER BY subscription_id
 LIMIT @lim;
 
 -- name: EventExpireSub :many

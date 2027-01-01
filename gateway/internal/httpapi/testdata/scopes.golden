@@ -183,7 +183,7 @@ ResetAgentKey -
 RestoreManagedWorkspace workspaces:manage
 ResumeBrowserHost admin:brokers admin:personal_connections
 ResumeManagedWorkspace workspaces:manage
-ResumeWatch events:watch
+ResumeWatch events:watch events:read
 RetireManagingAppKey workspaces:manage
 RevokeBroker admin:brokers
 RevokeInvite admin:users

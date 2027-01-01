@@ -1743,9 +1743,9 @@ func (q *Queries) WatchSubscriptionsLock(ctx context.Context, workspaceID string
 const watchUpdate = `-- name: WatchUpdate :execrows
 UPDATE watches w SET events = $1::text[], subscription_id = $2::text, source_id = $3,
                    cap_s = $4, max_latency_s = $5, principal = $6, policy_decision = $7,
-                   policy_version = $8::bytea, managed_epoch = $9, updated_at = $10,
+                   policy_version = $8::bytea, managed_epoch = $9, before_reset = false, updated_at = $10,
                    active_since = CASE WHEN $11::boolean THEN NULL ELSE w.active_since END
-WHERE w.workspace_id = $12 AND w.id = $13 AND NOT kelso_watch_before_reset(w)
+WHERE w.workspace_id = $12 AND w.id = $13 AND ($14::boolean OR NOT kelso_watch_before_reset(w))
 `
 
 type WatchUpdateParams struct {
@@ -1762,11 +1762,12 @@ type WatchUpdateParams struct {
 	Anew           bool
 	WorkspaceID    string
 	ID             string
+	ByItsPerson    bool
 }
 
 // A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
-// it was evaluated under. None from before a reset, which may have come since the caller looked. @anew says that it gets
-// something else from now on, so WatchesTakeUp sets its time again.
+// it was evaluated under. One from before a reset, which may have come since the caller looked, only @by_its_person, for whom it
+// isn't one any more. @anew says that it gets something else from now on, so WatchesTakeUp sets its time again.
 func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64, error) {
 	result, err := q.db.Exec(ctx, watchUpdate,
 		arg.Events,
@@ -1782,6 +1783,7 @@ func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64
 		arg.Anew,
 		arg.WorkspaceID,
 		arg.ID,
+		arg.ByItsPerson,
 	)
 	if err != nil {
 		return 0, err
@@ -2226,6 +2228,18 @@ func (q *Queries) WatchesOnInactiveConnections(ctx context.Context, workspaceID 
 		return nil, err
 	}
 	return items, nil
+}
+
+const watchesPausedBeforeAReset = `-- name: WatchesPausedBeforeAReset :exec
+UPDATE watches w SET paused_reason = 'reset'
+WHERE w.workspace_id = $1 AND w.status = 'paused' AND w.paused_reason <> 'reset' AND kelso_watch_before_reset(w)
+`
+
+// Paused watches from before a reset that it didn't mark, since a request that made or paused one was under way, take it as their
+// reason, whatever it was: only the person lets them go on.
+func (q *Queries) WatchesPausedBeforeAReset(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, watchesPausedBeforeAReset, workspaceID)
+	return err
 }
 
 const watchesTakeUp = `-- name: WatchesTakeUp :exec

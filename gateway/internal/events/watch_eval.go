@@ -216,7 +216,7 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 				return evaluated()
 			}
 			pl.under = under
-			if err := s.resume(ctx, q, wsp, row, p, pl); err != nil {
+			if err := s.resume(ctx, q, wsp, row, p, pl, "", false); err != nil {
 				if kelso.CodeOf(err) == problem.LimitExceeded {
 					return evaluated() // stays paused: resuming would break a limit
 				}
@@ -315,6 +315,10 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		con, err := q.WatchesOnInactiveConnections(ctx, string(wsp))
 		if err != nil {
+			return err
+		}
+		// Those that somebody or the policy had paused before: the person has to see that they wait for them, too.
+		if err := q.WatchesPausedBeforeAReset(ctx, string(wsp)); err != nil {
 			return err
 		}
 		rev, err := q.WatchesOfRevokedFamilies(ctx, string(wsp))

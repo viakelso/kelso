@@ -362,6 +362,37 @@ func (j *Journal) Prune() error {
 	return nil
 }
 
+// Delete deletes the lines of every session, also of those that ended long ago: only at the end of the workspace, when no
+// session runs any more (38 The end of a workspace). Nothing that an agent can do calls it. It fails while a session
+// writes, and then deletes nothing.
+func (j *Journal) Delete() error {
+	type one struct {
+		session string
+		f       *file
+	}
+	var all []one
+	j.mu.Lock()
+	err := j.ready()
+	for id, files := range j.files {
+		for _, f := range files {
+			if f.held && err == nil {
+				err = errors.New("journal: a session still writes")
+			}
+			all = append(all, one{id, f})
+		}
+	}
+	j.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, o := range all {
+		if err := j.drop(o.session, o.f); err != nil {
+			return err
+		}
+	}
+	return j.disk(func() error { return syncFolder(j.dir) }, func(error, bool) {})
+}
+
 // drop deletes a file, unless somebody else does already.
 func (j *Journal) drop(session string, f *file) error {
 	j.mu.Lock()

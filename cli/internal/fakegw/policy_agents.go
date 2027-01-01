@@ -1,8 +1,10 @@
 package fakegw
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -24,9 +26,14 @@ type PolicyState struct {
 	Bundles     []gen.AccessBundle  // the user's access bundles
 	MadeFrom    map[string][]string // the bundles each agent was registered with
 	Removed     []string
-	Logins      []AgentLogin // made with CreateAgentLogin
-	FailLogin   bool         // CreateAgentLogin fails after its confirmation
-	NoLimits    bool         // makes logins as a gateway that ignores what may be done on single connections
+	Logins      []AgentLogin      // made with CreateAgentLogin
+	FailLogin   bool              // CreateAgentLogin fails after its confirmation
+	KeyCode     string            // the code with which an agent gets a new key, once
+	KeyCodes    map[string]string // such codes of several agents, by agent
+	KeyAsked    func()            // runs when a code comes, before it is looked at
+	KeyLost     bool              // the answer to a code that was taken doesn't arrive
+	KeyLogins   int               // how many logins it has then; 0: one
+	NoLimits    bool              // makes logins as a gateway that ignores what may be done on single connections
 	// OnTest, when set, runs while a policy test is answered (a file changing between the test and the push).
 	OnTest func()
 	// Check is what a policy check answers (a valid draft without findings when zero); Checked and Drafts record
@@ -368,6 +375,35 @@ func (g *Gateway) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLogin
 			g.n++
 			_, out.RefreshTokens[resource] = g.issue(a.Jkt, resource, fmt.Sprintf("fam_%d", g.n))
 		}
+	}
+	return out, nil
+}
+
+// BindAgentKey gives an agent that waits for a key new logins, as many as PolicyState.KeyLogins says, once for its code.
+func (g *Gateway) BindAgentKey(ctx context.Context, req gen.BindAgentKeyRequestObject) (gen.BindAgentKeyResponseObject, error) {
+	if asked := g.Policy.KeyAsked; asked != nil {
+		asked()
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	i := slices.IndexFunc(g.Policy.Agents, func(a gen.Agent) bool { return a.Id == req.Agent })
+	code := cmp.Or(g.Policy.KeyCodes[req.Agent], g.Policy.KeyCode)
+	if i < 0 || code == "" || req.Body.Code != code {
+		return gen.BindAgentKeydefaultApplicationProblemPlusJSONResponse{Body: Prob("invalid_input", 400, "code: it is wrong"), StatusCode: 400}, nil
+	}
+	a := &g.Policy.Agents[i]
+	a.Jkt, _ = ctx.Value(ctxKey{}).(string)
+	g.Policy.KeyCode = ""
+	delete(g.Policy.KeyCodes, req.Agent)
+	if g.Policy.KeyLost {
+		return nil, errors.New("fakegw: the answer is lost")
+	}
+	out := gen.BindAgentKey200JSONResponse{}
+	for range max(1, g.Policy.KeyLogins) {
+		g.n++
+		l := gen.AgentLogin{Agent: *a, RefreshTokens: map[string]string{}, Scopes: []string{"ops:read"}, Session: ptr("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa")}
+		_, l.RefreshTokens[kelso.ResourceAPI] = g.issue(a.Jkt, kelso.ResourceAPI, fmt.Sprintf("fam_%d", g.n))
+		out.Logins = append(out.Logins, l)
 	}
 	return out, nil
 }
