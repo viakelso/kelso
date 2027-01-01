@@ -105,7 +105,8 @@ its access. The app uses PKCE, key authentication and DPoP, and calls stay withi
 A product that creates a workspace for each customer and connects accounts without giving those customers kelso
 accounts needs [managed workspaces](docs/design/37-managed-workspaces.md). The gateway keeps managing apps and keys,
 creates workspaces and users, and sets their policy within the app's limits. Account connect sessions on a real gateway
-still answer `501 not_implemented`, and the broker-pool runtime is incomplete. Deletion does not finish on the real gateway.
+still answer `501 not_implemented`, and the broker-pool runtime is incomplete. A workspace is deleted after its grace
+period; revoking its access at the services is not implemented yet.
 The complete flow for customers' accounts is available only against the [fake gateway and product suite](conformance/managed/README.md).
 
 The TypeScript SDK is source in this repository, not a published package. The sample needs your own store and HTTPS

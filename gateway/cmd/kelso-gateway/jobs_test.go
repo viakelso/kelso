@@ -813,15 +813,6 @@ func TestJobsInASealedWorkspace(t *testing.T) {
 	for _, step := range []func() error{
 		func() error { return home.st.CloseWorkspace(ctx, wsp, 1, 0, 0) },
 		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}) },
-		func() error { // this gateway ends no deletion yet
-			if _, err := home.removal.Round(ctx); err != nil {
-				return err
-			}
-			if n := fix.Count(`SELECT count(*) FROM `+fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND final_at IS NULL`, string(wsp)); n != 1 {
-				t.Error("a deletion became final")
-			}
-			return nil
-		},
 		func() error { return home.st.OutsideRemoved(ctx, wsp, 1, "test") },
 		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}) },
 		func() error {

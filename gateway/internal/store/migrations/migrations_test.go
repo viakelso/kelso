@@ -187,6 +187,7 @@ var dmlUnderRLS = map[string]string{
 	"0086_workspace_removal_unsigned.sql":     "as 0020: every change is in a function that runs later",
 	"0090_removal_scheduled_left.sql":         "as 0074",
 	"0092_former_store_confirmations.sql":     "only identity-side rows, which have no row-level security",
+	"0096_removal_seal_confirmations.sql":     "only identity-side rows, which have no row-level security",
 }
 
 // A migration runs as the owner, under forced row-level security, with no workspace set, so a statement that reads or
