@@ -55,6 +55,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/broker/internal/watch"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/clock"
 	"viakelso.com/kelso/pkg/grant"
@@ -286,12 +287,12 @@ func (h *Host) permit(ctx context.Context, rec brokerlocal.SourceRecord, m *stat
 	if err := state.ProviderRule(m.Manifest, rec.Use(), manifest.WayAPI, h.c.Clock.Now()); err != nil {
 		return err
 	}
-	var scopes []string
+	use := appuse.UseFor(false, nil)
 	if o, ok := m.Router.Op(op); ok {
-		scopes = o.Scopes
+		use = appuse.UseFor(m.Manifest.TiedHistory(o), o.Scopes)
 	}
 	for _, sl := range slices.Compact([]string{slot, brokerlocal.SlotDefault}) {
-		if err := h.c.State.PermitSlot(ctx, rec.Con, sl, []string{rec.For()}, scopes); err != nil {
+		if err := h.c.State.PermitSlot(ctx, rec.Con, sl, []string{rec.For()}, use); err != nil {
 			return err
 		}
 	}

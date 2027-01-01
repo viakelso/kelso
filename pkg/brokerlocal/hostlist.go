@@ -1,6 +1,7 @@
 package brokerlocal
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"regexp"
 	"slices"
@@ -19,6 +20,19 @@ type HostList struct {
 	V        uint      `cbor:"v"`
 	Hosted   bool      `cbor:"hosted,omitempty"`
 	Products []Product `cbor:"products"`
+	// OwnApps opens uses that a service ties to the app to the organisations' own work through their own apps. Without an entry
+	// they are closed on a hosted install; where somebody runs kelso for themself nothing asks for one.
+	OwnApps []OwnAppUse `cbor:"own_apps,omitempty"`
+}
+
+// UseHistory is the use that a manifest can tie to an app and that OwnApps can open: a long read.
+const UseHistory = "history"
+
+// OwnAppUse is one opened use at one service.
+type OwnAppUse struct {
+	Service string `cbor:"service"`  // the connector's id
+	Use     string `cbor:"use"`      // UseHistory
+	RestsOn string `cbor:"rests_on"` // what whoever opened it goes by
 }
 
 // Product is one outside product and its apps in kelso, which nothing else ties together: an equal name or client id
@@ -34,11 +48,14 @@ type Product struct {
 const (
 	MaxProducts    = 256
 	MaxProductApps = 256
+	MaxOwnApps     = 64
+	maxRestsOn     = 500
 )
 
 var (
 	productID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	appID     = regexp.MustCompile(`^app_[0-9A-Za-z]{1,60}$`)
+	serviceID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 
 // ValidateHostList checks a list: its version and bounds, the ids, and that no product and no app stands in it twice.
@@ -78,10 +95,39 @@ func ValidateHostList(l HostList) error {
 			apps[a] = true
 		}
 	}
+	return validateOwnApps(l.OwnApps)
+}
+
+func validateOwnApps(opened []OwnAppUse) error {
+	if len(opened) > MaxOwnApps {
+		return invalid("own_apps", "at most %d", MaxOwnApps)
+	}
+	seen := map[[2]string]bool{}
+	for _, o := range opened {
+		if !serviceID.MatchString(o.Service) {
+			return invalid("own_apps", "a service is named by its connector, such as slack")
+		}
+		if o.Use != UseHistory {
+			return invalid("own_apps", "%s: the use is %q", o.Service, UseHistory)
+		}
+		if strings.TrimSpace(o.RestsOn) == "" || len(o.RestsOn) > maxRestsOn || !utf8.ValidString(o.RestsOn) ||
+			strings.ContainsFunc(o.RestsOn, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return invalid("own_apps", "%s: rests_on says what opening it goes by, in at most %d bytes of printable text", o.Service, maxRestsOn)
+		}
+		if seen[[2]string{o.Service, o.Use}] {
+			return invalid("own_apps", "%s stands in the list twice", o.Service)
+		}
+		seen[[2]string{o.Service, o.Use}] = true
+	}
 	return nil
 }
 
-// MarshalHostList validates a list and encodes it, products and apps in order.
+// OpensOwnApps reports whether the list opens use at a service to the organisations' own apps.
+func (l HostList) OpensOwnApps(service, use string) bool {
+	return slices.ContainsFunc(l.OwnApps, func(o OwnAppUse) bool { return o.Service == service && o.Use == use })
+}
+
+// MarshalHostList validates a list and encodes it, its entries in order.
 func MarshalHostList(l HostList) ([]byte, error) {
 	if err := ValidateHostList(l); err != nil {
 		return nil, err
@@ -96,6 +142,9 @@ func MarshalHostList(l HostList) ([]byte, error) {
 			return -1
 		}
 		return 1
+	})
+	out.OwnApps = slices.SortedFunc(slices.Values(l.OwnApps), func(a, b OwnAppUse) int {
+		return cmp.Or(strings.Compare(a.Service, b.Service), strings.Compare(a.Use, b.Use))
 	})
 	return Marshal(out)
 }

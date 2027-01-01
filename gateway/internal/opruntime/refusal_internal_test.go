@@ -142,7 +142,7 @@ func TestARefusedCallSendsToTheHost(t *testing.T) {
 // says beyond the known reasons isn't passed on.
 func TestUseNotPermitted(t *testing.T) {
 	for _, why := range []appuse.Reason{appuse.NotAuthorizedForConsumer, appuse.ScopesNotAgreed, appuse.SharedAppOutsideProduct, appuse.AppOfAnotherProduct,
-		appuse.AppNotVerified, appuse.OwnAppNotStated, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
+		appuse.AppNotVerified, consents.BrokerStateUnknown, appuse.OwnAppNotEnabled, appuse.OwnAppOutsideProduct, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
 		r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalUseNotPermitted, RefusalDetail: string(why)}
 		want := consents.Withheld(consents.Refusal(why))
 		says, known := want.Detail, want.Reason != ""

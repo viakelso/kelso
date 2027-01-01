@@ -536,6 +536,9 @@ type BrowserHost struct {
 	// Id "brh_" and a random part.
 	Id string `json:"id"`
 
+	// LastConnection The number of the last worker link accepted by the gateway, or zero when none is recorded. Increases only on acceptance, not on pause or withdrawal. A larger value than before a start proves a new acceptance; it does not promise that the link is still open.
+	LastConnection int64 `json:"last_connection"`
+
 	// Machine The machine that the local token of its last registration named.
 	Machine *string `json:"machine,omitempty"`
 	Name    string  `json:"name"`
@@ -646,6 +649,9 @@ type ConnectSessionFinal struct {
 
 // Connection defines model for Connection.
 type Connection struct {
+	// Abilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+	Abilities *ConnectionAbilities `json:"abilities,omitempty"`
+
 	// AccountAdmin Chat actors: the identity probe found the account to be the service's administrator (a Mattermost system admin), whose token reads and can change everything on the server. A warning only: nothing is refused.
 	AccountAdmin *bool `json:"account_admin,omitempty"`
 
@@ -760,6 +766,12 @@ type Connection struct {
 
 	// StoredCeiling The broker ceiling (api/cddl/broker-local.cddl).
 	StoredCeiling *Ceiling `json:"stored_ceiling,omitempty"`
+}
+
+// ConnectionAbilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+type ConnectionAbilities struct {
+	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
+	History *ConnectionAbility `json:"history,omitempty"`
 }
 
 // ConnectionCallError The last call that failed after the policy decision, as its audit entry records it.

@@ -27,6 +27,22 @@ function encodings(secret: string): string[] {
   return [...out].filter((f) => f.length >= 16);
 }
 
+for (const [reason, detail] of [
+  ["broker_state_unknown", "kelso doesn't know this connection's app-use state yet; check whether its broker is connected"],
+  ["app_not_verified", "the app behind this connection isn't known"],
+  ["own_app_not_enabled", "reading a whole history through an app of your own isn't open here; whoever runs kelso can open it"],
+] as const) {
+  test(`whole histories show the API's reason: ${reason}`, async ({ signedIn: page }) => {
+    await page.route(`**/v1/connections/${github}`, async (route) => {
+      const response = await route.fetch();
+      const connection = await response.json();
+      await route.fulfill({ response, json: { ...connection, abilities: { history: { possible: true, permitted: false, reason, detail } } } });
+    });
+    await go(page, `/connections/${github}`);
+    await expect(page.getByTestId("connection-history")).toHaveText(detail);
+  });
+}
+
 test("the new-connection form names the reach of a workspace with full access", async ({ signedIn: page }) => {
   await go(page, "/settings/permissions");
   await page.getByRole("radio", { name: /Full access/ }).click();

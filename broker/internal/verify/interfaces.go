@@ -7,6 +7,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -65,16 +66,16 @@ type Call struct {
 	KeepResponse []string
 }
 
-// Asks is whom the request is for and the scopes its operation needs, for state.Permit.
-func (c Call) Asks() (whom, scopes []string) {
-	scopes = c.Scopes
+// Asks is whom the request is for and what its operation uses the credential for, for state.Permit.
+func (c Call) Asks() (whom []string, use appuse.Use) {
+	use = appuse.UseFor(false, c.Scopes)
 	if c.Route != nil {
-		scopes = c.Route.Op.Scopes
+		use = appuse.UseFor(c.Manifest.Manifest.TiedHistory(c.Route.Op), c.Route.Op.Scopes)
 	}
 	if len(c.For) > 0 {
-		return c.For, scopes
+		return c.For, use
 	}
-	return []string{c.Grant.Act.Consumer}, scopes
+	return []string{c.Grant.Act.Consumer}, use
 }
 
 // Way is the way the request takes to the service (manifest.WayAPI, manifest.WayTool).

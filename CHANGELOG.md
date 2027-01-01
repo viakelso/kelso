@@ -45,6 +45,11 @@ This will be the first public release. **There is no upgrade path from an instal
   missing. A rule against one of the reads whose content it returns holds for it too, and where reading asks, one
   approval covers the whole read. It takes at most half of GitHub's limit. Update the brokers before the gateway: an older
   broker runs it without that bound.
+- A connection says in `abilities.history` whether such a read is possible and permitted for whoever asks, and if not, why
+  and who can change it: in the API, on its page and in `kelso connections show`. Where it isn't, it isn't offered. For a
+  service that ties these reads to the OAuth app, as Slack does, your own app or a pasted token needs nothing more on an
+  installation of your own. Whoever runs kelso for others opens them for each service with `own_apps` in the host's list;
+  a broker from before this refuses a list with that field. No Slack operation reads that way yet.
 - `github.link.resolve` takes a pasted link and gives the repository it names, and the issue, pull request, comment or review
   it points to. The link itself is never opened, and one of another host is refused. A rule against `github.repo.get` holds
   for it too.
@@ -595,6 +600,12 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- `kelso browser setup` and `kelso browser remove` manage a browser worker on Linux with Docker 28 or later. Setup
+  builds its images from a checkout, checks its gateway registration and keeps its limits when run again. Remove keeps
+  its profiles unless deletion is requested; the terminal's default for deletion is no. Both commands check each state
+  and sockets volume's worker label. Setup records unfinished setup context, names a replacement before confirmation,
+  and waits for the gateway to accept a connection from this start. `--enrol-again` renews an active worker's enrolment
+  with its key, memory and profiles kept. Profile creation on the worker is not available through kelso yet.
 - When the gateway signs no more checkpoints of an audit log, for example after a restore of the database alone,
   `kelso-gateway admin audit-pin` says why. With `--adopt --by NAME` you take the log as it is for the true one: kelso
   verifies it by itself first, and writes your decision into it.
@@ -604,6 +615,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - A connection that was opened for changes on the broker's host before it had an account can't take its first one in the
   browser. The refusal (`widening_requires_local`) now names the command that connects it on that host, and the guides say
   the order: connect the account first.
+- A connection waiting to be adopted needs attention on Home and Health. It does not complete the first run's
+  connection, credential or permission-choice steps; Home links to its review before agents can use it.
 - Stop all gateways, and let their running calls end, before the migrations of this release run. An older gateway doesn't
   know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
   rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway

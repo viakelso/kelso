@@ -764,6 +764,8 @@ type HoldRequest struct {
 	Origin Origin
 	// Scopes are the op's (manifest.Op.Scopes), none for a raw request or an MCP tool: what the call will need.
 	Scopes []string
+	// TiedHistory is the op's (OpDef.TiedHistory).
+	TiedHistory bool
 }
 
 // LongReadLasts is how long after its decision the approval of a long read covers further pages (39).

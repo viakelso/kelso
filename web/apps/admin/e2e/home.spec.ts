@@ -174,6 +174,34 @@ test("home on a fresh install: the setup steps lead, each linking to where it is
   await expect(page.getByTestId("no-connectors")).toContainText("join one first");
 });
 
+test("home: a pending connection waits for review and still needs somebody", async ({ signedIn: page }) => {
+  await page.route((u) => u.pathname === "/v1/admin/connection-health", async (route) => {
+    const response = await route.fetch();
+    const data = await response.json() as { items: { issues: { code: string }[] }[] };
+    await route.fulfill({ response, json: { ...data, items: data.items.filter((r) => r.issues.some((i) => i.code === "pending")) } });
+  });
+  await page.route((u) => u.pathname === "/v1/admin/recovery-key", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), set: true } });
+  });
+  await page.route((u) => u.pathname === "/v1/admin/permissions", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), version: 1 } });
+  });
+  await go(page, "/devices");
+  await go(page, "/");
+  const setup = page.getByTestId("home-setup");
+  await expect(setup.getByTestId("setup-connection")).toHaveAttribute("data-state", "waiting");
+  await expect(setup.getByTestId("setup-credential")).toHaveAttribute("data-state", "todo");
+  await expect(setup.getByTestId("setup-permissions")).toHaveAttribute("data-state", "done");
+  await expect(setup.getByRole("link", { name: "Review waiting connections" })).toHaveAttribute("href", "/connections");
+  await expect(page.getByTestId("home-verdict")).toHaveCount(0);
+  const issue = page.getByTestId("home-health").getByTestId("home-issue").filter({ hasText: "team-slack" });
+  await expect(issue).toBeVisible();
+  await expect(issue.getByRole("link", { name: "Adopt it" })).toHaveAttribute("href", "/connections");
+  await axe(page, "home with only a pending connection");
+});
+
 test("home: the setup steps follow the gateway, can be hidden in this browser and shown again", async ({ signedIn: page }) => {
   // The seeded world: a broker, working connections and a signed-in CLI; only the recovery key is missing.
   const setup = page.getByTestId("home-setup");

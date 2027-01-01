@@ -175,8 +175,8 @@ func TestOpToolScopes(t *testing.T) {
 		Consents: []store.Consent{{Consumer: store.Consumer{Kind: store.ConsumerProduct, ID: "planner"}, Scopes: []string{"issues:read"}, Generation: 1}}}
 	send := w.out.answer
 	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
-		whom, scopes := c.Asks()
-		if err := w.state.Permit(cred, whom, scopes); err != nil {
+		whom, use := c.Asks()
+		if err := w.state.Permit(cred, whom, use); err != nil {
 			return nil, verify.NotPermitted(err)
 		}
 		return send(c, secret)

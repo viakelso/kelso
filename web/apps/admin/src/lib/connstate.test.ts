@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { connPageText } from "./connections-i18n";
-import { connRef, connState, connText, sortConnections } from "./connstate";
+import { connRef, connState, connText, showsHistory, sortConnections } from "./connstate";
 
 const base = { status: "active", health: "ok", account_label: "octocat", health_checked_at: "2026-01-01T00:00:00Z" } as const;
 
@@ -27,6 +27,15 @@ describe("connState", () => {
   it("asks for a reconnect only when a new credential fixes the failure", () => {
     for (const code of ["account_probe_failed", "upstream_error", "change_required", "account_mismatch", "account_renamed", "credential_moved"]) expect(connState({ ...base, health: "failing", health_code: code })).toBe("reconnect");
     for (const code of ["fence_violation", "store_unavailable", "host_oauth_app", undefined]) expect(connState({ ...base, health: "failing", health_code: code })).toBe("attention");
+  });
+});
+
+describe("showsHistory", () => {
+  it("says before anybody tries why whole histories are closed, including unsupported accounts", () => {
+    expect(showsHistory({ abilities: { history: { possible: true, permitted: false, reason: "own_app_not_enabled", detail: "whoever runs kelso can open it" } } })).toBe(true);
+    expect(showsHistory({ abilities: { history: { possible: true, permitted: true } } })).toBe(true);
+    expect(showsHistory({ abilities: { history: { possible: false, permitted: false, reason: "not_supported", detail: "no" } } })).toBe(true);
+    expect(showsHistory({})).toBe(false);
   });
 });
 

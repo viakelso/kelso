@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/mailwire"
@@ -28,7 +29,7 @@ func TestMailNotPermitted(t *testing.T) {
 			return nil, errors.New("not in this test")
 		}}
 	var whom []string
-	refuse := Permit(func(_ store.Credential, w, _ []string) error {
+	refuse := Permit(func(_ store.Credential, w []string, _ appuse.Use) error {
 		whom = w
 		return &state.ChangeError{Code: grant.RefusalUseNotPermitted, Reason: "not_authorized_for_consumer"}
 	})
