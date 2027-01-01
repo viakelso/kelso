@@ -2580,6 +2580,7 @@ finish() {
 	section "Done"
 	copy_block "Open kelso:" "$ORIGIN"
 	copy_block "Sign in with the CLI:" "$_login"
+	copy_block "Website accounts (optional, on Linux with Docker):" "kelso browser setup${_login#kelso login}"
 	half_made
 	[ "$UPGRADE" = 1 ] || say "Add your first connection in the browser: $ORIGIN/connections/new"
 	if [ "$(state_get new_connections)" = confirmed ]; then

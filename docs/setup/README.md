@@ -16,6 +16,9 @@ Without a kelso login these guides use a placeholder callback address. After sig
 connection’s `con_…` id from `kelso connections list` to get its address and commands.
 An OAuth app guide is for that route; a token connection does not need an OAuth app.
 
+For a website without an API, choose **Connections → Website**. [Website accounts](browser.md) explains the worker,
+live sign-in and agent use.
+
 More about particular services:
 
 - [Google: Gmail, Calendar and Drive](google.md)

@@ -23,7 +23,7 @@ export type ConnState = "reconnect" | "attention" | "shared_person" | "broker_of
 /** The check failures a new credential fixes: sign in again or paste a new token. */
 const credentialCodes = new Set(["account_probe_failed", "upstream_error", "change_required", "account_mismatch", "account_renamed", "credential_moved"]);
 
-export function connState(c: Pick<Connection, "status" | "health" | "health_code" | "account_label" | "health_checked_at" | "person_token_shared">): ConnState {
+export function connState(c: Pick<Connection, "status" | "health" | "health_code" | "account_label" | "health_checked_at" | "person_token_shared"> & Partial<Pick<Connection, "connector">>): ConnState {
   if (c.status === "pending") return "pending";
   if (c.status === "disabled") return "disabled";
   if (c.status === "removed") return "removed";
@@ -32,6 +32,8 @@ export function connState(c: Pick<Connection, "status" | "health" | "health_code
   if (c.person_token_shared) return "shared_person";
   if (c.health === "failing") return credentialCodes.has(c.health_code ?? "") ? "reconnect" : "attention";
   if (c.health === "offline") return "broker_offline";
+  // Browser profiles keep site sign-ins on their worker, not in a broker credential.
+  if (c.connector === "browser") return "ready";
   if (!c.account_label && !c.health_checked_at) return "needs_credential";
   return "ready";
 }
@@ -76,11 +78,11 @@ export const accessOf = (c: Pick<Connection, "stored_ceiling">): Access | undefi
 
 const en = {
   listTitle: "Connections",
-  listDescription: "Accounts at services that your agents act through. Each is held by one of your brokers.",
+  listDescription: "Accounts at services that your agents act through.",
   newConnection: "New connection",
   listLabel: "Connections",
   emptyTitle: "No connections yet.",
-  emptyBody: "A connection is one account at a service (GitHub, Slack, Google…) that a broker holds the credential for. Agents name it service@label, for example github@work.",
+  emptyBody: "A connection is one account at a service (GitHub, Slack, Google…). Agents name it service@label, for example github@work.",
   emptyAction: "Add the first connection",
   loading: "connections",
   noAccount: "no account yet",

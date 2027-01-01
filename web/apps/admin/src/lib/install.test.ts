@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hostCommand, loginCommand, onlyThisComputer } from "./install";
+import { browserSetupCommand, hostCommand, loginCommand, onlyThisComputer } from "./install";
 
 const compose = { compose: true, private_ca: false };
 const binary = { compose: false, private_ca: false };
@@ -31,5 +31,15 @@ describe("onlyThisComputer", () => {
   it("is loopback in every spelling, and no name that only looks like it", () => {
     for (const h of ["localhost", "LOCALHOST", "kelso.localhost", "127.0.0.1", "127.1.2.3", "[::1]"]) expect(onlyThisComputer(h), h).toBe(true);
     for (const h of ["kelso.example.org", "localhost.example.org", "127.0.0.1.example.org", "192.0.2.7"]) expect(onlyThisComputer(h), h).toBe(false);
+  });
+});
+
+
+describe("browser setup command", () => {
+  const id = "kelso-gw:" + "a".repeat(52);
+  it("carries public identity and the private-CA policy without a separate login command", () => {
+    expect(browserSetupCommand("https://kelso.example.org", id, { compose: true, private_ca: true })).toBe(`kelso browser setup --gateway https://kelso.example.org --gateway-identity ${id} --tls-binding-only`);
+    expect(browserSetupCommand("https://kelso.example.org", id, binary)).toBe(`kelso browser setup --gateway https://kelso.example.org --gateway-identity ${id}`);
+    expect(browserSetupCommand("https://kelso.example.org", undefined, binary)).toBe("kelso browser setup --gateway https://kelso.example.org");
   });
 });

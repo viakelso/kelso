@@ -1,6 +1,6 @@
 // How this gateway is installed (Me.install), as far as the pages' commands and warnings depend on it.
 
-import type { Schemas } from "@kelso/sdk-ts";
+import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
 
 type Install = Schemas["GatewayInstall"];
 
@@ -23,4 +23,17 @@ export function loginCommand(origin: string, identity: string | undefined, insta
 export function onlyThisComputer(hostname: string): boolean {
   const h = hostname.toLowerCase();
   return h === "localhost" || h.endsWith(".localhost") || h === "[::1]" || /^127(\.\d{1,3}){3}$/.test(h);
+}
+
+/** browserSetupCommand carries the same public gateway trust details as ordinary CLI sign-in. */
+export function browserSetupCommand(origin: string, identity: string | undefined, install: Install | undefined): string {
+  return loginCommand(origin, identity, install).replace(/^kelso login/, "kelso browser setup");
+}
+
+/** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
+export async function identityOf(d: Schemas["Discovery"]): Promise<string | undefined> {
+  if (!d.gateway_identity_pub) return undefined;
+  const pub = b64url.decode(d.gateway_identity_pub);
+  if (pub.length !== 32) return undefined;
+  return gatewayid.fingerprint(new Uint8Array(await crypto.subtle.digest("SHA-256", pub)));
 }

@@ -6,11 +6,12 @@ import { mayRead } from "../lib/home";
 import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { BackLink, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
+import { BrowserSetup } from "./browser-setup";
 import { useAction, useLoad, usePoll } from "../lib/use-async";
 
 type Profile = Schemas["BrowserProfile"];
 
-export function BrowserProfiles() {
+export function BrowserProfiles({ website = false }: { website?: boolean }) {
   const { api, me } = useSession();
   const { loc, navigate } = useRouter();
   const stepUp = useStepUp();
@@ -35,22 +36,23 @@ export function BrowserProfiles() {
         { label: "Agent access", value: "Your existing connection permissions apply" },
       ],
     }));
-    navigate(p`/browser-profiles/${made.id}`);
+    navigate(p`/browser-profiles/${made.id}` + (website ? "?website=1" : ""));
   });
   return (
-    <Page title="Browser profiles" description="Your saved browsers, ready for your agents.">
+    <Page title={website ? "Website accounts" : "Browser profiles"} description={website ? "Sign in to a website without an API, then let an agent use that signed-in account." : "Your saved browsers, ready for your agents."}>
+      {website ? <BackLink to="/connections">Accounts</BackLink> : null}
       <ErrorAlert error={profiles.error ?? create.error} />
       {profiles.loading && !profiles.data ? <Loading what="browser profiles" /> : null}
       <ul className="flex flex-col gap-3">
         {profiles.data?.items.map((v) => (
           <li key={v.id}>
-            <Link to={p`/browser-profiles/${v.id}`}>{v.label}</Link> · {profileState(v.status)}
+            <Link to={p`/browser-profiles/${v.id}` + (website ? "?website=1" : "")}>{v.label}</Link> · {profileState(v.status)}
             {v.deletion_requested_at && !v.deleted_at ? " · data deletion unconfirmed" : ""}
           </li>
         ))}
       </ul>
-      <Card>
-        <CardHeader><CardTitle>New profile</CardTitle></CardHeader>
+      {website && !profiles.data ? null : website && workers.length === 0 ? <BrowserSetup /> : <Card>
+        <CardHeader><CardTitle>{website ? "Connect a website" : "New profile"}</CardTitle></CardHeader>
         <CardContent className="flex flex-col gap-3">
           <Field label="Name" htmlFor="profile-name">
             <Input id="profile-name" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="personal" />
@@ -73,15 +75,16 @@ export function BrowserProfiles() {
           ) : workers.length === 1 ? <p>Worker: {workers[0]!.name}</p> : <Command label="Set up a worker on a machine you control:" command="kelso browser setup" />}
           {chosen?.operator ? <p>Recorded worker operator: <PlainText text={chosen.operator} /></p> : null}
           <p>Sign-ins stay on that machine. An agent that may open this profile can act as whoever is signed in there.</p>
-          <Button disabled={create.busy || !label.trim() || !chosen} onClick={() => void create.run()}>Create profile</Button>
+          <Button disabled={create.busy || !label.trim() || !chosen} onClick={() => void create.run()}>{website ? "Connect website" : "Create profile"}</Button>
         </CardContent>
-      </Card>
+      </Card>}
     </Page>
   );
 }
 
 export function BrowserProfileDetail({ id }: { id: string }) {
   const { api } = useSession();
+  const { loc } = useRouter();
   const profile = useLoad(async ({ background }): Promise<{ profile?: Profile; review?: Schemas["BrowserProfileReleaseReview"] }> => {
     const client = background ? api.background : api;
     try {
@@ -97,7 +100,7 @@ export function BrowserProfileDetail({ id }: { id: string }) {
   }, 5_000);
   return (
     <Page title={v?.label ?? (profile.data?.review ? "Review uncertain browser" : "Browser profile")}>
-      <BackLink to="/browser-profiles">Browser profiles</BackLink>
+      <BackLink to={loc.query.has("website") ? "/connections/website" : "/browser-profiles"}>{loc.query.has("website") ? "Website accounts" : "Browser profiles"}</BackLink>
       <ErrorAlert error={profile.error} />
       {v ? <ProfilePage key={`${v.label}:${v.status}:${v.hosts.join(",")}`} v={v} reload={profile.reload} /> : profile.data?.review ? <ReleaseOnly id={id} review={profile.data.review} reload={profile.reload} /> : profile.loading ? <Loading what="browser profile" /> : null}
     </Page>
@@ -129,7 +132,7 @@ function ReleaseOnly({ id, review, reload }: { id: string; review: Schemas["Brow
 
 function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   const { api, me } = useSession();
-  const { navigate } = useRouter();
+  const { loc, navigate } = useRouter();
   const stepUp = useStepUp();
   const [label, setLabel] = useState(v.label);
   const [sites, setSites] = useState(v.hosts.join("\n"));
@@ -147,7 +150,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
         ],
       }));
     }
-    if (change.dismiss) navigate("/browser-profiles");
+    if (change.dismiss) navigate(loc.query.has("website") ? "/connections/website" : "/browser-profiles");
     else reload();
   });
   const remove = useAction(async () => {
@@ -179,7 +182,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
       <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v.status)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
       {v.can_manage && v.status === "active" && v.worker ? <SignInProfile v={v} /> : null}
-      {v.status !== "removed" ? <Command label="Open a browser for an agent:" command={`kelso browser open ${v.label} --purpose browse`} /> : null}
+      {v.status !== "removed" ? <Command label="Open a browser for a Playwright MCP client:" command={`kelso browser open ${v.label} --purpose browse -- npx @playwright/mcp`} /> : null}
       {v.deletion_requested_at ? (
         <p role="status">
           {v.deleted_at ? `The worker confirmed data deletion ${when(v.deleted_at)}.` : v.deletion_failed ? "The worker could not delete the data. Access is removed; retry deletion or ask its operator to delete it on the machine." : "Access is removed. Data deletion is unconfirmed until the worker answers."}

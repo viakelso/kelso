@@ -2,15 +2,15 @@ import { axe, confirmStepUp, expect, go, test } from "./fixtures";
 
 test("make a profile with one worker, manage it and see unconfirmed deletion", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connections");
-  await page.getByRole("link", { name: "Browser profiles", exact: true }).click();
+  await page.getByRole("link", { name: "Website", exact: true }).click();
   await page.getByLabel("Name", { exact: true }).fill("shop");
   await expect(page.getByText("Worker: home")).toBeVisible();
   await expect(page.getByText(/Sign-ins stay on that machine/)).toBeVisible();
   await axe(page, "new browser profile");
-  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await page.getByRole("button", { name: "Connect website", exact: true }).click();
   await confirmStepUp(page, "Create a browser profile");
   await expect(page.getByRole("heading", { level: 1, name: "shop" })).toBeVisible();
-  await expect(page.getByText(/kelso browser open shop --purpose/)).toBeVisible();
+  await expect(page.getByText(/kelso browser open shop --purpose browse -- npx @playwright\/mcp/)).toBeVisible();
   let log = await mockLog();
   const made = log.log.find((r) => r.method === "POST" && r.path === "/v1/browser-profiles" && r.status === 201);
   expect(JSON.parse(made!.requestBody)).toEqual({ label: "shop", shared: false, worker: "brh_homehomehomehomehomehomeho" });
