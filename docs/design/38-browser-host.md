@@ -476,7 +476,9 @@ pool's key never opens it, and no key is both: whichever registers a key first h
 A key that isn't in the records, or is there as something else, is refused on every link, and tests try each way.
 **Who may let a worker in is read when it counts:** when the token is made, when a worker is approved, and when the key
 registers, the gateway reads in that same transaction whether the person who made the token, or who approves, is still
-an active member who may manage such a worker (an owner or admin for a shared one, the owner for a personal one). A
+an active member who may manage such a worker (an owner or admin for a shared one, the owner for a personal one). It
+reads that under a hold on the person's row, which a change of their roles or status waits for and which waits for such a
+change under way, and it checks a worker only with the worker's row locked. A
 token's session or an earlier step-up doesn't count. A worker is found by its key, not by the name the token asks for:
 a token takes over the worker of its key only if its maker may manage that worker, so a copy of somebody else's key
 and a token for a new name take nothing over. Running the setup again on one's own worker, also under another name,

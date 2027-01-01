@@ -780,3 +780,29 @@ func (q *Queries) UserHoldAll(ctx context.Context, workspaceID string, ids []str
 	}
 	return items, nil
 }
+
+const userHoldForReading = `-- name: UserHoldForReading :many
+SELECT status FROM users WHERE workspace_id = $1 AND id = $2 FOR SHARE
+`
+
+// A user row, held until the transaction ends for what is read of the user's rights: a change of their roles or status
+// (TeamLockUser) waits for it, and it waits for one under way.
+func (q *Queries) UserHoldForReading(ctx context.Context, workspaceID string, iD string) ([]string, error) {
+	rows, err := q.db.Query(ctx, userHoldForReading, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var status string
+		if err := rows.Scan(&status); err != nil {
+			return nil, err
+		}
+		items = append(items, status)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

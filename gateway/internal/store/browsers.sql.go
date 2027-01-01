@@ -146,6 +146,53 @@ func (q *Queries) BrowserHostByKey(ctx context.Context, workspaceID string, keyI
 	return items, nil
 }
 
+const browserHostByKeyForUpdate = `-- name: BrowserHostByKeyForUpdate :many
+SELECT workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at FROM browser_hosts WHERE workspace_id = $1 AND key_id = $2::text FOR UPDATE
+`
+
+// BrowserHostByKey, locked until the transaction ends: a registration checks who may manage the host that it changes.
+func (q *Queries) BrowserHostByKeyForUpdate(ctx context.Context, workspaceID string, keyID string) ([]BrowserHost, error) {
+	rows, err := q.db.Query(ctx, browserHostByKeyForUpdate, workspaceID, keyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserHost{}
+	for rows.Next() {
+		var i BrowserHost
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.EventsStored,
+			&i.Connection,
+			&i.CreatedAt,
+			&i.KeyID,
+			&i.IdentityPub,
+			&i.Scope,
+			&i.OwnerUserID,
+			&i.JoinTokenID,
+			&i.JoinGid,
+			&i.Sas,
+			&i.Version,
+			&i.RegisteredFrom,
+			&i.CertNotAfter,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.WithdrawnBy,
+			&i.WithdrawnAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserHostByName = `-- name: BrowserHostByName :many
 SELECT workspace_id, id, name, status, events_stored, connection, created_at, key_id, identity_pub, scope, owner_user_id, join_token_id, join_gid, sas, version, registered_from, cert_not_after, approved_by, approved_at, withdrawn_by, withdrawn_at FROM browser_hosts WHERE workspace_id = $1 AND name = $2 AND status <> 'gone'
 `

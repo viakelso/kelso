@@ -1099,6 +1099,32 @@ func (q *Queries) JoinTokenInsert(ctx context.Context, arg JoinTokenInsertParams
 	return err
 }
 
+const joinTokenMaker = `-- name: JoinTokenMaker :many
+SELECT created_by FROM broker_join_tokens WHERE workspace_id = $1 AND id = $2
+`
+
+// Who made a token, read before its lock, so that the maker's row is held first (UserHoldForReading): created_by never
+// changes.
+func (q *Queries) JoinTokenMaker(ctx context.Context, workspaceID string, iD string) ([]string, error) {
+	rows, err := q.db.Query(ctx, joinTokenMaker, workspaceID, iD)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var created_by string
+		if err := rows.Scan(&created_by); err != nil {
+			return nil, err
+		}
+		items = append(items, created_by)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const joinTokenUse = `-- name: JoinTokenUse :execrows
 UPDATE broker_join_tokens SET used_at = $1::timestamptz
 WHERE workspace_id = $2 AND id = $3 AND used_at IS NULL
