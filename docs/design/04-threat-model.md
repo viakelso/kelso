@@ -485,8 +485,10 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
 
 [38](38-browser-sessions.md#threats) has the full table. The CLI wrapper gives one live local process ownership of an identical browser request with an operating-system
 lock. Automatic cleanup preserves person control under the gateway's profile lock, and neither an unread output pipe
-nor a nonterminal command's descendants can keep cancellation from reaching session cleanup. Normal command completion
-leaves intentional background work alone; Windows cancellation covers only the direct command.
+nor descendants of a command without a controlling terminal can keep cancellation from reaching session cleanup.
+The terminal's foreground group keeps shell job control intact, including with piped input. Normal completion leaves
+intentional background work alone; on Windows descendants are not stopped, but their browser access ends with the
+session. Diagnostic masking treats only the address's scheme and host as public; private path/query prefixes stay masked.
 
 ### Upstream confirmations
 

@@ -2,7 +2,9 @@ package app
 
 import "os/exec"
 
-const browserPlatformHelp = " On Windows cancellation ends only the direct command; its descendants may continue until the browser session ends."
+const browserPlatformHelp = " On Windows processes that the command started are not stopped; their access to the browser ends with the session."
+
+func browserHasTerminal() bool { return false }
 
 func browserProcess(cmd *exec.Cmd, _ bool) func() {
 	return func() {

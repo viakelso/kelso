@@ -351,7 +351,7 @@ func TestBrowserOpenHelp(t *testing.T) {
 
 // EOF must preserve a harmless prefix of the public URL; complete endpoints still mask across every split.
 func TestBrowserLogKeepsPublicFinalBytes(t *testing.T) {
-	for _, tail := range []string{"show", "wss://", "wss://kelso.example/"} {
+	for _, tail := range []string{"show", "wss://", "wss://kelso.example"} {
 		var out bytes.Buffer
 		w := &browserLog{out: &out, secret: []byte("wss://kelso.example/path?token=" + canary.New("partial"))}
 		want := append([]byte{0, 255}, []byte(tail)...)
@@ -422,47 +422,63 @@ func TestBrowserConcurrentRetryDoesNotCloseRunningCommand(t *testing.T) {
 	}
 }
 
-// Output backpressure cannot postpone cancellation or the session close, for stdout or diagnostics.
+// A command blocked on a real stdout pipe is stopped by cancellation; unread diagnostics cannot delay session cleanup.
 func TestBrowserCancellationDoesNotWaitForOutputReader(t *testing.T) {
 	for _, stream := range []string{"stdout", "stderr"} {
 		t.Run(stream, func(t *testing.T) {
 			h := browserHarness(t, shop(gen.BrowserSessionStateReady))
-			env := h.env()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			entered, release, drained := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			blocked := writer(func(p []byte) (int, error) { once.Do(func() { close(entered) }); <-release; return len(p), nil })
-			out, errout := io.Writer(io.Discard), io.Writer(io.Discard)
-			script := "echo started; exec sleep 60"
-			if stream == "stderr" {
-				errout = blocked
-				script = "echo started >&2; exec sleep 60"
-			} else {
-				out = blocked
+			pipe, out, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
 			}
-			done := make(chan int, 1)
+			defer pipe.Close()
+			defer out.Close()
+			stderr := io.Writer(io.Discard)
+			entered, release := make(chan struct{}), make(chan struct{})
+			if stream == "stderr" {
+				stderr = writer(func(p []byte) (int, error) { <-release; return len(p), nil })
+			}
+			inv := &invocation{env: Env{Stdin: strings.NewReader(""), Stdout: out, Stderr: browserDiagnostics{ctx: ctx, out: stderr, mu: new(sync.Mutex)}, Environ: os.Environ}}
+			closed := make(chan struct{})
+			done := make(chan error, 1)
+			script := "exec yes output"
+			if stream == "stderr" {
+				script = "echo output >&2; echo ready; exec sleep 60"
+				inv.env.Stdout = writer(func(p []byte) (int, error) { close(entered); return len(p), nil })
+			}
 			go func() {
-				done <- Run(ctx, Env{Args: []string{"browser", "open", "shop", "--purpose", "look", "--", "sh", "-c", script}, Stdout: out, Stderr: errout,
-					Getenv: func(k string) string { return env[k] }, Environ: os.Environ, HTTPClient: h.httpClient()})
-				close(drained)
+				done <- inv.runWithBrowser(ctx, []string{"sh", "-c", script}, h.g.Browser.URL, func() { close(closed) })
 			}()
-			select {
-			case <-entered:
-			case <-time.After(5 * time.Second):
-				close(release)
-				t.Fatal("no child output")
+			if stream == "stderr" {
+				select {
+				case <-entered:
+				case <-time.After(5 * time.Second):
+					close(release)
+					t.Fatal("no diagnostics")
+				}
+			} else {
+				buf := make([]byte, 1)
+				if _, err := pipe.Read(buf); err != nil {
+					t.Fatal(err)
+				}
 			}
 			cancel()
 			select {
-			case <-done:
+			case <-closed:
 			case <-time.After(2 * time.Second):
 				close(release)
-				<-drained
-				t.Fatal("unread output held up cancellation")
+				t.Fatal("unread output held up session cleanup")
 			}
-			if len(h.g.Browser.Closed) != 1 {
-				t.Error("unread output held up session cleanup")
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Error("cancelled command succeeded")
+				}
+			case <-time.After(15 * time.Second):
+				close(release)
+				t.Fatal("unread output held up cancellation")
 			}
 			close(release)
 		})
@@ -519,5 +535,29 @@ func TestBrowserChildOutputFailureStillCloses(t *testing.T) {
 	r := h.run("browser", "open", "shop", "--purpose", "look", "--", "echo", "result")
 	if r.code == 0 || len(h.g.Browser.Closed) != 1 {
 		t.Fatalf("exit %d, closed %v", r.code, h.g.Browser.Closed)
+	}
+}
+
+// A provider may put a capability before a parameter named token; only its scheme and host are public.
+func TestBrowserLogMasksEveryPrivateAddressPrefix(t *testing.T) {
+	for _, tc := range []struct{ secret, public string }{
+		{"wss://provider.example/cdp?key=" + canary.New("early-key") + "&token=" + canary.New("late-key"), "wss://provider.example"},
+		{"wss://kelso.example/v1/browser-sessions/id/agent?token=" + canary.New("own-key"), "wss://kelso.example"},
+		{"wss://" + canary.New("userinfo") + "@provider.example/private", "wss://"},
+	} {
+		secret, public := tc.secret, len(tc.public)
+		for n := public + 1; n < len(secret); n++ {
+			var out bytes.Buffer
+			log := &browserLog{out: &out, secret: []byte(secret)}
+			if _, err := log.Write([]byte(secret[:n])); err != nil {
+				t.Fatal(err)
+			}
+			if err := log.flush(); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != "***" {
+				t.Fatalf("private address prefix of length %d was not masked", n)
+			}
+		}
 	}
 }

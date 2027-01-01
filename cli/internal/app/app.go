@@ -73,11 +73,6 @@ func Run(ctx context.Context, env Env) int {
 		env.Stdin = strings.NewReader("")
 	}
 	inv := &invocation{env: env, stdin: argv.NewOnce(env.Stdin), ctx: ctx}
-	defer func() {
-		if inv.finishOutput != nil {
-			inv.finishOutput()
-		}
-	}()
 	err := inv.run(ctx)
 	if done, rerr := inv.recordedResult(err); done {
 		err = rerr
@@ -108,14 +103,13 @@ func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", int(e)) }
 
 // invocation is one run.
 type invocation struct {
-	env          Env
-	cmd          *command
-	res          *argv.Result
-	mode         output.Mode
-	fields       []string
-	sess         *session
-	finishOutput func()
-	secrets      []string // values to mask in anything printed
+	env     Env
+	cmd     *command
+	res     *argv.Result
+	mode    output.Mode
+	fields  []string
+	sess    *session
+	secrets []string // values to mask in anything printed
 	// stdin is the command's standard input, which one argument at most reads.
 	stdin *argv.Once
 	// resolved is the profile, folder entry and view of the command (resolution runs once, when needed).

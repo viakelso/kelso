@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -147,7 +149,7 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 	}
 	defer unlock()
 	if len(command) > 0 {
-		inv.browserOutputs()
+		inv.env.Stderr = browserDiagnostics{ctx: ctx, out: inv.env.Stderr, mu: new(sync.Mutex)}
 	}
 	r, err := s.api().OpenBrowserSessionWithResponse(ctx, body)
 	if err := check(r, err, http.StatusOK); err != nil {
@@ -258,18 +260,9 @@ func browserEnded(b api.BrowserSession) error {
 
 // runWithBrowser runs the command. Its exit code is the result.
 func (inv *invocation) runWithBrowser(ctx context.Context, command []string, url string, after ...func()) error {
+
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...) //nolint:gosec // G204: the caller's own command
-	log := &browserLog{out: browserChildOutput(inv.env.Stderr), secret: []byte(url)}
-	out, outChild, err := os.Pipe()
-	if err != nil {
-		for _, fn := range after {
-			fn()
-		}
-		return err
-	}
-	defer out.Close()
-	defer outChild.Close()
-	diagnostics, errChild, err := os.Pipe()
+	diagnostics, child, err := os.Pipe()
 	if err != nil {
 		for _, fn := range after {
 			fn()
@@ -277,70 +270,138 @@ func (inv *invocation) runWithBrowser(ctx context.Context, command []string, url
 		return err
 	}
 	defer diagnostics.Close()
-	defer errChild.Close()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inv.env.Stdin, outChild, errChild
+	defer child.Close()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = inv.env.Stdin, inv.env.Stdout, child
 	if inv.env.Environ != nil {
-		cmd.Env = slices.DeleteFunc(slices.Clone(inv.env.Environ()), func(kv string) bool {
-			name, _, _ := strings.Cut(kv, "=")
-			return slices.Contains(browserVars, name)
-		})
+		cmd.Env = slices.DeleteFunc(slices.Clone(inv.env.Environ()), func(kv string) bool { name, _, _ := strings.Cut(kv, "="); return slices.Contains(browserVars, name) })
 	}
 	for _, name := range browserVars {
 		cmd.Env = append(cmd.Env, name+"="+url)
 	}
-	force := browserProcess(cmd, inv.env.StdinTTY)
+	stop := browserProcess(cmd, browserHasTerminal())
 	cmd.WaitDelay = browserStop
-	copied := make(chan error, 2)
+	started := time.Now()
+	var lastRead atomic.Int64
+
+	type diagnosticsResult struct {
+		data []byte
+		err  error
+	}
+	copied := make(chan diagnosticsResult, 1)
 	go func() {
-		defer out.Close()
-		_, err := io.Copy(browserChildOutput(inv.env.Stdout), out)
-		copied <- err
-	}()
-	go func() {
-		defer diagnostics.Close()
-		_, err := io.Copy(log, diagnostics)
-		if flush := log.flush(); err == nil {
-			err = flush
+		var data bytes.Buffer
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := diagnostics.Read(buf)
+			if n > 0 {
+				lastRead.Store(int64(time.Since(started)))
+				data.Write(buf[:n])
+			}
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					err = nil
+				}
+				copied <- diagnosticsResult{data: data.Bytes(), err: err}
+				return
+			}
 		}
-		copied <- err
 	}()
 	err = cmd.Start()
-	_ = outChild.Close()
-	_ = errChild.Close()
+	_ = child.Close()
 	if err == nil {
 		err = cmd.Wait()
 	}
-	if ctx.Err() != nil {
-		force()
-	}
-	// Cleanup starts when the process ends, before waiting for a pipe held by a descendant or an unread destination.
+	// The browser closes as soon as the command ends, before descendants or a slow diagnostic reader finish.
 	for _, fn := range after {
 		fn()
 	}
-	timer := time.NewTimer(browserDrain)
-	defer timer.Stop()
-	var outputErr error
-	for n := 0; n < 2; n++ {
+	if ctx.Err() != nil {
+		stop()
+	}
+
+	var result diagnosticsResult
+	idle := time.NewTicker(browserDrain)
+	defer idle.Stop()
+drain:
+	for {
 		select {
-		case e := <-copied:
-			if outputErr == nil {
-				outputErr = e
+		case result = <-copied:
+			break drain
+		case <-idle.C:
+			if ctx.Err() != nil || time.Since(started)-time.Duration(lastRead.Load()) >= browserDrain {
+				_ = diagnostics.Close()
+				result = <-copied
+				break drain
 			}
-		case <-timer.C:
-			n = 2
 		}
+	}
+	out := inv.env.Stderr
+	if _, ok := out.(browserDiagnostics); !ok {
+		out = browserDiagnostics{ctx: ctx, out: out, mu: new(sync.Mutex)}
+	}
+	log := browserLog{out: out, secret: []byte(url)}
+	_, outputErr := log.Write(result.data)
+	if outputErr == nil {
+		outputErr = log.flush()
+	}
+	if outputErr == nil {
+		outputErr = result.err
+	}
+	if outputErr != nil {
+		_, _ = io.WriteString(out, "command diagnostics may be incomplete: their pipe stayed open or the output could not be written\n")
 	}
 	var ex *exec.ExitError
 	switch {
 	case err == nil:
 		if outputErr != nil {
-			return clierr.New("output_failed", clierr.ExitOther, "the command's output could not be written", "")
+			return clierr.New("output_failed", clierr.ExitOther, "the command's diagnostics could not be delivered completely", "")
 		}
 		return nil
 	case errors.As(err, &ex) && ex.ExitCode() > 0:
 		return exitStatus(ex.ExitCode())
 	}
 	return clierr.New("command_failed", clierr.ExitOther, "the command "+command[0]+" did not end by itself: "+err.Error(), "")
+}
+
+// Diagnostics keep normal backpressure. Once cancelled, an abandoned destination cannot hold the wrapper open.
+type browserDiagnostics struct {
+	ctx context.Context
+	out io.Writer
+	mu  *sync.Mutex
+}
+
+func (w browserDiagnostics) Write(p []byte) (int, error) {
+	if w.out == nil {
+		return len(p), nil
+	}
+	done := make(chan error, 1)
+	data := bytes.Clone(p)
+	go func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		n, err := w.out.Write(data)
+		if n != len(data) && err == nil {
+			err = io.ErrShortWrite
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	case <-w.ctx.Done():
+		select {
+		case err := <-done:
+			if err != nil {
+				return 0, err
+			}
+			return len(p), nil
+		case <-time.After(browserDrain):
+			return 0, io.ErrClosedPipe
+		}
+	}
 }
 
 // browserLog keeps an endpoint out of a command's diagnostics, even when it arrives in separate writes.
@@ -391,10 +452,10 @@ func (w *browserLog) flush() error {
 	w.pending = nil
 	public := 0
 	if u, err := url.Parse(string(w.secret)); err == nil {
-		public = len(u.Scheme) + 3 + len(u.Host) + 1
-	}
-	if at := bytes.Index(w.secret, []byte("token=")); at >= 0 {
-		public = at + len("token=")
+		public = len(u.Scheme) + 3
+		if strings.HasPrefix(string(w.secret), u.Scheme+"://"+u.Host) {
+			public += len(u.Host)
+		}
 	}
 	if len(pending) <= public {
 		_, err := w.out.Write(pending)
