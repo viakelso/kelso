@@ -452,8 +452,8 @@ This will be the first public release. **There is no upgrade path from an instal
   bundle holds then; a later change of the bundle reaches no agent.
 - **A login can also follow access bundles** (*Follows its bundle* on the page, `kelso agent token --bundle work
   --follow`, `follow` in the API): what you add to such a bundle later reaches every login that follows it at once, with
-  the rights each has, and what you take out is gone at once. Adding asks for your passkey and names the logins. Until
-  you choose it, a login keeps getting a copy.
+  the rights each has, and what you take out is gone at once, unless the login also has it from elsewhere. Adding asks for
+  your passkey and names the logins. Until you choose it, a login keeps getting a copy.
 - Every login says what it reaches (`reach` in the API): `fixed`, the connections named, or `all`, also those you add later. A
   login from before the update gets the word for what it already has.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody

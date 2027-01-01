@@ -1610,7 +1610,12 @@ export function handlers(w: World) {
       d.follows = follows.map((x) => ({ id: x.id, name: x.name }));
       d.connections = [...ids];
       d.connection_labels = Object.fromEntries(d.connections.map((x) => [x, w.connections.get(x)?.label ?? x]));
-      for (const x of follows) for (const f of x.followers) if (f.id === d.id) f.only_this = follows.length === 1 && !w.beside.get(d.id)?.length;
+      const beside = w.beside.get(d.id) ?? [];
+      const gives = (x: S["AccessBundle"]) => x.entries.filter((e) => e.state === "usable").map((e) => e.connection);
+      for (const x of follows) {
+        const elsewhere = [...beside, ...follows.filter((y) => y !== x).flatMap(gives)];
+        for (const f of x.followers) if (f.id === d.id) Object.assign(f, { only_this: !elsewhere.length, loses: gives(x).filter((y) => !elsewhere.includes(y)) });
+      }
     }
   };
   const addsToFollowed = (body: unknown, ref: string | undefined) => {
@@ -1647,7 +1652,10 @@ export function handlers(w: World) {
     return now;
   });
   route("DELETE", "/v1/me/access-bundles/{bundle}", { status: 204 }, (c) => {
-    w.bundles.splice(w.bundles.indexOf(bundle(c.params.bundle)), 1);
+    const was = bundle(c.params.bundle);
+    const named = (list: string, of: string) => (c.url.searchParams.get(list) ?? "").split(",").includes(of);
+    if (was.followers.some((f) => !named("followers", f.id) || (f.only_this && !named("only_this", f.id)))) throw new MockError(409, "conflict", "who follows the bundle, or what they lose with it, isn't what you were shown: look at it again");
+    w.bundles.splice(w.bundles.indexOf(was), 1);
     refollow();
     return new HttpResponse(null, { status: 204 });
   });
@@ -1690,7 +1698,7 @@ export function handlers(w: World) {
     w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, reach: word, ...made(a.id), ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
     if (followed) {
       w.beside.set(a.id, reach.connections ?? []);
-      for (const x of followed) x.followers.push({ id: a.id, name: a.name, only_this: false });
+      for (const x of followed) x.followers.push({ id: a.id, name: a.name, only_this: false, loses: [] });
       refollow();
       reach.connections = w.signedIn.at(-1)!.connections!;
     }

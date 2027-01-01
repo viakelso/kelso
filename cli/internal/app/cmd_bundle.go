@@ -75,7 +75,7 @@ func init() {
 	})
 	register(&command{
 		name:     "bundle delete",
-		summary:  "Delete an access bundle; logins that follow it lose its connections, agents that got a copy keep theirs",
+		summary:  "Delete an access bundle; logins that follow it lose what they have from it alone, agents that got a copy keep theirs",
 		examples: []string{"kelso bundle delete work", "kelso bundle delete bdl_…", "kelso bundle delete work --yes"},
 		spec: argv.Spec{Args: arg, Flags: []argv.Flag{
 			{Name: "yes", Kind: argv.Bool, Help: "delete it although logins follow it"},
@@ -88,11 +88,34 @@ func init() {
 			if len(b.Followers) > 0 && !inv.flag("yes") {
 				return clierr.New("conflict", clierr.ExitOther, deletes(b), "to delete it all the same: kelso bundle delete "+b.Id+" --yes")
 			}
-			r, err := s.api().DeleteAccessBundleWithResponse(ctx, b.Id)
-			if err := check(r, err, http.StatusNoContent); err != nil {
+			shown := api.DeleteAccessBundleParams{}
+			if len(b.Followers) > 0 {
+				all, only := []string{}, []string{}
+				for _, f := range b.Followers {
+					if all = append(all, f.Id); f.OnlyThis {
+						only = append(only, f.Id)
+					}
+				}
+				if shown.Followers = &all; len(only) > 0 {
+					shown.OnlyThis = &only
+				}
+			}
+			r, err := s.api().DeleteAccessBundleWithResponse(ctx, b.Id, &shown)
+			err = check(r, err, http.StatusNoContent)
+			var p *kelso.Problem
+			if errors.As(err, &p) && p.Code == "conflict" { // somebody began to follow it since it was read
+				if _, b, err = inv.bundleArg(ctx); err != nil {
+					return err
+				}
+				return clierr.New("conflict", clierr.ExitOther, "not deleted, it changed meanwhile: "+deletes(b), "to delete it all the same: kelso bundle delete "+b.Id+" --yes")
+			}
+			if err != nil {
 				return err
 			}
 			inv.note("Deleted %s (%s). Agents that got a copy of it keep what they have.", output.Clean(b.Name), b.Id)
+			if len(b.Followers) > 0 {
+				inv.note("%s", deletes(b))
+			}
 			return nil
 		},
 	})
@@ -106,15 +129,27 @@ func followerNames(b api.AccessBundle) []string {
 	return names
 }
 
-// deletes says what the logins that follow b lose with it, and which of them then reach nothing.
+// deletes says what each login that follows b loses with it, and which of them then reach nothing.
 func deletes(b api.AccessBundle) string {
-	var nothing []string
+	label := map[string]string{}
+	for _, e := range b.Entries {
+		label[e.Connection] = entryName(e)
+	}
+	var each, nothing []string
 	for _, f := range b.Followers {
+		lost := make([]string, 0, len(f.Loses))
+		for _, id := range f.Loses {
+			lost = append(lost, label[id])
+		}
+		if len(lost) == 0 {
+			lost = []string{"no connection"}
+		}
+		each = append(each, output.Clean(f.Name)+" loses "+strings.Join(lost, ", "))
 		if f.OnlyThis {
 			nothing = append(nothing, output.Clean(f.Name))
 		}
 	}
-	out := "logins follow " + output.Clean(b.Name) + " and lose its connections: " + strings.Join(followerNames(b), ", ")
+	out := "logins that follow " + output.Clean(b.Name) + ": " + strings.Join(each, "; ")
 	if len(nothing) > 0 {
 		out += ". These then reach nothing: " + strings.Join(nothing, ", ")
 	}
@@ -272,7 +307,7 @@ func runBundleEdit(ctx context.Context, inv *invocation) error {
 	var p *kelso.Problem
 	if errors.As(err, &p) && p.Code == "step_up_required" { // the gateway knows who follows it now; this CLI read that earlier
 		hdr, cerr := inv.confirmAs(ctx, s, asSelf(s), http.MethodPut, "/v1/me/access-bundles/{bundle}", map[string]string{"bundle": b.Id}, body, "",
-			"more connections for the logins that follow the access bundle "+b.Name+": "+strings.Join(followerNames(b), ", "))
+			"more connections for the logins that follow the access bundle "+b.Name+": "+strings.Join(followerNames(b), ", ")+", and what these have lent to others")
 		if cerr != nil {
 			return cerr
 		}

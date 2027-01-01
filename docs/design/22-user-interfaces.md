@@ -49,7 +49,9 @@ in [24](24-agent-interface.md):
 - `kelso bundle list|show|create|edit|delete` keeps [access bundles](05-identity-and-tokens.md#access-bundles), and `kelso agent
   token --bundle work --bundle private --connections extra` gives an agent their sum, which it prints. Each
   `--bundle` is one id or name as it stands, commas included, and an id goes before a name. `--connections all` beside a bundle
-  is refused: it is unclear which was meant.
+  is refused: it is unclear which was meant. With `--follow` the login follows the bundles instead of getting a copy of them.
+  `kelso bundle edit` has the person confirm what it adds to a bundle that logins follow, and `delete` says what each of those
+  logins loses and goes on only with `--yes`.
 - Exit codes follow [13](13-public-api-and-integrations.md#errors).
 - Lists filter as the API does, with `--json` for scripts. `kelso approvals list` takes `--status` (pending by
   default; every status when a history filter below is given), `--connection` (an id or a label, resolved to the

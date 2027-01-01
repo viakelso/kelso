@@ -28,11 +28,19 @@ func namedRefs(in []core.Named) []gen.NamedRef {
 	return out
 }
 
+func connectionStrings(in []core.ConnectionID) []string {
+	out := make([]string, len(in))
+	for i, id := range in {
+		out[i] = string(id)
+	}
+	return out
+}
+
 func genBundle(b core.Bundle) gen.AccessBundle {
 	out := gen.AccessBundle{Id: b.ID, Name: displayLine(b.Name), Description: nonEmpty(displayLine(b.Description)), Version: int32(b.Version), // #nosec G115 -- an int32 in the database
 		Entries: make([]gen.AccessBundleEntry, 0, len(b.Entries)), Agents: namedRefs(b.Agents), Followers: make([]gen.BundleFollower, 0, len(b.Followers)), CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
 	for _, f := range b.Followers {
-		out.Followers = append(out.Followers, gen.BundleFollower{Id: f.ID, Name: displayLine(f.Name), OnlyThis: f.OnlyThis})
+		out.Followers = append(out.Followers, gen.BundleFollower{Id: f.ID, Name: displayLine(f.Name), OnlyThis: f.OnlyThis, Loses: connectionStrings(f.Loses)})
 	}
 	for _, e := range b.Entries {
 		out.Entries = append(out.Entries, gen.AccessBundleEntry{Connection: string(e.Connection), Label: nonEmpty(e.Label), State: gen.AccessBundleEntryState(e.State)})
@@ -146,7 +154,14 @@ func (s *Server) DeleteAccessBundle(ctx context.Context, req gen.DeleteAccessBun
 	if err != nil {
 		return nil, err
 	}
-	if err := bs.DeleteBundle(ctx, p, req.Bundle); err != nil {
+	var shown core.ShownFollowers
+	if req.Params.Followers != nil {
+		shown.All = *req.Params.Followers
+	}
+	if req.Params.OnlyThis != nil {
+		shown.OnlyThis = *req.Params.OnlyThis
+	}
+	if err := bs.DeleteBundle(ctx, p, req.Bundle, shown); err != nil {
 		return nil, err
 	}
 	return gen.DeleteAccessBundle204Response{}, nil

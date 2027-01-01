@@ -63,7 +63,7 @@ func init() {
 				"slack:read limits it to reading there, slack:read+write to these of read, write, outward and high_risk"},
 			{Name: "read-only", Kind: argv.Bool, Help: "the agent may only read, on every connection"},
 			{Name: "bundle", Kind: argv.Each, Help: "one access bundle, by its name or id (`kelso bundle list`), whose connections the agent may use, as they are now; repeat it for several, also beside --connections"},
-			{Name: "follow", Kind: argv.Bool, Help: "let the login follow the bundles of --bundle: what you add to one later reaches the agent, and what you take out is gone at once"},
+			{Name: "follow", Kind: argv.Bool, Help: "let the login follow the bundles of --bundle: what you add to one later reaches the agent, and what you take out is gone at once, unless it also has it from elsewhere"},
 			{Name: "ops", Kind: argv.String, Help: "comma-separated op ids the agent may call (default: all); ops that look up state read through other ops, which must be listed too (GitHub writes need github.repo.get)"},
 			{Name: "ttl", Kind: argv.String, Help: "end the login after this time, used or not: a Go duration, 1m to 720h (default: it goes on until you end it, " +
 				"or the agent hasn't worked for 30 days or the time that whoever runs kelso or your workspace has set); with --lent at most 168h, default 8h"},

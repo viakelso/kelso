@@ -38,6 +38,8 @@ type PolicyState struct {
 	Limits        gen.AgentLimitsView
 	LimitsVersion int
 	LimitSets     []gen.AgentLimits
+	// BeforeDelete, when set, changes a bundle that is about to be deleted (somebody begins to follow it after the CLI read it).
+	BeforeDelete func(*gen.AccessBundle)
 	// OnTest, when set, runs while a policy test is answered (a file changing between the test and the push).
 	OnTest func()
 	// Check is what a policy check answers (a valid draft without findings when zero); Checked and Drafts record
@@ -307,12 +309,22 @@ func (g *Gateway) UpdateAccessBundle(_ context.Context, req gen.UpdateAccessBund
 	return gen.UpdateAccessBundledefaultApplicationProblemPlusJSONResponse{Body: Prob("conflict", 409, "changed since"), StatusCode: 409}, nil
 }
 
-// DeleteAccessBundle deletes a bundle.
+// DeleteAccessBundle deletes a bundle, for the followers that the request names.
 func (g *Gateway) DeleteAccessBundle(_ context.Context, req gen.DeleteAccessBundleRequestObject) (gen.DeleteAccessBundleResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for i, b := range g.Policy.Bundles {
 		if b.Id == req.Bundle {
+			if g.Policy.BeforeDelete != nil {
+				g.Policy.BeforeDelete(&g.Policy.Bundles[i])
+				b = g.Policy.Bundles[i]
+			}
+			named := func(in *[]string, id string) bool { return in != nil && slices.Contains(*in, id) }
+			if slices.ContainsFunc(b.Followers, func(f gen.BundleFollower) bool {
+				return !named(req.Params.Followers, f.Id) || f.OnlyThis && !named(req.Params.OnlyThis, f.Id)
+			}) {
+				return gen.DeleteAccessBundledefaultApplicationProblemPlusJSONResponse{Body: Prob("conflict", 409, "look at it again"), StatusCode: 409}, nil
+			}
 			g.Policy.Bundles = append(g.Policy.Bundles[:i], g.Policy.Bundles[i+1:]...)
 			return gen.DeleteAccessBundle204Response{}, nil
 		}
@@ -389,7 +401,7 @@ func (g *Gateway) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLogin
 				return refuse("conflict", http.StatusConflict)
 			}
 			b := &g.Policy.Bundles[j]
-			b.Followers = append(b.Followers, gen.BundleFollower{Id: a.Id, Name: a.Name, OnlyThis: req.Body.Connections == nil && len(*req.Body.Follow) == 1})
+			b.Followers = append(b.Followers, gen.BundleFollower{Id: a.Id, Name: a.Name, OnlyThis: req.Body.Connections == nil && len(*req.Body.Follow) == 1, Loses: []string{}})
 			*follows = append(*follows, gen.NamedRef{Id: b.Id, Name: b.Name})
 		}
 	}

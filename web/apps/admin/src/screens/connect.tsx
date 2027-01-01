@@ -389,7 +389,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
                         <label className="flex items-start gap-2 text-sm">
                           <input type="radio" name="agent-follow" className="mt-0.5" checked={follow} onChange={() => setFollow(true)} />
                           <span>
-                            <span className="font-medium">Follows its bundle</span> <span className="text-muted-foreground">What you add reaches the agent, and what you take out is gone at once.</span>
+                            <span className="font-medium">Follows its bundle</span> <span className="text-muted-foreground">What you add reaches the agent, and what you take out is gone at once, unless it also has it from elsewhere.</span>
                           </span>
                         </label>
                       </fieldset>

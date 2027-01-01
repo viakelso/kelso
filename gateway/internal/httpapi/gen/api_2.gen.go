@@ -2159,7 +2159,7 @@ type ServerInterface interface {
 	CreateAccessBundle(w http.ResponseWriter, r *http.Request, params CreateAccessBundleParams)
 	// DeleteAccessBundle Delete an access bundle.
 	// (DELETE /v1/me/access-bundles/{bundle})
-	DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)
+	DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath, params DeleteAccessBundleParams)
 	// GetAccessBundle One of the caller's access bundles.
 	// (GET /v1/me/access-bundles/{bundle})
 	GetAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)

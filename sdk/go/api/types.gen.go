@@ -5790,6 +5790,9 @@ type BundleFollower struct {
 	// Id The agent (agt_) or device (dev_).
 	Id string `json:"id"`
 
+	// Loses The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list.
+	Loses []string `json:"loses"`
+
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
@@ -11495,6 +11498,15 @@ type GetManagedOutcomeParams struct {
 // CreateAccessBundleParams defines parameters for CreateAccessBundle.
 type CreateAccessBundleParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteAccessBundleParams defines parameters for DeleteAccessBundle.
+type DeleteAccessBundleParams struct {
+	// Followers The ids in `followers` of the bundle as the person was shown it. Without it, nobody.
+	Followers *[]string `form:"followers,omitempty" json:"followers,omitempty"`
+
+	// OnlyThis Those of them that were shown with `only_this`.
+	OnlyThis *[]string `form:"only_this,omitempty" json:"only_this,omitempty"`
 }
 
 // UpdateAccessBundleParams defines parameters for UpdateAccessBundle.

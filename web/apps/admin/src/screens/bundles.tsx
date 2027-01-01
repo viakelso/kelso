@@ -43,7 +43,16 @@ export function Bundles() {
   const [editing, setEditing] = useState<Bundle | "new" | null>(null);
   const [deleting, setDeleting] = useState<Bundle | null>(null);
   const remove = useAction(async (b: Bundle) => {
-    await api.deleteAccessBundle(b.id);
+    try {
+      await api.deleteAccessBundle(b);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "conflict") {
+        // Who follows it changed: the dialog shows it as it is now before the person decides again.
+        setDeleting((await api.listAccessBundles()).items.find((x) => x.id === b.id) ?? null);
+        list.reload();
+      }
+      throw e;
+    }
     setDeleting(null);
     list.reload();
   });
@@ -81,7 +90,15 @@ export function Bundles() {
                       <Button size="sm" variant="outline" onClick={() => setEditing(b)} aria-label={`Edit ${b.name}`}>
                         Edit
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setDeleting(b)} aria-label={`Delete ${b.name}`}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          remove.reset();
+                          setDeleting(b);
+                        }}
+                        aria-label={`Delete ${b.name}`}
+                      >
                         Delete
                       </Button>
                     </div>
@@ -132,19 +149,20 @@ export function Bundles() {
   );
 }
 
-/** Losing says which logins lose the connections of a bundle that is deleted, and which of them then reach nothing. */
+/** Losing says what each login that follows a bundle loses when it is deleted, and which of them then reach nothing. */
 function Losing({ b }: { b: Bundle }) {
-  const nothing = b.followers.filter((f) => f.only_this);
+  const label = (id: string) => b.entries.find((e) => e.connection === id)?.label ?? id;
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <p>
-        These follow it and lose its connections at once: <PlainText escaped={names(b.followers)} max={2000} />.
-      </p>
-      {nothing.length ? (
-        <p className="font-medium">
-          These then reach nothing: <PlainText escaped={names(nothing)} max={2000} />.
-        </p>
-      ) : null}
+      <p>These follow it, and lose at once:</p>
+      <ul className="flex flex-col gap-1" aria-label="What each login loses">
+        {b.followers.map((f) => (
+          <li key={f.id}>
+            <PlainText escaped={f.name} max={64} />: {f.loses.length ? <PlainText escaped={f.loses.map(label).join(", ")} max={400} /> : f.only_this ? "nothing, it can use no connection now" : "nothing, it has all of it from elsewhere"}
+            {f.only_this && f.loses.length ? <span className="font-medium"> (then reaches nothing)</span> : null}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -178,7 +196,7 @@ function Edit({ bundle, onClose, onDone }: { bundle: Bundle | undefined; onClose
         lines: [
           { label: "Bundle", value: was.name },
           { label: "Added", value: added.join(", ") },
-          { label: "Reaches at once", value: names(followers) },
+          { label: "Reaches at once", value: `${names(followers)}, and what these have lent to others` },
         ],
       }),
     );

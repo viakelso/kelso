@@ -199,6 +199,15 @@ func TestAgentTokenFollowsBundles(t *testing.T) {
 	if !slices.Equal(asked.Connections, []string{"github"}) || !slices.Equal(asked.Follow, []gen.FollowBundle{{Bundle: work, Version: 1}}) {
 		t.Fatalf("lent asked for %+v", asked)
 	}
+	// A limit beside the bundle stands in the login's own list, by the name that the list has: lost, the agent could write there.
+	if r = token("--bundle", "work", "--follow", "--connections", "slack:read"); r.code != 0 ||
+		!strings.Contains(r.err, "github, slack (only reads) (in work now)") || !strings.Contains(r.err, "Beside that, always: slack (only reads).") {
+		t.Fatalf("with a limit: %d %s", r.code, r.err)
+	}
+	body = h.g.Policy.Logins[len(h.g.Policy.Logins)-1].Body
+	if body.Connections == nil || !slices.Equal(*body.Connections, []string{"slack"}) || body.May == nil || !slices.Equal((*body.May)["slack"], []gen.ActionCategory{"read"}) {
+		t.Fatalf("with a limit asked for %+v", body)
+	}
 	agents := len(h.g.Policy.Agents)
 	if r = token("--follow", "--connections", "github"); r.code != 2 || !strings.Contains(r.err, "--follow needs --bundle") || len(h.g.Policy.Agents) != agents {
 		t.Fatalf("without a bundle: %d %s", r.code, r.err)
@@ -209,7 +218,8 @@ func TestAgentTokenFollowsBundles(t *testing.T) {
 func TestAFollowedBundle(t *testing.T) {
 	h := bundleHarness(t)
 	h.run("bundle", "create", "work", "--connections", "github,slack")
-	h.g.Policy.Bundles[0].Followers = []gen.BundleFollower{{Id: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "builder", OnlyThis: true}, {Id: "agt_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "tester"}}
+	h.g.Policy.Bundles[0].Followers = []gen.BundleFollower{{Id: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "builder", OnlyThis: true, Loses: []string{h.g.Policy.Bundles[0].Entries[0].Connection}},
+		{Id: "agt_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "tester", Loses: []string{}}}
 	before := h.g.StepUps()
 	if r := h.run("bundle", "edit", "work", "--remove", "slack"); r.code != 0 || h.g.StepUps() != before {
 		t.Fatalf("take away: %d %s, %d confirmations", r.code, r.err, h.g.StepUps()-before)
@@ -224,10 +234,26 @@ func TestAFollowedBundle(t *testing.T) {
 	}
 	h.tty = false
 	r := h.run("bundle", "delete", "work")
-	if r.code == 0 || !strings.Contains(r.err, "builder, tester. These then reach nothing: builder") || len(h.g.Policy.Bundles) != 1 {
+	if r.code == 0 || !strings.Contains(r.err, "builder loses github; tester loses no connection. These then reach nothing: builder") || len(h.g.Policy.Bundles) != 1 {
 		t.Fatalf("delete without --yes: %d %s", r.code, r.err)
 	}
 	if r = h.run("bundle", "delete", "work", "--yes"); r.code != 0 || len(h.g.Policy.Bundles) != 0 {
 		t.Fatalf("delete: %d %s", r.code, r.err)
+	}
+}
+
+// A login that began to follow after the CLI read the bundle is named, and nothing is deleted before the person said so again.
+func TestABundleIsNotDeletedForAFollowerNobodyWasShown(t *testing.T) {
+	h := bundleHarness(t)
+	h.run("bundle", "create", "work", "--connections", "github,slack")
+	late := gen.BundleFollower{Id: "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "late", OnlyThis: true, Loses: []string{h.g.Policy.Bundles[0].Entries[0].Connection}}
+	h.g.Policy.BeforeDelete = func(b *gen.AccessBundle) { b.Followers = []gen.BundleFollower{late} }
+	r := h.run("bundle", "delete", "work")
+	if r.code == 0 || !strings.Contains(r.err, "late loses github. These then reach nothing: late") || !strings.Contains(r.err, "--yes") || len(h.g.Policy.Bundles) != 1 {
+		t.Fatalf("delete: %d %s", r.code, r.err)
+	}
+	h.g.Policy.BeforeDelete = nil
+	if r = h.run("bundle", "delete", "work", "--yes"); r.code != 0 || len(h.g.Policy.Bundles) != 0 {
+		t.Fatalf("delete --yes: %d %s", r.code, r.err)
 	}
 }

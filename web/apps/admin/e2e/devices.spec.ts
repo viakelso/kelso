@@ -487,7 +487,12 @@ test("a login that follows its bundle gets what is added after a passkey, loses 
   await go(page, "/connect");
   await page.getByLabel("Agent name").fill("Follower");
   await page.getByTestId("agent-bundles").getByRole("checkbox", { name: "work" }).check();
+  // A limit on what the bundle holds can't go along, so the page takes the choice away and says so.
+  const limit = page.getByLabel(/work-github/).and(page.locator("select"));
+  await expect(limit).toBeVisible();
   await page.getByRole("radio", { name: /Follows its bundle/ }).check();
+  await expect(limit).toHaveCount(0);
+  await expect(page.getByTestId("agent-follow-limits")).toContainText("can't be limited one by one");
   await expect(page.getByTestId("agent-sum")).toContainText("It can use: work-github (in work now), and what you add there later.");
   await axe(page, "a login that follows a bundle");
   await page.getByRole("button", { name: "Create login with passkey" }).click();
@@ -516,7 +521,7 @@ test("a login that follows its bundle gets what is added after a passkey, loses 
   await expect(dialog).toHaveCount(0);
   const confirmed = (await mockLog()).stepUps;
   expect(confirmed).toHaveLength(before + 1);
-  expect(confirmed.at(-1)?.summary).toContain("Reaches at once: Follower");
+  expect(confirmed.at(-1)?.summary).toContain("Reaches at once: Follower, and what these have lent to others");
   await bundle.getByRole("button", { name: "Edit work" }).click();
   await dialog.getByRole("checkbox", { name: "work-github" }).uncheck();
   await dialog.getByRole("button", { name: "Save bundle" }).click();
@@ -527,7 +532,7 @@ test("a login that follows its bundle gets what is added after a passkey, loses 
   expect((await mockLog()).stepUps).toHaveLength(before + 1);
 
   await bundle.getByRole("button", { name: "Delete work" }).click();
-  await expect(dialog).toContainText("These then reach nothing: Follower");
+  await expect(dialog.getByRole("listitem")).toContainText(["(then reaches nothing)"]);
   await axe(page, "deleting a bundle that a login follows");
   await dialog.getByRole("button", { name: "Delete bundle" }).click();
   await expect(bundle).toHaveCount(0);
@@ -623,4 +628,26 @@ test("connections can be taken from an agent that follows a bundle, and none is 
   expect(sent).toEqual({ read_only: false, connections: [expect.any(String)] });
   expect(now.connections).toHaveLength(2);
   expect(now.connections).toContain(sent.connections[0]);
+});
+
+test("a login that began to follow while the deletion was open is shown before the bundle goes", async ({ signedIn: page }) => {
+  const at = new Date().toISOString();
+  const base = { version: 1, agents: [], created_at: at, updated_at: at, id: "bdl_workworkworkworkworkworkwo", name: "work", entries: [{ connection: "con_mail", label: "mail", state: "usable" }, { connection: "con_wiki", label: "wiki", state: "usable" }] };
+  const put = async (followers: unknown[]) => expect((await page.request.post(`${origin()}/__mock/bundles`, { data: { items: [{ ...base, followers }] } })).ok()).toBe(true);
+  await put([]);
+  await go(page, "/devices");
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Delete work" }).click();
+  await expect(dialog).not.toContainText("These follow it");
+  await put([
+    { id: "agt_late", name: "Late", only_this: true, loses: ["con_mail", "con_wiki"] },
+    { id: "agt_both", name: "Both", only_this: false, loses: ["con_wiki"] },
+  ]);
+  await dialog.getByRole("button", { name: "Delete bundle" }).click();
+  await expect(dialog.getByRole("listitem")).toHaveText(["Late: mail, wiki (then reaches nothing)", "Both: wiki"]);
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(page.getByTestId("bundle")).toHaveCount(1);
+  await axe(page, "a deletion whose followers changed");
+  await dialog.getByRole("button", { name: "Delete bundle" }).click();
+  await expect(page.getByTestId("bundle")).toHaveCount(0);
 });
