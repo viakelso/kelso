@@ -377,6 +377,7 @@ async function step(title: string, body: () => Promise<void>) {
  * first route able to open one.
  */
 async function browserWorker(page: Page, procs: Proc[], login: string) {
+  const started = Date.now();
   const cli = env("KELSO_E2E_BROWSER_WORKER");
   const source = env("KELSO_E2E_SOURCE");
   const name = env("KELSO_E2E_WORKER_NAME");
@@ -391,7 +392,7 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
     return p;
   };
   const ok = async (p: Proc) => {
-    const r = await p.result();
+    const r = await p.result(8 * 60_000);
     expect(r.code, r.out).toBe(0);
     return r.out;
   };
@@ -407,7 +408,7 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
    */
   const confirmHandOff = async (p: Proc, n: string) => {
     const summary = new RegExp(`Create a join token for the browser worker ${n} on `);
-    const link = (await p.waitFor(new RegExp(`Confirm with your passkey: ${summary.source}[^\\n]*\\n\\s+(\\S+/step-up/\\S+)`), 30 * 60_000))[1]!;
+    const link = (await p.waitFor(new RegExp(`Confirm with your passkey: ${summary.source}[^\\n]*\\n\\s+(\\S+/step-up/\\S+)`), 8 * 60_000))[1]!;
     await go(page, new URL(link).pathname);
     const card = page.getByTestId("step-up-hand-off");
     await expect(card).toContainText(`Create a join token for a browser host (name: "${n}", scope: "personal"`);
@@ -464,9 +465,12 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
 
   let id = "";
   await step("kelso browser setup builds the images, enrols the worker and starts it", async () => {
+    const started = Date.now();
     const p = setup();
     await confirmHandOff(p, name);
     const out = await ok(p);
+    console.log(`first setup took ${Math.round((Date.now() - started) / 1000)} s`);
+    console.log((await docker(["image", "inspect", "--format", "{{.RepoTags}} {{.Size}} bytes", "kelso-browser", "kelso-browserd"])));
     id = out.match(/The worker is enrolled as (brh_[a-z0-9]+)\./)?.[1] ?? "";
     expect(id, out).not.toBe("");
     expect(await running()).toBe("true 0");
@@ -505,6 +509,9 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
     expect((await record()).status).toBe("active");
   });
 
+  console.log(`lasting browser-worker steps took ${Math.round((Date.now() - started) / 1000)} s`);
+  console.log((await new Proc(["df", "-B1", "/"]).result()).stdout);
+  console.log(await docker(["system", "df"]));
   if (process.env.KELSO_E2E_BROWSER_TRIAL) await browserWorkerTrial();
 
   /** browserWorkerTrial: what is tried once, on the trial branch only. */
@@ -516,49 +523,46 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
     await disk("after the lasting steps");
 
     await step("trial: setup interrupted at each step, then run again to the end", async () => {
-      const n = `${name}i`;
       await docker(["image", "rm", "kelso-browser", "kelso-browserd"]);
       await docker(["builder", "prune", "-af"]);
-      const joinToken = /Confirm with your passkey: Create a join token[^\n]*\n\s+(\S+\/step-up\/\S+)/;
-      // What it says as a step begins, and how long after that the interruption comes.
-      const stages: [string, RegExp, number][] = [
-        ["the build", /Building the images from/, 30_000],
-        ["the step-up", joinToken, 0],
-        ["the enrolment", /Enrolling the worker; what it says:/, 1000],
-        ["the start", /The worker is enrolled as/, 2000],
-      ];
-      for (const [what, at, after] of stages) {
+      const stages = ["build", "key", "step-up", "enrolment", "start"] as const;
+      for (const [i, what] of stages.entries()) {
+        // Each interruption starts with a fresh worker; a completed enrolment must not hide a later stage.
+        const n = `${name}i${i}`;
         const t = Date.now();
+        const suffix = what === "key" ? "-key" : what === "enrolment" ? "-enrol" : what === "start" ? "" : undefined;
+        const events = suffix === undefined ? undefined : new Proc([
+          "docker", "events", "--since", String(Math.floor(Date.now() / 1000)), "--filter", "type=container",
+          "--filter", "event=create", "--filter", `container=kelso-browserd-${n}${suffix}`, "--format", "{{.Actor.Attributes.name}}",
+        ]);
+        if (events) procs.push(events);
         const p = kelso(["browser", "setup", "--source", source, "--name", n, "--yes"]);
-        let from = 0;
-        for (;;) {
-          const m = await waitFor(() => p.out.slice(from), new RegExp(`${at.source}|${joinToken.source}`), 30 * 60_000);
-          from += m.index! + m[0].length;
-          if (at.test(m[0])) break;
-          // A run after an interruption asks for a new join token when the worker didn't enrol before.
-          await go(page, new URL(m[1]!).pathname);
-          await page.getByTestId("step-up-hand-off").getByRole("button", { name: "Confirm with passkey" }).click();
-          await expect(page.getByTestId("step-up-done")).toBeVisible();
+        if (what === "build") {
+          await p.waitFor(/Building the images from/);
+          await new Promise((r) => setTimeout(r, 30_000));
+        } else if (what === "step-up") {
+          await p.waitFor(/Confirm with your passkey: Create a join token/, 8 * 60_000);
+        } else {
+          if (what !== "key") await confirmHandOff(p, n);
+          await Promise.race([
+            events!.waitFor(new RegExp(`^kelso-browserd-${n}${suffix}$`, "m"), 8 * 60_000),
+            p.exited.then(() => { throw new Error(`setup ended before interruption at ${what}:\n${p.out}`); }),
+          ]);
         }
-        await new Promise((r) => setTimeout(r, after));
         p.kill("SIGINT");
-        const r = await p.result();
+        events?.kill();
+        const r = await p.result(90_000);
         console.log(`interrupted at ${what} after ${secs(t)}, exit ${r.code}; left on Docker:\n${await left(n)}\n--- what it said:\n${r.out}\n---`);
+        const retryAt = Date.now();
+        const retry = kelso(["browser", "setup", "--source", source, "--name", n, "--yes"]);
+        const out = await retry.waitFor(/Confirm with your passkey: Create a join token[^\n]*\n\s+(\S+\/step-up\/\S+)|The worker \S+ runs/, 8 * 60_000);
+        if (out[1]) await confirmHandOff(retry, n);
+        console.log(`the run after interruption at ${what}:\n${await ok(retry)}\ntook ${secs(retryAt)}`);
+        expect(await docker(["inspect", "-f", "{{.State.Running}} {{.RestartCount}}", `kelso-browserd-${n}`])).toBe("true 0");
+        await expect.poll(async () => (await record(n)).connection, { timeout: 120_000 }).toBeGreaterThan(0);
+        await ok(kelso(["browser", "remove", "--name", n, "--delete-profiles", "--yes"]));
+        expect(await left(n)).toBe("");
       }
-      const t = Date.now();
-      const p = kelso(["browser", "setup", "--source", source, "--name", n, "--yes"]);
-      const out = await waitFor(() => p.out, /Confirm with your passkey: Create a join token[^\n]*\n\s+(\S+\/step-up\/\S+)|The worker \S+ runs/, 30 * 60_000);
-      if (out[1]) {
-        await go(page, new URL(out[1]).pathname);
-        await page.getByTestId("step-up-hand-off").getByRole("button", { name: "Confirm with passkey" }).click();
-        await expect(page.getByTestId("step-up-done")).toBeVisible();
-      }
-      console.log(`the run after the interruptions:\n${await ok(p)}\ntook ${secs(t)}`);
-      expect(await docker(["inspect", "-f", "{{.State.Running}} {{.RestartCount}}", `kelso-browserd-${n}`])).toBe("true 0");
-      await expect.poll(async () => (await record(n)).connection, { timeout: 120_000 }).toBeGreaterThan(0);
-      console.log(`left on Docker:\n${await left(n)}`);
-      await ok(kelso(["browser", "remove", "--name", n, "--delete-profiles", "--yes"]));
-      expect(await left(n)).toBe("");
     });
 
     const caName = `${name}c`;
@@ -616,7 +620,7 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
 
 test("a real install as root, first run to upgrade", async () => {
   // The browser worker's first build of its images takes minutes more.
-  test.setTimeout((process.env.KELSO_E2E_BROWSER_WORKER ? 45 : 30) * 60_000);
+  test.setTimeout(20 * 60_000);
   let browser: Browser | undefined;
   const procs: Proc[] = [];
   try {

@@ -659,12 +659,19 @@ func TestBrowserSetupClearsWhatAnInterruptedRunLeft(t *testing.T) {
 // A worker that Docker starts again and again is no worker that runs: setup says so at once, with its last words on lines
 // of their own.
 func TestBrowserSetupAWorkerThatRestarts(t *testing.T) {
-	h, m, src := setupHarness(t)
-	m.state = "true true 3"
-	m.said = `{"time":"2026-12-31T00:00:00Z","level":"ERROR","msg":"kelso-browserd","error":"test-cannot-start"}` + "\n"
-	r := h.run("browser", "setup", "--source", src, "--yes")
-	if r.code == 0 || !strings.Contains(r.err, "the worker doesn't start") || !strings.Contains(r.err, "\n  kelso-browserd: test-cannot-start\n") {
-		t.Errorf("%d %s", r.code, r.err)
+	for _, stale := range []bool{false, true} {
+		t.Run(strconv.FormatBool(stale), func(t *testing.T) {
+			h, m, src := setupHarness(t)
+			m.state = "true true 3"
+			m.said = `{"time":"2026-12-31T00:00:00Z","level":"ERROR","msg":"kelso-browserd","error":"test-cannot-start"}` + "\n"
+			if stale {
+				m.said = `{"msg":"kelso-browserd runs","sandbox":true}` + "\n" + m.said
+			}
+			r := h.run("browser", "setup", "--source", src, "--yes")
+			if r.code == 0 || !strings.Contains(r.err, "the worker doesn't start") || !strings.Contains(r.err, "\n  kelso-browserd: test-cannot-start\n") {
+				t.Errorf("%d %s", r.code, r.err)
+			}
+		})
 	}
 }
 
@@ -889,5 +896,76 @@ esac
 	b, _ := os.ReadFile(stopped)
 	if err == nil || strings.TrimSpace(string(b)) != "term" {
 		t.Errorf("a stopped run: %v, the script heard %q", err, b)
+	}
+}
+
+// Docker's warnings belong to stderr; its formatted records belong to stdout. Exercise their consumers through the
+// real process adapter as well as the fake machine, which can't detect a mix-up between those streams.
+func TestBrowserCommandsReadRealMachineRecords(t *testing.T) {
+	h, fake, src := setupHarness(t)
+	enrolledHere(h, fake, gen.BrowserHostStatusActive, true)
+	bin := t.TempDir()
+	state := filepath.Join(bin, "gateway.json")
+	if err := os.WriteFile(state, []byte(fake.gateway), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+echo 'a Docker warning' >&2
+case "$1 $2" in
+'version --format') echo 28.3.1 ;;
+'context inspect') echo unix:///var/run/docker.sock ;;
+'info --format') echo 'x86_64 34359738368' ;;
+'buildx version'|'buildx build'|'image inspect') echo sha256:test ;;
+'ps -a')
+  case "$*" in
+  *'label=com.viakelso.browser.setup'*) echo den ;;
+  *) printf 'kelso-browserd-den\tkelso-browserd-den-state\n' ;;
+  esac ;;
+'volume inspect') echo '[]' ;;
+'volume ls')
+  case "$*" in
+  *--quiet*) printf 'kelso-browserd-den-state\nkelso-browser-den-profile-prf_test\n' ;;
+  *) printf 'kelso-browserd-den-state\tden\n' ;;
+  esac ;;
+'container inspect')
+  case "$4" in
+  *'json .Args'*) echo '["-name","den","-memory","536870912","-slots","1"] 134217728' ;;
+  *'State.Running'*) echo 'true false 0' ;;
+  *com.viakelso.browser.setup*) echo kelso-browserd-den-state ;;
+  *) exit 1 ;;
+  esac ;;
+'run --rm')
+  case "$*" in
+  *-look*) cat '` + state + `' ;;
+  *-key*) echo brk_den ;;
+  *) exit 1 ;;
+  esac ;;
+'logs kelso-browserd-den')
+  if [ -f '` + bin + `/logged' ]; then
+    echo '{"msg":"kelso-browserd runs","sandbox":true}' >&2
+  else
+    touch '` + bin + `/logged'
+  fi ;;
+'container ls'|'network ls') ;;
+'run -d'|'stop --time'|'rm kelso-browserd-den'|'volume rm') ;;
+*) echo 'unexpected Docker invocation' >&2; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: a program to run
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h.machine = realMachine{socket: state}
+	r := h.run("browser", "setup", "--source", src, "--name", "den", "--yes")
+	if r.code != 0 {
+		t.Fatalf("setup: %d %s", r.code, r.err)
+	}
+	got := r.json(t)
+	if got["browser_host_id"] != "brh_den" || got["browsers"] != float64(1) || got["enrolled_now"] != false || got["sandbox"] != true {
+		t.Fatalf("worker's records: %v", got)
+	}
+	r = h.run("browser", "remove", "--yes", "--delete-profiles")
+	if r.code != 0 || !strings.Contains(r.out, "prf_test") {
+		t.Fatalf("remove: %d %s %s", r.code, r.out, r.err)
 	}
 }

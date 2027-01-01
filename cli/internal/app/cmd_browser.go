@@ -775,7 +775,7 @@ func (o *setupOptions) plan(gateway string, need, free int64) []string {
 	}
 	makes := func() {
 		say("kelso browser setup makes, on this machine's Docker:")
-		say("  - the images %s and %s, built from %s: about 2 GB, and Docker's build cache;", browserImage, workerImage, o.source)
+		say("  - the images %s and %s, built from %s; Docker also keeps its build cache;", browserImage, workerImage, o.source)
 		say("  - the volumes %s (the worker's key, certificate and memory) and %s;", o.names.state, o.names.sockets)
 		say("  - the container %s, on this machine's own network, which Docker starts again after a restart.", o.names.container)
 		say("The worker gets Docker's socket: full power over this machine (root on Linux). A machine or a Docker for this purpose is best.")
@@ -965,13 +965,13 @@ func (inv *invocation) startWorker(ctx context.Context, m machine, o setupOption
 	}
 	for end := inv.env.Now().Add(workerStarts); ; {
 		logs, _ := m.logs(ctx, o.names.container)
-		if sandbox, ok := workerRuns(logs); ok {
-			return sandbox, nil
-		}
 		// Docker calls a container that it starts again and again running: the count of restarts tells.
 		state, err := m.docker(ctx, nil, "container", "inspect", "--format", "{{.State.Running}} {{.State.Restarting}} {{.RestartCount}}", o.names.container)
 		f := strings.Fields(state)
 		up := err == nil && len(f) == 3 && f[0] == "true" && f[1] == "false" && f[2] == "0"
+		if sandbox, ok := workerRuns(logs); up && ok {
+			return sandbox, nil
+		}
 		if !up || inv.env.Now().After(end) {
 			what := "the worker doesn't start"
 			if up {

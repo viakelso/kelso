@@ -29,6 +29,11 @@
 #                              docker rm -f $(docker ps -aq --filter label=kelso-e2e-install))
 set -euo pipefail
 
+if [[ -n ${CI:-} && -z ${KELSO_E2E_DEADLINE:-} ]]; then
+	echo 'e2e-install: deadline is 30 minutes; a timeout terminates the run and its cleanup.'
+	exec timeout --verbose --signal=TERM --kill-after=90s 30m env KELSO_E2E_DEADLINE=1 "$0" "$@"
+fi
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 distros=("$@")
@@ -47,6 +52,12 @@ for d in "${distros[@]}"; do
 done
 
 command -v docker >/dev/null || { echo "e2e-install: needs docker" >&2; exit 1; }
+if [[ -n ${CI:-} && " ${distros[*]} " == *' ubuntu '* ]]; then
+	echo "e2e-install: this machine's Docker for the browser worker, before the build:"
+	timeout 30s docker version --format '  docker {{.Server.Version}}, API {{.Server.APIVersion}}'
+	timeout 30s docker info --format '  storage driver {{.Driver}}, {{.NCPU}} CPUs, {{.MemTotal}} bytes of memory'
+	df -B1 / "$(timeout 30s docker info --format '{{.DockerRootDir}}')" | sed 's/^/  /'
+fi
 arch=$(go env GOARCH)
 run=e2e-$(date +%s)-$$
 label=kelso-e2e-install=$run
@@ -136,7 +147,7 @@ for d in "${distros[@]}"; do
 	docker run -d --name "$name" --hostname kelso-host --label "$label" --network "$net" --ip "$ip" \
 		--cgroupns=private --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
 		--tmpfs /run --tmpfs /run/lock --tmpfs /tmp "$image" >/dev/null
-	docker exec "$name" systemctl is-system-running --wait >/dev/null || true
+	timeout 90s docker exec "$name" systemctl is-system-running --wait >/dev/null || true
 	# The operator copies the installer and the release onto the host.
 	docker cp deploy/install.sh "$name:/root/install.sh" >/dev/null
 	docker cp "$work/release/." "$name:/root/kelso-release" >/dev/null
@@ -162,10 +173,6 @@ for d in "${distros[@]}"; do
 	# kelso's browser worker on this machine's Docker: on CI only, once (above).
 	browser=()
 	if [[ -n ${CI:-} && $d == ubuntu ]]; then
-		echo "e2e-install: this machine's Docker for the browser worker:"
-		docker version --format '  docker {{.Server.Version}}, API {{.Server.APIVersion}}'
-		docker info --format '  storage driver {{.Driver}}, {{.NCPU}} CPUs, {{.MemTotal}} bytes of memory'
-		df -h / "$(docker info --format '{{.DockerRootDir}}')" | sed 's/^/  /'
 		hosts_line="$ip kelso.e2e.test # $run"
 		echo "$hosts_line" | sudo -n tee -a /etc/hosts >/dev/null
 		browser=(KELSO_E2E_BROWSER_WORKER="$root/dist/release/linux_$arch/kelso" KELSO_E2E_SOURCE="$root" KELSO_E2E_WORKER_NAME="$worker" KELSO_E2E_BROWSER_TRIAL=1)
