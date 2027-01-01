@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -315,13 +317,22 @@ var (
 )
 
 // stillIn looks, within lookLimit, whether host is let in: active, and, for its connection c (if it has its number), c
-// still its newest. errUnconfirmed when the store couldn't say.
+// still its newest. errUnconfirmed when the store couldn't say. It ends the streams of c whose profile has a higher number
+// by now: another gateway process that raised it has told nobody here.
 func (s *Service) stillIn(ctx context.Context, l *line, host string, c *conn) error {
 	ctx, cancel := context.WithTimeout(ctx, s.lookLimit)
 	defer cancel()
+	var streaming map[string]uint64
+	if c != nil {
+		streaming = l.streaming(c)
+	}
 	var rows []store.BrowserHost
+	var numbers []store.BrowserProfileNumbersRow
 	if err := s.tx(ctx, func(q *store.Queries) (err error) {
-		rows, err = q.BrowserHostGet(ctx, string(s.cfg.Workspace), host)
+		if rows, err = q.BrowserHostGet(ctx, string(s.cfg.Workspace), host); err != nil || len(streaming) == 0 {
+			return err
+		}
+		numbers, err = q.BrowserProfileNumbers(ctx, string(s.cfg.Workspace), slices.Collect(maps.Keys(streaming)))
 		return err
 	}); err != nil {
 		return errUnconfirmed
@@ -332,6 +343,12 @@ func (s *Service) stillIn(ctx context.Context, l *line, host string, c *conn) er
 	if c != nil {
 		if n, ok := l.numberOf(c); ok && n != rows[0].Connection {
 			return errNotLetIn
+		}
+	}
+	for _, p := range numbers {
+		if n := uint64(p.Number); n > streaming[p.ConnectionID] { //nolint:gosec // never negative: a CHECK
+			l.endBelow(p.ConnectionID, n)
+			go s.push(ctx, host, p.ConnectionID) // not waited for: the look has to confirm the connection in time
 		}
 	}
 	return nil

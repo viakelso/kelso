@@ -397,6 +397,8 @@ the worker connect anywhere.
 - A stream belongs to one session, one number and, for a picture, one viewer. When the number rises, the worker closes
   every stream of the earlier number at once and drops what it hadn't passed on. `EndView` closes that viewer's streams.
   The gateway closes them on its side as soon as it decides, without waiting for the worker.
+  If another gateway process on the same database decides, the one with the stream finds out when it next looks, every
+  5 seconds, also without the worker. If it can't look, the connection ends within 30 seconds, and its streams with it.
 - Input is passed to the browser only from the viewer that has control at the present number. The worker drops the rest.
 - When the connection ends, every stream of it ends. **Nothing is sent again after a break:** no input, no command. The agent
   and the viewer connect anew and get the state of that moment, with fresh checks.

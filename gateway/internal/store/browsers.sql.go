@@ -1108,6 +1108,36 @@ func (q *Queries) BrowserProfileLock(ctx context.Context, workspaceID string, co
 	return items, nil
 }
 
+const browserProfileNumbers = `-- name: BrowserProfileNumbers :many
+SELECT connection_id, number FROM browser_profiles
+WHERE workspace_id = $1 AND connection_id = ANY($2::text[])
+`
+
+type BrowserProfileNumbersRow struct {
+	ConnectionID string
+	Number       int64
+}
+
+func (q *Queries) BrowserProfileNumbers(ctx context.Context, workspaceID string, connectionIds []string) ([]BrowserProfileNumbersRow, error) {
+	rows, err := q.db.Query(ctx, browserProfileNumbers, workspaceID, connectionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BrowserProfileNumbersRow{}
+	for rows.Next() {
+		var i BrowserProfileNumbersRow
+		if err := rows.Scan(&i.ConnectionID, &i.Number); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const browserProfileOwnerThere = `-- name: BrowserProfileOwnerThere :one
 SELECT count(*) FROM users WHERE workspace_id = $1 AND id = $2 AND status NOT IN ('left', 'deleted')
 `
