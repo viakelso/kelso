@@ -97,7 +97,7 @@ func TestAnAdminLetsTheWatchOfAWorkspaceAgentGoOn(t *testing.T) {
 		"one who only runs connections": {web(core.ScopeAdminConnections, core.ScopeEventsWatch), problem.NotFound},
 		"an admin's token":              {token, problem.NotFound},
 		"the agent, which can't tell":   {next, problem.Conflict},
-		"one who only runs the team":    {web(core.ScopeAdminUsers), problem.InsufficientScope},
+		"one who only runs the team":    {web(core.ScopeAdminUsers, core.ScopeEventsWatch), problem.NotFound},
 	} {
 		if _, err := w.watches.Resume(w.ctx, c.p, wt.ID); kelso.CodeOf(err) != c.want {
 			t.Errorf("%s: %v, want %s", name, err, c.want)
