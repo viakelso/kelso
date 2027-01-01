@@ -61,10 +61,15 @@ type Call struct {
 	// headers itself (Protocol: sent as they are, without the manifest's request allow-list or fixed headers, which
 	// are its API's), the credential goes in as Inject says when the variant is a header variant, only a credential
 	// of Variants (when set) is sent, and KeepResponse names response headers kept beside the baseline.
-	Protocol     bool
-	Inject       *manifest.HeaderAuth
-	Variants     []string
-	KeepResponse []string
+	// ExpectedMCPLineage, when nonzero, requires this exact sign-in across renewal. TrackMCPLineage returns
+	// which sign-in was actually injected; NoRetry forbids repeating an answered continuation after a 401.
+	ExpectedMCPLineage [32]byte
+	TrackMCPLineage    bool
+	NoRetry            bool
+	Protocol           bool
+	Inject             *manifest.HeaderAuth
+	Variants           []string
+	KeepResponse       []string
 }
 
 // Asks is whom the request is for and what its operation uses the credential for, for state.Permit.
@@ -89,10 +94,12 @@ func (c Call) Way() string {
 
 // Response is what the service answered, before step 12.
 type Response struct {
-	Status    int
-	Header    http.Header
-	Body      []byte
-	Truncated bool // the body was larger than Call.MaxResponseBytes
+	Status        int
+	Header        http.Header
+	Body          []byte
+	MCPLineage    [32]byte
+	MCPGeneration uint64
+	Truncated     bool // the body was larger than Call.MaxResponseBytes
 	// Injected lists every secret value the outbound injected into the request (after any refresh) and every other
 	// secret value of the call's connection (its other slots, a live socket ticket), so step 12 can replace echoes
 	// of them. The executor clears it after the scan.

@@ -403,22 +403,22 @@ func (e OpPermissionCategories) Valid() bool {
 
 // Defines values for PolicyCoverageItemsStatus.
 const (
-	Conditional PolicyCoverageItemsStatus = "conditional"
-	Covered     PolicyCoverageItemsStatus = "covered"
-	NeedsRule   PolicyCoverageItemsStatus = "needs_rule"
-	Refused     PolicyCoverageItemsStatus = "refused"
+	PolicyCoverageItemsStatusConditional PolicyCoverageItemsStatus = "conditional"
+	PolicyCoverageItemsStatusCovered     PolicyCoverageItemsStatus = "covered"
+	PolicyCoverageItemsStatusNeedsRule   PolicyCoverageItemsStatus = "needs_rule"
+	PolicyCoverageItemsStatusRefused     PolicyCoverageItemsStatus = "refused"
 )
 
 // Valid indicates whether the value is a known member of the PolicyCoverageItemsStatus enum.
 func (e PolicyCoverageItemsStatus) Valid() bool {
 	switch e {
-	case Conditional:
+	case PolicyCoverageItemsStatusConditional:
 		return true
-	case Covered:
+	case PolicyCoverageItemsStatusCovered:
 		return true
-	case NeedsRule:
+	case PolicyCoverageItemsStatusNeedsRule:
 		return true
-	case Refused:
+	case PolicyCoverageItemsStatusRefused:
 		return true
 	default:
 		return false

@@ -9,7 +9,7 @@
 // history tab filters decided requests by status, connection, op, requester and day.
 
 import { Alert, ApprovalPreview, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Field, FileCard, inconsistencies, Input, PlainText, ScreeningMarkers, Select, StatementFields, Textarea, WithheldNote } from "@kelso/ui";
-import { ApiError, type Schemas, statement, webauthn } from "@kelso/sdk-ts";
+import { ApiError, checkServiceStatement, selectedAnswers, type Schemas, statement, webauthn } from "@kelso/sdk-ts";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { opTitle, serviceName, serviceOf, titlesOf } from "../lib/actions";
@@ -26,6 +26,7 @@ import { useAction, useLoad, useNow, usePoll } from "../lib/use-async";
 import { statementChallenge, useUpstream } from "./confirm";
 import { internalTitle, isRelease, ReleaseCard } from "./content";
 import { RecoveryKeyPrompt } from "./home";
+import { ServiceQuestion } from "./service-question";
 
 type Approval = Schemas["Approval"];
 const terminal = new Set(["denied", "expired", "cancelled", "executed", "failed", "unknown"]);
@@ -882,7 +883,8 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
   const [opened] = useState(() => Date.now());
   const now = useNow();
   const approvals = useLoad(({ background }) => Promise.all(ids.map((id) => (background ? api.background : api).getApproval(id))), [api, ids.join(",")]);
-  const [built, setSt] = useState<{ raw: Schemas["ApprovalStatement"]; decoded: statement.Decoded } | null>(null);
+  const [built, setSt] = useState<{ raw: Schemas["ApprovalStatement"]; decoded: statement.Decoded; selectionKey: string } | null>(null);
+  const [serviceChoices, setServiceChoices] = useState<Readonly<Record<string, Readonly<Record<number, number>>>>>({});
   const [stError, setStError] = useState<unknown>(undefined);
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const main = useRef<HTMLDivElement>(null);
@@ -905,8 +907,13 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
   // can decide it denies it instead.
   const first = multi ? undefined : items[0];
   const own = first?.status === "pending" && first.can_decide !== true && !!me && first.requester.chain.includes(me.principal) ? first.id : undefined;
+  const service = chosenItems.find((a) => a.kind === "service");
+  const serviceQuestion = service?.service_question;
+  const answers = serviceQuestion && chosen.length === 1 ? selectedAnswers(serviceQuestion, serviceChoices[service!.id] ?? {}) : undefined;
+  const serviceReady = !service || !!answers;
+  const selectionKey = JSON.stringify([chosen, serviceQuestion?.display_digest, answers]);
   // The statement in use is the one built for exactly the ticked requests; after a tick changes, none until rebuilt.
-  const st = built && built.decoded.items.map((x) => x.aid).join(",") === chosen.join(",") ? built : null;
+  const st = built && built.decoded.items.map((x) => x.aid).join(",") === chosen.join(",") && built.selectionKey === selectionKey ? built : null;
   const tick = (id: string, on: boolean) => setUnticked((u) => (on ? new Set([...u].filter((x) => x !== id)) : new Set([...u, id])));
   // Which approvals were waiting when the page first showed them: only those can be "decided elsewhere".
   const [wasPending, setWasPending] = useState<ReadonlySet<string>>(new Set());
@@ -931,7 +938,8 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
     setStError(undefined);
     let raw: Schemas["ApprovalStatement"];
     try {
-      raw = await api.buildApprovalStatement(chosen);
+      if (!serviceReady) return;
+      raw = await api.buildApprovalStatement(chosen, answers);
     } catch (e) {
       if (seq === buildSeq.current) throw e;
       return;
@@ -939,12 +947,16 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
     if (seq !== buildSeq.current) return;
     try {
       const decoded = await statement.checkStatement(raw.statement, webauthn.challengeOf(raw.public_key), { approvals: chosen, now: new Date() });
-      if (seq === buildSeq.current) setSt({ raw, decoded });
+      if (serviceQuestion && answers) {
+        if (decoded.items.length !== 1) throw new Error("a service question is confirmed on its own");
+        await checkServiceStatement(decoded.items[0]!, serviceQuestion, answers);
+      }
+      if (seq === buildSeq.current) setSt({ raw, decoded, selectionKey });
     } catch (e) {
       if (seq === buildSeq.current) setStError(e);
     }
   });
-  const pendingKey = pending ? chosen.join(",") : "";
+  const pendingKey = pending && serviceReady ? selectionKey : "";
   useEffect(() => {
     if (pendingKey) void build.run();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- build once per set of pending approvals
@@ -982,7 +994,10 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
     for (let i = 0; i < 20; i++) {
       const w = await api.waitApproval(id, 30);
       setWaits((x) => ({ ...x, [id]: w }));
-      if (terminal.has(w.approval.status)) return;
+      if (w.approval.next_approval) return;
+      if (w.approval.service_call
+        ? ["completed", "refused", "unknown"].includes(w.approval.service_status ?? "")
+        : terminal.has(w.approval.status)) return;
     }
   };
 
@@ -992,7 +1007,11 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
   const approve = useAction(async () => {
     if (!st) return;
     // Check again right before signing: the statement may have expired while the page was open.
-    await statement.checkStatement(st.raw.statement, webauthn.challengeOf(st.raw.public_key), { approvals: chosen, now: new Date() });
+    const current = await statement.checkStatement(st.raw.statement, webauthn.challengeOf(st.raw.public_key), { approvals: chosen, now: new Date() });
+    if (serviceQuestion) {
+      if (!answers || current.items.length !== 1) return;
+      await checkServiceStatement(current.items[0]!, serviceQuestion, answers);
+    }
     if (st.raw.method === "upstream") {
       // In the identity provider method a fresh sign-in there confirms the statement, and its callback records the
       // decision; a floor action asks for the passkey half too (screens/confirm.tsx).
@@ -1015,6 +1034,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
     setDecidedHere(true);
     for (const id of chosen) await api.decideApproval(id, { verdict: "deny", preview_opened: true, preview_ms: Date.now() - opened, ...(comment.trim() ? { comment: comment.trim() } : {}) });
     approvals.reload();
+    if (service) await Promise.all(chosen.map(watch));
   });
   const takeBack = useAction(async () => {
     try {
@@ -1095,7 +1115,17 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
               <Facts a={a} apps={apps} titles={titles} />
               <Labels a={a} />
               <Progress a={a} />
-              {isRelease(a) ? <ReleaseCard a={a} /> : <ApprovalPreview approval={a} />}
+              {a.kind === "service" ? a.service_question && !a.withheld ? <ServiceQuestion question={a.service_question} selected={serviceChoices[a.id] ?? {}}
+                disabled={a.status !== "pending" || a.can_decide !== true || multi || approve.busy || deny.busy}
+                onChoice={(q, choice) => {
+                  ++buildSeq.current;
+                  setSt(null);
+                  setSeen(new Set());
+                  setServiceChoices((old) => ({ ...old, [a.id]: { ...old[a.id], [q]: choice } }));
+                }} /> : <p>The service's question is not available with your current access.</p>
+                : isRelease(a) ? <ReleaseCard a={a} /> : <ApprovalPreview approval={a} />}
+              {a.service_status ? <p>The interrupted call: {a.service_status === "unknown" ? "outcome unknown" : a.service_status}.{a.service_detail ? ` ${a.service_detail}` : ""}</p> : null}
+              {a.next_approval ? <Link to={`/approve/${encodeURIComponent(a.next_approval)}`} className="underline">Open the service's question</Link> : null}
               <FileCard approval={a} />
               {a.decisions?.length ? (
                 <ul className="text-sm">
@@ -1169,7 +1199,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
                     : "Approve with passkey"}
             </Button>
             <Button size="lg" variant="outline" className="grow sm:grow-0" disabled={deny.busy || approve.busy} onClick={() => void deny.run()}>
-              {chosen.length > 1 ? `Deny ${chosen.length}` : "Deny"}
+              {service ? "Decline at service" : chosen.length > 1 ? `Deny ${chosen.length}` : "Deny"}
             </Button>
           </CardFooter>
         </Card>
@@ -1262,7 +1292,12 @@ function WaitResult({ w }: { w: Schemas["ApprovalWait"] }) {
   return (
     <div className="flex flex-col gap-2 rounded-lg border p-3" role="status" data-testid="wait-result">
       <p className="text-sm">
-        {s === "executed" ? "Executed." : terminal.has(s) ? `Ended: ${s}.` : `Waiting for execution (${s})…`}
+        {w.approval.service_call
+          ? w.approval.service_status === "unknown" ? "The call's outcome is unknown. Do not repeat it."
+            : w.approval.service_status === "completed" ? "The interrupted call completed."
+              : w.approval.service_status === "refused" ? "The interrupted call ended with a refusal."
+                : "The interrupted call is waiting or running."
+          : s === "executed" ? "Executed." : terminal.has(s) ? `Ended: ${s}.` : `Waiting for execution (${s})…`}
         {w.approval.result_summary ? (
           <>
             {" "}
@@ -1270,6 +1305,8 @@ function WaitResult({ w }: { w: Schemas["ApprovalWait"] }) {
           </>
         ) : null}
       </p>
+      {w.approval.service_detail ? <PlainText escaped={w.approval.service_detail} /> : null}
+      {w.approval.next_approval ? <Link to={`/approve/${encodeURIComponent(w.approval.next_approval)}`} className="underline">Open the service's next question</Link> : null}
       {w.problem ? <Alert variant="destructive">
           {describe(new ApiError(w.problem.status, w.problem))}
           {by?.link ? (

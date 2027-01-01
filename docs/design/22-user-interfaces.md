@@ -144,6 +144,44 @@ Until they connect their first device or agent, a new member's Home links direct
 when the person cannot decide it, and **Review and approve** when they can. A device's address is labelled as what
 reached the gateway; it may belong to a container or proxy and does not identify a computer or person.
 
+### Pair an agent
+
+`kelso agent pair` opens the existing device confirmation page with `agent=1`. It shows the name and machine as
+quoted text chosen by the requester, then the reserved id and key fingerprint. The person compares these with their
+terminal; **This wasn't me** ends the request. Personal accounts, including later ones, are selected by default;
+**Only this account** is one click away when the command offered an account. Including workspace or other people's
+accounts is a separate choice. One passkey confirmation shows the gateway's exact rights, reach, machine and key.
+The agent's machine then collects its own login and offers the shown Claude Code and codex setup commands. A personal
+CLI login is not a prerequisite. The existing login-file flow remains available.
+
+### First account for an agent
+
+When the installer has joined a broker and there is no connection or client yet, Home leads with **Connect an account
+for my agent**. The ordinary pages remain available. The new-connection form keeps its service, broker and account
+controls; it suggests a label and folds the permission choice into this visit. A first, unset workspace offers
+**Full access** with **Ask for changes** one click away. The full-access warning names reading, changes, sending,
+deleting and sharing without asking, including direct requests and service tools, the workspace defaults and future
+connections, and the broker limits and policy refusals that still apply. Existing settings stay unless the owner
+chooses a change. Stricter and custom settings remain on Permissions.
+
+Changed permissions use their own gateway review and signature; unchanged settings cause neither a write nor a
+confirmation. The connection record and sealed credential retain their existing separate confirmations. A failed
+connection leaves saved permission settings in place and says so. Changing any form choice discards its prepared
+confirmation and any preparation still under way. An incomplete connection remains at its own URL with the credential
+form and existing provider sign-in flow; it does not offer pairing until its credential works. Websites link to `/connections/website`
+and its existing browser-worker setup, without another website flow.
+
+A working account offers pairing directly until its person has an agent, even after a provider returns in this tab
+or the first tab closes. Later it keeps a small **Pair your agent** link to the same card (`?for_agent=1`); this
+presentation needs no stored journey marker. The account's health, rather than a callback code, decides when it works.
+
+The working account offers `kelso agent pair` with the gateway identity, account id and a separate agent directory.
+Options come before `--` and the name, so a name beginning with a hyphen remains a name.
+The agent's key is made on its machine. The CLI handles interruptions and offers client registration; the page also
+shows both Claude Code and codex commands with `KELSO_CONFIG_DIR`. The person finishes by asking the agent for an
+available action and one read request. Personal CLI sign-in is optional. Recovery remains available on Account and
+is offered on Home once a connection works.
+
 ### Agent permissions
 
 Built in the web admin ([30](30-agent-permissions.md#permission-settings),

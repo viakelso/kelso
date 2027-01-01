@@ -7,6 +7,7 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.27.0 Documents confirmation deadlines and choice lifetimes for the three MCP servers.
 #   1.26.0 The setting one_app: whoever sets a connection up can state that its one OAuth app is marked for AI agents. Google's MCP
 #          servers then take the connection's own sign-in. Without the statement they need the second app, as before.
 #   1.25.0 Reading calendars by the tools of Google's Calendar MCP server too, with the same second app and sign-in. Nothing takes
@@ -178,6 +179,24 @@ fence:
 mcp:
   - id: drive
     url: https://drivemcp.googleapis.com/mcp/v1
+    confirmations:
+      url: https://developers.google.com/workspace/guides/mcp-elicitation
+      expires_after: 168h
+      choices:
+        ALLOW_ONCE: { lifetime: once }
+        DENY_ONCE: { lifetime: once }
+        ALLOW_TOOL_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent to this tool, including changed arguments. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_AUDIENCE_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent and tool for the covered recipients. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_RESOURCE_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent and tool for the covered resource IDs. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_OWNER_ALWAYS:
+          lifetime: lasting
+          memory: Future reads by this agent and tool of items belonging to the covered owners. Google keeps this permission for 90 days, subject to its policies.
     client: own
     one_client: one_app
     daily:
@@ -186,6 +205,24 @@ mcp:
       url: https://developers.google.com/workspace/guides/quota-usage-tiers
   - id: gmail
     url: https://gmailmcp.googleapis.com/mcp/v1
+    confirmations:
+      url: https://developers.google.com/workspace/guides/mcp-elicitation
+      expires_after: 168h
+      choices:
+        ALLOW_ONCE: { lifetime: once }
+        DENY_ONCE: { lifetime: once }
+        ALLOW_TOOL_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent to this tool, including changed arguments. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_AUDIENCE_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent and tool for the covered recipients. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_RESOURCE_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent and tool for the covered resource IDs. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_OWNER_ALWAYS:
+          lifetime: lasting
+          memory: Future reads by this agent and tool of items belonging to the covered owners. Google keeps this permission for 90 days, subject to its policies.
     client: own
     one_client: one_app
     tools: filtered
@@ -196,6 +233,24 @@ mcp:
       url: https://developers.google.com/workspace/guides/quota-usage-tiers
   - id: calendar
     url: https://calendarmcp.googleapis.com/mcp/v1
+    confirmations:
+      url: https://developers.google.com/workspace/guides/mcp-elicitation
+      expires_after: 168h
+      choices:
+        ALLOW_ONCE: { lifetime: once }
+        DENY_ONCE: { lifetime: once }
+        ALLOW_TOOL_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent to this tool, including changed arguments. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_AUDIENCE_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent and tool for the covered recipients. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_RESOURCE_ALWAYS:
+          lifetime: lasting
+          memory: Future requests by this agent and tool for the covered resource IDs. Google keeps this permission for 90 days, subject to its policies.
+        ALLOW_OWNER_ALWAYS:
+          lifetime: lasting
+          memory: Future reads by this agent and tool of items belonging to the covered owners. Google keeps this permission for 90 days, subject to its policies.
     client: own
     one_client: one_app
     daily:

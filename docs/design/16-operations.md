@@ -146,10 +146,13 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 
 ## Upgrades
 
+The release adding service-question approvals requires stopping every gateway sharing the database before migrating
+and starting only the new version afterwards ([operator steps](../../deploy/upgrades.md#re-runs-upgrades-and-downgrades)).
+
 - **Versioning:** SemVer per release. Gateway, broker and screening service release together but are compatible
   across one minor version in each direction (N-1 ↔ N), so rolling upgrades and brokers on laptops upgraded later
-  both work ([17](17-engineering-standards.md#versioning)). The one exception so far is the release that brings the
-  record of a call and the end of an unused access, below.
+  both work ([17](17-engineering-standards.md#versioning)). The exceptions are upgrades introducing service-question
+  approvals and the record of a call with the end of an unused access, below.
 - **Database migrations:** forward-only, expand/contract. Release N adds new columns or tables and writes both
   forms. Release N+1 drops the old ones. Migrations run as `kelso_owner` in one transaction under an advisory lock
   on the database, so two gateways never migrate it at once. `kelso_owner` is not a superuser and has no BYPASSRLS,
@@ -236,17 +239,23 @@ database side (or both):
 1. Check that the command host and all gateway clocks are correct and synchronized. Keep every gateway process stopped,
    on every host; stop its broker pools too. Restore the database and keys as below,
    and apply the current migrations with `kelso-gateway init` before starting a service.
-2. With the installation's environment and schema-owner credentials (`KELSO_MIGRATE_DATABASE_URL` or its `_FILE`), run
+2. With the installation's environment, both runtime logins (`KELSO_DATABASE_URL` and `KELSO_IDENTITY_DATABASE_URL`,
+   or their `_FILE` settings), and schema-owner credentials (`KELSO_MIGRATE_DATABASE_URL` or its `_FILE`), run
    `kelso-gateway admin restored`. It resets only managed authority and stops every managing app. Both histories and
-   the reset commit together; if the command fails or is interrupted, correct the cause and run it again while still offline.
+   the reset commit together. First it ends open connect sessions and commits their broker cleanup orders, without
+   contacting a broker, then performs that reset. It prints how many sessions this run ended. If it fails or is interrupted
+   between the two steps, keep services stopped and run it again: the ended sessions and cleanup remain, the unfinished
+   reset is retried, and already ended sessions are not counted or changed again.
    For system packages, with the installed environment and the state directory selected:
 
    ```sh
-   sudo env KELSO_MIGRATE_DATABASE_URL_FILE=/path/to/migrate_database_url kelso-gateway admin restored
+   sudo env KELSO_DATABASE_URL_FILE=/path/to/database_url \
+     KELSO_IDENTITY_DATABASE_URL_FILE=/path/to/identity_database_url \
+     KELSO_MIGRATE_DATABASE_URL_FILE=/path/to/migrate_database_url kelso-gateway admin restored
    ```
 
    For Compose, from the installation directory, keep Postgres running and use the gateway service's existing state
-   volume with the migration secret mounted for this one command:
+   volume and its runtime secrets, with the migration secret mounted for this one command:
 
    ```sh
    docker compose stop gateway broker
@@ -713,6 +722,13 @@ life of what it signs), and `--revoke-previous` cuts it to nothing after a compr
 identity key rotates only with `kelso-gateway identity rotate`.
 
 ### Background work
+
+Service-question recovery joins the existing interrupted-execution search. A live lease protects an executing journal;
+a dead executor may only retrieve an uncertain held response's retained result, never send that response again.
+Unanswered expired questions are ended without dispatch. The approval sweep removes sealed question, answer and result
+rows in foreign-key order when `service_question_calls.drop_at` is due. The default 24-hour post-termination retention
+is set by `--service-question-retention` (`KELSO_SERVICE_QUESTION_RETENTION`); see
+[08](08-approvals.md#the-services-own-question). Workspace removal includes all three tables.
 
 One runner in the gateway does the work that no request waits for, for every workspace of the install: the audit log
 (numbers, checkpoints, lost entries, [retention](12-audit-log.md#retention-pruning-and-erasure)), watches and their sources, notifications, kept items, connection states, the care

@@ -33,9 +33,11 @@ DELETE FROM call_starts WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: CallStartList :many
 -- The recorded calls and who runs them, by id after @after.
-SELECT id, executor FROM call_starts
-WHERE workspace_id = @workspace_id AND id > @after
-ORDER BY id LIMIT @lim;
+SELECT s.id, s.executor FROM call_starts s
+WHERE s.workspace_id = @workspace_id AND s.id > @after
+  AND NOT EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = s.workspace_id
+                  AND q.call_id = s.call_id AND q.status IN ('pending', 'executing') AND (q.drop_at > @now OR q.status = 'executing' AND kelso_lease_live(q.executor)))
+ORDER BY s.id LIMIT @lim;
 
 -- name: CallStartOldest :many
 -- The recorded call that has run longest, and how many there are.
@@ -48,14 +50,20 @@ ORDER BY started_at, id LIMIT 1;
 -- renewed it meanwhile. A record that somebody holds is passed over: its call may be ending, and one whose gateway lost its
 -- network stays held until the database notices.
 DELETE FROM call_starts s
-WHERE s.workspace_id = @workspace_id AND NOT kelso_lease_live(s.executor) AND s.id IN (
+WHERE s.workspace_id = @workspace_id AND NOT kelso_lease_live(s.executor)
+  AND NOT EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = s.workspace_id
+                  AND q.call_id = s.call_id AND q.status IN ('pending', 'executing') AND (q.drop_at > @now OR q.status = 'executing' AND kelso_lease_live(q.executor)))
+  AND s.id IN (
   SELECT t.id FROM call_starts t WHERE t.workspace_id = @workspace_id AND t.id = @id AND t.executor = @executor::text
   FOR UPDATE SKIP LOCKED)
 RETURNING *;
 
 -- name: CallStartTakeOwn :many
 -- Takes a call that this gateway itself has given up. No row: its end is recorded after all.
-DELETE FROM call_starts WHERE workspace_id = @workspace_id AND id = @id RETURNING *;
+DELETE FROM call_starts s WHERE s.workspace_id = @workspace_id AND s.id = @id
+  AND NOT EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = s.workspace_id
+                  AND q.call_id = s.call_id AND q.status IN ('pending', 'executing'))
+RETURNING s.*;
 
 -- name: CallStartEntered :one
 -- Whether the log has this very call's entry under the record's id: the record then came too late, from a commit nobody
@@ -66,3 +74,12 @@ SELECT EXISTS (SELECT 1 FROM audit_entries WHERE workspace_id = @workspace_id AN
 -- name: CallStartLockWait :exec
 -- How long any statement of this transaction waits for a lock.
 SELECT set_config('lock_timeout', @wait::text, true) FROM workspaces WHERE workspace_id = @workspace_id;
+
+-- name: CallStartResume :execrows
+-- Only the executor that claimed the service response can adopt its original call record. It retains the audit id
+-- and every earlier grant; an old executor can no longer append to it.
+UPDATE call_starts s SET executor = @executor::text
+WHERE s.workspace_id = @workspace_id AND s.id = @id AND s.call_id = @call_id
+  AND kelso_lease_live(@executor::text)
+  AND EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = s.workspace_id
+              AND q.call_id = s.call_id AND q.status = 'executing' AND q.executor = @executor::text);

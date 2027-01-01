@@ -16,6 +16,20 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Valid indicates whether the value is a known member of the AgentPairingChoiceReach enum.
+func (e AgentPairingChoiceReach) Valid() bool {
+	switch e {
+	case PairingAll:
+		return true
+	case PairingConnection:
+		return true
+	case PairingPersonal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid indicates whether the value is a known member of the AppPatchStatus enum.
 func (e AppPatchStatus) Valid() bool {
 	switch e {
@@ -41,6 +55,11 @@ func (e ApprovalAction) Valid() bool {
 		return false
 	}
 }
+
+// Defines values for ApprovalKind.
+const (
+	ApprovalKindService ApprovalKind = "service"
+)
 
 // Defines values for ApprovalFileClass.
 const (
@@ -577,6 +596,13 @@ const (
 	Mark SensitiveText = "mark"
 )
 
+// Defines values for ServiceQuestionChoiceLifetime.
+const (
+	ServiceQuestionChoiceLifetimeLasting ServiceQuestionChoiceLifetime = "lasting"
+	ServiceQuestionChoiceLifetimeOnce    ServiceQuestionChoiceLifetime = "once"
+	ServiceQuestionChoiceLifetimeUnknown ServiceQuestionChoiceLifetime = "unknown"
+)
+
 // Valid indicates whether the value is a known member of the StepUpRequesterVia enum.
 func (e StepUpRequesterVia) Valid() bool {
 	switch e {
@@ -733,6 +759,9 @@ type AgentRule struct {
 	// Rule The rule's id, or the name of a rule about data.
 	Rule string `json:"rule"`
 }
+
+// ApprovalKind A service's own question; absent for kelso's own approval.
+type ApprovalKind string
 
 // ApprovalDecisionInput defines model for ApprovalDecisionInput.
 type ApprovalDecisionInput struct {
@@ -1360,6 +1389,9 @@ type RequestPattern struct {
 // SensitiveText Sign-in codes, sign-in links, sign-in mail and secrets that kelso recognises in what a service returns (design 10 Sensitive text): hold (the default) takes them out; mark lets them reach the agent and names each in the screening, and logs and approval previews still leave them out. kelso marks what it recognises; it can miss some. Its own tokens and stored credentials are taken out under either. Setting mark is a loosening.
 type SensitiveText string
 
+// ServiceQuestionChoiceLifetime defines model for ServiceQuestionChoice.Lifetime.
+type ServiceQuestionChoiceLifetime string
+
 // SignedInDevice defines model for SignedInDevice.
 type SignedInDevice struct {
 	// Access The access it holds itself; absent when it was only lent one, which ends with the lender's.
@@ -1419,7 +1451,7 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// Scopes The scopes of its live families

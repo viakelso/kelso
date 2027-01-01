@@ -124,6 +124,7 @@ func (c *Client) postForm(ctx context.Context, path string, form url.Values, pro
 
 // DeviceAuthorization is the RFC 8628 device authorization response.
 type DeviceAuthorization struct {
+	AgentPairing            bool   `json:"agent_pairing,omitempty"`
 	DeviceCode              string `json:"device_code"`
 	UserCode                string `json:"user_code"`
 	VerificationURI         string `json:"verification_uri"`
@@ -134,7 +135,31 @@ type DeviceAuthorization struct {
 
 // StartDeviceAuthorization begins the device flow (RFC 8628 3.1) for kelso login, proving the client's DPoP key.
 func (c *Client) StartDeviceAuthorization(ctx context.Context, scope string) (*DeviceAuthorization, error) {
-	form := url.Values{"client_id": {c.clientID}}
+	return c.startDeviceAuthorization(ctx, scope, nil)
+}
+
+// StartAgentPairing starts a browser-confirmed agent login, bound to this machine's own key.
+// connection is an optional account offered beside all of the approving person's personal accounts.
+func (c *Client) StartAgentPairing(ctx context.Context, name, machine, connection string) (*DeviceAuthorization, error) {
+	form := url.Values{"agent_name": {name}, "agent_machine": {machine}}
+	if connection != "" {
+		form.Set("agent_connection", connection)
+	}
+	da, err := c.startDeviceAuthorization(ctx, "ops:read ops:write catalog:read approvals:wait", form)
+	if err != nil {
+		return nil, err
+	}
+	if !da.AgentPairing {
+		return nil, errors.New("kelso: this gateway does not support agent pairing; no login was collected")
+	}
+	return da, nil
+}
+
+func (c *Client) startDeviceAuthorization(ctx context.Context, scope string, form url.Values) (*DeviceAuthorization, error) {
+	if form == nil {
+		form = url.Values{}
+	}
+	form.Set("client_id", c.clientID)
 	if scope != "" {
 		form.Set("scope", scope)
 	}

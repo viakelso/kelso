@@ -289,9 +289,10 @@ func (e HealthStatus) Valid() bool {
 
 // Defines values for LoginReach.
 const (
-	All     LoginReach = "all"
-	Bundles LoginReach = "bundles"
-	Fixed   LoginReach = "fixed"
+	All              LoginReach = "all"
+	Bundles          LoginReach = "bundles"
+	Fixed            LoginReach = "fixed"
+	PersonalAccounts LoginReach = "personal"
 )
 
 // Valid indicates whether the value is a known member of the LoginReach enum.
@@ -302,6 +303,8 @@ func (e LoginReach) Valid() bool {
 	case Bundles:
 		return true
 	case Fixed:
+		return true
+	case PersonalAccounts:
 		return true
 	default:
 		return false
@@ -392,6 +395,24 @@ func (e PermissionActionDecidedBy) Valid() bool {
 	}
 }
 
+// Defines values for ServiceQuestionAnswersAction.
+const (
+	Accept  ServiceQuestionAnswersAction = "accept"
+	Decline ServiceQuestionAnswersAction = "decline"
+)
+
+// Valid indicates whether the value is a known member of the ServiceQuestionAnswersAction enum.
+func (e ServiceQuestionAnswersAction) Valid() bool {
+	switch e {
+	case Accept:
+		return true
+	case Decline:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubscriptionContent.
 const (
 	SubscriptionContentFull SubscriptionContent = "full"
@@ -468,6 +489,15 @@ type AccessLimitsPreview struct {
 type AgentOffered struct {
 	Key   *AgentKeyCode `json:"key,omitempty"`
 	Offer *AgentOffer   `json:"offer,omitempty"`
+}
+
+// AgentPairingChoice defines model for AgentPairingChoice.
+type AgentPairingChoice struct {
+	// Reach personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+	Reach AgentPairingChoiceReach `json:"reach"`
+
+	// UntilEnded Keep until ended, within operator limits; absent or false uses the default limit without use.
+	UntilEnded *bool `json:"until_ended,omitempty"`
 }
 
 // AgentRules defines model for AgentRules.
@@ -950,7 +980,7 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
-// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+// LoginReach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.
@@ -1368,6 +1398,32 @@ type SealTarget struct {
 	// Suite "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM"
 	Suite     string `json:"suite"`
 	Workspace string `json:"workspace"`
+}
+
+// ServiceQuestionAnswersAction defines model for ServiceQuestionAnswers.Action.
+type ServiceQuestionAnswersAction string
+
+// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+type ServiceQuestionView struct {
+	// Continuation The broker's local question identifier, never the service's opaque continuation state.
+	Continuation string `json:"continuation"`
+
+	// Deadline The service's expiration, in Unix milliseconds; a marked local timeout only when none is provided.
+	Deadline int64 `json:"deadline"`
+
+	// DisplayDigest Digest of the exact display-escaped service words, original choice positions and deadline, bound in the statement.
+	DisplayDigest string `json:"display_digest"`
+
+	// Escapes Fields where hidden or confusable characters were made visible.
+	Escapes      *[]string `json:"escapes,omitempty"`
+	LocalTimeout bool      `json:"local_timeout"`
+
+	// OriginalApproval Kelso's own approval that was already given, if its policy required one.
+	OriginalApproval *string `json:"original_approval,omitempty"`
+
+	// QuestionDigest The exact original request's digest, bound in the statement.
+	QuestionDigest string                `json:"question_digest"`
+	Questions      []ServiceQuestionForm `json:"questions"`
 }
 
 // SetupModeExtend defines model for SetupModeExtend.

@@ -122,7 +122,7 @@ type Querier interface {
 	ApprovalEndRead(ctx context.Context, workspaceID string, iD string, chain []string) error
 	// Approvals that execute, with who executes them, by id after @after. One whose call is recorded (call_starts) ends with
 	// the call. One that somebody holds is passed over: it may be ending.
-	ApprovalExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ApprovalExecutingRow, error)
+	ApprovalExecuting(ctx context.Context, workspaceID string, after string, now time.Time, lim int32) ([]ApprovalExecutingRow, error)
 	// Identical pending requests (same chain root and descriptor hash) that haven't expired (08 rule 4), oldest first.
 	// The caller joins the first whose session, taint and approver requirements match the new call's.
 	ApprovalFindPending(ctx context.Context, workspaceID string, requesterRoot string, dh []byte, now time.Time) ([]Approval, error)
@@ -409,15 +409,18 @@ type Querier interface {
 	// for the lease last, for the key's row may have to be waited for.
 	CallStartInsert(ctx context.Context, arg CallStartInsertParams) (int64, error)
 	// The recorded calls and who runs them, by id after @after.
-	CallStartList(ctx context.Context, workspaceID string, after string, lim int32) ([]CallStartListRow, error)
+	CallStartList(ctx context.Context, workspaceID string, after string, now time.Time, lim int32) ([]CallStartListRow, error)
 	// How long any statement of this transaction waits for a lock.
 	CallStartLockWait(ctx context.Context, wait string, workspaceID string) error
 	// The recorded call that has run longest, and how many there are.
 	CallStartOldest(ctx context.Context, workspaceID string) ([]CallStartOldestRow, error)
+	// Only the executor that claimed the service response can adopt its original call record. It retains the audit id
+	// and every earlier grant; an old executor can no longer append to it.
+	CallStartResume(ctx context.Context, executor string, workspaceID string, iD string, callID string) (int64, error)
 	// Takes a call whose gateway is gone, to end it as unknown: the lease is checked again here, for the gateway may have
 	// renewed it meanwhile. A record that somebody holds is passed over: its call may be ending, and one whose gateway lost its
 	// network stays held until the database notices.
-	CallStartTake(ctx context.Context, workspaceID string, iD string, executor string) ([]CallStart, error)
+	CallStartTake(ctx context.Context, workspaceID string, now time.Time, iD string, executor string) ([]CallStart, error)
 	// Takes a call that this gateway itself has given up. No row: its end is recorded after all.
 	CallStartTakeOwn(ctx context.Context, workspaceID string, iD string) ([]CallStart, error)
 	// The family @id follows what @was does. A bundle that is being deleted is waited for, and then gone from here too.
@@ -1448,6 +1451,7 @@ type Querier interface {
 	PasskeyEnrolmentHeld(ctx context.Context, workspaceID string, userID string, approvalID string, now time.Time) error
 	// The registration of a user's first passkey uses the approved allowance, once, before it expires.
 	PasskeyEnrolmentUse(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
+	PersonalConnectionIDs(ctx context.Context, workspaceID string, ownerUserID string) ([]string, error)
 	// One connection for its owner's entry, locked against a concurrent change of the entry (zero or one row).
 	PersonalPolicyConnectionLock(ctx context.Context, workspaceID string, connectionID string) ([]PersonalPolicyConnectionLockRow, error)
 	// The owner's entry for a personal connection (gateway/internal/policy/personal*.go). Every query runs inside
@@ -1627,6 +1631,15 @@ type Querier interface {
 	RewrapNotifyStaged(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]RewrapNotifyStagedRow, error)
 	RewrapNotifyStagedLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
 	RewrapNotifyStagedSwap(ctx context.Context, arg RewrapNotifyStagedSwapParams) (int64, error)
+	RewrapServiceAnswers(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]RewrapServiceAnswersRow, error)
+	RewrapServiceAnswersLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	RewrapServiceAnswersSwap(ctx context.Context, arg RewrapServiceAnswersSwapParams) (int64, error)
+	RewrapServiceCalls(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]ServiceQuestionCall, error)
+	RewrapServiceCallsLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	RewrapServiceCallsSwap(ctx context.Context, arg RewrapServiceCallsSwapParams) (int64, error)
+	RewrapServiceQuestions(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]ServiceQuestion, error)
+	RewrapServiceQuestionsLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	RewrapServiceQuestionsSwap(ctx context.Context, arg RewrapServiceQuestionsSwapParams) (int64, error)
 	RewrapSubscriptionKeySwap(ctx context.Context, arg RewrapSubscriptionKeySwapParams) (int64, error)
 	RewrapSubscriptionKeys(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]RewrapSubscriptionKeysRow, error)
 	RewrapSubscriptionKeysLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
@@ -1648,6 +1661,31 @@ type Querier interface {
 	// The user has seen that the accesses of this holder ended.
 	SeeEndedAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) error
 	SequenceAuditEntries(ctx context.Context, arg SequenceAuditEntriesParams) (int64, error)
+	ServiceQuestionAnswerGet(ctx context.Context, workspaceID string, approvalID string, nonce []byte) ([]ServiceQuestionAnswer, error)
+	ServiceQuestionAnswerInsert(ctx context.Context, arg ServiceQuestionAnswerInsertParams) error
+	ServiceQuestionAnswersDrop(ctx context.Context, workspaceID string, now time.Time) error
+	ServiceQuestionCallForApproval(ctx context.Context, workspaceID string, approvalID *string) ([]ServiceQuestionCall, error)
+	// Private service questions and interrupted calls (08 Approvals). Every row is workspace-owned and every payload
+	// is sealed before this layer receives it. A versioned compare-and-set commits each resumed step before dispatch.
+	ServiceQuestionCallGet(ctx context.Context, workspaceID string, callID string) ([]ServiceQuestionCall, error)
+	ServiceQuestionCallInsert(ctx context.Context, arg ServiceQuestionCallInsertParams) error
+	ServiceQuestionCallLock(ctx context.Context, workspaceID string, callID string) ([]ServiceQuestionCall, error)
+	ServiceQuestionCallSwap(ctx context.Context, arg ServiceQuestionCallSwapParams) (int64, error)
+	ServiceQuestionCallsDrop(ctx context.Context, workspaceID string, now time.Time) error
+	ServiceQuestionCallsExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ServiceQuestionCall, error)
+	ServiceQuestionChooseAnswer(ctx context.Context, nonce []byte, workspaceID string, approvalID string, now time.Time) (int64, error)
+	ServiceQuestionExecutorLive(ctx context.Context, executor string, workspaceID string) (bool, error)
+	ServiceQuestionFind(ctx context.Context, workspaceID string, brokerID string, connectionID string, continuation string) ([]ServiceQuestion, error)
+	ServiceQuestionGet(ctx context.Context, workspaceID string, approvalID string) ([]ServiceQuestion, error)
+	ServiceQuestionInsert(ctx context.Context, arg ServiceQuestionInsertParams) error
+	// A service child links only to the same call's still-executing kelso approval, locked by holdService.
+	ServiceQuestionLinkParent(ctx context.Context, context json.RawMessage, workspaceID string, iD string, callID string) (int64, error)
+	ServiceQuestionMayCount(ctx context.Context, workspaceID string, approvalID string) (bool, error)
+	ServiceQuestionRecoverSwap(ctx context.Context, arg ServiceQuestionRecoverSwapParams) (int64, error)
+	ServiceQuestionRoundAnswersEnd(ctx context.Context, dropAt time.Time, workspaceID string, callID string) error
+	ServiceQuestionRoundsEnd(ctx context.Context, dropAt time.Time, workspaceID string, callID string) error
+	ServiceQuestionWork(ctx context.Context, workspaceID string, after string, lim int32) ([]ServiceQuestionWorkRow, error)
+	ServiceQuestionsDrop(ctx context.Context, workspaceID string, now time.Time) error
 	SessionEventInsert(ctx context.Context, workspaceID string, sessionID string, eventID string, expiresAt time.Time) error
 	SessionEventNamed(ctx context.Context, workspaceID string, sessionID string, eventID string, now time.Time) (bool, error)
 	SessionEventSweep(ctx context.Context, workspaceID string, now time.Time) (int64, error)
@@ -1658,6 +1696,8 @@ type Querier interface {
 	SetAccessBundleEntries(ctx context.Context, workspaceID string, bundleID string, connections []string) error
 	SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams) error
 	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
+	// The choice is stored only with the decision that this transaction approved.
+	SetAgentPairingChoice(ctx context.Context, agentPairing json.RawMessage, workspaceID string, iD string) (int64, error)
 	// Only an active member can be asked about it.
 	SetAgentResponsible(ctx context.Context, responsible string, workspaceID string, iD string) (Agent, error)
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.

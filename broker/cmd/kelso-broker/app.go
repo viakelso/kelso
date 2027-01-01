@@ -228,6 +228,11 @@ func (a *app) wire(ctx context.Context) error {
 		h.mu.Unlock()
 	}
 	ocfg := outbound.Config{Groups: a.groups, Dialer: d, RootCAs: a.opts.outboundRoots, UserAgent: userAgent(), Apps: apps}
+	if a.in != nil {
+		ocfg.SignInServer = func(service, origin string) outbound.ServerAdmission {
+			return poolInputServer{pool.SignInServer{Register: a.in.host.reg, Service: service, Origin: origin, Dialer: d}}
+		}
+	}
 	out, err := outbound.New(ocfg, a.st)
 	if err != nil {
 		return err
@@ -240,12 +245,17 @@ func (a *app) wire(ctx context.Context) error {
 			return poolInputServer{pool.SignInServer{Register: a.in.host.reg, Service: "mail", Origin: origin, Dialer: d}}
 		}
 		checkInputServers = func(ctx context.Context, rec brokerlocal.ConnectionRecord) error {
+			if rec.Connector != "mail" && rec.Connector != "mattermost" && rec.Connector != "gitlab" {
+				return &state.ChangeError{Code: "staging_unsupported"}
+			}
 			for _, entry := range rec.Fence[brokerlocal.SlotDefault] {
-				if entry.Port == nil {
-					return &state.ChangeError{Code: "input_invalid"}
+				port := uint16(443)
+				if entry.Port != nil {
+					port = *entry.Port
 				}
-				origin := entry.Scheme + "://" + net.JoinHostPort(entry.Host, strconv.Itoa(int(*entry.Port)))
-				if err := admission(origin).Check(ctx); err != nil {
+				origin := entry.Scheme + "://" + net.JoinHostPort(entry.Host, strconv.Itoa(int(port)))
+				server := poolInputServer{pool.SignInServer{Register: a.in.host.reg, Service: rec.Connector, Origin: origin, Dialer: d}}
+				if err := server.Check(ctx); err != nil {
 					return err
 				}
 			}
@@ -518,6 +528,7 @@ func (a *app) run(ctx context.Context) error {
 		FileProtocol:       a.gatewayFileProtocol, // files.go
 		ReceiptVersion:     a.rl.SetGatewayReads,
 		OAuthCallback:      a.gatewayOAuthCallback,
+		ServiceQuestions:   a.exec.SetServiceQuestions,
 		MaxResponse:        a.exec.SetMaxResponse, // the response size bounds every call's answer
 		RequestLimits:      a.exec.SetRequestLimits,
 		MaxResponseCeiling: a.opts.maxResponse,
@@ -544,6 +555,8 @@ func (a *app) run(ctx context.Context) error {
 			serveControl(ctx, ln, func(req controlRequest) controlResponse { return dispatch(ctx, a, req, true) })
 		}()
 	}
+	questionsDone := make(chan struct{})
+	go func() { defer close(questionsDone); a.sweepQuestions(ctx) }()
 	schDone := make(chan struct{})
 	go func() {
 		defer close(schDone)
@@ -558,6 +571,7 @@ func (a *app) run(ctx context.Context) error {
 		<-schDone
 		<-streamsDone
 		<-controlDone
+		<-questionsDone
 		a.late.Wait()
 		tm := time.NewTimer(mail.IdleStop)
 		defer tm.Stop()
@@ -614,4 +628,20 @@ func writeFileAtomic(path string, b []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// sweepQuestions also runs while no action arrives: quiet connections must not retain ended questions indefinitely.
+func (a *app) sweepQuestions(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		if err := a.st.SweepMCPContinuations(); err != nil {
+			a.log.Warn("MCP continuation retention could not be swept")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }

@@ -207,6 +207,12 @@ function Reach({ d }: { d: Item }) {
         This gateway doesn't know the limits stored for {d.connections?.length === 0 ? "this login" : "one of its logins"} and refuses it until the gateway is updated.
       </>
     );
+  if (d.reach === "personal") return (
+    <>
+      all of your own accounts, later ones too
+      {d.connections?.length ? <>; also these named accounts: <Reach d={{ ...d, reach: "fixed" }} /></> : "; no workspace accounts or other people’s accounts"}
+    </>
+  );
   if (!d.connections) return "all you can use, also ones added later";
   if (!d.connections.length && d.follows?.length) return "none now: nothing it can use is in the bundles it follows";
   if (!d.connections.length)

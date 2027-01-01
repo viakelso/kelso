@@ -74,6 +74,7 @@ export function Home() {
   // connection works.
   const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...(clients.data !== undefined ? { clients: clients.data.total } : {}) }) : undefined;
   const steps = setup && !setup.done && !hidden ? setup : undefined;
+  const firstAccount = owner && !hidden && (bs?.online.length ?? 0) > 0 && health.data?.items.length === 0 && clients.data?.total === 0;
   // The shortcut in force is named only on its own step, when that step is next.
   const nameShortcut = steps?.steps.find((x) => x.state !== "done")?.id === "permissions";
   const ht = healthText[lang].home;
@@ -109,10 +110,17 @@ export function Home() {
           </CardContent>
         </Card>
       ) : null}
+      {firstAccount ? <Card data-testid="home-first-account">
+        <CardHeader><CardTitle>Connect an account for my agent</CardTitle><CardDescription>Choose what it may do, connect an account, then pair the agent on its own machine. Your personal CLI does not need to sign in.</CardDescription></CardHeader>
+        <CardContent className="flex flex-wrap gap-2">
+          <Button asChild><Link to="/connections/new?for_agent=1">Connect an account for my agent</Link></Button>
+          <Button variant="ghost" onClick={() => setHidden(true)}>Use the ordinary pages</Button>
+        </CardContent>
+      </Card> : null}
       <RecoveryKeyPrompt lang={lang} working={health.data?.items.some((r) => r.state === "ok" && !waitingForAdoption(r)) ?? false} />
       <EndingSoon lang={lang} />
       <Ended lang={lang} />
-      {steps ? <GetStarted s={steps} lang={lang} shortcut={nameShortcut ? perms.data?.data.shortcut : undefined} onHide={() => setHidden(true)} /> : null}
+      {steps && !firstAccount ? <GetStarted s={steps} lang={lang} shortcut={nameShortcut ? perms.data?.data.shortcut : undefined} onHide={() => setHidden(true)} /> : null}
       {loaded && (!setup || setup.core) ? <Verdict needs={needs} t={t} /> : null}
       <div role="group" aria-label={t.glance} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <Tile to="/approvals" label={t.tiles.approvals} value={pending ? `${pending.count}${pending.more ? "+" : ""}` : undefined} tone={pending?.count ? "warn" : "ok"} hidden={forbidden(approvals.error)} />

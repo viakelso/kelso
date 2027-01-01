@@ -1,0 +1,39 @@
+{
+  "pending": {
+    "v": 1,
+    "continuation": "12345678901234567890123456789012",
+    "question_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+    "deadline": 1800000000000,
+    "local_timeout": false,
+    "questions": [
+      {
+        "message": "Allow this call?",
+        "choices": [
+          {
+            "label": "Same answer",
+            "lifetime": "once"
+          },
+          {
+            "label": "Same answer",
+            "lifetime": "once"
+          }
+        ]
+      }
+    ]
+  },
+  "reply": {
+    "v": 1,
+    "mode": "answer",
+    "continuation": "12345678901234567890123456789012",
+    "question_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+    "answers": [
+      {
+        "action": "accept",
+        "choice": 1
+      }
+    ]
+  },
+  "display_digest": "b5e6bf8ac808446e40b1991eff05a32868378d5a974ec5f1ed618aec57ba5890",
+  "answer_digest": "7e2f4cb6f0ea6d2f23fa5219d6daacbd5865232eaa391e3dcf485d5bcbec0351",
+  "pending_digest": "ac349854b4b4f94e920c6b5e7ab4763a0d096584c0e8af05819a0dd3d122925c"
+}

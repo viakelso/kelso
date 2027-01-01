@@ -12,6 +12,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -78,7 +79,7 @@ func TestConnectEndDiscardsTransientData(t *testing.T) {
 				}
 				w.run(s.ID)
 			case "restore":
-				if _, err := managed.EndConnectSessionsForRestore(t.Context(), w.st, w.idn); err != nil {
+				if _, err := managed.EndConnectSessionsForRestore(t.Context(), w.st, []core.WorkspaceID{w.workspace.ID}); err != nil {
 					t.Fatal(err)
 				}
 			case "remove":

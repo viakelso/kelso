@@ -77,6 +77,8 @@ type Config struct {
 	Now func() time.Time
 	// Apps are the host's OAuth apps, as oauth.Config.Apps: their secrets are removed from answers like the connection's own.
 	Apps oauth.HostApps
+	// SignInServer supplies current pool admission for typed Mattermost/GitLab tokens. Nil leaves ordinary brokers unchanged.
+	SignInServer func(service, origin string) ServerAdmission
 }
 
 func (c Config) userAgent() string {
@@ -241,6 +243,12 @@ func (o *Outbound) usable(c verify.Call, cred store.Credential) error {
 	if err == nil {
 		err = state.CheckServers(c.Manifest.Manifest, c.Record, cred.Meta())
 	}
+	if err == nil && c.ExpectedMCPLineage != ([32]byte{}) {
+		lineage, failure := store.MCPLineageOf(cred)
+		if failure != nil || lineage != c.ExpectedMCPLineage {
+			err = fail(grant.RefusalCredentialMissing, false, "the sign-in changed")
+		}
+	}
 	if err == nil {
 		err = o.permit(c, cred)
 	}
@@ -310,7 +318,10 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 	if err != nil || !brokerlocal.InFence(c.Record.Fence[c.Slot], t) {
 		return nil, fail(grant.RefusalFenceViolation, false, "url outside the slot's fence")
 	}
-	if err := o.checkHost(ctx, t); err != nil {
+	if !c.Protocol && c.Manifest.Manifest.MCPEndpoint(t) {
+		return nil, fail(grant.RefusalRouteMismatch, false, "the endpoint uses the MCP route")
+	}
+	if err := o.checkRecordHost(ctx, c.Record, c.Slot, t); err != nil {
 		return nil, err
 	}
 	cred, err := o.credential(ctx, c)
@@ -318,7 +329,7 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 		return nil, credentialFailure(err)
 	}
 	resp, err := o.send(ctx, c, t, cred, rt)
-	if err == nil && resp.Status == http.StatusUnauthorized && cred.Kind == store.KindOAuth2 {
+	if err == nil && !c.NoRetry && resp.Status == http.StatusUnauthorized && cred.Kind == store.KindOAuth2 {
 		// The service refused the token without running the request: renew once and repeat, also for a write.
 		if r := o.refresher.Load(); r != nil {
 			if next, rerr := (*r).Refresh(ctx, c.Record.ID, c.Slot, cred.Version); rerr == nil && next.Version != cred.Version &&
@@ -335,6 +346,14 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 				next.Secret.Clear()
 			}
 		}
+	}
+	if resp != nil && c.TrackMCPLineage {
+		lineage, failure := store.MCPLineageOf(cred)
+		if failure != nil {
+			cred.Secret.Clear()
+			return nil, fail(grant.RefusalUpstreamError, true, "the sign-in identity is unavailable")
+		}
+		resp.MCPLineage, resp.MCPGeneration = lineage, cred.Generation
 	}
 	cred.Secret.Clear()
 	if resp != nil {
@@ -431,7 +450,13 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 		return nil, err
 	}
 	fence := c.Record.Fence[c.Slot]
-	client := &http.Client{Transport: rt, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	client := &http.Client{Transport: o.tokenTransport(c.Record.Connector, typedToken(cred.Kind, cred.Variant, cred.Generation), rt), CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if !c.Protocol {
+			next, err := netguard.ParseURL(r.URL.String())
+			if err != nil || c.Manifest.Manifest.MCPEndpoint(next) {
+				return netguard.ErrRedirect
+			}
+		}
 		// A credential in the path is never carried to another URL, and the URL that holds it is never handed back:
 		// the call fails (redirect refused) instead of returning the redirect.
 		if v.Kind == manifest.AuthPath {

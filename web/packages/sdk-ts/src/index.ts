@@ -30,3 +30,5 @@ export * as statement from "./statement";
 export * as stepup from "./stepup";
 export * as tlog from "./tlog";
 export * as webauthn from "./webauthn";
+
+export { checkServiceStatement, selectedAnswers, type ServiceAnswers } from "./service-questions";

@@ -146,6 +146,12 @@ stop gets no events and no longer holds its source until it is resumed. The next
 and a `watch.paused` event, so that the product sees what it has to resume. A **token** given out before the stop works
 again after the start: the stop is the operator's emergency brake, not the retirement of a key.
 
+A managing app's watches use this live authority, rather than a consent in the ordinary app registry. The same
+holds for its users' helpers, within their own narrower rights. Proposals and renewals check the live authority;
+batches and deliveries check it again. A disconnected broker may still poll under its standing source lease until
+it expires (at most 24 hours); none of that work is handed out under the ended authority. There is no fresh gateway
+authorization per poll ([23](23-events-and-watches.md#source-records)).
+
 Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
 A late clean-up touches only what is older than the number it was written for.
 
@@ -296,6 +302,11 @@ names the user it was made for: kelso's `usr_…` id, the product's `external_id
 nobody reads it as an identity kelso checked. An agent's calls name the user at the root of its chain in the same way.
 
 ### Which work session a token has
+
+The managing app's live automation setting chooses the session raised by a read, for both operations and event
+queue or stream delivery. The next read with an already-issued token uses that setting too; the client mirror is
+not its authority. Only the interactive app's own token uses a separate reader session. Its agents always raise
+the session they write under.
 
 Taint, the confidentiality mark, pseudonyms, withheld items and approvals belong to a [work
 session](05-identity-and-tokens.md#work-sessions). A product gets a new token with a new assertion every few minutes.
@@ -935,9 +946,9 @@ and browser cookies have no place at the broker. The public Connect routes stay 
 A managed pool store with its sealing key also advertises `Hello.sealed_staging_protocol = 1`. It takes the same four
 orders for sealed input, separately from ordinary `put`/`rotate`, which stay refused in a pool. Session binding,
 generation ordering, retirement, ownership, account limits, canonical reconnection and activation/drop transactions
-do not change. Telegram's `bot_token` and mail's `password` are implemented. Telegram's `getMe` probe identifies the bot, not the
+do not change. Telegram's `bot_token`, mail's `password` and Mattermost/GitLab's `token` are implemented. Telegram's `getMe` probe identifies the bot, not the
 human who controls it, and sends no message, webhook or subscription. Mail authenticates for reading and optional
-sending without sending a test message. Other typed methods are not enabled here.
+sending without sending a test message. Mattermost and GitLab use read-only API probes. Other typed methods are not enabled here.
 
 `CredentialAction.staging_input` is `{try_id, config, number, sealed}`. Begin carries try_id/config without number or
 ciphertext, with reference generation zero. Later prepares keep the session's generation and deadline. Stage repeats
@@ -963,8 +974,8 @@ activation. Explicit reconnect retains its server/account pin. The host chooses 
 address plus optional trusted origins, or only a list that may include trusted private addresses. Existing DNS/all-address/connect-time,
 forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal is
 `destination_not_admitted`, before secret entry or a service try. Mail must support reading alone; optional SMTP uses
-the same password, and the form says that separate SMTP credentials are not yet supported. Mail is implemented below;
-Mattermost and self-run GitLab follow later.
+the same password, and the form says that separate SMTP credentials are not yet supported. Mail, Mattermost and
+self-run GitLab are specified below.
 
 Five tries may reach the service within thirty minutes from first begin. A form, binding or seal refusal before
 sending costs none. A durable per-try ciphertext/number digest claims the external boundary before the probe;
@@ -1043,6 +1054,65 @@ association. On `password_rejected` or `credentials_rejected`, a row marked `app
 and its help link, without claiming this person's account supports it. A network/certificate failure must not be
 presented as an app-password problem. Account metadata remains private until completion. This broker path does not
 open the gateway's public Connect routes or build its form.
+
+#### Mattermost and GitLab tokens in stages
+
+Both reuse `authorization: token`, `staging_input` and the sealed form's existing fields. GitLab must explicitly
+select `token`: its empty selector is the default OAuth authorization, not a way to change method mid-attempt. The only editable form
+configuration is `host`; other connector settings are preserved. The host admits `https://HOST:443` under the
+`mattermost` or `gitlab` rule before entry, after probing, at activation and on use. A known product's sealed
+offer needs a public rule or at least one listed HTTPS/443 origin; actual destinations are checked per try.
+Configuration and its fence stay private until activation. Correcting a server/token uses a new try within the
+same thirty minutes and five service-reaching tries; preparing again after restart renews an unspent number.
+No protocol field or ordinary credential-entry fallback is added.
+The Connect page trims surrounding whitespace and line endings from a pasted token before encrypting it, so
+incidental paste padding does not cause an input error; the broker refuses every token byte at or below `0x20`,
+or `0x7f`, before claiming a try.
+
+Mattermost probes `GET /api/v4/users/me`, learning the service user id and bounded username, with the manifest's
+bot/admin facts. A personal access token has that account's rights, not selectable scopes: the form explains this
+and recommends a non-admin account. The administrator must enable token creation. GitLab probes
+`GET /api/v4/user`, then optionally `GET /api/v4/personal_access_tokens/self` for matching user id, live status,
+classic scopes and expiry. No message, mutation or project/channel enumeration is sent; other profile/response
+data and token names/ids are discarded. Requests/responses and waits are bounded; credentials follow no redirect.
+
+Verified GitLab `read_api` enables reads; `api` also enables writes, within the connection's ceiling and GitLab's
+resource roles. The same verified scopes are recorded with the credential and its product consent, and returned
+in the existing private `account.scopes`. Known scopes with neither API scope give `scopes_insufficient`.
+Ordinary pasted-token entry accepts identity with unknown rights: an unavailable/unreadable self endpoint or
+fine-grained rights outside the classic scope model keep that behavior. Empty scopes with `no_scopes: false`
+mean **rights unknown**, not no rights or an invented permission. The service and kelso's ceiling still decide
+each operation. The optional token-metadata request gets at most five seconds and half the remaining probe
+budget, so a slow endpoint leaves time to stage unknown rights. Current admission is still rechecked in the
+committing transaction. The form explains that broader token rights remain usable outside kelso and are not reduced by
+its ceiling; completed access shows verified rights or says they are unknown. Typed GitLab.com uses this same
+adapter with the host fixed to `gitlab.com`; its OAuth authorizations are unchanged.
+
+The account key keeps its server authority and service user id, not its username. Mattermost's id is steady;
+GitLab pasted tokens retain unknown steadiness and the existing reconnect warning. Neither probe proves that
+two authorities name one server. Reconnecting with another host gives `server_changed`: **create a new connection
+to use another server**. It does not migrate the old identity or its limit. The current manifests substitute a
+hostname into HTTPS fences with no port configuration, so these methods support port 443 only. Another port
+needs a separate small connector pull request: validated/defaulted port configuration, generated fences/router
+support, admission origins and reconnect/probe/use tests, reusing the config map without a new tunnel field.
+A path or colon in `host` does not bypass this restriction.
+
+Staged HTTP tokens use fresh HTTP/1 connections, not an idle pool or multiplexed HTTP/2 session. The connection's
+original admission/private decision is checked again after TLS before sending a credential; Mattermost socket
+reads/writes retain that decision, and per-event use checks refuse withdrawn admission. Ordinary tokens and
+OAuth sign-in keep their behavior. The pool host's forbidden ranges, verified TLS and exact fences still hold.
+
+Fixed probe codes are `token_rejected` (invalid, expired, revoked or disabled without claiming to distinguish
+them), `access_denied` (other forbidden access), `scopes_insufficient`, `server_unreachable`,
+`certificate_invalid` and `probe_failed`. `failure_part` is empty; no service text is forwarded. Existing
+pre-entry refusals spend no try. These tokens were copied, not minted for kelso: destruction destroys our retained
+secret/account metadata and reports `not_ended` with the manifest's manual revocation instructions. It sends no
+GitLab self-revoke or Mattermost token-deletion request that could break another user's integration.
+
+Provider references: [Mattermost personal access tokens](https://docs.mattermost.com/developers/integrate/reference/personal-access-token),
+[GitLab token self API](https://docs.gitlab.com/api/personal_access_tokens/),
+[GitLab token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
+The gateway's public Connect routes/forms remain a separate integration.
 
 #### An account the operator has limited
 
@@ -1456,8 +1526,8 @@ private-address permission: a changed decision refuses the result, closing an op
 is sent. No host-list lock is held across these waits. The staged service must also recheck before activation and
 use, including a reused network connection. Admission cannot widen a manifest's fence or weaken TLS.
 Mail uses this setting for staged password sign-in, activation, authentication and live use, including cached
-IMAP sessions. Ordinary credentials and standalone brokers keep their existing local network policy. Mattermost
-and self-run GitLab are not offered yet.
+IMAP sessions. Staged Mattermost and GitLab tokens also check activation, HTTP/socket use and streamed content;
+ordinary credentials, OAuth and standalone brokers keep their existing local network policy.
 
 ## Broker pool
 
@@ -1677,7 +1747,10 @@ credentials that were destroyed since.
   The schema owner gives both sides one new `history`, revokes managed token families and ends open managed approvals
   and approved calls that have not run, and **stops every managing app**. An execution that may have left is unknown,
   never replayed. Home and ordinary-workspace tokens and approvals are unchanged. The reset and both histories commit
-  together; an interrupted command is safely run again. The operator checks each app's keys, ceiling and stops before
+  together. Open connect sessions are ended first, with their cleanup orders committed before this reset and no broker
+  contact. An interrupted command is safely run again; already ended sessions and their cleanup are unchanged. The command
+  needs the workspace and identity runtime logins as well as the schema owner and prints the number of sessions ended.
+  The operator checks each app's keys, ceiling and stops before
   starting it. The product then repeats its own removals under the new history **before serving customers again**.
 - **Earlier signatures stay refused after an app starts.** Management tokens, managed client authentication and user
   assertions must be issued after the command's time plus the existing 5-second clock allowance. The allowance is added
@@ -1735,8 +1808,9 @@ stores: a store key destroyed there stays destroyed. An encrypted backup of both
 new format, because every store catches up before it is used. It would still have the gap named here.
 
 **Built:** the held store, catching up, enrolment and the offline managed-authority reset. The pool commands and protocol
-use catch-up before admission. Ending open gateway connect sessions belongs immediately before publishing the new history;
-the session engine must wire `managed.EndConnectSessionsForRestore` there before account connection is released.
+use catch-up before admission. Under the restore lock the owner inventories managed workspaces surviving on either side,
+then releases the table locks before `managed.EndConnectSessionsForRestore` uses the workspace runtime login. Session
+endings and cleanup commit before the owner resets authority and publishes the new history.
 
 ## OAuth apps
 
@@ -2088,7 +2162,7 @@ without renewing the staged credential or its five-minute deadline. Once a compl
 person cannot be replaced. Product reads and a consumed link without the cookie have no recovery authority.
 
 User removal and the first disconnect record session endings and drops with the end of access. Restore calls
-`managed.EndConnectSessionsForRestore(ctx, st, idn)` to end every open session without broker contact. A late activation
+`managed.EndConnectSessionsForRestore(ctx, st, workspaces)` to end every open session without broker contact. A late activation
 answer cannot change such a final cancellation: destruction through its generation is recorded, leaving newer
 credentials alone. An ordinary cancellation racing activation still lets the broker decide which committed first.
 The runtime round and real pool port are wired. The round schedules deadlines, retry leases and result retention.

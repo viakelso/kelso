@@ -511,7 +511,7 @@ func TestConnectRemovalAndRestoreCancelOpenSessions(t *testing.T) {
 			go func() { done <- w.engine.Run(t.Context(), w.workspace.ID, s.ID) }()
 			<-entered
 			if restore {
-				n, err := managed.EndConnectSessionsForRestore(t.Context(), w.st, w.idn)
+				n, err := managed.EndConnectSessionsForRestore(t.Context(), w.st, []core.WorkspaceID{w.workspace.ID})
 				if err != nil || n != 1 {
 					t.Fatalf("restore: %d %v", n, err)
 				}

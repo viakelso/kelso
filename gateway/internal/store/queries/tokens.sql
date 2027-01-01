@@ -17,7 +17,7 @@ VALUES (
   @workspace_id, @id, @principal_id, sqlc.narg(parent_family_id), @root_principal_id, @level, @scopes, @constraints,
   sqlc.narg(wsid), sqlc.narg(dpop_jkt), sqlc.narg(client_id), @depth, @not_after, sqlc.narg(auth_time),
   @refreshable, sqlc.narg(resource), sqlc.narg(app_id), @idle_lifted,
-  CASE WHEN @follows::boolean THEN 'bundles' WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END)
+  CASE WHEN @follows::boolean THEN 'bundles' WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' WHEN @constraints::jsonb->>'personal_only' = 'true' THEN 'personal' ELSE 'all' END)
 RETURNING coalesce(extract(epoch FROM nullif(kelso_family_end(token_families,
   (SELECT w FROM workspaces w WHERE w.workspace_id = @workspace_id), true), 'infinity')), 0)::bigint AS access_end,
           clock_timestamp()::timestamptz AS now;
@@ -134,7 +134,7 @@ WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
 -- bundles, and the constraints have its own list and what was taken from it.
 UPDATE token_families
 SET constraints = @constraints, scopes = @scopes, constraints_version = constraints_version + 1,
-    reach = CASE WHEN @follows::boolean THEN reach WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' ELSE 'all' END
+    reach = CASE WHEN @follows::boolean THEN reach WHEN jsonb_typeof(@constraints::jsonb->'connections') = 'array' THEN 'fixed' WHEN @constraints::jsonb->>'personal_only' = 'true' THEN 'personal' ELSE 'all' END
 WHERE workspace_id = @workspace_id AND id = @id AND revoked_at IS NULL;
 
 -- name: RevokeTokenFamilyTree :many
@@ -410,10 +410,10 @@ WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) AND status = 'pend
 -- name: InsertDeviceAuthorization :one
 INSERT INTO device_authorizations (
   workspace_id, id, device_code_hash, user_code, client_id, scopes, dpop_jkt, poll_interval, expires_at, created_at,
-  client_address)
+  client_address, agent_pairing)
 VALUES (
   @workspace_id, @id, @device_code_hash, @user_code, @client_id, @scopes, sqlc.narg(dpop_jkt), @poll_interval,
-  @expires_at, @created_at, @client_address)
+  @expires_at, @created_at, @client_address, sqlc.narg(agent_pairing))
 RETURNING *;
 
 -- name: GetDeviceAuthorizationByCode :one
@@ -826,3 +826,13 @@ UPDATE agent_key_codes SET attempts = attempts + 1 WHERE workspace_id = @workspa
 
 -- name: DropAgentKeyCode :exec
 DELETE FROM agent_key_codes WHERE workspace_id = @workspace_id AND agent_id = @agent_id;
+
+-- name: SetAgentPairingChoice :execrows
+-- The choice is stored only with the decision that this transaction approved.
+UPDATE device_authorizations SET agent_pairing = @agent_pairing
+WHERE workspace_id = @workspace_id AND id = @id AND status = 'approved';
+
+-- name: PersonalConnectionIDs :many
+SELECT id FROM connections
+WHERE workspace_id = @workspace_id AND scope = 'personal' AND owner_user_id = @owner_user_id::text
+ORDER BY id;

@@ -87,7 +87,8 @@ mcp-action = {
   ( tdh: bstr .size 32 //        ; tool definition hash (pinned), or
     op: tstr, ? dh: bstr .size 32 ), ; the op the tool carries out ("mail.message.get@1"), with its descriptor hash
   ah: bstr .size 32,             ; SHA-256 of the canonical (JCS) arguments
-  egress: "read" / "write"       ; what the sandbox's outbound requests may do for this call (2r: the class)
+  egress: "read" / "write",      ; what the sandbox's outbound requests may do for this call (2r: the class)
+  ? reply: bstr .size 32         ; JCS hash of the exact mcpwire.Reply; no field on an ordinary call
 }
 
 credential-action = {

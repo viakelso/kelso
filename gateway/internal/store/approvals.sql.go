@@ -336,7 +336,9 @@ const approvalExecuting = `-- name: ApprovalExecuting :many
 SELECT a.id, a.executor FROM approvals a
 WHERE a.workspace_id = $1 AND a.status = 'executing' AND a.id > $2
   AND NOT EXISTS (SELECT 1 FROM call_starts s WHERE s.workspace_id = a.workspace_id AND s.approval_id = a.id)
-ORDER BY a.id LIMIT $3 FOR UPDATE OF a SKIP LOCKED
+  AND NOT EXISTS (SELECT 1 FROM service_question_calls q WHERE q.workspace_id = a.workspace_id
+                  AND (q.original_approval = a.id OR q.active_approval = a.id) AND q.status IN ('pending', 'executing') AND q.drop_at > $3)
+ORDER BY a.id LIMIT $4 FOR UPDATE OF a SKIP LOCKED
 `
 
 type ApprovalExecutingRow struct {
@@ -346,8 +348,13 @@ type ApprovalExecutingRow struct {
 
 // Approvals that execute, with who executes them, by id after @after. One whose call is recorded (call_starts) ends with
 // the call. One that somebody holds is passed over: it may be ending.
-func (q *Queries) ApprovalExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ApprovalExecutingRow, error) {
-	rows, err := q.db.Query(ctx, approvalExecuting, workspaceID, after, lim)
+func (q *Queries) ApprovalExecuting(ctx context.Context, workspaceID string, after string, now time.Time, lim int32) ([]ApprovalExecutingRow, error) {
+	rows, err := q.db.Query(ctx, approvalExecuting,
+		workspaceID,
+		after,
+		now,
+		lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -952,9 +959,11 @@ func (q *Queries) ApprovalList(ctx context.Context, arg ApprovalListParams) ([]A
 }
 
 const approvalLiveStatement = `-- name: ApprovalLiveStatement :many
-SELECT workspace_id, approval_id, nonce, statement, batch_index, broker_id, iat, exp, n, grants_used, consumed_at, client_app, client_user FROM approval_statements
-WHERE workspace_id = $1 AND approval_id = $2 AND consumed_at IS NOT NULL
-ORDER BY consumed_at DESC, exp DESC
+SELECT a.workspace_id, a.approval_id, a.nonce, a.statement, a.batch_index, a.broker_id, a.iat, a.exp, a.n, a.grants_used, a.consumed_at, a.client_app, a.client_user FROM approval_statements a
+WHERE a.workspace_id = $1 AND a.approval_id = $2 AND a.consumed_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM service_questions q WHERE q.workspace_id = a.workspace_id
+                  AND q.approval_id = a.approval_id AND q.decision_nonce IS DISTINCT FROM a.nonce)
+ORDER BY a.consumed_at DESC, a.exp DESC
 LIMIT 1
 `
 

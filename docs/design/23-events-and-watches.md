@@ -282,6 +282,14 @@ source-record = {
   poll spec and its own `exp`. Each poll still runs verification steps 5–12 (connection, ceiling, manifest route,
   fence, injection, response checks) and produces a receipt.
 
+A managing app in its own managed workspace has the live authority of [37](37-managed-workspaces.md#the-ceiling-and-the-stop),
+not an ordinary-app consent entry. Its users and their helpers retain their own scopes, connection selection and
+account restrictions. The gateway checks live authority before source proposals and renewals, and checks batches
+and delivery again. A stop removes the source when the broker can be reached; restarting the app does not resume
+a watch ended by that stop. If the broker is disconnected, its standing source may continue reading at the service
+until its lease ends (at most 24 hours), but the gateway hands none of that work out under the ended authority.
+Ordinary apps still require the user's consent for the connection.
+
 ### Poll specs
 
 The broker executes **only declarative poll specs from the manifest** it already loads; it runs no connector code
@@ -1204,7 +1212,11 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
 
 - **Intake records, delivery taints.** Intake computes each event's taint for its subscriber and stores it with the
   event. Nothing is tainted at intake; a session is raised only when an event is **delivered** to it (returned by a
-  pull, a long-poll or the stream), because only then has anything read it.
+  pull, a long-poll or the stream), because only then has anything read it. The final hand-out selects the page or
+  individual stream event and uses the principal from its last live check to choose the session. Events left in a
+  stream buffer, refused at that check or taken by another reader raise no session and create no read reference.
+  The selected references are recorded with their delivery count; the session mark must succeed before the events go
+  out. A failed mark returns nothing and takes its count back. Repeated delivery never lowers a session's mark.
 - **Reader session.** Each subscription has a reader session: a work session of its owning chain that its
   deliveries raise. Whether anything writes under it depends on the subscriber:
   - an **agent**, a **PAT** or an app registered as `automation: automated` (a model reads events under the app's own
@@ -1241,6 +1253,9 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   refuses the exchange (`taint_source_unknown`), never silently starts clean. These taints are kept in `read_taints`
   for 7 days, for this lookup only. From then on the agent is tainted by its own reads, as in R1; its own children
   inherit its session as before.
+- **Managing apps.** Operations and event delivery use the live managing-app automation setting, including for a
+  token issued before it changed. Agents use their writing session in both interactive and automated apps; only an
+  interactive app's own token uses its separate reader session.
 - **Downloads.** What an `interactive` app downloads through a handle, or reads by MCP `resources/read`, raises its
   reader session, as its op results do. A file's text that comes inline has no handle: it is an op result and is treated
   as one. Some download ops declare no item identity, so their inline text has no reference that an app could name. An
@@ -1409,7 +1424,9 @@ POST /v1/subscriptions/sub_board/ack  { "cursor": "cur_…" }      → 204
   - **What was read from the queue but not sent follows the reader too.** After a check it is read again from the last
     event sent, so a lost scope, grant or source policy narrows it. That acks nothing and counts no delivery. The
     policy is read from the database for it, with the owners' entries and the way of confirming. The 15 s count from
-    before the read of the queue, so events that took longer to prepare are prepared again, for one source at a time. So a
+    before the read of the queue, including the delivery count and session mark: neither extends the preparation.
+    The session mark has only the time left, bounded by the access token too, and time is checked again before hand-out.
+    Events that took longer to prepare are prepared again, for one source at a time. So a
     source whose lookup always takes too long holds up its own events and those queued after them, for an ack is cumulative,
     but none queued before. A long poll does the same; if its wait is over by then, it answers no events and `more: true`. The next event is taken from the queue only when the
     connection has taken the one before.

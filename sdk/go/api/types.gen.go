@@ -77,6 +77,27 @@ func (e ActionCategory) Valid() bool {
 	}
 }
 
+// Defines values for AgentPairingChoiceReach.
+const (
+	PairingAll        AgentPairingChoiceReach = "all"
+	PairingConnection AgentPairingChoiceReach = "connection"
+	PairingPersonal   AgentPairingChoiceReach = "personal"
+)
+
+// Valid indicates whether the value is a known member of the AgentPairingChoiceReach enum.
+func (e AgentPairingChoiceReach) Valid() bool {
+	switch e {
+	case PairingAll:
+		return true
+	case PairingConnection:
+		return true
+	case PairingPersonal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AppStatus.
 const (
 	AppStatusActive   AppStatus = "active"
@@ -218,11 +239,54 @@ func (e ApprovalDecisionsVerdict) Valid() bool {
 	}
 }
 
+// Defines values for ApprovalKind.
+const (
+	ApprovalKindService ApprovalKind = "service"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalKind enum.
+func (e ApprovalKind) Valid() bool {
+	switch e {
+	case ApprovalKindService:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ApprovalServiceStatus.
+const (
+	ApprovalServiceStatusCompleted ApprovalServiceStatus = "completed"
+	ApprovalServiceStatusExecuting ApprovalServiceStatus = "executing"
+	ApprovalServiceStatusPending   ApprovalServiceStatus = "pending"
+	ApprovalServiceStatusRefused   ApprovalServiceStatus = "refused"
+	ApprovalServiceStatusUnknown   ApprovalServiceStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalServiceStatus enum.
+func (e ApprovalServiceStatus) Valid() bool {
+	switch e {
+	case ApprovalServiceStatusCompleted:
+		return true
+	case ApprovalServiceStatusExecuting:
+		return true
+	case ApprovalServiceStatusPending:
+		return true
+	case ApprovalServiceStatusRefused:
+		return true
+	case ApprovalServiceStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalSingleReason.
 const (
 	ApprovalSingleReasonHighRisk ApprovalSingleReason = "high_risk"
 	ApprovalSingleReasonInternal ApprovalSingleReason = "internal"
 	ApprovalSingleReasonNotOwn   ApprovalSingleReason = "not_own"
+	ApprovalSingleReasonService  ApprovalSingleReason = "service"
 	ApprovalSingleReasonTaint    ApprovalSingleReason = "taint"
 )
 
@@ -234,6 +298,8 @@ func (e ApprovalSingleReason) Valid() bool {
 	case ApprovalSingleReasonInternal:
 		return true
 	case ApprovalSingleReasonNotOwn:
+		return true
+	case ApprovalSingleReasonService:
 		return true
 	case ApprovalSingleReasonTaint:
 		return true
@@ -3016,9 +3082,10 @@ func (e Level) Valid() bool {
 
 // Defines values for LoginReach.
 const (
-	All     LoginReach = "all"
-	Bundles LoginReach = "bundles"
-	Fixed   LoginReach = "fixed"
+	All              LoginReach = "all"
+	Bundles          LoginReach = "bundles"
+	Fixed            LoginReach = "fixed"
+	PersonalAccounts LoginReach = "personal"
 )
 
 // Valid indicates whether the value is a known member of the LoginReach enum.
@@ -3029,6 +3096,8 @@ func (e LoginReach) Valid() bool {
 	case Bundles:
 		return true
 	case Fixed:
+		return true
+	case PersonalAccounts:
 		return true
 	default:
 		return false
@@ -3778,22 +3847,22 @@ func (e PolicyCoverageItemsRulesOutcome) Valid() bool {
 
 // Defines values for PolicyCoverageItemsStatus.
 const (
-	Conditional PolicyCoverageItemsStatus = "conditional"
-	Covered     PolicyCoverageItemsStatus = "covered"
-	NeedsRule   PolicyCoverageItemsStatus = "needs_rule"
-	Refused     PolicyCoverageItemsStatus = "refused"
+	PolicyCoverageItemsStatusConditional PolicyCoverageItemsStatus = "conditional"
+	PolicyCoverageItemsStatusCovered     PolicyCoverageItemsStatus = "covered"
+	PolicyCoverageItemsStatusNeedsRule   PolicyCoverageItemsStatus = "needs_rule"
+	PolicyCoverageItemsStatusRefused     PolicyCoverageItemsStatus = "refused"
 )
 
 // Valid indicates whether the value is a known member of the PolicyCoverageItemsStatus enum.
 func (e PolicyCoverageItemsStatus) Valid() bool {
 	switch e {
-	case Conditional:
+	case PolicyCoverageItemsStatusConditional:
 		return true
-	case Covered:
+	case PolicyCoverageItemsStatusCovered:
 		return true
-	case NeedsRule:
+	case PolicyCoverageItemsStatusNeedsRule:
 		return true
-	case Refused:
+	case PolicyCoverageItemsStatusRefused:
 		return true
 	default:
 		return false
@@ -4064,6 +4133,45 @@ func (e SensitiveText) Valid() bool {
 	case Hold:
 		return true
 	case Mark:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ServiceQuestionAnswersAction.
+const (
+	Accept  ServiceQuestionAnswersAction = "accept"
+	Decline ServiceQuestionAnswersAction = "decline"
+)
+
+// Valid indicates whether the value is a known member of the ServiceQuestionAnswersAction enum.
+func (e ServiceQuestionAnswersAction) Valid() bool {
+	switch e {
+	case Accept:
+		return true
+	case Decline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ServiceQuestionChoiceLifetime.
+const (
+	ServiceQuestionChoiceLifetimeLasting ServiceQuestionChoiceLifetime = "lasting"
+	ServiceQuestionChoiceLifetimeOnce    ServiceQuestionChoiceLifetime = "once"
+	ServiceQuestionChoiceLifetimeUnknown ServiceQuestionChoiceLifetime = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the ServiceQuestionChoiceLifetime enum.
+func (e ServiceQuestionChoiceLifetime) Valid() bool {
+	switch e {
+	case ServiceQuestionChoiceLifetimeLasting:
+		return true
+	case ServiceQuestionChoiceLifetimeOnce:
+		return true
+	case ServiceQuestionChoiceLifetimeUnknown:
 		return true
 	default:
 		return false
@@ -5119,6 +5227,9 @@ type AgentLimits struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
+	PersonalOnly *bool `json:"personal_only,omitempty"`
+
 	// ReadOnly The agent may change nothing, on any connection.
 	ReadOnly bool `json:"read_only"`
 }
@@ -5140,6 +5251,9 @@ type AgentLimitsView struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
+	PersonalOnly *bool `json:"personal_only,omitempty"`
+
 	// ReadOnly The agent may change nothing, on any connection.
 	ReadOnly bool `json:"read_only"`
 }
@@ -5160,7 +5274,7 @@ type AgentLogin struct {
 	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
@@ -5249,6 +5363,36 @@ type AgentPage struct {
 	// Next Opaque cursor; absent when complete.
 	Next *string `json:"next,omitempty"`
 }
+
+// AgentPairing defines model for AgentPairing.
+type AgentPairing struct {
+	// Connection Optional account offered for a login limited to that account.
+	Connection *string `json:"connection,omitempty"`
+
+	// Id The agent id reserved by the gateway; no agent login exists until collection.
+	Id string `json:"id"`
+
+	// Jkt The thumbprint of the key that proved the pairing request; compare it with the terminal.
+	Jkt string `json:"jkt"`
+
+	// Machine Requester-chosen machine label, display-escaped; compare it with the terminal.
+	Machine string `json:"machine"`
+
+	// Name Requester-chosen agent name, display-escaped.
+	Name string `json:"name"`
+}
+
+// AgentPairingChoice defines model for AgentPairingChoice.
+type AgentPairingChoice struct {
+	// Reach personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+	Reach AgentPairingChoiceReach `json:"reach"`
+
+	// UntilEnded Keep until ended, within operator limits; absent or false uses the default limit without use.
+	UntilEnded *bool `json:"until_ended,omitempty"`
+}
+
+// AgentPairingChoiceReach personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+type AgentPairingChoiceReach string
 
 // AgentRule defines model for AgentRule.
 type AgentRule struct {
@@ -5466,7 +5610,13 @@ type Approval struct {
 	// Group Where the inbox shows an approval (30 Approving in bulk): the account (connection), the service (the connector, or the MCP server of a tier-2 tool) and the action (the op without its version, or the tool). key is opaque and equal for approvals of one group; a hint for the UI, never an authorization.
 	Group *ApprovalGroup `json:"group,omitempty"`
 	Id    string         `json:"id"`
-	Op    string         `json:"op"`
+
+	// Kind A service's own question; absent for kelso's own approval.
+	Kind *ApprovalKind `json:"kind,omitempty"`
+
+	// NextApproval The service question holding this already-approved call. Its requester can follow this id without seeing the service's words.
+	NextApproval *string `json:"next_approval,omitempty"`
+	Op           string  `json:"op"`
 
 	// PendingReason Why a pending approval can't be decided yet. passkey_required: under per_person the person has no passkey and their identity provider can't take confirmations (neither acr_any nor amr_any set, password-only sign-ins not allowed).
 	PendingReason *PendingReason `json:"pending_reason,omitempty"`
@@ -5505,7 +5655,22 @@ type Approval struct {
 	// ResultSummary Once the approved call ran: a short, value-free reason (for broker_refused the refusal code first, as in "ceiling_denied: …").
 	ResultSummary *string   `json:"result_summary,omitempty"`
 	Rules         *[]string `json:"rules,omitempty"`
-	Session       *string   `json:"session,omitempty"`
+
+	// ServiceCall This call has a durable service-question result, available only to its requesting principal.
+	ServiceCall *bool `json:"service_call,omitempty"`
+
+	// ServiceCode The value-free reason a service response could not be sent or its result is unknown.
+	ServiceCode *string `json:"service_code,omitempty"`
+
+	// ServiceDetail A value-free explanation for the person and requester; never service text or a result.
+	ServiceDetail *string `json:"service_detail,omitempty"`
+
+	// ServiceQuestion The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+	ServiceQuestion *ServiceQuestionView `json:"service_question,omitempty"`
+
+	// ServiceStatus The interrupted call's outcome, separate from the person's approval or denial. Unknown never means failed.
+	ServiceStatus *ApprovalServiceStatus `json:"service_status,omitempty"`
+	Session       *string                `json:"session,omitempty"`
 
 	// SingleReason For an approval the caller may decide now that must be approved on its own, never in a group: another member's request, an internal op (a content release), a call held by the protection against steering or from a tainted session, or a risky action while the settings keep those to one touch each. Absent means it may be approved together with others. The statement build checks it again.
 	SingleReason *ApprovalSingleReason `json:"single_reason,omitempty"`
@@ -5530,6 +5695,12 @@ type ApprovalCategories string
 
 // ApprovalDecisionsVerdict defines model for Approval.Decisions.Verdict.
 type ApprovalDecisionsVerdict string
+
+// ApprovalKind A service's own question; absent for kelso's own approval.
+type ApprovalKind string
+
+// ApprovalServiceStatus The interrupted call's outcome, separate from the person's approval or denial. Unknown never means failed.
+type ApprovalServiceStatus string
 
 // ApprovalSingleReason For an approval the caller may decide now that must be approved on its own, never in a group: another member's request, an internal op (a content release), a call held by the protection against steering or from a tainted session, or a risky action while the settings keep those to one touch each. Absent means it may be approved together with others. The statement build checks it again.
 type ApprovalSingleReason string
@@ -7835,6 +8006,7 @@ type DeviceAuthorization struct {
 	// CreatedAt When the device asked; the confirm page shows it ("was this you, just now?").
 	CreatedAt      *Time                     `json:"created_at,omitempty"`
 	ExpiresAt      Time                      `json:"expires_at"`
+	Pairing        *AgentPairing             `json:"pairing,omitempty"`
 	RequestedLevel *Level                    `json:"requested_level,omitempty"`
 	Scopes         []string                  `json:"scopes"`
 	Status         DeviceAuthorizationStatus `json:"status"`
@@ -7846,12 +8018,22 @@ type DeviceAuthorizationStatus string
 
 // DeviceAuthorizationForm defines model for DeviceAuthorizationForm.
 type DeviceAuthorizationForm struct {
-	ClientId string  `json:"client_id"`
-	Scope    *string `json:"scope,omitempty"`
+	// AgentConnection Agent pairing only: an optional connection id offered beside all of the approving person's own accounts.
+	AgentConnection *string `json:"agent_connection,omitempty"`
+
+	// AgentMachine Agent pairing only: a machine label chosen by the requester, not a verified identity.
+	AgentMachine *string `json:"agent_machine,omitempty"`
+
+	// AgentName Agent pairing only: the agent whose local key proves this request. Requires agent_machine and the key-bound kelso CLI client.
+	AgentName *string `json:"agent_name,omitempty"`
+	ClientId  string  `json:"client_id"`
+	Scope     *string `json:"scope,omitempty"`
 }
 
 // DeviceAuthorizationResponse defines model for DeviceAuthorizationResponse.
 type DeviceAuthorizationResponse struct {
+	// AgentPairing True only when this request will create an agent login, never a personal device login.
+	AgentPairing            *bool   `json:"agent_pairing,omitempty"`
 	DeviceCode              string  `json:"device_code"`
 	ExpiresIn               int     `json:"expires_in"`
 	Interval                *int    `json:"interval,omitempty"`
@@ -8576,7 +8758,7 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
-// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+// LoginReach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.
@@ -10250,6 +10432,76 @@ type ServicePermissionSettings struct {
 	Write *Permission `json:"write,omitempty"`
 }
 
+// ServiceQuestionAnswers One explicit response for every question, in original order. Only an eligible person or their authorized approval app supplies this. Choices use their original zero-based indexes, never their displayed labels. A service question is always prepared on its own. Closing its page sends no response.
+type ServiceQuestionAnswers = []struct {
+	Action ServiceQuestionAnswersAction `json:"action"`
+
+	// Choice Required for accept with choices; absent for decline and a question with no choices.
+	Choice *int `json:"choice,omitempty"`
+}
+
+// ServiceQuestionAnswersAction defines model for ServiceQuestionAnswers.Action.
+type ServiceQuestionAnswersAction string
+
+// ServiceQuestionChoice defines model for ServiceQuestionChoice.
+type ServiceQuestionChoice struct {
+	Available bool `json:"available"`
+
+	// Description Display-escaped plain text.
+	Description *string `json:"description,omitempty"`
+	Index       int     `json:"index"`
+
+	// Label The service's words, display-escaped. Render as plain text with the original choice number.
+	Label    string                        `json:"label"`
+	Lifetime ServiceQuestionChoiceLifetime `json:"lifetime"`
+
+	// Memory What the service says its lasting choice covers, when known. Plain text; this is the service's memory, not kelso's.
+	Memory *string `json:"memory,omitempty"`
+
+	// Reason Why this person cannot take the choice.
+	Reason *string `json:"reason,omitempty"`
+}
+
+// ServiceQuestionChoiceLifetime defines model for ServiceQuestionChoice.Lifetime.
+type ServiceQuestionChoiceLifetime string
+
+// ServiceQuestionForm defines model for ServiceQuestionForm.
+type ServiceQuestionForm struct {
+	AcceptAvailable  bool                    `json:"accept_available"`
+	AcceptReason     *string                 `json:"accept_reason,omitempty"`
+	Choices          []ServiceQuestionChoice `json:"choices"`
+	Description      *string                 `json:"description,omitempty"`
+	FieldDescription *string                 `json:"field_description,omitempty"`
+	FieldTitle       *string                 `json:"field_title,omitempty"`
+
+	// Message The service's words, display-escaped plain text. Never interpret links, images or formatting.
+	Message string  `json:"message"`
+	Title   *string `json:"title,omitempty"`
+}
+
+// ServiceQuestionView The exact service question, for an eligible person or their authorized approval app only. It is absent from requester and agent views. Every text field is plain text with hidden and confusable characters made visible. Other input fields or a URL to open are unsupported. Live-session questions are not supported yet.
+type ServiceQuestionView struct {
+	// Continuation The broker's local question identifier, never the service's opaque continuation state.
+	Continuation string `json:"continuation"`
+
+	// Deadline The service's expiration, in Unix milliseconds; a marked local timeout only when none is provided.
+	Deadline int64 `json:"deadline"`
+
+	// DisplayDigest Digest of the exact display-escaped service words, original choice positions and deadline, bound in the statement.
+	DisplayDigest string `json:"display_digest"`
+
+	// Escapes Fields where hidden or confusable characters were made visible.
+	Escapes      *[]string `json:"escapes,omitempty"`
+	LocalTimeout bool      `json:"local_timeout"`
+
+	// OriginalApproval Kelso's own approval that was already given, if its policy required one.
+	OriginalApproval *string `json:"original_approval,omitempty"`
+
+	// QuestionDigest The exact original request's digest, bound in the statement.
+	QuestionDigest string                `json:"question_digest"`
+	Questions      []ServiceQuestionForm `json:"questions"`
+}
+
 // SetupMode defines model for SetupMode.
 type SetupMode struct {
 	Agent     ChangeSetActor      `json:"agent"`
@@ -10355,7 +10607,7 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// Scopes The scopes of its live families
@@ -10682,7 +10934,7 @@ type TokenFamily struct {
 	Parent           *string `json:"parent,omitempty"`
 	Principal        string  `json:"principal"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach     LoginReach `json:"reach"`
 	RevokedAt *Time      `json:"revoked_at,omitempty"`
 	Scopes    []string   `json:"scopes"`
@@ -11967,12 +12219,21 @@ type BuildApprovalStatementJSONBody struct {
 
 	// Method Confirm in this method rather than the caller's own, as in POST /v1/confirm.
 	Method *ConfirmMethod `json:"method,omitempty"`
+
+	// ServiceAnswers One explicit response for every question, in original order. Only an eligible person or their authorized approval app supplies this. Choices use their original zero-based indexes, never their displayed labels. A service question is always prepared on its own. Closing its page sends no response.
+	ServiceAnswers *ServiceQuestionAnswers `json:"service_answers,omitempty"`
 }
 
 // DecideApprovalByClientJSONBody defines body for DecideApprovalByClient for application/json ContentType.
 type DecideApprovalByClientJSONBody struct {
 	// Decision The compact JWS.
 	Decision string `json:"decision"`
+}
+
+// BuildClientApprovalStatementJSONBody defines body for BuildClientApprovalStatement for application/json ContentType.
+type BuildClientApprovalStatementJSONBody struct {
+	// ServiceAnswers One explicit response for every question, in original order. Only an eligible person or their authorized approval app supplies this. Choices use their original zero-based indexes, never their displayed labels. A service question is always prepared on its own. Closing its page sends no response.
+	ServiceAnswers ServiceQuestionAnswers `json:"service_answers"`
 }
 
 // CheckApprovalReturnParams defines parameters for CheckApprovalReturn.
@@ -12244,7 +12505,8 @@ type RequestContentReleaseParams struct {
 
 // DecideDeviceAuthorizationJSONBody defines body for DecideDeviceAuthorization for application/json ContentType.
 type DecideDeviceAuthorizationJSONBody struct {
-	DeviceName *string `json:"device_name,omitempty"`
+	DeviceName *string             `json:"device_name,omitempty"`
+	Pairing    *AgentPairingChoice `json:"pairing,omitempty"`
 
 	// Scopes Approve only: the scopes to grant, a non-empty subset of the request's scopes as the confirm page
 	// shows them (within the approver's roles). Absent: all of them. The device's token carries exactly
@@ -12684,6 +12946,9 @@ type BuildApprovalStatementJSONRequestBody BuildApprovalStatementJSONBody
 
 // DecideApprovalByClientJSONRequestBody defines body for DecideApprovalByClient for application/json ContentType.
 type DecideApprovalByClientJSONRequestBody DecideApprovalByClientJSONBody
+
+// BuildClientApprovalStatementJSONRequestBody defines body for BuildClientApprovalStatement for application/json ContentType.
+type BuildClientApprovalStatementJSONRequestBody BuildClientApprovalStatementJSONBody
 
 // DecideApprovalJSONRequestBody defines body for DecideApproval for application/json ContentType.
 type DecideApprovalJSONRequestBody = ApprovalDecisionInput

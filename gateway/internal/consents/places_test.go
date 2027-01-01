@@ -58,13 +58,30 @@ func TestEveryPlaceThatOpensContentIsDecided(t *testing.T) {
 		"events.Queue.deliverRows":       "Withhold",
 	}
 	undecided := map[string]string{
-		"approvals.Service.Claim":     "runs the call, whose requests the broker decides",
-		"approvals.Service.open":      "for its callers, which are here",
-		"content.Service.open":        "the same",
-		"content.Service.release":     "for Execute and Release, which decide",
-		"content.Service.ViewPreview": "approvals.Service.shown asks for it only after it has decided",
-		"events.openGapEvent":         "kelso's own event, without content",
-		"files.Handles.Open":          "what a link fetches; the broker decides each request of it",
+		"approvals.Service.holdService":           "opens the prior private journal only to preserve its origin; never displays content",
+		"approvals.Service.Claim":                 "runs the call, whose requests the broker decides",
+		"approvals.Service.declineService":        "the existing eligible session denial binds only protocol decline, never displays the question",
+		"approvals.Service.serviceDecisionAudit":  "only the person's action, ordinal and digests leave; service words stay sealed",
+		"approvals.Service.openServiceCall":       "for the listed execution, persistence and retained-result callers",
+		"approvals.Service.ClaimServiceWork":      "only the dead-executor recovery or ended question executor receives the private journal, and redecide rechecks current rights",
+		"approvals.Service.ClaimService":          "runs the interrupted call through existing re-decision and the broker's exact continuation checks",
+		"approvals.Service.claimServiceIn":        "private state for that executor, never handed to a requester",
+		"approvals.Service.EndServiceCallIn":      "opens only to preserve the origin while sealing the terminal result",
+		"approvals.Service.StoredServiceResult":   "only Results.Look loads this requester-only value and applies its current policy and consent checks",
+		"approvals.Service.SaveServiceCall":       "opens only to keep the prior origin while committing the next private journal version",
+		"approvals.Service.releaseServiceCall":    "reseals the same private journal and origin for recovery; never delivers content",
+		"approvals.Service.open":                  "for its callers, which are here",
+		"approvals.Service.openService":           "for the listed service-question callers, never a public content reader",
+		"approvals.Service.openQuestion":          "for the listed human-view, statement and decision callers",
+		"approvals.Service.openServiceQuestion":   "for the listed callers that decide the question or recheck its held call",
+		"approvals.Service.serviceView":           "look calls shown before this eligible person's view, then questionVisible checks the content profile",
+		"approvals.Service.prepareServiceRecord":  "Statement and ClientStatement check eligibility and openForTouch before binding the selection",
+		"approvals.Service.serviceDecisionRecord": "approveOne, approveUpstream and clientStatement bind this nonce before their existing decision checks",
+		"content.Service.open":                    "the same",
+		"content.Service.release":                 "for Execute and Release, which decide",
+		"content.Service.ViewPreview":             "approvals.Service.shown asks for it only after it has decided",
+		"events.openGapEvent":                     "kelso's own event, without content",
+		"files.Handles.Open":                      "what a link fetches; the broker decides each request of it",
 
 		"files.Stages.Facts":     "the caller's own upload",
 		"files.stageReader.next": "the same",
@@ -111,29 +128,37 @@ func TestEveryPlaceThatOpensContentIsDecided(t *testing.T) {
 // kept results and the withheld values take it as an argument.
 func TestEveryPlaceThatKeepsContentSaysWhatItCameBy(t *testing.T) {
 	says := map[string]string{
-		"approvals.Service.Hold":   "Origin",
-		"browsers.Service.hold":    "Origin",
-		"content.Service.Put":      "origin",
-		"content.Service.Request":  "originOf",
-		"events.Queue.insertEvent": "Source",
-		"pipeline.run.hold":        "origin",
-		"pipeline.run.mcp1to6":     "origin",
-		"pipeline.run.raw1to6":     "origin",
-		"twoperson.Service.hold":   "Origin",
+		"approvals.Service.Hold":               "Origin",
+		"approvals.Service.holdService":        "Origin",
+		"approvals.Service.claimServiceIn":     "Origin",
+		"approvals.Service.ClaimServiceWork":   "Origin",
+		"approvals.Service.SaveServiceCall":    "Origin",
+		"approvals.Service.releaseServiceCall": "Origin",
+		"approvals.Service.EndServiceCallIn":   "origin",
+		"pipeline.run.holdService":             "origin",
+		"browsers.Service.hold":                "Origin",
+		"content.Service.Put":                  "origin",
+		"content.Service.Request":              "originOf",
+		"events.Queue.insertEvent":             "Source",
+		"pipeline.run.hold":                    "origin",
+		"pipeline.run.mcp1to6":                 "origin",
+		"pipeline.run.raw1to6":                 "origin",
+		"twoperson.Service.hold":               "Origin",
 	}
 	nothing := map[string]string{
-		"audit.FilePins.Save":              "the checkpoint that the log was last seen at",
-		"files.Handles.Seal":               "what a link fetches; the broker decides each request of it",
-		"files.Stages.Create":              "the caller's own upload",
-		"files.Stages.fill":                "the same",
-		"notify.Service.seal":              "a person's own destination",
-		"opruntime.runCtx.SealCursor":      "the service's cursor, for its next request",
-		"opruntime.reader.sealValue":       "a value for the operation itself",
-		"tunnelhub.trust.createCA":         "kelso's own keys",
-		"managed.ConnectSessions.Create":   "private return address and product state, not service content",
-		"managed.ConnectSessions.change":   "private sign-in protocol state; account data stays private until accepted completion",
-		"managed.ConnectSessions.sealPart": "private sign-in protocol metadata; only accepted completion publishes account identity",
-		"upstream.Service.seal":            "the identity provider's secret",
+		"audit.FilePins.Save":                   "the checkpoint that the log was last seen at",
+		"files.Handles.Seal":                    "what a link fetches; the broker decides each request of it",
+		"files.Stages.Create":                   "the caller's own upload",
+		"approvals.Service.insertServiceAnswer": "the person's own selection, bound to the exact question and statement nonce",
+		"files.Stages.fill":                     "the same",
+		"notify.Service.seal":                   "a person's own destination",
+		"opruntime.runCtx.SealCursor":           "the service's cursor, for its next request",
+		"opruntime.reader.sealValue":            "a value for the operation itself",
+		"tunnelhub.trust.createCA":              "kelso's own keys",
+		"upstream.Service.seal":                 "the identity provider's secret",
+		"managed.ConnectSessions.Create":        "private return address and product state, not service content",
+		"managed.ConnectSessions.change":        "private sign-in protocol state; account data stays private until accepted completion",
+		"managed.ConnectSessions.sealPart":      "private sign-in protocol metadata; only accepted completion publishes account identity",
 	}
 	found := map[string]bool{}
 	eachFunction(t, func(fn string, mentions map[string]bool, body ast.Node) {
@@ -142,7 +167,7 @@ func TestEveryPlaceThatKeepsContentSaysWhatItCameBy(t *testing.T) {
 			switch n := n.(type) {
 			case *ast.CallExpr:
 				switch name := types.ExprString(n.Fun); {
-				case name == "aead.SealWithKey", name == "s.seal" && !strings.HasPrefix(fn, "notify.") && !strings.HasPrefix(fn, "upstream."):
+				case name == "aead.SealWithKey", name == "s.sealService", name == "s.seal" && !strings.HasPrefix(fn, "notify.") && !strings.HasPrefix(fn, "upstream."):
 					keeps = true
 				}
 			case *ast.CompositeLit:
@@ -150,7 +175,7 @@ func TestEveryPlaceThatKeepsContentSaysWhatItCameBy(t *testing.T) {
 			}
 			return true
 		})
-		if fn == "approvals.Service.seal" || fn == "content.Service.seal" {
+		if fn == "approvals.Service.seal" || fn == "approvals.Service.sealService" || fn == "content.Service.seal" {
 			keeps = false // their callers are here instead
 		}
 		if !keeps {
@@ -223,11 +248,12 @@ func TestEveryYesAsksForTheConsent(t *testing.T) {
 func TestTheConsentIsAskedBeforeTheProvidersRule(t *testing.T) {
 	const both = ""
 	rows := map[string]string{
-		"content.Service.Execute":    both,
-		"content.Service.Release":    both,
-		"content.Service.Request":    both,
-		"events.Watches.Deliverable": both,
-		"pipeline.Pipeline.mayHave":  both,
+		"content.Service.Execute":      both,
+		"content.Service.Release":      both,
+		"content.Service.Request":      both,
+		"events.Watches.Deliverable":   both,
+		"pipeline.Pipeline.mayHave":    both,
+		"pipeline.Pipeline.runService": "checks the retained prefix before resuming; the runtime and broker enforce current provider rules before every continuation or subsequent request",
 
 		"approvals.Service.List":   "what an approval shows doesn't ask by which way it came (09, Not built yet)",
 		"approvals.Service.shown":  "the same",
@@ -370,7 +396,7 @@ func opens(fn string, body ast.Node) (found bool) {
 		switch sel.Sel.Name {
 		case "OpenWithKey":
 			found = found || types.ExprString(sel.X) == "aead"
-		case "open":
+		case "open", "openService", "openQuestion", "openServiceQuestion", "openServiceCall":
 			found = found || strings.HasPrefix(fn, "content.") || strings.HasPrefix(fn, "approvals.")
 		case "view": // record.view(decisions, withPreview)
 			found = found || len(c.Args) == 2 && types.ExprString(c.Args[1]) != "false"

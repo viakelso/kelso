@@ -1,10 +1,14 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
@@ -46,7 +50,7 @@ func TestRestoredEndsOnlyManagedAuthority(t *testing.T) {
 	db, fix, home, workspaces := restoredWorld(t)
 	before := fix.Scalar(`SELECT kelso_history()`)
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	out, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false)
+	out, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false, nil)
 	must(t, err)
 	if out.History == before || out.Families != 6 || out.Approvals != 9 || out.Apps != 1 || !out.At.Equal(at) {
 		t.Fatalf("bad reset result: %+v", out)
@@ -86,7 +90,7 @@ func TestRestoredEndsOnlyManagedAuthority(t *testing.T) {
 	if n := fix.Count(`SELECT count(*) FROM pg_class WHERE oid='workspace_manager'::regclass AND relforcerowsecurity`); n != 1 {
 		t.Fatal("recovery weakened workspace isolation")
 	}
-	_, err = store.RestoreManagedDSN(t.Context(), db.AppDSN, store.Options{}, home, func() time.Time { return at }, false)
+	_, err = store.RestoreManagedDSN(t.Context(), db.AppDSN, store.Options{}, home, func() time.Time { return at }, false, nil)
 	if err == nil || fix.Scalar(`SELECT kelso_history()`) != out.History {
 		t.Fatal("a runtime login could reset the history")
 	}
@@ -98,7 +102,7 @@ func TestRestoredCanBeRunAgainAfterAnInterruption(t *testing.T) {
 	before := fix.Scalar(`SELECT kelso_history()`)
 	fix.Exec(`CREATE FUNCTION ` + fix.Ident("interrupt_restored") + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'interrupted'; END $$`)
 	fix.Exec(`CREATE TRIGGER interrupt_restored BEFORE UPDATE ON ` + fix.Ident("managing_apps") + ` FOR EACH ROW EXECUTE FUNCTION ` + fix.Ident("interrupt_restored") + `() `)
-	_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now, false)
+	_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now, false, nil)
 	if err == nil {
 		t.Fatal("the reset ignored the interruption")
 	}
@@ -106,7 +110,7 @@ func TestRestoredCanBeRunAgainAfterAnInterruption(t *testing.T) {
 		t.Fatal("an interrupted reset published partial recovery")
 	}
 	fix.Exec(`DROP TRIGGER interrupt_restored ON ` + fix.Ident("managing_apps"))
-	out, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now, false)
+	out, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now, false, nil)
 	must(t, err)
 	if out.History == before || out.Families != 6 || out.Approvals != 9 || out.Apps != 1 {
 		t.Fatalf("the repeated command did not finish: %+v", out)
@@ -117,9 +121,9 @@ func TestRestoredCanBeRunAgainAfterAnInterruption(t *testing.T) {
 func TestRestoredCanRepeatACompletedReset(t *testing.T) {
 	db, fix, home, _ := restoredWorld(t)
 	at := time.Now()
-	first, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false)
+	first, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false, nil)
 	must(t, err)
-	again, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at.Add(time.Second) }, false)
+	again, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at.Add(time.Second) }, false, nil)
 	must(t, err)
 	if again.History == first.History || again.Families != 0 || again.Approvals != 0 || again.Apps != 0 {
 		t.Fatalf("repeated reset: %+v", again)
@@ -143,7 +147,7 @@ func TestRestoredRefusesAClockBehindEitherDatabaseSide(t *testing.T) {
 			fix.Exec(fmt.Sprintf(`CREATE OR REPLACE FUNCTION %s() RETURNS timestamptz LANGUAGE sql STABLE AS $$SELECT '%s'::timestamptz$$`, name, ahead.Format(time.RFC3339Nano)))
 			before := fix.Scalar(`SELECT kelso_history()`)
 			other := fix.Scalar(`SELECT ` + fix.Ident("kelso_history") + `() `)
-			_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false)
+			_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false, nil)
 			if err == nil {
 				t.Fatal("accepted an earlier time")
 			}
@@ -159,5 +163,37 @@ func TestRestoredRefusesAClockBehindEitherDatabaseSide(t *testing.T) {
 				t.Fatal("a refused reset changed the cutoff")
 			}
 		})
+	}
+}
+
+func TestRestoredInventoriesBothSidesWithoutHoldingTheirTableLocks(t *testing.T) {
+	db, _, home, workspaces := restoredWorld(t)
+	called := false
+	cleanup := func(ctx context.Context, got []ids.WorkspaceID) error {
+		called = true
+		want := slices.Clone(workspaces[1:])
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("managed restore inventory: got %v, want %v", got, want)
+		}
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		tx, err := db.Admin.Begin(ctx)
+		must(t, err)
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		_, err = tx.Exec(ctx, `LOCK TABLE `+db.QuotedSchema()+`.workspace_manager, `+db.QuotedSchema()+`.workspaces, `+pgx.Identifier{db.IdentitySchema, "managed_workspaces"}.Sanitize()+` IN ACCESS EXCLUSIVE MODE NOWAIT`)
+		must(t, err)
+		var forced bool
+		err = tx.QueryRow(ctx, `SELECT relforcerowsecurity FROM pg_class WHERE oid=$1::regclass`, db.QuotedSchema()+`.workspace_manager`).Scan(&forced)
+		must(t, err)
+		if !forced {
+			t.Fatal("runtime cleanup could observe workspace_manager without forced RLS")
+		}
+		return nil
+	}
+	_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now, false, cleanup)
+	must(t, err)
+	if !called {
+		t.Fatal("restore skipped runtime cleanup")
 	}
 }

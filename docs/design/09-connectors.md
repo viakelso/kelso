@@ -809,6 +809,11 @@ they mean the same: `max_items`, `max_body_chars`, `max_recipients`.
 
 #### Google: settings and fixed bounds
 
+Google 1.27.0 records the three MCP servers' documented confirmation lifetimes and choice coverage. These are display
+and expiry facts, never permissions to answer. Unknown choices remain lasting for eligibility. See
+[service approvals](08-approvals.md#the-services-own-question) and
+[setup](../setup/google.md#questions-from-googles-mcp-servers).
+
 Manifest 1.10.0 turned the Google connector's fixed caps into settings (`connectors/google/settings.go`). The
 defaults are the old read caps; the bounds `max_body_chars` took over from writes (a mail body, event texts) and from
 the event description read were lower, and rise to its 200000:

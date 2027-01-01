@@ -22,6 +22,17 @@ func ProviderRule(m manifest.Manifest, use, way string, now time.Time) error {
 // decided). Whom names them as the gateway signed them (grant.Action.Consumer): several only where one request serves several
 // sources, nobody when it isn't known. The refusal's reason is an appuse.Reason.
 func (s *State) Permit(c store.Credential, whom []string, use appuse.Use) error {
+	if s.st.ManagingApp() != "" && c.Kind == store.KindToken && c.Variant == "token" && c.Generation != 0 {
+		rec, ok, err := s.Record(c.Connection)
+		if err != nil {
+			return err
+		}
+		if ok && (rec.Connector == "mattermost" || rec.Connector == "gitlab") {
+			if _, err := s.inputAdmission(rec); err != nil {
+				return err
+			}
+		}
+	}
 	if len(whom) == 0 {
 		whom = []string{""}
 	}

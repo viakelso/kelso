@@ -812,8 +812,9 @@ func runAgentLimits(ctx context.Context, inv *invocation) error {
 		return clierr.Usage("the agent's logins have different limits, and a change gives all of them the same: name both, --connections and " +
 			"one of --read-only and --read-write")
 	}
-	body := api.AgentLimits{Connections: now.Connections, May: now.May, ReadOnly: now.ReadOnly && !inv.flag("read_write") || inv.flag("read_only")}
+	body := api.AgentLimits{PersonalOnly: now.PersonalOnly, Connections: now.Connections, May: now.May, ReadOnly: now.ReadOnly && !inv.flag("read_write") || inv.flag("read_only")}
 	if listed {
+		body.PersonalOnly = nil
 		body.Connections, body.May = nil, nil
 		if conns != nil {
 			body.Connections = &conns

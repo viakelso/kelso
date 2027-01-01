@@ -93,6 +93,7 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/mcpwire"
 	"viakelso.com/kelso/pkg/tunnelwire"
 	"viakelso.com/kelso/screen/filter"
 )
@@ -104,31 +105,32 @@ const (
 )
 
 type serveFlags struct {
-	dir, listen, cert, key string
-	tunnelListen           string // optional: the broker tunnel's own TLS listener
-	tunnelOrigin           string // the origin brokers dial for it, https://host:port
-	proxies                stringList
-	proxyProtocolFrom      []netip.Prefix // peers whose PROXY v2 header names the client (tailscale serve --tcp)
-	unboundSessions        bool
-	sessionIdle            time.Duration       // web session idle timeout (0: authn's default)
-	sessionLifetime        time.Duration       // web session absolute lifetime (0: authn's default)
-	accessLimits           tokens.AccessLimits // when an access ends by itself (accesslimits.go)
-	adminSessionMax        time.Duration       // the longest admin session (kelso login --admin --ttl) a user may choose
-	cliDownloads           string              // optional: a directory of CLI builds, <os>_<arch>/kelso
-	notifyPrivate          stringList          // hosts approval notifications may reach on private addresses (ADR-0054)
-	rawOff                 stringList          // connectors without raw requests (catalog.UseRawOff)
-	maxResponseMiB         uint64              // the largest response body a call returns (tunnelhub.Config.MaxResponse)
-	limits                 requestLimits       // what a request may cost the gateway (limits.go)
-	tunnelSendTimeout      time.Duration       // how long a frame to a broker may wait to be written (tunnelhub.Config.SendTimeout)
-	checkTimeout           time.Duration       // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
-	trustPermissionTTL     time.Duration       // how long an author's looked-up push access is kept (taint.PermissionCache)
-	idempotencyRetention   time.Duration       // how long an Idempotency-Key is kept (idempotency.Keys)
-	backupDays             *int                // how long the operator keeps backups of broker stores, their keys or the database, nil when they don't say
-	auditRetentionDays     int                 // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
-	applyTimeout           time.Duration       // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
-	diffTimeout            time.Duration       // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
-	notifyTune             notifyTuning        // tests only
-	accessTTL              time.Duration       // tests only: how long an access token lives (0: tokens' default)
+	serviceQuestionRetention time.Duration
+	dir, listen, cert, key   string
+	tunnelListen             string // optional: the broker tunnel's own TLS listener
+	tunnelOrigin             string // the origin brokers dial for it, https://host:port
+	proxies                  stringList
+	proxyProtocolFrom        []netip.Prefix // peers whose PROXY v2 header names the client (tailscale serve --tcp)
+	unboundSessions          bool
+	sessionIdle              time.Duration       // web session idle timeout (0: authn's default)
+	sessionLifetime          time.Duration       // web session absolute lifetime (0: authn's default)
+	accessLimits             tokens.AccessLimits // when an access ends by itself (accesslimits.go)
+	adminSessionMax          time.Duration       // the longest admin session (kelso login --admin --ttl) a user may choose
+	cliDownloads             string              // optional: a directory of CLI builds, <os>_<arch>/kelso
+	notifyPrivate            stringList          // hosts approval notifications may reach on private addresses (ADR-0054)
+	rawOff                   stringList          // connectors without raw requests (catalog.UseRawOff)
+	maxResponseMiB           uint64              // the largest response body a call returns (tunnelhub.Config.MaxResponse)
+	limits                   requestLimits       // what a request may cost the gateway (limits.go)
+	tunnelSendTimeout        time.Duration       // how long a frame to a broker may wait to be written (tunnelhub.Config.SendTimeout)
+	checkTimeout             time.Duration       // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
+	trustPermissionTTL       time.Duration       // how long an author's looked-up push access is kept (taint.PermissionCache)
+	idempotencyRetention     time.Duration       // how long an Idempotency-Key is kept (idempotency.Keys)
+	backupDays               *int                // how long the operator keeps backups of broker stores, their keys or the database, nil when they don't say
+	auditRetentionDays       int                 // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
+	applyTimeout             time.Duration       // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
+	diffTimeout              time.Duration       // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
+	notifyTune               notifyTuning        // tests only
+	accessTTL                time.Duration       // tests only: how long an access token lives (0: tokens' default)
 }
 
 func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
@@ -242,6 +244,12 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	fs.DurationVar(&f.idempotencyRetention, "idempotency-retention", idemKeep,
 		"how long the gateway keeps an Idempotency-Key once its request's outcome is final, default 168h (7 days), at least 10m: "+
 			"until then a retry sends nothing again and the key can be looked up (KELSO_IDEMPOTENCY_RETENTION)")
+	serviceKeep, err := envDuration("KELSO_SERVICE_QUESTION_RETENTION", approvals.DefaultServiceRetention)
+	if err != nil {
+		return err
+	}
+	fs.DurationVar(&f.serviceQuestionRetention, "service-question-retention", serviceKeep,
+		"how long sealed service questions and results remain after the call ends, default 24h, whole seconds from 1s to 8760h (KELSO_SERVICE_QUESTION_RETENTION)")
 	auditKeep := fs.String("audit-retention", env("KELSO_AUDIT_RETENTION", strconv.Itoa(audit.DefaultRetentionDays)),
 		"how many days the audit log keeps the content of its entries, default 400, at least 35, or \"keep\" for ever; what "+
 			"is dropped never comes back (KELSO_AUDIT_RETENTION)")
@@ -260,6 +268,9 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	}
 	if err := f.limits.check(); err != nil {
 		return err
+	}
+	if f.serviceQuestionRetention < time.Second || f.serviceQuestionRetention > 365*24*time.Hour || f.serviceQuestionRetention.Truncate(time.Second) != f.serviceQuestionRetention {
+		return errors.New("--service-question-retention: whole seconds from 1s to 8760h")
 	}
 	if err := idempotency.CheckRetention(f.idempotencyRetention); err != nil {
 		return fmt.Errorf("--idempotency-retention %w", err)
@@ -614,6 +625,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	engine := policy.NewEngine(pstore, policy.WithTargetCanon(targets), policy.WithCovers(covers))
 	pools := brokerpools.New(g.idn)
 	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: pools, StoreEnrolled: g.storeEnrolled, Data: km, Grant: km,
+		ServiceQuestions: mcpwire.Protocol, ServiceQuestionRetention: f.serviceQuestionRetention,
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
@@ -734,6 +746,13 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	apr, err := approvals.New(approvals.Config{Lease: g.lease, Store: st, Keys: km, Passkeys: an, Policy: engine, Tokens: tok,
+		ServiceRetention: f.serviceQuestionRetention,
+		MayChangeConnection: func(ctx context.Context, p core.Principal, con core.ConnectionID) error {
+			return g.admin.MayChangeConnection(ctx, p, con)
+		},
+		QuestionVisible: func(ctx context.Context, p core.Principal, a core.Approval, pending mcpwire.Pending) error {
+			return g.calls.ServiceQuestionVisible(ctx, p, a, pending)
+		},
 		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), append(admin.OpNames(), tokens.LimitOpNames()...)...),
 		RuleOps: ruleOps(), Approvers: approvals.NewResolver(st),
 		MemberRuleOps: confirm.RuleOps(), // a member asks for their own first passkey
@@ -792,7 +811,16 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		// Declared reads are audited each in its own transaction; a preview's op reads are screened by the pipeline
 		// (set below, before anything is served).
 		Audit: func(ctx context.Context, e core.AuditEntry) error {
-			return st.WithWorkspace(ctx, e.Workspace, func(q *store.Queries) error { return alog.Append(ctx, q, e) })
+			return st.WithWorkspace(ctx, e.Workspace, func(q *store.Queries) error {
+				if e.ID != "" {
+					call, _ := e.Fields["call"].(string)
+					entered, err := q.CallStartEntered(ctx, string(e.Workspace), e.ID, call)
+					if err != nil || entered {
+						return err
+					}
+				}
+				return alog.Append(ctx, q, e)
+			})
 		},
 		Screen: opruntime.ReadScreenFunc(func(ctx context.Context, p core.Principal, con core.ConnectionID, op string, v int,
 			out json.RawMessage) (json.RawMessage, error) {
@@ -860,8 +888,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Used: tok.Used, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
-		Filter: tg.Filter(filter.New()),
-		Taints: g.taint, Delimiter: tg.Delimiter(),
+		ServiceQuestions: apr,
+		Filter:           tg.Filter(filter.New()),
+		Taints:           g.taint, Delimiter: tg.Delimiter(),
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), limiter.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,
@@ -1982,6 +2011,25 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return reg.ChangeStepUpDetails(ctx, p, core.AppID(req.Params["app"]), patch)
+		case "POST /v1/device-authorizations/{user_code}/decision":
+			var body struct {
+				Verdict string                   `json:"verdict"`
+				Scopes  []string                 `json:"scopes"`
+				Pairing *core.AgentPairingChoice `json:"pairing"`
+			}
+			if err := json.Unmarshal(req.Body, &body); err != nil {
+				return nil, kelso.New(problem.InvalidInput, "pairing decision")
+			}
+			if body.Pairing == nil {
+				return nil, nil
+			}
+			pairer, ok := logins.(interface {
+				AgentPairingStepUpDetails(context.Context, core.Principal, string, core.DeviceDecision) ([]string, error)
+			})
+			if !ok {
+				return nil, kelso.New(problem.Internal, "agent pairing unavailable")
+			}
+			return pairer.AgentPairingStepUpDetails(ctx, p, req.Params["user_code"], core.DeviceDecision{Verdict: body.Verdict, Scopes: body.Scopes, Pairing: body.Pairing})
 		case "POST /v1/agents/{agent}/login":
 			lr, err := httpapi.AgentLoginRequestOf(req.Body)
 			if err != nil {

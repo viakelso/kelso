@@ -29,6 +29,9 @@ func (s *State) inputStagePolicy(expected brokerlocal.ConnectionRecord, m manife
 		if rec.Connector == "mail" && !sameMailAuth(m, expected, rec) {
 			return rec, refuse(grant.RefusalBindingMismatch, "")
 		}
+		if (rec.Connector == "mattermost" || rec.Connector == "gitlab") && !sameServerAuth(expected, rec) {
+			return rec, refuse("server_changed", "create a new connection to use another server")
+		}
 		return s.StagingPolicy(tx, rec, activate)
 	}
 }
@@ -98,18 +101,26 @@ func sameMailAuth(m manifest.Manifest, before, after brokerlocal.ConnectionRecor
 	return true
 }
 
-func (s *State) mailAdmission(rec brokerlocal.ConnectionRecord) (map[string]bool, error) {
+func (s *State) inputAdmission(rec brokerlocal.ConnectionRecord) (map[string]bool, error) {
 	l, err := s.HostList()
 	if err != nil {
 		return nil, err
 	}
 	proof := map[string]bool{}
 	for _, entry := range rec.Fence[brokerlocal.SlotDefault] {
-		if err := brokerlocal.ValidateMailFenceEntry(entry); err != nil {
+		port := uint16(443)
+		if entry.Port != nil {
+			port = *entry.Port
+		}
+		if rec.Connector == "mail" {
+			if err := brokerlocal.ValidateMailFenceEntry(entry); err != nil {
+				return nil, refuse("input_invalid", "")
+			}
+		} else if entry.Scheme != "https" || port != 443 {
 			return nil, refuse("input_invalid", "")
 		}
-		origin := entry.Scheme + "://" + net.JoinHostPort(entry.Host, strconv.Itoa(int(*entry.Port)))
-		allowed, private := l.AdmitsSignIn("mail", origin)
+		origin := entry.Scheme + "://" + net.JoinHostPort(entry.Host, strconv.Itoa(int(port)))
+		allowed, private := l.AdmitsSignIn(rec.Connector, origin)
 		if !allowed {
 			return nil, refuse("destination_not_admitted", "")
 		}
@@ -121,16 +132,16 @@ func (s *State) mailAdmission(rec brokerlocal.ConnectionRecord) (map[string]bool
 	return proof, nil
 }
 
-// checkMailInput keeps DNS outside the state/store locks. The returned local-only check can run in a committing
+// checkInput keeps DNS outside the state/store locks. The returned local-only check can run in a committing
 // transaction, so removal of a private exception while the service was being probed also wins there.
-func (s *State) checkMailInput(ctx context.Context, rec brokerlocal.ConnectionRecord) (func() error, error) {
-	if rec.Connector != "mail" {
+func (s *State) checkInput(ctx context.Context, rec brokerlocal.ConnectionRecord) (func() error, error) {
+	if len(inputKeys(rec.Connector)) == 0 {
 		return nil, nil
 	}
 	if s.checkInputServers == nil {
 		return nil, refuse(grant.RefusalStagingUnsupported, "")
 	}
-	proof, err := s.mailAdmission(rec)
+	proof, err := s.inputAdmission(rec)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +151,7 @@ func (s *State) checkMailInput(ctx context.Context, rec brokerlocal.ConnectionRe
 		return nil, err
 	}
 	check := func() error {
-		current, err := s.mailAdmission(rec)
+		current, err := s.inputAdmission(rec)
 		if err != nil {
 			return err
 		}
