@@ -294,7 +294,7 @@ func (s *Queue) handOut(ctx context.Context, p core.Principal, sess core.Session
 	}
 	items = selected
 	if tooLate {
-		s.takeBack(ctx, wsp, id, items)
+		s.takeBack(context.WithoutCancel(ctx), wsp, id, items)
 		return nil, late
 	}
 	raise := core.TaintNone
@@ -302,11 +302,21 @@ func (s *Queue) handOut(ctx context.Context, p core.Principal, sess core.Session
 		raise = maxTaintOf(raise, it.taint)
 	}
 	if sess != "" && s.cfg.Taints != nil && raise != core.TaintNone {
-		if err := s.cfg.Taints.RaiseTo(ctx, wsp, sess, raise); err != nil {
+		if err := s.cfg.Taints.RaiseTo(hctx, wsp, sess, raise); err != nil {
 			// A caller that ended while marking still gets a bounded attempt to undo its undelivered count.
 			s.takeBack(context.WithoutCancel(ctx), wsp, id, items)
+			if hctx.Err() != nil && ctx.Err() == nil {
+				return nil, late
+			}
 			return nil, queueInternal("raise reader session", err)
 		}
+	}
+	if deadline, _ := hctx.Deadline(); hctx.Err() != nil || !time.Now().Before(deadline) {
+		s.takeBack(context.WithoutCancel(ctx), wsp, id, items)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, late
 	}
 	return items, nil
 }
