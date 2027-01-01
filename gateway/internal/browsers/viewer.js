@@ -76,12 +76,13 @@ document.getElementById("backspace").onclick=()=>tap(65288);
 document.getElementById("up").onclick=()=>send({wheel:{dx:0,dy:-120}});
 document.getElementById("down").onclick=()=>send({wheel:{dx:0,dy:120}});
 function type(value) {
+ value=value.replace(/\r\n?/g,"\n");
  if(value.length>4000 || Array.from(value).length>2000) {
   notice.textContent="Nothing was typed. Paste at most 2,000 characters at a time.";
   return;
  }
  if(/[^\x20-\x7e\n\t]/.test(value)) {
-  notice.textContent="Nothing was typed. This viewer supports printable ASCII, Tab and Enter only; non-ASCII text is not supported yet.";
+  notice.textContent="Nothing was typed. You can paste or type plain English letters, digits and common symbols here. Other letters, accents and emoji don't work in this field yet.";
   return;
  }
  notice.textContent="";
