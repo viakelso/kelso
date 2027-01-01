@@ -283,7 +283,7 @@ const en = {
     submit: "Update with passkey",
     confirmTitle: "Confirm the update",
     confirmBody: "Your passkey confirms the connection as below; the broker checks it again and refuses any other change.",
-    confirm: "Confirm with passkey",
+    confirm: "Confirm with passkey", loadingReview: "Loading what you will confirm…",
     cancel: "Cancel",
     waitingPasskey: "Waiting for the passkey…",
     done: "Updated to the connector's current defaults.",

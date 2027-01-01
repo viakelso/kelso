@@ -419,7 +419,8 @@ These are tested and release-blocking:
   so the dialog is what tells the user which action they are confirming. For a loosening of what agents may do (the
   permission settings, activating a policy version) the gateway's step-up options also carry every reason it
   loosens, in the page's language; the dialog lists them in full under its own account of the change, as what the
-  passkey signs, and the passkey prompt starts only from a second confirmation. Adopting or creating a connection
+  passkey signs. The page loads them before enabling one confirmation: its own full account and every gateway line
+  form one review list, without cutting action names or leaving any line out. That confirmation starts the passkey prompt. Adopting or creating a connection
   carries who may use it the same way (shared: the workspace's members; personal: only its owner and agents acting
   for them), and the dialog's own account names the choice too. An adoption also says when the account's details are not
   known ([06](06-broker-protocol-and-grants.md#change-proposals), Lost outcomes).
