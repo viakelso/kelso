@@ -831,7 +831,7 @@ func (w *world) workers(wsp core.WorkspaceID) {
 	for host, con := range map[string]string{"brh_a": "con_active", "brh_b": "con_disabled"} {
 		w.fix.Exec(`INSERT INTO browser_hosts SELECT (jsonb_populate_record(NULL::browser_hosts, jsonb_build_object('workspace_id', $1::text, 'id', $2::text, 'name', $2::text,
 			'status', 'active', 'scope', 'shared', 'key_id', 'brk_' || $2::text, 'identity_pub', '\x' || repeat('00', 32), 'join_token_id', 'join_b', 'join_gid', '\x00', 'sas', 's', 'version', 'v',
-			'registered_from', '', 'connection', 0, 'events_stored', 0, 'created_at', now()))).*`, string(wsp), host)
+			'registered_from', '', 'connection', 0, 'last_connection', 0, 'events_stored', 0, 'created_at', now()))).*`, string(wsp), host)
 		w.fix.Exec(`UPDATE connections SET broker_group_id = NULL, connector = 'browser', browser_host_id = $2 WHERE workspace_id = $1 AND id = $3`, string(wsp), host, con)
 		w.fix.Exec(`INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes) VALUES ($1, $2, '{example.test}', 0)`, string(wsp), con)
 	}

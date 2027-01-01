@@ -60,6 +60,8 @@ in [24](24-agent-interface.md):
   In `approvals list` and `show`, a registered name is quoted with its kind outside the quotes; its ID stays
   separately beside it. Table output may shorten the name within the quotes, never the ID. `--plain` keeps the
   complete name and gives each ID its own column or field; an unnamed requester has only its unquoted ID.
+  Approval tables omit a column when every row leaves it empty; an empty list keeps its headings. `--plain` keeps
+  its fixed columns, including empty values.
   `kelso audit list` takes `--since-seq`, `--kind`, `--connection`, `--principal`, `--since`/`--until` (the same
   forms, by the time the database inserted the entry, `created_at`) and `--limit` (100 by default, at most 10000),
   and pages through the entries in sequence order; it shows what the gateway serves, and `kelso audit verify` checks
