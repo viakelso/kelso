@@ -209,35 +209,18 @@ func (in *binaryInstall) joinBroker(b *browser) *brokerHost {
 	return h
 }
 
-// githubAtHost answers the installer's first-connection prompts with GitHub, its OAuth app typed in and the consent
-// given in b, and a read_write ceiling; it returns the connection's id once the installer is done.
-func (in *binaryInstall) githubAtHost(b *browser) string {
-	w := in.w
-	w.t.Helper()
-	in.wait(`(Connector \(github)`, 60*time.Second)
-	in.say("github")
-	in.say("") // label: the default
-	in.say(fakes.GitHubClient.ID)
-	in.say(fakes.GitHubClient.Secret)
-	w.followOAuth(b, in.wait(`\n  (https://github\.com/login/oauth/authorize\?\S+)`, 30*time.Second))
-	in.wait(`(Ceiling: read or read_write)`, 60*time.Second)
-	in.say("read_write")
-	in.say("") // ops: *
-	in.say("") // raw: deny
+// finish waits for the installer's end; it asks nothing any more.
+func (in *binaryInstall) finish() {
+	in.w.t.Helper()
 	_ = in.answer.Close()
 	select {
 	case <-in.inst.Done:
 	case <-time.After(60 * time.Second):
-		w.t.Fatalf("the installer didn't finish:\n%s", in.inst.Out.String())
+		in.w.t.Fatalf("the installer didn't finish:\n%s", in.inst.Out.String())
 	}
 	if in.inst.Err != nil {
-		w.t.Fatalf("installer: %v\n%s", in.inst.Err, in.inst.Out.String())
+		in.w.t.Fatalf("installer: %v\n%s", in.inst.Err, in.inst.Out.String())
 	}
-	con := regexp.MustCompile(`\((con_[a-z0-9]+)\) is ready`).FindStringSubmatch(in.inst.Out.String())
-	if con == nil {
-		w.t.Fatalf("no connection id in:\n%s", in.inst.Out.String())
-	}
-	return con[1]
 }
 
 // TestInstallUpstreamMode covers the installer in upstream mode, with exitFlowOne run on what it installed:
@@ -306,8 +289,9 @@ func TestInstallUpstreamMode(t *testing.T) {
 	b.signInUpstream()
 	b.noPasskeys(t)
 	w.owner = b
-	in.joinBroker(b)
-	con := in.githubAtHost(b)
+	h := in.joinBroker(b)
+	in.finish()
+	con := w.createGitHubAtBroker(b, h, "github")
 	if !regexp.MustCompile(`\nInvite your team\n(?s:.*)\n    kelso team invite --role member\n(?s:.*)\n    kelso team invite --role admin\n`).MatchString(in.inst.Out.String()) {
 		t.Errorf("the installer doesn't print the invites asked for:\n%s", in.inst.Out.String())
 	}

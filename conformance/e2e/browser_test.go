@@ -345,7 +345,7 @@ func (b *browser) stepUpHeader(challengeID string, publicKey json.RawMessage) st
 // get fetches a URL outside the API (OAuth pages, callbacks) without session proofs, following no redirects.
 func (b *browser) get(rawURL string) resp {
 	b.t.Helper()
-	res, err := b.hc.Get(rawURL) //nolint:gosec // G704: the test's own loopback stack
+	res, err := b.hc.Get(rawURL)
 	if err != nil {
 		b.t.Fatalf("GET %s: %v", rawURL, err)
 	}
