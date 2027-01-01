@@ -825,7 +825,7 @@ func TestJobsInASealedWorkspace(t *testing.T) {
 		func() error { return home.st.OutsideRemoved(ctx, wsp, 1, "test") },
 		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}) },
 		func() error {
-			return home.idn.NoteOutside(ctx, wsp, 1, true, func(string) (store.HomeEntry, error) { return store.HomeEntry{}, nil })
+			return home.idn.NoteOutside(ctx, wsp, 1, true, nil, func(string) (store.HomeEntry, error) { return store.HomeEntry{}, nil })
 		},
 	} {
 		if err := step(); err != nil {

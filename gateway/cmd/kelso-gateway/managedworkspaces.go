@@ -168,10 +168,13 @@ func cmdManagedWorkspaces(ctx context.Context, args []string, stdout, stderr io.
 	if err != nil {
 		return err
 	}
-	// Approvals, drafts and broker pools have their services in the running gateway only. Its job finds the order and does that part.
+	// Approvals, drafts, broker pools and browser workers have their services in the running gateway only. Its job finds the order and does that part.
 	rem, err := removal.New(removal.Config{Home: h.cfg.Workspace, Store: h.db, Identity: idn, Audit: h.alog, Pins: h.pins, Keys: h.km,
 		EndStore: func(context.Context, core.WorkspaceID) (bool, error) {
 			return false, errors.New("only the running gateway has a workspace's store removed")
+		},
+		DeleteProfiles: func(context.Context, core.WorkspaceID, string, int64) (int, error) {
+			return 0, errors.New("only the running gateway gives orders to browser workers")
 		},
 		Withdraw: func(_ context.Context, _ core.WorkspaceID, waiting []string) error {
 			if len(waiting) == 0 {

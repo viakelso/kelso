@@ -122,9 +122,9 @@ func (s *Service) Heard(payload string) {
 		if deletion, err := strconv.ParseInt(f[4], 10, 64); err == nil {
 			go s.deleteHere(f[2], f[3], deletion)
 		}
-	case len(f) == 5 && f[0] == "deleted" && f[1] == string(s.cfg.Workspace):
+	case len(f) == 5 && f[0] == "deleted": // of any workspace: the one that asked may be another's Service
 		s.mu.Lock()
-		answer := s.deletes[f[2]]
+		answer := s.deletes[f[1]+" "+f[2]]
 		s.mu.Unlock()
 		if answer != nil {
 			select {

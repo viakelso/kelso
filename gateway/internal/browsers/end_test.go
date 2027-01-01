@@ -8,7 +8,30 @@ import (
 	"time"
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store"
 )
+
+// close closes the workspace for the deletion with this number. It is the install's own, which CloseWorkspace refuses.
+func (w *world) close(deletion int64) {
+	w.Helper()
+	w.exec(`INSERT INTO workspace_fences (workspace_id, generation, state, closed_at, rows_after, log_after) VALUES ('%s', %d, 'closed', now(), now(), now())
+		ON CONFLICT (workspace_id) DO UPDATE SET generation = excluded.generation, state = 'closed'`, w.wsp, deletion)
+}
+
+// deletedAt is when the host's confirmation was recorded.
+func (w *world) deletedAt() (at *time.Time) {
+	w.Helper()
+	w.tx(func(q *store.Queries) error {
+		hs, err := q.BrowserHostGet(w.ctx, string(w.wsp), w.host)
+		if len(hs) == 1 {
+			at = hs[0].ProfilesDeletedAt
+		}
+		return err
+	})
+	return at
+}
 
 // The order to delete the workspace's profiles reaches the host on the gateway process that has its connection, and its
 // answer comes back to the process that gave it. What the host couldn't delete is no confirmation.
@@ -19,6 +42,8 @@ func TestTheEndOfTheWorkspaceReachesTheHost(t *testing.T) {
 	defer cancel()
 	one, two := w.twoGateways(ctx, "one", "two")
 	st := w.dial(ctx, two, con)
+	w.exec(`UPDATE browser_profiles SET uncertain_since = now() WHERE connection_id = '%s'`, con)
+	w.close(3)
 	type result struct {
 		n   int
 		err error
@@ -26,10 +51,10 @@ func TestTheEndOfTheWorkspaceReachesTheHost(t *testing.T) {
 	for _, c := range []struct {
 		failed []v1.ProfilesDeleted_Part
 		ok     bool
-	}{{nil, true}, {[]v1.ProfilesDeleted_Part{v1.ProfilesDeleted_PART_DATA}, false}} {
+	}{{[]v1.ProfilesDeleted_Part{v1.ProfilesDeleted_PART_DATA}, false}, {nil, true}} {
 		done := make(chan result, 1)
 		go func() {
-			n, err := one.DeleteProfiles(ctx, w.host, 3)
+			n, err := one.DeleteProfiles(ctx, w.wsp, w.host, 3)
 			done <- result{n, err}
 		}()
 		var order *v1.DeleteProfiles
@@ -55,6 +80,10 @@ func TestTheEndOfTheWorkspaceReachesTheHost(t *testing.T) {
 		case !c.ok && (r.err == nil || !strings.Contains(r.err.Error(), "data")):
 			t.Errorf("with data left: %v", r.err)
 		}
+		// What the gateway held of a browser there would keep the workspace from being sealed for good.
+		if recorded := w.deletedAt() != nil; recorded != c.ok || (w.wanted(con).UncertainSince == nil) != c.ok {
+			t.Errorf("failed %v: recorded %v, the profile %+v", c.failed, recorded, w.wanted(con))
+		}
 	}
 }
 
@@ -67,7 +96,7 @@ func TestTheEndOfTheWorkspaceWithoutTheHost(t *testing.T) {
 	one, _ := w.twoGateways(ctx, "one", "two")
 	short, stop := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer stop()
-	if _, err := one.DeleteProfiles(short, w.host, 3); !errors.Is(err, ErrNoAnswer) {
+	if _, err := one.DeleteProfiles(short, w.wsp, w.host, 3); !errors.Is(err, ErrNoAnswer) {
 		t.Errorf("without the host: %v", err)
 	}
 }
@@ -94,10 +123,11 @@ func TestAnOldAnswerConfirmsNothing(t *testing.T) {
 	}
 
 	first := w.dial(ctx, two, con)
+	w.close(4)
 	short, stop := context.WithCancel(ctx)
 	gaveUp := make(chan error, 1)
 	go func() {
-		_, err := one.DeleteProfiles(short, w.host, 3)
+		_, err := one.DeleteProfiles(short, w.wsp, w.host, 3)
 		gaveUp <- err
 	}()
 	old := orderOn(first)
@@ -114,7 +144,7 @@ func TestAnOldAnswerConfirmsNothing(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		n, err := two.DeleteProfiles(ctx, w.host, 4)
+		n, err := two.DeleteProfiles(ctx, w.wsp, w.host, 4)
 		done <- result{n, err}
 	}()
 	now := orderOn(second)
@@ -141,7 +171,72 @@ func TestTheEndOfTheWorkspaceGivenUpWhileOrdering(t *testing.T) {
 	w.profile("shop")
 	gone, stop := context.WithCancel(w.ctx)
 	stop()
-	if _, err := w.s().DeleteProfiles(gone, w.host, 3); !errors.Is(err, ErrNoAnswer) {
+	if _, err := w.s().DeleteProfiles(gone, w.wsp, w.host, 3); !errors.Is(err, ErrNoAnswer) {
 		t.Errorf("a context that ended: %v", err)
+	}
+}
+
+// The deletion job runs in the gateway of another workspace. Its order reaches the host all the same. A confirmation that comes when
+// nobody waits for it any more is recorded, and one for a workspace that isn't closed for that deletion isn't.
+func TestTheOrderComesFromAnotherWorkspacesGateway(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
+	defer cancel()
+	_, two := w.twoGateways(ctx, "one", "two")
+	cfg := w.cfg
+	cfg.Workspace, cfg.Instance = core.WorkspaceID(ids.New(ids.PrefixWorkspace)), "home"
+	home, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = w.st.Listen(ctx, CutChannel, home.Heard) }()
+	st := w.dial(ctx, two, con)
+	answer := func(deletion int64, wait time.Duration) (n int, err error) {
+		t.Helper()
+		short, stop := context.WithTimeout(ctx, wait)
+		defer stop()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			n, err = home.DeleteProfiles(short, w.wsp, w.host, deletion)
+		}()
+		for {
+			f, rerr := st.Receive()
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			o := f.GetDeleteProfiles()
+			if o == nil {
+				continue
+			}
+			if deletion == 7 {
+				<-done // too late
+			}
+			if serr := st.Send(&v1.HostFrame{Frame: &v1.HostFrame_ProfilesDeleted{ProfilesDeleted: &v1.ProfilesDeleted{
+				RequestId: o.GetRequestId(), WorkspaceId: o.GetWorkspaceId(), Deletion: o.GetDeletion(), Profiles: 1}}}); serr != nil {
+				t.Fatal(serr)
+			}
+			<-done
+			return n, err
+		}
+	}
+	if _, err := answer(6, 2*time.Second); !errors.Is(err, ErrNoAnswer) || w.deletedAt() != nil {
+		t.Errorf("an open workspace: %v, recorded %v", err, w.deletedAt())
+	}
+	w.close(7)
+	if _, err := answer(7, time.Second); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("before the host answered: %v", err)
+	}
+	for end := time.Now().Add(10 * time.Second); w.deletedAt() == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the late confirmation isn't recorded")
+		}
+	}
+	w.exec(`UPDATE browser_hosts SET profiles_deleted_at = NULL`)
+	w.close(8)
+	// LISTEN says nothing when it is ready, so the first order of all may have gone unheard by home. This one may not.
+	if n, err := answer(8, 20*time.Second); n != 1 || err != nil || w.deletedAt() == nil {
+		t.Errorf("confirmed %d profiles: %v, recorded %v", n, err, w.deletedAt())
 	}
 }

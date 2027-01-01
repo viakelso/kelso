@@ -430,27 +430,28 @@ type BrokerSession struct {
 }
 
 type BrowserHost struct {
-	WorkspaceID    string
-	ID             string
-	Name           string
-	Status         string
-	EventsStored   int64
-	Connection     int64
-	CreatedAt      time.Time
-	KeyID          *string
-	IdentityPub    []byte
-	Scope          string
-	OwnerUserID    *string
-	JoinTokenID    *string
-	JoinGid        []byte
-	Sas            string
-	Version        string
-	RegisteredFrom string
-	CertNotAfter   *time.Time
-	ApprovedBy     *string
-	ApprovedAt     *time.Time
-	WithdrawnBy    *string
-	WithdrawnAt    *time.Time
+	WorkspaceID       string
+	ID                string
+	Name              string
+	Status            string
+	EventsStored      int64
+	Connection        int64
+	CreatedAt         time.Time
+	KeyID             *string
+	IdentityPub       []byte
+	Scope             string
+	OwnerUserID       *string
+	JoinTokenID       *string
+	JoinGid           []byte
+	Sas               string
+	Version           string
+	RegisteredFrom    string
+	CertNotAfter      *time.Time
+	ApprovedBy        *string
+	ApprovedAt        *time.Time
+	WithdrawnBy       *string
+	WithdrawnAt       *time.Time
+	ProfilesDeletedAt *time.Time
 }
 
 type BrowserProfile struct {

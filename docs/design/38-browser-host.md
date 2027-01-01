@@ -149,6 +149,10 @@ its answer goes only to the connection that gave it, or to none. The answer name
 number of the deletion, and the gateway takes it only when all three are those it asked for, on the connection on which
 it asked: request numbers are those of one gateway process, and another one may give the same. The next order gets its
 own answer.
+The gateway process that gave the order records the confirmation (`browser_hosts.profiles_deleted_at`) before it passes it on, so
+one that comes after the deletion stopped waiting for it counts too, and a worker that has confirmed may be switched off. With it
+ends what the gateway still held of browsers there, also of one of which nobody could tell. The deletion asks every worker with
+profiles that is let in, in every round until it has confirmed, and waits 5 seconds each time.
 What stays is one line in the worker's own log: the workspace, the number of the deletion, the time and how many profiles
 went. No site, label, person or session. Lines the worker's log has from before name profiles and sessions by their ids,
 and nothing more. A worker that was given up for good ("doesn't come back") gets no order, and the deletion doesn't wait

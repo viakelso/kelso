@@ -35,6 +35,7 @@ var notDue = map[string]string{
 	"broker_pools.cert_not_after":               "identity side; the TLS handshake refuses it, and the pool's connection ends; the pool renews it itself",
 	"broker_pools.expires_at":                   "identity side; refused when a pool joins",
 	"brokers.cert_not_after":                    "the TLS handshake refuses it; the broker renews it itself",
+	"browser_hosts.profiles_deleted_at":         "when it happened",
 	"browser_hosts.cert_not_after":              "the TLS handshake refuses it; the browser host renews it itself",
 	"browser_runs.next_try":                     "nothing starts a browser at a provider yet; whoever does adds the job",
 	"change_sets.expires_at":                    "refused when decided; marked at the next read of the list",

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -21,25 +22,26 @@ const endWait = 3 * time.Minute
 // or the caller's context ended, also while the order was being given.
 var ErrNoAnswer = errors.New("browsers: the browser host hasn't answered; it may not be connected")
 
-// DeleteProfiles orders a host to delete everything it has of the workspace, in the final step of the workspace's deletion
-// (38 The end of a workspace), and waits for its answer until ctx ends. The gateway process that has the host's
-// connection gives the order (CutChannel). It returns how many profiles went, and an error unless the host has confirmed
-// that nothing of the workspace is left: then the order has to be given again. deletion is the number of the deletion,
-// which the host keeps.
-func (s *Service) DeleteProfiles(ctx context.Context, host string, deletion int64) (profiles int, err error) {
+// DeleteProfiles orders a host of a workspace to delete everything it has of it, in the final step of the workspace's deletion
+// (38 The end of a workspace), and waits for its answer until ctx ends. The workspace needn't be this Service's: the gateway
+// process that has the host's connection gives the order (CutChannel), and records the host's confirmation before it passes it
+// on, so one that comes too late for this call counts too (browser_hosts.profiles_deleted_at). It returns how many profiles
+// went, and an error unless the host has confirmed that nothing of the workspace is left: then the order has to be given again,
+// unless a confirmation is recorded by then. deletion is the number of the deletion, which the host keeps.
+func (s *Service) DeleteProfiles(ctx context.Context, wsp core.WorkspaceID, host string, deletion int64) (profiles int, err error) {
 	req := rand.Text()
 	answer := make(chan string, 1)
 	s.mu.Lock()
-	s.deletes[req] = answer
+	s.deletes[string(wsp)+" "+req] = answer
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.deletes, req)
+		delete(s.deletes, string(wsp)+" "+req)
 		s.mu.Unlock()
 	}()
-	if err := s.tx(ctx, func(q *store.Queries) error {
-		return q.BrowserHostCutNotify(ctx, "delete", string(s.cfg.Workspace), host+" "+req+" "+strconv.FormatInt(deletion, 10))
-	}); err != nil {
+	if err := asKelso(s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		return q.BrowserHostCutNotify(ctx, "delete", string(wsp), host+" "+req+" "+strconv.FormatInt(deletion, 10))
+	})); err != nil {
 		if ctx.Err() != nil {
 			// The order may have gone out all the same, with the commit: nobody knows what the host did.
 			return 0, ErrNoAnswer
@@ -75,12 +77,48 @@ func (s *Service) deleteHere(host, req string, deletion int64) {
 	said := "-"
 	if len(failed) > 0 {
 		said = strings.Join(failed, ",")
+	} else if err := s.deleted(ctx, host, deletion); err != nil {
+		s.cfg.Log.Warn("browser host: its word that it deleted the workspace's profiles can't be recorded", "host", host, "err", err.Error())
+		return // the order is given again
 	}
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		return q.BrowserHostCutNotify(ctx, "deleted", string(s.cfg.Workspace), req+" "+strconv.FormatUint(uint64(a.GetProfiles()), 10)+" "+said)
 	}); err != nil {
 		s.cfg.Log.Warn("browser host: the answer to the end of the workspace can't be passed on", "host", host, "err", err.Error())
 	}
+}
+
+// deleted records a host's confirmation, only while the workspace is closed for that deletion. None of its browsers runs any
+// more, so what the gateway still held of them is over too: it would keep the workspace from being sealed.
+func (s *Service) deleted(ctx context.Context, host string, deletion int64) error {
+	wsp := string(s.cfg.Workspace)
+	var cons []string
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		if err := q.FenceHold(ctx, wsp); err != nil {
+			return err
+		}
+		if is, err := q.FenceClosedAt(ctx, wsp, deletion); err != nil {
+			return err
+		} else if !is {
+			return errors.New("browsers: the workspace isn't closed for this deletion")
+		}
+		var err error
+		cons, err = q.BrowserProfilesOfHost(ctx, wsp, host)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, con := range cons {
+		if err := s.change(ctx, con, func(p *profile) error {
+			if p.cur == nil && !p.uncertainHere() {
+				return nil
+			}
+			return p.finish("browser_gone")
+		}); err != nil {
+			return err
+		}
+	}
+	return s.tx(ctx, func(q *store.Queries) error { return q.BrowserHostProfilesDeleted(ctx, s.now(), wsp, host) })
 }
 
 var errNoConnection = errors.New("browsers: no connection here")

@@ -140,7 +140,7 @@ type Service struct {
 	mu      sync.Mutex
 	lines   map[string]*line         // by host
 	cuts    map[string]chan<- string // the cuts that wait for word, by request
-	deletes map[string]chan<- string // the ends of the workspace on a host that wait for its answer, by request
+	deletes map[string]chan<- string // the ends of the workspace on a host that wait for its answer, by workspace and request
 
 	agents   map[*Stream]struct{} // those of the agents' connections
 	stopping bool                 // the process ends and lets no agent in any more

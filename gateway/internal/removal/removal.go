@@ -46,6 +46,9 @@ const (
 	// less than the time after which the round itself is ended (jobs.Job.Timeout).
 	roundTime = 3 * time.Minute
 	turnTime  = time.Minute
+	// profilesTime is how long a round waits for the answers of a workspace's browser hosts, all at once. One that needs longer
+	// to end its browsers isn't asked in vain: its answer is recorded when it comes.
+	profilesTime = 5 * time.Second
 	// failurePause is the longest pause of a deletion that keeps failing.
 	failurePause = 5 * time.Minute
 	// logAgain is how often the log is tried while only the grace period runs: what makes that fail can be outside the database,
@@ -64,6 +67,10 @@ type Config struct {
 	// EndStore orders the workspace's store in a broker pool removed with every credential in it, and says whether it has ended. It is
 	// asked in every round until then, and only when nothing of the workspace needs a credential any more. It ends with ctx.
 	EndStore func(ctx context.Context, wsp core.WorkspaceID) (ended bool, err error)
+	// DeleteProfiles orders a browser host of the workspace to delete everything it has of it, and waits for its answer until ctx
+	// ends, as browsers.Service.DeleteProfiles does. The confirmation is recorded in the database when it returns without an
+	// error, and may be recorded later otherwise. It is asked at each host in every round until then.
+	DeleteProfiles func(ctx context.Context, wsp core.WorkspaceID, host string, deletion int64) (profiles int, err error)
 	// Withdraw cancels those of the approvals ids that still wait.
 	Withdraw func(ctx context.Context, wsp core.WorkspaceID, ids []string) error
 	// Hold keeps every deletion from becoming final, and so from stopping, ending or destroying anything that a restore gives back.
@@ -82,8 +89,8 @@ type Remover struct {
 	cfg         Config
 	round, turn time.Duration
 	failed      map[core.WorkspaceID]*failure
-	turns       int64                      // the turns that ran out so far
-	behind      map[core.WorkspaceID]int64 // whose last turn ran out, with the number of it
+	turns       int64                      // the turns so far
+	behind      map[core.WorkspaceID]int64 // the number of each one's last turn
 	waiting     map[core.WorkspaceID]bool  // who was logged as waiting for a broker pool
 	unsigned    map[core.WorkspaceID]bool  // whose log was said to be impossible to sign
 	held        map[core.WorkspaceID]bool  // who was logged as held (Config.Hold)
@@ -111,7 +118,7 @@ type failure struct {
 // New checks cfg and returns a Remover.
 func New(cfg Config) (*Remover, error) {
 	if cfg.Home == "" || cfg.Store == nil || cfg.Identity == nil || cfg.Audit == nil || cfg.Pins == nil || cfg.Keys == nil ||
-		cfg.EndStore == nil || cfg.Withdraw == nil || cfg.Drafts == nil || cfg.Wake == nil {
+		cfg.EndStore == nil || cfg.DeleteProfiles == nil || cfg.Withdraw == nil || cfg.Drafts == nil || cfg.Wake == nil {
 		return nil, errors.New("removal: all of the configuration but Hold and Log is required")
 	}
 	if cfg.Log == nil {
@@ -128,7 +135,7 @@ func (w waits) Error() string { return fmt.Sprintf("removal: goes on in %v", w.i
 
 // Round takes every deletion as far as it goes now, and returns how long until one goes on, as jobs.Job.Run does. It belongs
 // to no single workspace: a workspace that is being deleted leaves the directory before its deletion has ended. One that
-// fails or hangs doesn't hold up the others: each has a time of its own, one that used it up goes behind them the next time,
+// fails or hangs doesn't hold up the others: each has a time of its own, one that had its turn goes behind those that hadn't,
 // and one that failed is left alone for a pause that grows. The error, a jobs.Partly, names the workspace and the step. A
 // Remover runs one round at a time.
 func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
@@ -158,11 +165,9 @@ func (r *Remover) Round(ctx context.Context) (next time.Duration, err error) {
 			break
 		}
 		var w waits
-		ranOut, err := r.turnOf(ctx, d)
-		if delete(r.behind, wsp); ranOut {
-			r.turns++
-			r.behind[wsp] = r.turns
-		}
+		err := r.turnOf(ctx, d)
+		r.turns++
+		r.behind[wsp] = r.turns
 		unconfirmed := errors.As(err, &w) && w.in <= 0
 		if unconfirmed && !r.waiting[wsp] {
 			r.cfg.Log.WarnContext(ctx, "a workspace's deletion waits until its broker pool says that the workspace's store is removed; if the pool never comes back, revoke it and settle the store (admin broker-pools)",
@@ -215,6 +220,7 @@ func (r *Remover) sees(list []store.Removal) {
 	for _, d := range list {
 		now[d.WorkspaceID] = markOf(d)
 	}
+	maps.DeleteFunc(r.behind, func(wsp core.WorkspaceID, _ int64) bool { return now[string(wsp)] == mark{} })
 	maps.DeleteFunc(r.failed, func(wsp core.WorkspaceID, _ *failure) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	maps.DeleteFunc(r.unsigned, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })
 	maps.DeleteFunc(r.held, func(wsp core.WorkspaceID, _ bool) bool { return now[string(wsp)] != r.seen[string(wsp)] })
@@ -236,22 +242,23 @@ func (r *Remover) Waiting(ctx context.Context, _ []core.WorkspaceID) ([]core.Wor
 	return nil, nil
 }
 
-// order puts those whose last turn ran out behind the others, the one that has waited longest first.
+// order puts first who has waited longest for a turn. Otherwise many deletions that wait for something, each for a part of its
+// turn, would use up every round, and those behind them would never get one.
 func (r *Remover) order(list []store.Removal) {
 	at := func(d store.Removal) int64 { return r.behind[core.WorkspaceID(d.WorkspaceID)] }
 	slices.SortStableFunc(list, func(a, b store.Removal) int { return cmp.Compare(at(a), at(b)) })
 }
 
-// turnOf works on one deletion for as long as its turn lasts, and says whether that ran out.
-func (r *Remover) turnOf(ctx context.Context, d store.Removal) (ranOut bool, err error) {
+// turnOf works on one deletion for as long as its turn lasts.
+func (r *Remover) turnOf(ctx context.Context, d store.Removal) error {
 	turn, cancel := context.WithTimeout(ctx, r.turn)
 	defer cancel()
 	until := time.Now().Add(r.turn * 3 / 4) // removing rows ends by itself, and is no failure
-	err = r.remove(turn, until, d)
+	err := r.remove(turn, until, d)
 	if err != nil && turn.Err() != nil && ctx.Err() == nil {
 		err = fmt.Errorf("its turn of %v ran out: %w", r.turn, err)
 	}
-	return err != nil && time.Now().After(until), err
+	return err
 }
 
 // at names the step in which a deletion failed. One that only waits stays as it is.
@@ -364,17 +371,66 @@ func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Rem
 	if err := r.browsers(ctx, wsp, d); err != nil {
 		return at("its browsers at providers", err)
 	}
+	// Before the store, so that neither a host nor a pool that stays away keeps the other's credentials.
+	hosts := at("its browser workers", r.profiles(ctx, wsp, d))
 	// Ending the authorizations at the services comes here (planned, 40 Revoking at the service).
 	if has, err := r.cfg.Identity.HasPoolStore(ctx, wsp); err != nil {
-		return at("its store in a broker pool", err)
+		return errors.Join(hosts, at("its store in a broker pool", err))
 	} else if has {
 		if ended, err := r.cfg.EndStore(ctx, wsp); err != nil {
-			return at("its store in a broker pool", err)
+			return errors.Join(hosts, at("its store in a broker pool", err))
 		} else if !ended {
+			if hosts != nil {
+				return errors.Join(hosts, errors.New("its broker pool hasn't said yet that the workspace's store is removed (admin broker-pools)"))
+			}
 			return waits{}
 		}
 	}
+	if hosts != nil {
+		return hosts
+	}
 	return at("what is left outside", r.nothingOutside(ctx, wsp, d))
+}
+
+// profiles orders every browser host of the workspace that hasn't confirmed it yet to delete the workspace's profiles. Neither time nor
+// kelso can replace that word: only people know that a machine doesn't come back.
+func (r *Remover) profiles(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
+	var left []store.RemovalBrowserHostsRow
+	list := func(q *store.Queries) (err error) {
+		left, err = q.RemovalBrowserHosts(ctx, string(wsp))
+		return err
+	}
+	if err := r.closed(ctx, wsp, d, list); err != nil || len(left) == 0 {
+		return err
+	}
+	said := make([]error, len(left))
+	wait, cancel := context.WithTimeout(ctx, profilesTime)
+	defer cancel()
+	var all sync.WaitGroup
+	for i, h := range left {
+		if h.Status != "active" {
+			continue // it isn't let in, so nobody can give it the order
+		}
+		all.Go(func() { _, said[i] = r.cfg.DeleteProfiles(wait, wsp, h.ID, d.Generation) })
+	}
+	all.Wait()
+	asked := map[string]error{}
+	for i, h := range left {
+		asked[h.ID] = said[i]
+	}
+	if err := r.closed(ctx, wsp, d, list); err != nil || len(left) == 0 {
+		return err
+	}
+	errs := make([]error, 0, len(left))
+	for _, h := range left {
+		why := "it is " + h.Status + ", so it isn't let in"
+		if err := asked[h.ID]; err != nil {
+			why = err.Error()
+		}
+		errs = append(errs, fmt.Errorf("%s hasn't confirmed that it deleted its %d profiles (%s); if it doesn't come back, say so: kelso-gateway admin browser-gone --workspace %s --worker %s",
+			h.ID, h.Profiles, why, wsp, h.ID))
+	}
+	return errors.Join(errs...)
 }
 
 // nothingOutside records that the deletion waits for nothing outside the database any more, and what became of the credentials.
@@ -382,20 +438,27 @@ func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Rem
 // takes no order to destroy (37 Destroying a credential), so the record says that nobody confirmed it.
 func (r *Remover) nothingOutside(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	var left store.RemovalLeftOutsideRow
+	var confirmed *time.Time
 	if err := r.closed(ctx, wsp, d, func(q *store.Queries) (err error) {
-		left, err = q.RemovalLeftOutside(ctx, string(wsp))
+		if left, err = q.RemovalLeftOutside(ctx, string(wsp)); err != nil {
+			return err
+		}
+		last, err := q.RemovalHostsConfirmed(ctx, string(wsp))
+		if len(last) > 0 {
+			confirmed = last[0]
+		}
 		return err
 	}); err != nil {
 		return err
 	}
-	if left.Profiles > 0 {
-		return fmt.Errorf("%d browser profiles are on hosts of its own, the first is %s, and kelso can't have them deleted there yet", left.Profiles, left.BrowserHost)
+	if left.Waiting > 0 {
+		return fmt.Errorf("%d browser profiles are on hosts that haven't confirmed that they deleted them", left.Waiting)
 	}
 	// This side first: were it to fail after the record, no later round would come here again, and the seal needs it.
 	if err := r.cfg.Store.OutsideRemoved(ctx, wsp, d.Generation, byJob); err != nil {
 		return err
 	}
-	return r.cfg.Identity.NoteOutside(ctx, wsp, d.Generation, left.Brokers || left.GivenUp > 0, func(credentials string) (store.HomeEntry, error) {
+	return r.cfg.Identity.NoteOutside(ctx, wsp, d.Generation, left.Brokers || left.GivenUp > 0, confirmed, func(credentials string) (store.HomeEntry, error) {
 		fields := map[string]any{"credentials": credentials, "ended_at_service": 0, "not_ended_at_service": left.Connections}
 		if left.GivenUp > 0 {
 			fields["browser_profiles_left"] = left.GivenUp
