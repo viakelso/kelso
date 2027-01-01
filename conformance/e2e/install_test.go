@@ -1323,6 +1323,9 @@ func TestInstallBinaryMode(t *testing.T) {
 	if inst.Err != nil || !regexp.MustCompile(`\nDone\nOpen kelso:\n\n    https://\S+\n\nSign in with the CLI:\n\n    kelso login --gateway \S+ --gateway-identity kelso-gw:[a-z2-7]+ --tls-binding-only\n`).MatchString(inst.Out.String()) {
 		t.Fatalf("installer (the local CA: the CLI trusts the binding): %v\n%s", inst.Err, inst.Out.String())
 	}
+	if !strings.Contains(inst.Out.String(), "Website accounts (optional, on Linux with Docker):\n\n    kelso browser setup --gateway "+w.origin+" --gateway-identity "+w.gid+" --tls-binding-only\n") {
+		t.Fatalf("installer omitted the browser setup handoff:\n%s", inst.Out.String())
+	}
 	// What it did as root: two system users, each owning its state; every command as the service's user; the
 	// broker joined with --binding-only (a self-signed gateway); no database URL on any command line.
 	rl, err := os.ReadFile(rootLog)

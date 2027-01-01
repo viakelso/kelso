@@ -6,6 +6,10 @@ import { connRef, connState, connText, showsHistory, sortConnections } from "./c
 const base = { status: "active", health: "ok", account_label: "octocat", health_checked_at: "2026-01-01T00:00:00Z" } as const;
 
 describe("connState", () => {
+  it("does not ask a browser profile for a broker credential", () => {
+    expect(connState({ status: "active", health: "unknown", connector: "browser" })).toBe("ready");
+    expect(connState({ status: "disabled", health: "unknown", connector: "browser" })).toBe("disabled");
+  });
   it("names one state with its next step", () => {
     expect(connState(base)).toBe("ready");
     expect(connState({ ...base, status: "pending" })).toBe("pending");
