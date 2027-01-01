@@ -446,7 +446,7 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 	}
 	g.destroy(k)
 	g.tickDestruction(c.w, g.now())
-	if k.State != "destroyed" {
+	if k.State != "destroyed" || k.Repeated {
 		return http.StatusAccepted, g.viewConnection(k), nil
 	}
 	return http.StatusOK, g.viewConnection(k), nil

@@ -286,6 +286,37 @@ func TestDestroyedStaysUntilTheStoreOwesIt(t *testing.T) {
 	is("the store was replaced, and its orders went with it", core.ManagedDestroyed, false)
 }
 
+// An account of a store that the workspace has no more is disconnected, and nobody claims that its credential is destroyed: no order
+// goes to the store of now, and the log names none.
+func TestNothingIsOrderedOfAnotherStore(t *testing.T) {
+	w := newWorld(t)
+	id, now := w.ofUser("a", "u-1"), w.ofUser("b", "u-1")
+	next := w.addBroker("active")
+	w.broker.orders.Broker, w.broker.brk = next, next
+	team.New(t, w.db).Exec(`UPDATE connections SET broker_id = $2 WHERE id = $1`, string(now), string(next))
+	for _, what := range []string{"disconnected", "a repeat"} {
+		if v, err := w.admin.EndManaged(w.ctx, w.wsp, byDesk, id, false); err != nil || v.State != core.ManagedDisabled || v.Ordered || v.Destroyed != nil || !v.Beyond {
+			t.Errorf("%s: %+v %v", what, v, err)
+		}
+	}
+	if err := w.admin.DestroyAgain(w.ctx, w.wsp, byDesk, core.UserID(*w.connection(string(id)).OwnerUserID)); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range w.broker.orders.Orders {
+		if o.Connection != string(now) {
+			t.Errorf("ordered: %+v", o)
+		}
+	}
+	if len(w.broker.orders.Orders) == 0 || w.managed(now).Beyond {
+		t.Error("nothing is ordered of the store of now")
+	}
+	for _, e := range w.audit.Entries() {
+		if cons, _ := e.Fields["connections"].([]string); e.Event == "connection.destroy_ordered" && !slices.Equal(cons, []string{string(now)}) {
+			t.Errorf("logged: %v", e.Fields)
+		}
+	}
+}
+
 // Without the order the connection stays as it was, and somebody else's connection isn't there for the app.
 func TestDisconnectingIsRefused(t *testing.T) {
 	w := newWorld(t)

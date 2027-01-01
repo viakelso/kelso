@@ -299,6 +299,7 @@ type ManagedConnection struct {
 	Destroyed       *time.Time // in ManagedDestroyed: when the pool first confirmed the last of it
 	Confirmed       bool       // the pool has confirmed the newest order, at its present connection
 	Ordered         bool       // its destruction is ordered
+	Beyond          bool       // it has ended, and its credential was in a store that the workspace has no more: nobody can order it destroyed
 	Scheduled       ScheduledLeft
 }
 

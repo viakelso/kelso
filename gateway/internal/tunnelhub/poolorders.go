@@ -73,14 +73,18 @@ func (h *Hub) RecordOrder(ctx context.Context, wsp core.WorkspaceID, connection,
 
 // OrderDestroyed orders whatever is in these slots of a connection destroyed, in the caller's transaction, a sign-in under way too.
 // brokerpools.ErrUnknown: the workspace has no store in a pool. An ordinary workspace's store takes no order, and that is a
-// conflict. After the commit the caller wakes the job that sends the order.
-func (h *Hub) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, connection string, slots []string) error {
+// conflict. brk is the connection's broker: if the workspace has another store since, nothing is ordered, because that one never had
+// the credential and would confirm the order all the same. After the commit the caller wakes the job that sends the order.
+func (h *Hub) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, connection string, slots []string) (ordered bool, err error) {
 	row, have, err := known(ctx, q, wsp)
 	if err != nil {
-		return orderErr(err)
+		return false, orderErr(err)
+	}
+	if row.BrokerID != string(brk) {
+		return false, nil
 	}
 	if row.Ordinary {
-		return kelso.New(problem.Conflict, "the store of an ordinary workspace takes no order: its host destroys credentials")
+		return false, kelso.New(problem.Conflict, "the store of an ordinary workspace takes no order: its host destroys credentials")
 	}
 	// The next number and not the highest one: so this order differs from one before, and a sign-in under way sees that it came
 	// (SignInNumbered).
@@ -95,7 +99,7 @@ func (h *Hub) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.Wor
 		}
 		return room(l, places)
 	})
-	return orderErr(err)
+	return err == nil, orderErr(err)
 }
 
 // room returns ErrTooMuch if the orders there are and those that each place is kept for would be more than a store keeps.

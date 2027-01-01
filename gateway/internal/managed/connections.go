@@ -55,7 +55,7 @@ func (w *Workspaces) Disconnect(ctx context.Context, by core.ManagingCaller, id 
 	if err != nil {
 		return out, err
 	}
-	if !c.Ordered {
+	if !c.Ordered && !c.Beyond {
 		if err := w.r.CountDestruction(ctx, by.App, id); err != nil {
 			return out, err
 		}

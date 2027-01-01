@@ -8163,13 +8163,17 @@ type ManagedConnection struct {
 	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
 
 	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
-	// but the credential still has to delete scheduled drafts, or goes with its workspace.
+	// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+	// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+	// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 	// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 	// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
 	// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
-	// while the broker is away and when you repeat the order. It goes back to destruction_pending only when the broker
-	// is connected and hasn't confirmed the order anew for ten minutes: its store may have come back from a backup.
+	// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+	// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+	// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+	// gone away by then.
 	State ManagedConnectionState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -8180,13 +8184,17 @@ type ManagedConnection struct {
 type ManagedConnectionProviderRevocation string
 
 // ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
-// but the credential still has to delete scheduled drafts, or goes with its workspace.
+// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
 // of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
-// while the broker is away and when you repeat the order. It goes back to destruction_pending only when the broker
-// is connected and hasn't confirmed the order anew for ten minutes: its store may have come back from a backup.
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+// gone away by then.
 type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.

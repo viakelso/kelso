@@ -61,7 +61,7 @@ type Hub interface {
 	SignInRefused(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, con, slot string, began core.SignInStart) error
 	// Orders are the orders to destroy credentials in the workspace's store, and OrderConfirmed notes that it carried one out.
 	Orders(ctx context.Context, wsp core.WorkspaceID) (tunnelhub.StoreOrders, error)
-	OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, connection string, slots []string) error
+	OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, connection string, slots []string) (ordered bool, err error)
 	OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order, newer uint64) (bool, error)
 }
 

@@ -229,7 +229,12 @@ func (p *poolWorld) connectionAs(wsp core.WorkspaceID, brk core.BrokerID, id, st
 func (p *poolWorld) order(wsp core.WorkspaceID, connection string) {
 	p.t.Helper()
 	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
-		return p.hub.OrderDestroyed(ctx, q, wsp, connection, []string{"default"})
+		st, err := q.StoreStandingGet(ctx, string(wsp))
+		if err != nil || len(st) != 1 {
+			return fmt.Errorf("%d stores %w", len(st), err)
+		}
+		_, err = p.hub.OrderDestroyed(ctx, q, wsp, core.BrokerID(st[0].BrokerID), connection, []string{"default"})
+		return err
 	}); err != nil {
 		p.t.Fatal(err)
 	}
@@ -248,6 +253,7 @@ func (p *poolWorld) qIn(wsp core.WorkspaceID, fn func(q *store.Queries) error) {
 
 const (
 	conA = "con_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	conC = "con_cccccccccccccccccccccccccc"
 	conB = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
@@ -691,7 +697,8 @@ func TestASignInKeepsThePlaceOfItsOrder(t *testing.T) {
 	}
 	p.order(wsp, conA)
 	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
-		return p.hub.OrderDestroyed(ctx, q, wsp, conB, []string{"default"})
+		_, err := p.hub.OrderDestroyed(ctx, q, wsp, brk, conB, []string{"default"})
+		return err
 	}); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("an order for a slot nobody signed in to takes another's place: %v", err)
 	}
@@ -708,16 +715,17 @@ func TestOnlyAManagedStoreTakesOrders(t *testing.T) {
 	if err := p.hub.SignInNumbered(p.ctx, p.wsp, b.id, conA, "default", nil, 0); err != nil {
 		t.Errorf("an ordinary broker's sign-in without a number: %v", err)
 	}
-	order := func(wsp core.WorkspaceID) error {
+	order := func(wsp core.WorkspaceID, brk core.BrokerID) error {
 		return p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
-			return p.hub.OrderDestroyed(ctx, q, wsp, conA, []string{"default"})
+			_, err := p.hub.OrderDestroyed(ctx, q, wsp, brk, conA, []string{"default"})
+			return err
 		})
 	}
-	if err := order(p.wsp); !errors.Is(err, brokerpools.ErrUnknown) {
+	if err := order(p.wsp, b.id); !errors.Is(err, brokerpools.ErrUnknown) {
 		t.Errorf("an order without a store in a pool: %v", err)
 	}
-	_, _, wsp, _ := p.inUse(false)
-	if err := order(wsp); kelso.CodeOf(err) != problem.Conflict {
+	_, _, wsp, brk := p.inUse(false)
+	if err := order(wsp, brk); kelso.CodeOf(err) != problem.Conflict {
 		t.Errorf("an order for an ordinary workspace's store: %v", err)
 	}
 }
@@ -755,7 +763,7 @@ func TestASignInWaitsForTheEndOfItsConnection(t *testing.T) {
 	_, _, wsp, brk := p.inUse(true)
 	began := make(chan error, 1)
 	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
-		if err := p.hub.OrderDestroyed(ctx, q, wsp, conA, []string{"default"}); err != nil {
+		if _, err := p.hub.OrderDestroyed(ctx, q, wsp, brk, conA, []string{"default"}); err != nil {
 			return err
 		}
 		go func() {
@@ -831,6 +839,28 @@ func TestAWorkspaceLeavesARevokedPool(t *testing.T) {
 		was = rows[0]
 		return err
 	})
+	// The app repeats its order for an account of the old store. The new one would confirm it, and the credential is still in the old.
+	if err := p.hubTx(wsp, func(ctx context.Context, q *store.Queries) error {
+		if _, err := q.ConnectionEnd(ctx, time.Now(), string(wsp), conA); err != nil {
+			return err
+		}
+		if ordered, err := p.hub.OrderDestroyed(ctx, q, wsp, brk, conA, []string{"default"}); err != nil || ordered {
+			return fmt.Errorf("ordered %t %w", ordered, err)
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("an order for what the old store held: %v", err)
+	}
+	c = p.connectPool(other)
+	c.catchUp(ref)
+	if all, err := p.hub.Orders(p.ctx, wsp); err != nil || len(all.Orders) != 0 || len(all.Destroyed) != 0 {
+		t.Errorf("%+v %v: the new store confirmed what it never had", all, err)
+	}
+	p.connection(wsp, s.id, conC)
+	p.order(wsp, conC)
+	if o := p.open(string(wsp)); len(o) != 1 || o[0].Connection != conC {
+		t.Errorf("open: %+v, want the order for an account of the new store", o)
+	}
 	if was.Status != "revoked" {
 		t.Errorf("the old store is a broker of the workspace still: %s", was.Status)
 	}

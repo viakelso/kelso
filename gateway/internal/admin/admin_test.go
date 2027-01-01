@@ -163,11 +163,14 @@ func (f *fakeBroker) Orders(context.Context, core.WorkspaceID) (tunnelhub.StoreO
 	return out, nil
 }
 
-func (f *fakeBroker) OrderDestroyed(_ context.Context, _ *store.Queries, _ core.WorkspaceID, con string, slots []string) error {
+func (f *fakeBroker) OrderDestroyed(_ context.Context, _ *store.Queries, _ core.WorkspaceID, brk core.BrokerID, con string, slots []string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.noOrder != nil {
-		return f.noOrder
+		return false, f.noOrder
+	}
+	if brk != f.brk {
+		return false, nil
 	}
 	f.orders.Broker, f.orders.Epoch = f.brk, 4
 	for _, s := range slots {
@@ -175,7 +178,7 @@ func (f *fakeBroker) OrderDestroyed(_ context.Context, _ *store.Queries, _ core.
 		o := tunnelhub.Order{Connection: con, Slot: s, UpTo: f.orderNumber, Since: f.now(), Unheard: true, Stands: true}
 		f.orders.Orders = append(slices.DeleteFunc(f.orders.Orders, func(h tunnelhub.Order) bool { return h.Connection == con && h.Slot == s }), o)
 	}
-	return nil
+	return true, nil
 }
 
 func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order, newer uint64) (bool, error) {

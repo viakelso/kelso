@@ -31,14 +31,21 @@ const confirmTime = 10 * time.Minute
 const maxManagedPage = 200
 
 // OrderDestroyed orders every credential of these connections destroyed, in the transaction that ends them. So no sign-in under way
-// brings one back, and whoever stops right after the commit loses nothing: SendOrders sends what is recorded.
+// brings one back, and whoever stops right after the commit loses nothing: SendOrders sends what is recorded. What a store held that the
+// workspace has no more can't be ordered destroyed.
 func (a *Admin) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, cons []store.Connection) error {
+	_, err := a.orderDestroyed(ctx, q, wsp, cons)
+	return err
+}
+
+// orderDestroyed returns the connections for which something was ordered.
+func (a *Admin) orderDestroyed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, cons []store.Connection) (ordered []string, err error) {
 	if len(cons) == 0 {
-		return nil
+		return nil, nil
 	}
 	places, err := q.SignInPlaces(ctx, string(wsp))
 	if err != nil {
-		return internal(err)
+		return nil, internal(err)
 	}
 	for _, c := range cons {
 		slots := a.credentialSlots(c)
@@ -47,13 +54,17 @@ func (a *Admin) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.W
 				slots = append(slots, p.Slot)
 			}
 		}
-		if err := a.cfg.Hub.OrderDestroyed(ctx, q, wsp, c.ID, accountSlots(slots)); errors.Is(err, brokerpools.ErrUnknown) {
-			return nil // without a store nobody ever signed in
+		done, err := a.cfg.Hub.OrderDestroyed(ctx, q, wsp, core.BrokerID(value(c.BrokerID)), c.ID, accountSlots(slots))
+		if errors.Is(err, brokerpools.ErrUnknown) {
+			return nil, nil // without a store nobody ever signed in
 		} else if err != nil {
-			return err
+			return nil, err
+		}
+		if done {
+			ordered = append(ordered, c.ID)
 		}
 	}
-	return nil
+	return ordered, nil
 }
 
 // accountSlots are those of slots, and the default one, that can hold something of an account. The others are an OAuth app's, which no
@@ -152,6 +163,7 @@ func (a *Admin) managedConnections(ctx context.Context, wsp core.WorkspaceID, ar
 			if at, ok := of.Destroyed[r.Connection.ID]; ok && !slices.ContainsFunc(orders[r.Connection.ID], owed) {
 				v.State, v.Destroyed, v.Ordered = core.ManagedDestroyed, &at, true // the orders go with their store
 			}
+			v.Beyond = v.State != core.ManagedActive && value(r.Connection.BrokerID) != string(of.Broker)
 			v.User, v.Scheduled = r.ExternalID, scheduled[r.Connection.ID]
 			switch v.State {
 			case core.ManagedActive:
@@ -242,8 +254,10 @@ func (a *Admin) EndManaged(ctx context.Context, wsp core.WorkspaceID, by core.Ma
 				return internal(err)
 			}
 		}
-		if err := a.OrderDestroyed(ctx, q, wsp, []store.Connection{c}); err != nil {
+		if ordered, err := a.orderDestroyed(ctx, q, wsp, []store.Connection{c}); err != nil {
 			return err
+		} else if len(ordered) == 0 && event == eventDestroyOrdered {
+			return nil // nothing was done
 		}
 		return a.auditIn(ctx, q, wsp, event, core.PrincipalID(by.App), by.Fields(map[string]any{"connection": c.ID, "label": c.Label, "at_once": now}))
 	}); err != nil {
@@ -272,12 +286,9 @@ func (a *Admin) DestroyAgain(ctx context.Context, wsp core.WorkspaceID, by core.
 		if err != nil || len(cons) == 0 {
 			return internal(err)
 		}
-		if err := a.OrderDestroyed(ctx, q, wsp, cons); err != nil {
+		ids, err := a.orderDestroyed(ctx, q, wsp, cons)
+		if err != nil || len(ids) == 0 {
 			return err
-		}
-		ids := make([]string, len(cons))
-		for i, c := range cons {
-			ids[i] = c.ID
 		}
 		return a.auditIn(ctx, q, wsp, eventDestroyOrdered, core.PrincipalID(by.App), by.Fields(map[string]any{"user": string(user), "connections": ids}))
 	})

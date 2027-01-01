@@ -996,9 +996,13 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   store may have come back from a backup.
 - **What the app reads stays.** Once the pool has confirmed everything of a connection, that is `destroyed` with the time of this first
   confirmation, from which `backup_days` counts. A pool that is away, connects anew or hears a repeat changes nothing in it. Inside,
-  a confirmation still counts for one connection of the pool only. So the answer goes back to `destruction_pending` when the store is
-  there and hasn't confirmed for ten minutes: its tunnel is up, or its pool has connected and the store hasn't caught up. The
-  answer to a repeat says with its status code whether this very order is confirmed.
+  a confirmation still counts for one connection of the pool only. So the answer goes back to `destruction_pending` when the
+  store's tunnel is up and an order, also a repeated one, is unconfirmed ten minutes after it was given; or when the pool
+  connected anew and the store hadn't caught up ten minutes later, also if the pool is away again by then. The answer to a
+  repeat says with its status code whether this very order is confirmed.
+- **An order goes only to the store that had the credential.** After a pool was revoked, the workspace's next store would confirm an
+  order for an account of the old one too, because it confirms names it doesn't know. So nothing is ordered for such an account.
+  Its access ends, and it stays `disabled`, or `destroyed` if the old store had confirmed it.
 - **What `destroyed` means:** the credential can no longer be read through the store and its key backend, by anybody.
   The same holds for a replaced credential and for a staged one that was dropped. It is **no** promise about
   - a call that already runs, which ends with the credential it has read. Other copies in the broker's memory go with the
