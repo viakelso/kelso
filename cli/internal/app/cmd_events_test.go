@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -620,5 +621,28 @@ func TestEventsListSaysWhatIsHeldBack(t *testing.T) {
 	h.tty = true
 	if r := h.run("events", "list", sub); r.code != 0 || !strings.Contains(r.err, "events of src_a are held back: Demo's rule") {
 		t.Errorf("table: %d %s %s", r.code, r.out, r.err)
+	}
+}
+
+// A tail that stays empty because events are held back says so, once and not with every poll.
+func TestEventsTailSaysWhatIsHeldBack(t *testing.T) {
+	h, ev := eventsHarness(t, false)
+	sub := ev.AddSubscription("board")
+	var polls atomic.Int32
+	h.g.Events = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		const held = `,"held_back":[{"source":"src_a","code":"provider_rule","detail":"Demo's rule"}]`
+		body := `{"events":[],"more":false` + held + `}`
+		switch polls.Add(1) {
+		case 2:
+			body = `{"events":[],"more":true}` // a page before the end of the queue needn't name it
+		case 4:
+			body = `{"events":[{"id":"evt_` + strings.Repeat("a", 26) + `","type":"issue.updated","source":"src_b","subject":{"id":"1"}}],"cursor":"cur_a","more":false` + held + `}`
+		}
+		_, _ = w.Write([]byte(body))
+	})
+	r := h.run("events", "tail", sub, "--count", "1", "--for", "20s")
+	if r.code != 0 || polls.Load() != 4 || strings.Count(r.err, "events of src_a are held back: Demo's rule") != 1 {
+		t.Errorf("%d after %d polls: %s %s", r.code, polls.Load(), r.out, r.err)
 	}
 }

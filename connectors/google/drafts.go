@@ -529,7 +529,11 @@ func renderDraft(ctx kit.Ctx, d Draft) string {
 	if len(d.Attachments) > 0 {
 		names := make([]string, len(d.Attachments))
 		for i, a := range d.Attachments {
-			names[i] = strconv.Quote(a.Name) + " (" + strconv.FormatInt(a.Size, 10) + " bytes, " + a.Type + ")"
+			size := "unknown size"
+			if a.Size != nil {
+				size = strconv.FormatInt(*a.Size, 10) + " bytes"
+			}
+			names[i] = strconv.Quote(a.Name) + " (" + size + ", " + a.Type + ")"
 		}
 		b.WriteString("Attachments: " + strings.Join(names, ", ") + "\n")
 	}

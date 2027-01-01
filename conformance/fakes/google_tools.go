@@ -7,18 +7,24 @@ type GoogleTools struct{ Env *Env }
 
 // ListTools returns the definitions of server's tools.
 func (g GoogleTools) ListTools(server string) []json.RawMessage {
-	if server != "drive" {
-		return nil
+	switch server {
+	case "drive":
+		return g.Env.Drive.ListTools(server)
+	case "gmail":
+		return g.Env.Gmail.ListTools(server)
 	}
-	return g.Env.Drive.ListTools(server)
+	return nil
 }
 
 // CallTool answers a call of one of server's tools: {"result": …} as an MCP server does.
 func (g GoogleTools) CallTool(server, tool string, args json.RawMessage) json.RawMessage {
-	if server != "drive" {
-		return toolError("Unknown server " + server)
+	switch server {
+	case "drive":
+		return g.Env.Drive.CallTool(server, tool, args)
+	case "gmail":
+		return g.Env.Gmail.CallTool(server, tool, args)
 	}
-	return g.Env.Drive.CallTool(server, tool, args)
+	return toolError("Unknown server " + server)
 }
 
 func toolDefs(b []byte) []json.RawMessage {

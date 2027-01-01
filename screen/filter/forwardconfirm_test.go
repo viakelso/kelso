@@ -114,6 +114,8 @@ func TestMailWithoutHeaders(t *testing.T) {
 	const why = "[kelso:removed auth-mail: possible sign-in code read without mail headers from b.example]"
 	let := mailConnLocked()
 	let.Locks, let.Sensitive = nil, screen.SensitiveMark
+	badPath := *fm.Item
+	badPath.NoHeaders = "headers_missing["
 	lockedByPerson := mailConnLocked()
 	lockedByPerson.Sensitive = screen.SensitiveMark
 	noLock := mailConnLocked()
@@ -131,6 +133,7 @@ func TestMailWithoutHeaders(t *testing.T) {
 		{"held by the setting alone", noLock, true, true},
 		{"let through", let, true, false},
 		{"let through, but a person's lock holds", lockedByPerson, true, true},
+		{"a path that can't be read", mailConnLocked(), false, true},
 	} {
 		msg := map[string]any{"subject": "Hi", "from": map[string]any{"address": "a@b.example", "name": "A"},
 			"body": "Your code is 482913. Bring the blue folder.", "date": "2026-12-07", "labels": []string{"INBOX"}, "headers": []any{}}
@@ -138,6 +141,9 @@ func TestMailWithoutHeaders(t *testing.T) {
 			msg["headers_missing"] = c.missing
 		}
 		in, _ := json.Marshal(msg)
+		if c.name == "a path that can't be read" {
+			fm.Item = &badPath
+		}
 		out := string(run(t, c.conn, "mail.message.get", fm, in).Response.JSON)
 		if held := strings.Contains(out, why) && !strings.Contains(out, "blue folder"); held != c.held {
 			t.Errorf("%s: held %v: %s", c.name, held, out)

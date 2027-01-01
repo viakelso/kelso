@@ -768,7 +768,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
-		Usage: g.mcpUsage,
+		Usage: g.mcpUsage, Sensitive: engine,
 		HostsApp: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
 			return g.admin.HostsApp(ctx, wsp, con) // set below, before anything is served
 		},

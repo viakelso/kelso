@@ -596,13 +596,17 @@ is handed out:
 
 | Kept | What a caller whom the rule keeps off gets |
 |---|---|
-| Events that wait in a queue (always read by the API) | nothing: they stay queued until their normal end, and the page says why in `held_back` ([23](23-events-and-watches.md#who-sees-what)) |
+| Events that wait in a queue (always read by the API) | nothing: they stay queued until their normal end, and the page that reaches the end of the queue says why in `held_back` ([23](23-events-and-watches.md#who-sees-what)) |
 | The answer of an approved call, for the approval's wait | of a read `provider_rule`, which says that the call ran; of a write how it ended, without what the service answered |
 | A withheld value ([08](08-approvals.md#withheld-content-release-and-detokenisation)) | `provider_rule`, when it is asked for and again when the approved release runs; the value stays until its normal end |
 
 kelso fetches a file at the service anew for each link, so that is a call like any other. Of content from before kelso kept the way,
-and wherever the way isn't known, it takes the API. A caller whose use isn't known counts as an agent. Each refusal names the rule,
+and wherever the way isn't known, it takes the API. So it does for an answer as soon as one of the call's requests, or one of the reads
+it declares, went by the API. A caller whose use isn't known counts as an agent. Each refusal names the rule,
 whose it is and what the person can do.
+
+Not covered is the log: an entry holds no body, but it names targets, labels and hosts, and whoever may read the log sees them,
+however they came.
 
 Where the consent for the connection's account was withdrawn as well ([40](40-oauth-app-use.md)), that comes first and is
 the reason that is given: nothing that the rule asks for would help.
@@ -647,8 +651,7 @@ mcp:
   warning `daily_limit_near`.
 - **kelso refuses nothing because of its own count.** The service decides, and its refusal is shown as any other.
 
-Lint: `mcp_daily`. **Not built yet:** no connector has such a limit, and whoever runs a gateway with several workspaces on one app
-can't see their sum.
+Lint: `mcp_daily`. **Not built yet:** whoever runs a gateway with several workspaces on one app can't see their sum.
 
 ## Catalog conventions
 
@@ -658,7 +661,7 @@ can't see their sum.
 | Versions | additive changes keep the major; breaking → `@2` next to `@1` for ≥ 1 minor release; `@1` deprecated with `replaced_by` |
 | MCP tool names | `github_issue_get`; annotations from the definition: `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint: true` |
 | Large catalogs | above 40 visible tools, the MCP surface switches to discovery tools (`kelso_ops_search`, `kelso_op_describe`) and one call tool per class (`kelso_op_read`, `kelso_op_write`, `kelso_op_critical`) so the agent's context isn't flooded and the MCP client can still confirm by class; from R2b: a token budget instead of the count, pinned ops, and a compact one-line catalog for the CLI ([24](24-agent-interface.md#mcp), [ADR-0036](../adr/0036-mcp-shape.md)) |
-| Pagination | input `{limit, cursor}`; output `{items, next, complete}`; `next` is an opaque cursor sealed (AES-GCM) with op, connection, args hash and the service's cursor; replay on another connection or with other args fails with `cursor_invalid`. `complete` is false whenever there is a `next`; a page that is not complete without one says why in `incomplete`, the list of every reason that applies, each once and in this order: `withheld` (the op left items out; `omitted` counts them where a count may be shown), `service_timeout` (the service answered only part of the results: GitHub search's `incomplete_results`), `service_cap` (the service lets no more be read: GitHub search past its 1,000 results). A reason met later is listed beside an earlier one, never dropped: only `["withheld"]` alone means every item the op didn't count in `omitted` is listed, and a page that withheld items and then met a service limit says `["withheld", "service_cap"]` (`kit.Incomplete` in `kit.PageState`, which every page embeds; see [Cut lists](#cut-lists), incomplete pages) |
+| Pagination | input `{limit, cursor}`; output `{items, next, complete}`; `next` is an opaque cursor sealed (AES-GCM) with op, connection, args hash and the service's cursor; replay on another connection or with other args fails with `cursor_invalid`, and so does one of a page that came by the service's API in a call that goes by its MCP server, or the other way round (an operation with both, as when a provider's rule begins between two pages): the refusal says to begin the read again. `complete` is false whenever there is a `next`; a page that is not complete without one says why in `incomplete`, the list of every reason that applies, each once and in this order: `withheld` (the op left items out; `omitted` counts them where a count may be shown), `service_timeout` (the service answered only part of the results: GitHub search's `incomplete_results`), `service_cap` (the service lets no more be read: GitHub search past its 1,000 results). A reason met later is listed beside an earlier one, never dropped: only `["withheld"]` alone means every item the op didn't count in `omitted` is listed, and a page that withheld items and then met a service limit says `["withheld", "service_cap"]` (`kit.Incomplete` in `kit.PageState`, which every page embeds; see [Cut lists](#cut-lists), incomplete pages) |
 | Sealed values | a value of the service that the caller has to give back, but isn't shown, goes out sealed (AES-GCM with a fresh nonce, `kv1.…`, `kit.SealValue`), bound to the connection and the item it is of: `github.file.get`'s and `github.file.put`'s `sha` (the repository and the path) and `gitlab.file.get`'s `blob_id` (the project and the path). Every read gives another one, so it doesn't tell whether a file changed: compare `commit`. `github.file.put` opens the `sha` it is given and sends GitHub the blob sha as its condition; a plain sha, one of another repository or path, or one whose key was retired is `conflict`, before anything is sent, and the caller reads the file again. Commit ids are not sealed |
 | Cut lists | kelso never cuts a list or a text without saying so ([Cut lists](#cut-lists)). A list with a cursor to the rest says it with `complete: false` and `next` (Pagination); every other cut a bound makes (a connection setting such as `max_items`, `max_recipients`, `max_attendees`, `max_body_chars`, or a fixed bound listed with its reason) is named in `truncated` on the object that holds the field: `{"to": 240}`, the field's name and how many the service has, `null` when it doesn't say. A thread read pages from the newest message back |
 | Request cap | one op run sends at most 50 requests of its own (`kit.MaxRequests`; declared reads count apart). The request past it is never sent: a read is refused with `invalid_input` (detail `request_cap`, ask for a smaller `limit`), a write with `unknown_outcome`. An op that sends one request per item (a list, then a read of each) sizes its largest page from the cap so that page always fits (Gmail's message and draft lists: 49); the conformance Ctx enforces the cap, so a suite fails on an op that can exceed it |
@@ -846,19 +849,44 @@ first. A name and a text are free text of whoever may edit the file.
 
 #### Google: reading by its MCP servers
 
-Since manifest 1.22.0 the three operations that read Drive have a second way: the tools of Google's Drive MCP server
+The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
+`google.label.list` (1.24.0) have a second way: the tools of Google's MCP servers for Drive and Gmail
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
-Google lets only an OAuth app that is marked for AI agents in there, so it has an app (slot `mcp_app`) and a sign-in (slot `mcp`)
-of its own. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the connection's own
-sign-in never goes to these servers. Input and output are the same both ways, with these differences:
+Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
+`mcp`) of their own, one for both. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
+connection's own sign-in never goes to these servers. Input and output are the same both ways. Google's tools give less than its API in
+places, and the answer says so.
+
+Drive:
 
 - **The text is the one Google makes of a file for AI agents** (`text_from: converted`), also of a PDF and other types whose text the
   API doesn't give. It can differ from the file a little, and of a spreadsheet it is a description. A text of 300,000 characters came
   whole; Google says that a very large one may not be, without a sign, so a longer one is named in `truncated` with `null`. A picture
   without text gives `text_from: none`.
 - **A page of a search can be short or empty** and still have a next one: only a page without `next` is the last.
-- **Limits:** 5,000 calls a day ([a daily limit](#a-daily-limit)), and a limit for each minute that Google doesn't state. kelso sends at
-  most 30 a minute (rate group `drive_tools`).
+
+Mail:
+
+- **Search finds conversations, not messages.** Google shows the five newest messages of each, whether they match or not. The page
+  has `by_conversation: true`, lists the newest message of each conversation first and then others while there is room, and
+  names in `conversations` each one that has more, with the number. So the message that matched may not be on the page:
+  `google.thread.get` lists them all. `google.message.list` is such a search for the labels; only messages that carry them are
+  listed. Drafts and spam can't be found this way: asked for by label they are `invalid_input`, and with `include_spam_trash` the
+  page isn't `complete`.
+- **`headers_missing: true`** says that a message was read without its headers: `reply_to`, `headers`, `message_id`, `in_reply_to` and
+  `references` are then unknown, not empty. The content filter goes by it too
+  ([10](10-content-pipeline.md#sensitive-text)).
+- **One message is read in its raw form first while the filter holds sensitive text back,** since only that has the headers. Google
+  refuses it for a message with an attachment or a very long text; kelso then reads it without the headers, as a second call.
+  It knows that refusal by the two values of the tool's `messageFormat` in it, `RAW` and `FULL_CONTENT`. It does the same with a
+  raw form that it can't parse. Any other error, a limit or a failure, ends the read. With the filter off there is one call.
+- **A conversation is read without its drafts.** When Google counts more messages than it gives, `google.thread.get` says so:
+  `total` is Google's count, and no page is `complete` (`service_cap`).
+- **An attachment has no `size`**, and a text of about 1 MB no body: `truncated` names it.
+- **The server's own tools** are closed while the filter holds sensitive text back (`tools: filtered`).
+
+**Limits:** each server allows 5,000 calls a day, and a search of mail takes ten of them ([a daily limit](#a-daily-limit)). Google
+doesn't state its limit for each minute; kelso sends at most 30 a minute to each (rate groups `drive_tools` and `gmail_tools`).
 
 #### GitHub, GitLab, Jira, Linear, Mattermost, Notion and Slack: settings and fixed bounds
 
