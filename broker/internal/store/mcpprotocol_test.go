@@ -3,8 +3,10 @@ package store_test
 import (
 	"context"
 	"errors"
+	bolt "go.etcd.io/bbolt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/broker/internal/store"
 )
@@ -77,5 +79,41 @@ func TestMCPProtocolReplacementIsBoundedToItsServer(t *testing.T) {
 	}
 	if got, err := s.MCPProtocol(con1, "", "https://mcp.example/b"); err != nil || got != "2026-07-28" {
 		t.Fatalf("new endpoint: %q, %v", got, err)
+	}
+}
+
+// A cache is advisory: damaged metadata is a miss, so it cannot make a supported connection permanently unusable.
+func TestUnreadableMCPProtocolIsACacheMiss(t *testing.T) {
+	s, _ := open(t)
+	if err := s.Damage(false, func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte("mcp_protocols")).Put([]byte(con1+"\x00mail"), []byte{0xff})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.MCPProtocol(con1, "mail", "https://mcp.example/mail")
+	if err != nil || got != "" {
+		t.Fatalf("damaged cache: %q, %v", got, err)
+	}
+}
+
+// Legacy endpoints are probed again after a bounded interval, so gaining modern support needs no manual reset.
+func TestLegacyMCPProtocolEventuallyProbesAgain(t *testing.T) {
+	clock := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	s, err := store.Open(context.Background(), store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: keyring(t, dir), Workspace: workspace, BrokerGroup: group, Now: func() time.Time { return clock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.Update(func(tx *store.Tx) error { return tx.PutRecord(record(con1)) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutMCPProtocol(con1, "mail", "https://mcp.example/mail", "2025-06-18"); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(24 * time.Hour)
+	got, err := s.MCPProtocol(con1, "mail", "https://mcp.example/mail")
+	if err != nil || got != "" {
+		t.Fatalf("legacy cache did not age out: %q, %v", got, err)
 	}
 }

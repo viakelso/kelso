@@ -23,6 +23,10 @@ with the original tool and arguments, the unchanged opaque state and the person'
 the latter: it describes asynchronous confirmation, finite choices, an unchanged tool call on continuation and
 service-owned saved permissions. The ability belongs to the MCP client, rather than a Google-specific UI.
 
+The [2026 versioning specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+explicitly distinguishes modern requests from an `initialize` selecting legacy semantics, including at dual-era
+endpoints. Its HTTP binding permits caching the era and probing again when the assumption fails.
+
 ## Decision
 
 1. **A service question is its own kind of approval.** Run kelso's policy before the original call. An allowed call
@@ -33,9 +37,13 @@ service-owned saved permissions. The ability belongs to the MCP client, rather t
    path is present. Live-session questions are a separate final part; until then they are clearly unsupported.
    A server that asks nothing follows its ordinary call path, without an extra approval or discovery request.
 3. **Remember the newest mutually supported protocol with the connection.** Learn it once for a server's endpoint.
-   A different endpoint is a different binding. A remembered stateless server needs no initialize or discovery on
-   each action; a legacy server still initializes each action's session as before. Do not treat cached metadata as
-   permission to skip tool-definition, credential, destination or grant checks.
+   Probe a new endpoint with `server/discover` before selecting a legacy handshake: `initialize` selects legacy
+   semantics even at an endpoint supporting both families. A different endpoint is a different binding. A remembered
+   stateless server needs no handshake per action; a legacy server offers the newest legacy revision at initialize
+   and is probed again after 24 hours to detect modern support. Cache failures are misses or best-effort writes.
+   A refused version in the pre-call listing can be learned again once, before dispatch; a tool call is never repeated
+   for negotiation. Independent endpoints do not share a network-held lock. No cache skips tool-definition,
+   credential, destination or grant checks.
 4. **Show the service's exact words as plain text.** Keep its preview, question and ordered choices together and
    attribute them to the service. They create no formatting, links or images. Support confirmation choices,
    including a finite enum or `oneOf` property used to encode buttons, rather than arbitrary input fields or URL

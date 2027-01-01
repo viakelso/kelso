@@ -41,39 +41,39 @@ func newStateless(t *testing.T) *server {
 	return s
 }
 
-// A server is asked for a version without sessions only after it refused initialize as one of those does, and its own
-// refusal stands unless it knows such a version.
+// A fresh endpoint is probed without sessions first. Authentication, outage and recognized modern errors do not
+// trigger a legacy handshake; an ordinary legacy refusal does.
 func TestVersionPerServer(t *testing.T) {
 	refused := `{"jsonrpc":"2.0","id":ID,"error":{"code":-32601,"message":"no such method"}}`
 	for name, tc := range map[string]struct {
 		initialize, discover func(id, p json.RawMessage) *Response
-		asked                bool
+		initializeSent       bool
 		reason               string
 		status               int
 	}{
-		"needs a sign-in":          {initialize: status(401, ``), reason: "initialize answered", status: 401},
-		"down":                     {initialize: status(503, ``), reason: "initialize answered", status: 503},
+		"needs a sign-in":          {discover: status(401, ``), reason: "server/discover answered", status: 401},
+		"down":                     {discover: status(503, ``), reason: "server/discover answered", status: 503},
 		"old, refuses":             {status(400, ``), status(400, ``), true, "initialize answered", 400},
 		"old, refuses in JSON-RPC": {status(200, refused), status(200, refused), true, "initialize refused", 0},
-		"not an MCP server":        {status(404, ``), status(200, `<html>`), true, "initialize answered", 404},
-		"only later versions": {status(400, ``), result(`{"resultType":"complete","supportedVersions":["2099-01-01"]}`),
-			true, "protocol version not supported", 0},
-		"refuses the version": {status(400, ``), status(400, `{"jsonrpc":"2.0","id":ID,"error":{"code":-32022,"message":"no","data":{"supported":["2099-01-01"]}}}`),
-			true, "protocol version not supported", 0},
+		"not an MCP server":        {discover: status(200, `<html>`), reason: "answer is not a JSON-RPC message"},
+		"only later versions":      {discover: result(`{"resultType":"complete","supportedVersions":["2099-01-01"]}`), reason: "protocol version not supported"},
+		"refuses the version":      {discover: status(400, `{"jsonrpc":"2.0","id":ID,"error":{"code":-32022,"message":"no","data":{"supported":["2099-01-01"]}}}`), reason: "protocol version not supported"},
 	} {
-		s := newServer(t)
-		s.answers["initialize"] = tc.initialize
-		if tc.discover != nil {
-			s.answers["server/discover"] = tc.discover
-		}
-		_, _, err := Open(context.Background(), s.do, Options{ClientName: "c", ClientVersion: "1", Budget: 0})
-		e, ok := errors.AsType[*Error](err)
-		if !ok || e.Reason != tc.reason || e.Status != tc.status {
-			t.Errorf("%s: %v", name, err)
-		}
-		if got := slices.Contains(s.methods(), "server/discover"); got != tc.asked {
-			t.Errorf("%s: requests %v", name, s.methods())
-		}
+		t.Run(name, func(t *testing.T) {
+			srv := newServer(t)
+			srv.answers["server/discover"] = tc.discover
+			if tc.initialize != nil {
+				srv.answers["initialize"] = tc.initialize
+			}
+			_, _, err := Open(t.Context(), srv.do, Options{ClientName: "c", ClientVersion: "1"})
+			e, ok := errors.AsType[*Error](err)
+			if !ok || e.Reason != tc.reason || e.Status != tc.status {
+				t.Fatalf("refusal: %v", err)
+			}
+			if got := slices.Contains(srv.methods(), "initialize"); got != tc.initializeSent {
+				t.Fatalf("methods %v", srv.methods())
+			}
+		})
 	}
 }
 
@@ -109,10 +109,10 @@ func TestStatelessRequests(t *testing.T) {
 	if err := sess.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"initialize", "server/discover", "tools/list", "tools/list", "tools/call"}; !slices.Equal(s.methods(), want) {
+	if want := []string{"server/discover", "tools/list", "tools/list", "tools/call"}; !slices.Equal(s.methods(), want) {
 		t.Fatalf("requests %v", s.methods())
 	}
-	for i, r := range s.requests[1:] {
+	for i, r := range s.requests {
 		var m struct {
 			Method string `json:"method"`
 			Params struct {
@@ -133,7 +133,7 @@ func TestStatelessRequests(t *testing.T) {
 			t.Errorf("%s write=%v", m.Method, r.Write)
 		}
 	}
-	h := s.requests[4].Header
+	h := s.requests[3].Header
 	_, none := h["Mcp-Param-None"]
 	if h.Get("Mcp-Name") != "a" || h.Get("Mcp-Param-Region") != "=?base64?WsO8cmljaA==?=" || h.Get("Mcp-Param-N") != "42" || none {
 		t.Errorf("call headers %v", h)
@@ -177,7 +177,7 @@ func TestStatelessAnswers(t *testing.T) {
 		if string(out) != tc.want || (err != nil) != (tc.want == "") || err != nil && !IsError(err) {
 			t.Errorf("%s: %s %v", name, out, err)
 		}
-		if n := len(s.requests); n != 3 {
+		if n := len(s.requests); n != 2 {
 			t.Errorf("%s: %d requests, the call must go out once", name, n)
 		}
 	}
@@ -239,11 +239,16 @@ func TestRememberedStatelessVersionNeedsNoHandshake(t *testing.T) {
 	}
 }
 
-// A damaged or unrecognised cached version sends nothing, rather than inventing a protocol or a downgrade.
-func TestUnknownRememberedVersionSendsNothing(t *testing.T) {
-	s := newServer(t)
-	_, _, err := Open(t.Context(), s.do, Options{ClientName: "client", ClientVersion: "1", Protocol: "2099-01-01"})
-	if !IsError(err) || len(s.requests) != 0 {
-		t.Fatalf("open: %v, sent %d", err, len(s.requests))
+// An unknown cached version is never put on the wire as though this client could speak it.
+func TestUnknownRememberedVersionIsNotUsedOnTheWire(t *testing.T) {
+	srv := newStateless(t)
+	_, _, err := Open(t.Context(), srv.do, Options{Protocol: "2099-01-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range srv.requests {
+		if r.Header.Get(HeaderProtocol) == "2099-01-01" {
+			t.Fatal("used an unknown cached protocol")
+		}
 	}
 }

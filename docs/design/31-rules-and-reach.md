@@ -489,12 +489,21 @@ difference, a mail server for example. Then only kelso's operations call its too
 The broker speaks the MCP versions 2025-03-26 to 2025-11-25, which open a session, and 2026-07-28, which has none. It finds
 out which once for each connection's server endpoint and remembers the answer:
 
-- **Learn the newest common version.** Offer 2026-07-28 in `initialize`; a legacy server selects a supported version
-  and opens its session. Only when a server refuses `initialize` with a 400, a 404 or a JSON-RPC error does the broker
-  ask `server/discover`. A server that lists 2026-07-28 is used without a session; otherwise its first refusal stands.
-  Later actions use the remembered version. A legacy server still initializes each action's session; a stateless
-  server needs neither initialize nor discovery again. Changing the endpoint invalidates that binding, and deleting
-  the connection removes it. A remembered version is metadata, not permission to skip any check.
+- **Learn the newest common version.** Probe a new endpoint with `server/discover`, using 2026-07-28 metadata.
+  A server that lists that version is used without a session. A legacy-only refusal falls back to `initialize`,
+  offering 2025-11-25 and, for a server that rejects an unfamiliar offer, 2025-06-18. A remembered older legacy
+  revision remains a final compatibility offer. Authentication errors, outages and recognized modern errors do not
+  select a legacy handshake. An `initialize` selects legacy semantics even at a server that speaks both families;
+  discovery first therefore avoids hiding its stateless protocol and questions.
+- **The remembered version is a hint.** A cached stateless server needs neither initialize nor discovery again.
+  A legacy server still initializes each action's session, offering the newest legacy revision; its hint expires
+  after 24 hours, so an upgrade to stateless service is discovered automatically. An unreadable or unknown hint
+  is a miss, and a failed cache write never fails the action. Changing the endpoint invalidates that binding;
+  deleting the connection removes it. Concurrent negotiations need no broker-wide lock.
+- **Repair a refused version before dispatch.** If the pre-call handshake or tool listing refuses the remembered
+  version or era, forget it and learn again once in the same action. Tool definitions are checked after recovery.
+  Nothing has been carried out at this point. Once `tools/call` has been sent, its refusal or unreadable result
+  never causes a new negotiation or another tool dispatch.
 - **Without a session** every request names its version, the client and what it can do in `_meta`, and repeats version,
   method and tool in headers, as well as the arguments the tool's definition marks with `x-mcp-header`. A tool whose marks
   break the specification's rules isn't listed, and the broker's log names it. The marks are part of the definition hash.

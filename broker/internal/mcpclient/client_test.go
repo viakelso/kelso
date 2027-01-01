@@ -53,6 +53,7 @@ func sseAnswer(id json.RawMessage, result string) *Response {
 
 func newServer(t *testing.T) *server {
 	s := &server{t: t, answers: map[string]func(id, p json.RawMessage) *Response{}}
+	s.answers["server/discover"] = status(404, `{"jsonrpc":"2.0","id":ID,"error":{"code":-32601,"message":"no such method"}}`)
 	s.answers["initialize"] = func(id, _ json.RawMessage) *Response {
 		r := jsonAnswer(id, `{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"x"}}`)
 		r.Header.Set(HeaderSession, "sess-1")
@@ -87,7 +88,7 @@ func TestSessionListsAndCalls(t *testing.T) {
 	}
 	// Every request after initialize carries the session and the negotiated version; only the call may write.
 	for i, r := range s.requests {
-		if i > 0 && (r.Header.Get(HeaderSession) != "sess-1" || r.Header.Get(HeaderProtocol) != "2025-06-18") {
+		if i > 1 && (r.Header.Get(HeaderSession) != "sess-1" || r.Header.Get(HeaderProtocol) != "2025-06-18") {
 			t.Errorf("request %d headers %v", i, r.Header)
 		}
 		if r.Write != (i == len(s.requests)-1) {
@@ -221,7 +222,7 @@ func TestSessionClose(t *testing.T) {
 }
 
 // A server chooses the newest version both sides speak: offering an older version can hide a newer transport.
-// A legacy server's answer still uses the ordinary initialize/initialized path, without a discovery request.
+// A first probe selects the era; initialize then offers the newest supported legacy revision.
 func TestOpenOffersNewestVersion(t *testing.T) {
 	s := newServer(t)
 	_, _, err := Open(t.Context(), s.do, Options{ClientName: "client", ClientVersion: "1", Budget: 0})
@@ -233,13 +234,13 @@ func TestOpenOffersNewestVersion(t *testing.T) {
 			Version string `json:"protocolVersion"`
 		} `json:"params"`
 	}
-	if err := json.Unmarshal(s.requests[0].Body, &init); err != nil {
+	if err := json.Unmarshal(s.requests[1].Body, &init); err != nil {
 		t.Fatal(err)
 	}
-	if init.Params.Version != "2026-07-28" {
+	if init.Params.Version != "2025-11-25" {
 		t.Fatalf("offered %q, want newest supported version", init.Params.Version)
 	}
-	if got := s.methods(); !slices.Equal(got, []string{"initialize", "notifications/initialized"}) {
+	if got := s.methods(); !slices.Equal(got, []string{"server/discover", "initialize", "notifications/initialized"}) {
 		t.Fatalf("legacy path: %v", got)
 	}
 }

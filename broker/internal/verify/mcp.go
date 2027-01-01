@@ -300,16 +300,27 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 // runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})
 // once its definition still hashes to the pinned one, or still fits the op it carries out.
 func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked, endpoint string) ([]byte, error) {
-	sess, err := e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), endpoint)
-	if err != nil {
-		return nil, err
+	var sess *mcpclient.Session
+	var tools []json.RawMessage
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		sess, err = e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), endpoint, attempt > 0)
+		if err == nil {
+			tools, err = sess.ListTools(ctx)
+		}
+		if err == nil {
+			break
+		}
+		if sess != nil {
+			_ = sess.Close(ctx)
+		}
+		if attempt > 0 || !mcpclient.VersionRejected(err) {
+			return nil, err
+		}
+		_ = e.c.State.Store().ForgetMCPProtocol(ck.g.Con, c.GetServer(), endpoint)
 	}
-	// The session ends with the action; the server's answer to the DELETE doesn't change the action's outcome.
+	// Recovery ends before a tool can be sent. A call error, including a version error, never enters this loop.
 	defer func() { _ = sess.Close(ctx) }()
-	tools, err := sess.ListTools(ctx)
-	if err != nil {
-		return nil, err
-	}
 	if c.GetTool() == manifest.ToolsList {
 		for _, name := range sess.Dropped {
 			if manifest.ValidToolName(name) {
@@ -350,29 +361,18 @@ func pinned(tools []json.RawMessage, tool string, tdh []byte) bool {
 
 // openRemoteMCP learns once per connection endpoint. A cached stateless server needs no handshake on later calls;
 // legacy servers still initialize each action's session, as their protocol requires.
-func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con, server, endpoint string) (*mcpclient.Session, error) {
+func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con, server, endpoint string, fresh bool) (*mcpclient.Session, error) {
 	st := e.c.State.Store()
-	known, err := st.MCPProtocol(con, server, endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("MCP protocol cache: %w", err)
-	}
-	if known == "" {
-		e.protocolMu.Lock()
-		defer e.protocolMu.Unlock()
-		known, err = st.MCPProtocol(con, server, endpoint)
-		if err != nil {
-			return nil, fmt.Errorf("MCP protocol cache: %w", err)
-		}
+	known := ""
+	if !fresh {
+		known, _ = st.MCPProtocol(con, server, endpoint)
 	}
 	sess, info, err := mcpclient.Open(ctx, t, mcpclient.Options{ClientName: mcpClientName, ClientVersion: "1", Protocol: known, Budget: e.MaxResponse()})
 	if err != nil {
 		return nil, err
 	}
 	if info.ProtocolVersion != known {
-		if err := st.PutMCPProtocol(con, server, endpoint, info.ProtocolVersion); err != nil {
-			_ = sess.Close(ctx)
-			return nil, fmt.Errorf("MCP protocol cache: %w", err)
-		}
+		_ = st.PutMCPProtocol(con, server, endpoint, info.ProtocolVersion)
 	}
 	return sess, nil
 }

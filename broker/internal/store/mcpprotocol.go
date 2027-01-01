@@ -15,6 +15,7 @@ type mcpProtocol struct {
 	V        uint   `cbor:"v"`
 	Endpoint string `cbor:"endpoint"`
 	Protocol string `cbor:"protocol"`
+	Learned  int64  `cbor:"learned,omitempty"`
 }
 
 func mcpProtocolKey(con, server, endpoint string) ([]byte, error) {
@@ -44,7 +45,10 @@ func (s *Store) MCPProtocol(con, server, endpoint string) (string, error) {
 		}
 		var r mcpProtocol
 		if dcbor.Unmarshal(b, &r) != nil || r.V != 1 || r.Endpoint == "" || !validMCPVersion(r.Protocol) {
-			return fmt.Errorf("%w: MCP protocol row", ErrCorrupt)
+			return nil
+		}
+		if r.Protocol < "2026-07-28" && (r.Learned <= 0 || s.now().Before(time.UnixMilli(r.Learned)) || s.now().Sub(time.UnixMilli(r.Learned)) >= 24*time.Hour) {
+			return nil
 		}
 		if r.Endpoint == endpoint {
 			version = r.Protocol
@@ -64,7 +68,7 @@ func (s *Store) PutMCPProtocol(con, server, endpoint, version string) error {
 	if !validMCPVersion(version) {
 		return fmt.Errorf("%w: MCP protocol version", ErrInvalid)
 	}
-	b, err := dcbor.Marshal(mcpProtocol{V: 1, Endpoint: endpoint, Protocol: version})
+	b, err := dcbor.Marshal(mcpProtocol{V: 1, Endpoint: endpoint, Protocol: version, Learned: s.now().UnixMilli()})
 	if err != nil {
 		return err
 	}
@@ -87,4 +91,24 @@ func (t *Tx) deleteMCPProtocols(con string) error {
 		}
 	}
 	return nil
+}
+
+// ForgetMCPProtocol invalidates only this endpoint's hint. An older in-flight action cannot erase a replacement's hint.
+func (s *Store) ForgetMCPProtocol(con, server, endpoint string) error {
+	key, err := mcpProtocolKey(con, server, endpoint)
+	if err != nil {
+		return err
+	}
+	return s.Update(func(tx *Tx) error {
+		bucket := tx.tx.Bucket(bucketMCPProtocols)
+		raw := bucket.Get(key)
+		if raw == nil {
+			return nil
+		}
+		var row mcpProtocol
+		if dcbor.Unmarshal(raw, &row) == nil && row.Endpoint != endpoint {
+			return nil
+		}
+		return bucket.Delete(key)
+	})
 }

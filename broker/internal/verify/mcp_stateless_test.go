@@ -3,7 +3,9 @@ package verify_test
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/verify"
@@ -111,13 +113,164 @@ func TestRemoteMCPRemembersTheProtocolPerConnection(t *testing.T) {
 			for range 2 {
 				expectStatus(t, w.exec(w.cons["read"], manifest.ToolsList, manifest.KindRead, nil, `{}`), brokerv1.ExecResult_OK, "")
 			}
-			wantInit, wantDiscover, wantNotify := 2, 0, 2
+			wantInit, wantDiscover, wantNotify := 2, 1, 2
 			if stateless {
-				wantInit, wantDiscover, wantNotify = 1, 1, 0
+				wantInit, wantDiscover, wantNotify = 0, 1, 0
 			}
 			if methods["initialize"] != wantInit || methods["server/discover"] != wantDiscover || methods["notifications/initialized"] != wantNotify || methods["tools/list"] != 4 {
 				t.Fatalf("methods %v; want initialize=%d discover=%d initialized=%d and two two-page tool listings", methods, wantInit, wantDiscover, wantNotify)
 			}
 		})
+	}
+}
+
+// A stale modern cache entry at an unchanged legacy endpoint is repaired before the tool call. No tool dispatch
+// is repeated to learn a protocol, and the repaired cache works for the following action too.
+func TestRemoteMCPRepairsAStaleModernVersionBeforeCalling(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	con := w.cons["allow"]
+	if err := w.st.PutMCPProtocol(con, fakes.ServiceGitHub, mcpURL, "2026-07-28"); err != nil {
+		t.Fatal(err)
+	}
+	res := w.exec(con, fakes.MCPToolWrite, manifest.KindWrite, w.toolHash(fakes.MCPToolWrite), `{"title":"synthetic"}`)
+	expectStatus(t, res, brokerv1.ExecResult_OK, "")
+	if count := w.env.GitHubMCP.CallCount(fakes.MCPToolWrite); count != 1 {
+		t.Fatalf("tool dispatches: %d", count)
+	}
+	version, err := w.st.MCPProtocol(con, fakes.ServiceGitHub, mcpURL)
+	if err != nil || version != "2025-06-18" {
+		t.Fatalf("repaired cache: %q, %v", version, err)
+	}
+	expectStatus(t, w.exec(con, manifest.ToolsList, manifest.KindRead, nil, `{}`), brokerv1.ExecResult_OK, "")
+}
+
+// A server blocked in first negotiation must not hold up the first use of another connection.
+func TestRemoteMCPNegotiatesUnrelatedConnectionsIndependently(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	next := w.out.answer
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		var request struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(c.Body, &request)
+		if c.Record.ID == w.cons["read"] && (request.Method == "initialize" || request.Method == "server/discover") {
+			once.Do(func() { close(entered); <-release })
+		}
+		return next(c, secret)
+	}
+	first := make(chan verify.Result, 1)
+	second := make(chan verify.Result, 1)
+	go func() { first <- w.exec(w.cons["read"], manifest.ToolsList, manifest.KindRead, nil, `{}`) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("first negotiation did not start")
+	}
+	go func() { second <- w.exec(w.cons["allow"], manifest.ToolsList, manifest.KindRead, nil, `{}`) }()
+	select {
+	case result := <-second:
+		expectStatus(t, result, brokerv1.ExecResult_OK, "")
+	case <-time.After(3 * time.Second):
+		t.Error("unrelated connection waited for the blocked server")
+	}
+	close(release)
+	expectStatus(t, <-first, brokerv1.ExecResult_OK, "")
+}
+
+// A valid endpoint can exceed the optional cache's own storage bound. Failure to read or write that hint must not
+// prevent its otherwise authorized action.
+func TestRemoteMCPWorksWhenItsProtocolCannotBeCached(t *testing.T) {
+	endpoint := mcpURL + "?padding=" + strings.Repeat("x", 4096)
+	w := newMCPWorld(t, func(m *manifest.Manifest) { m.MCP[0].URL = endpoint })
+	next := w.out.answer
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		if c.URL != endpoint {
+			t.Error("unexpected endpoint")
+		}
+		c.URL = mcpURL
+		return next(c, secret)
+	}
+	expectStatus(t, w.exec(w.cons["allow"], fakes.MCPToolWrite, manifest.KindWrite, w.toolHash(fakes.MCPToolWrite), `{"title":"synthetic"}`), brokerv1.ExecResult_OK, "")
+	if count := w.env.GitHubMCP.CallCount(fakes.MCPToolWrite); count != 1 {
+		t.Fatalf("tool dispatches: %d", count)
+	}
+}
+
+// Once a tools/call was dispatched, even a version refusal is its result, never a reason to probe or dispatch again.
+func TestRemoteMCPDoesNotRelearnAfterTheToolWasSent(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	w.env.GitHubMCP.SetStateless()
+	con := w.cons["allow"]
+	if err := w.st.PutMCPProtocol(con, fakes.ServiceGitHub, mcpURL, "2026-07-28"); err != nil {
+		t.Fatal(err)
+	}
+	next := w.out.answer
+	methods := map[string]int{}
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		var request struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		_ = json.Unmarshal(c.Body, &request)
+		methods[request.Method]++
+		if request.Method == "tools/call" {
+			return &verify.Response{Status: 400, Header: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`{"jsonrpc":"2.0","id":` + string(request.ID) + `,"error":{"code":-32022,"message":"unsupported protocol"}}`)}, nil
+		}
+		return next(c, secret)
+	}
+	result := w.exec(con, fakes.MCPToolWrite, manifest.KindWrite, w.toolHash(fakes.MCPToolWrite), `{"title":"synthetic"}`)
+	expectStatus(t, result, brokerv1.ExecResult_OK, "")
+	if methods["tools/call"] != 1 || methods["initialize"] != 0 || methods["server/discover"] != 0 || result.Frame.GetCallsSent() != 1 {
+		t.Fatalf("post-dispatch methods: %v", methods)
+	}
+	if !strings.Contains(string(result.Frame.GetMcp().GetResult()), `"error"`) {
+		t.Fatal("lost the service's known refusal")
+	}
+}
+
+// A server replacing a remembered legacy endpoint with a modern-only one is found during the pre-call handshake.
+func TestRemoteMCPRepairsALegacyVersionBeforeCalling(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	w.env.GitHubMCP.SetStateless()
+	con := w.cons["read"]
+	if err := w.st.PutMCPProtocol(con, fakes.ServiceGitHub, mcpURL, "2025-06-18"); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, w.exec(con, fakes.MCPToolRead, manifest.KindRead, w.toolHash(fakes.MCPToolRead), `{"issue_number":1}`), brokerv1.ExecResult_OK, "")
+	if count := w.env.GitHubMCP.CallCount(fakes.MCPToolRead); count != 1 {
+		t.Fatalf("tool dispatches: %d", count)
+	}
+	if got, err := w.st.MCPProtocol(con, fakes.ServiceGitHub, mcpURL); err != nil || got != "2026-07-28" {
+		t.Fatalf("repaired cache: %q, %v", got, err)
+	}
+}
+
+// Relearning is bounded to one attempt in an action, even when the new listing refuses the version again.
+func TestRemoteMCPPreflightRecoveryIsBounded(t *testing.T) {
+	w := newMCPWorld(t, nil)
+	con := w.cons["allow"]
+	if err := w.st.PutMCPProtocol(con, fakes.ServiceGitHub, mcpURL, "2026-07-28"); err != nil {
+		t.Fatal(err)
+	}
+	next := w.out.answer
+	listings := 0
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		var request struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(c.Body, &request)
+		if request.Method == "tools/list" {
+			listings++
+			return &verify.Response{Status: 400}, nil
+		}
+		return next(c, secret)
+	}
+	result := w.exec(con, fakes.MCPToolWrite, manifest.KindWrite, w.toolHash(fakes.MCPToolWrite), `{"title":"synthetic"}`)
+	expectStatus(t, result, brokerv1.ExecResult_FAILED, grant.RefusalUpstreamError)
+	if listings != 2 || result.Frame.GetCallsSent() != 0 || w.env.GitHubMCP.CallCount(fakes.MCPToolWrite) != 0 {
+		t.Fatalf("preflight retry: %d listings, %d tool calls", listings, result.Frame.GetCallsSent())
 	}
 }

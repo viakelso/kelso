@@ -7,7 +7,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 ## Unreleased
 
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
-  server need no initialize or discovery request; ordinary tool-definition and permission checks still run.
+  server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
+  endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
 
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept

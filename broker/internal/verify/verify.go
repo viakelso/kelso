@@ -118,8 +118,6 @@ type Executor struct {
 	// maxRequest and maxHeaders are the largest request body and headers of an execution: the gateway's Welcome
 	// (SetRequestLimits), tunnelwire's defaults until one sets them.
 	maxRequest, maxHeaders atomic.Uint64
-	// protocolMu serializes the first negotiation of remote MCP endpoints. Sessions with a remembered version do not wait.
-	protocolMu sync.Mutex
 	// held ends the requests held for their rate tokens, by exec id (CancelHeld).
 	heldMu sync.Mutex
 	held   map[string]map[*int]context.CancelFunc

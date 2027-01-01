@@ -8,8 +8,8 @@
 // broker action (a tool listing or a tool call); the broker remembers the negotiated protocol between actions, and ends a session
 // the server gave an id with an HTTP DELETE (Close), so the server can let its state go at once.
 //
-// A server without sessions (StatelessVersion, stateless.go) refuses initialize. Only then does Open ask it for its
-// versions. A remembered stateless version skips both requests on later actions. A Session then stands for one broker action
+// Open probes an unknown endpoint with server/discover to choose the newest era. A legacy-only server then opens
+// a session; a remembered stateless version skips both requests. A Session stands for one broker action
 // all the same, with nothing to end at the server.
 package mcpclient
 
@@ -70,6 +70,7 @@ type Error struct {
 	Sent   bool
 	Status int
 	Reason string
+	Code   int // JSON-RPC code, when a refusal supplies one; never the server's text
 }
 
 func (e *Error) Error() string {
@@ -77,6 +78,23 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("mcp: %s (status %d)", e.Reason, e.Status)
 	}
 	return "mcp: " + e.Reason
+}
+
+func rpcFailure(reason string, raw json.RawMessage, status int) *Error {
+	var value struct {
+		Code int `json:"code"`
+	}
+	_ = json.Unmarshal(raw, &value)
+	if status < 400 {
+		status = 0
+	}
+	return &Error{Sent: true, Status: status, Reason: reason, Code: value.Code}
+}
+
+// VersionRejected identifies a pre-call refusal where learning again is safe. It is never a reason to repeat tools/call.
+func VersionRejected(err error) bool {
+	e, ok := errors.AsType[*Error](err)
+	return ok && (e.Code == codeUnsupportedVersion || e.Status == http.StatusBadRequest || e.Status == http.StatusNotFound)
 }
 
 // Session is one MCP session with a server.
@@ -104,7 +122,7 @@ type Info struct {
 }
 
 // Options are the client identity, response budget and protocol already learned for the connection's endpoint.
-// An empty Protocol learns the newest version both sides speak.
+// An empty or unrecognized Protocol learns the newest version both sides speak.
 type Options struct {
 	ClientName    string
 	ClientVersion string
@@ -116,7 +134,7 @@ type Options struct {
 }
 
 // Open starts one action's session. A remembered stateless version needs no initialize or discovery request;
-// a legacy version still initializes the action's session, using its remembered preference.
+// a legacy version still initializes the action's session, offering the newest supported legacy revision.
 func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error) {
 	var confirmations *ConfirmationLimits
 	if opts.Confirmations != nil {
@@ -132,34 +150,44 @@ func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error
 		s.version, s.stateless = opts.Protocol, true
 		return s, Info{ProtocolVersion: opts.Protocol}, nil
 	}
-	if opts.Protocol != "" && !slices.Contains(supported, opts.Protocol) {
-		return nil, Info{}, &Error{Reason: "protocol version not supported"}
+	knownLegacy := slices.Contains(supported, opts.Protocol)
+	if !knownLegacy {
+		info, modern, err := s.discover(ctx)
+		if modern {
+			return s, info, err
+		}
+		if err != nil && !VersionRejected(err) {
+			return nil, Info{}, err
+		}
+		s.version, s.stateless = "", false
 	}
-	preferred := opts.Protocol
-	if preferred == "" {
-		preferred = ProtocolVersion
+	// An initialize selects legacy semantics even at a dual-era endpoint. Offer its newest legacy revision; a strict
+	// server that rejects that offer still gets the revision the client used before negotiation was cached.
+	candidates := []string{supported[0], "2025-06-18"}
+	if knownLegacy && !slices.Contains(candidates, opts.Protocol) {
+		candidates = append(candidates, opts.Protocol)
 	}
-	params := map[string]any{"protocolVersion": preferred, "capabilities": map[string]any{}, "clientInfo": s.client}
+	var raw *message
+	var hdr http.Header
+	var err error
+	for i, preferred := range candidates {
+		params := map[string]any{"protocolVersion": preferred, "capabilities": map[string]any{}, "clientInfo": s.client}
+		raw, hdr, err = s.request(ctx, "initialize", params, false)
+		if i == len(candidates)-1 || !initializeRejected(raw, err) {
+			break
+		}
+	}
 	var res struct {
 		ProtocolVersion string `json:"protocolVersion"`
 		ServerInfo      struct {
 			Name string `json:"name"`
 		} `json:"serverInfo"`
 	}
-	raw, hdr, err := s.request(ctx, "initialize", params, false)
-	if initializeRejected(raw, err) {
-		if info, known, derr := s.discover(ctx); known {
-			if derr != nil {
-				return nil, Info{}, derr
-			}
-			return s, info, nil
-		}
-	}
 	if err != nil {
 		return nil, Info{}, err
 	}
 	if raw.Error != nil {
-		return nil, Info{}, &Error{Sent: true, Reason: "initialize refused"}
+		return nil, Info{}, rpcFailure("initialize refused", raw.Error, raw.status)
 	}
 	if err := json.Unmarshal(raw.Result, &res); err != nil {
 		return nil, Info{}, &Error{Sent: true, Reason: "initialize answer"}
@@ -219,7 +247,7 @@ func (s *Session) ListTools(ctx context.Context) ([]json.RawMessage, error) {
 			return nil, err
 		}
 		if raw.Error != nil {
-			return nil, &Error{Sent: true, Reason: "tools/list refused"}
+			return nil, rpcFailure("tools/list refused", raw.Error, raw.status)
 		}
 		var page struct {
 			Tools      []json.RawMessage `json:"tools"`
@@ -282,7 +310,8 @@ type message struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   json.RawMessage `json:"error,omitempty"`
 
-	asked bool // a stateless server's result is a question (input_required)
+	status int  // HTTP status of the decoded answer
+	asked  bool // a stateless server's result is a question (input_required)
 }
 
 func (s *Session) header() http.Header {
@@ -341,6 +370,7 @@ func (s *Session) request(ctx context.Context, method string, params map[string]
 	if err != nil {
 		return nil, nil, err
 	}
+	m.status = resp.Status
 	if s.stateless && m.Error == nil {
 		rt, err := resultType(m.Result)
 		if err != nil {

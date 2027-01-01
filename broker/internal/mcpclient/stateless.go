@@ -46,8 +46,8 @@ type question struct {
 	Message string `json:"message,omitempty"`
 }
 
-// initializeRejected reports whether a server refused initialize in a way one without sessions does. A server that
-// needs a sign-in, is down or answers something else isn't asked again.
+// initializeRejected allows a strict legacy server to reject an unfamiliar version offer before the compatibility
+// offer. Authentication errors, outages and malformed answers do not trigger another handshake.
 func initializeRejected(m *message, err error) bool {
 	if e, ok := errors.AsType[*Error](err); ok {
 		return e.Status == http.StatusBadRequest || e.Status == http.StatusNotFound
@@ -55,8 +55,8 @@ func initializeRejected(m *message, err error) bool {
 	return err == nil && m.Error != nil
 }
 
-// discover asks a server that refused initialize for its versions. known is false when the server doesn't speak a
-// version without sessions at all, so that its refusal of initialize stands.
+// discover probes the modern era first. known identifies a modern answer with either a usable version or a refusal
+// that must stand. A legacy-only endpoint falls back to its ordinary initialize handshake.
 func (s *Session) discover(ctx context.Context) (info Info, known bool, err error) {
 	s.version, s.stateless = StatelessVersion, true
 	unsupported := &Error{Sent: true, Reason: "protocol version not supported"}
@@ -67,9 +67,27 @@ func (s *Session) discover(ctx context.Context) (info Info, known bool, err erro
 	if m.Error != nil {
 		var e struct {
 			Code int `json:"code"`
+			Data struct {
+				Supported []string `json:"supported"`
+			} `json:"data"`
 		}
-		return Info{}, json.Unmarshal(m.Error, &e) == nil && e.Code == codeUnsupportedVersion, unsupported
+		if json.Unmarshal(m.Error, &e) != nil {
+			return Info{}, true, &Error{Sent: true, Reason: "server/discover error"}
+		}
+		if e.Code == codeUnsupportedVersion {
+			for _, version := range e.Data.Supported {
+				if slices.Contains(supported, version) {
+					return Info{}, false, nil
+				}
+			}
+			return Info{}, true, unsupported
+		}
+		if e.Code == -32020 || e.Code == -32021 {
+			return Info{}, true, rpcFailure("server/discover refused", m.Error, m.status)
+		}
+		return Info{}, false, nil
 	}
+
 	var res struct {
 		Versions []string `json:"supportedVersions"`
 		Meta     map[string]struct {
@@ -80,6 +98,11 @@ func (s *Session) discover(ctx context.Context) (info Info, known bool, err erro
 		return Info{}, false, &Error{Sent: true, Reason: "server/discover answer"}
 	}
 	if !slices.Contains(res.Versions, StatelessVersion) {
+		for _, version := range res.Versions {
+			if slices.Contains(supported, version) {
+				return Info{}, false, nil
+			}
+		}
 		return Info{}, true, unsupported
 	}
 	return Info{ProtocolVersion: StatelessVersion, ServerName: res.Meta[metaPrefix+"serverInfo"].Name}, true, nil
