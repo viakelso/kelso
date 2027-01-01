@@ -263,6 +263,36 @@ test("with Compose a fresh enrolment and sign-in give working host commands with
   }
 });
 
+for (const signingIn of [false, true]) {
+  test(`a failed session read after ${signingIn ? "sign-in" : "enrolment"} continues without another ceremony`, async ({ page, violations, authenticator }) => {
+    void violations;
+    void authenticator;
+    let unavailable = !signingIn;
+    await page.route("**/v1/me", async (route) => {
+      if (unavailable) {
+        await route.fulfill({ status: 503, contentType: "application/problem+json", json: { code: "internal", status: 503, title: "Unavailable", type: "about:blank" } });
+        return;
+      }
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: { ...((await r.json()) as object), install: { compose: true, private_ca: true } } });
+    });
+    await page.goto("/connect");
+    await enrol(page);
+    if (signingIn) {
+      await page.getByRole("button", { name: "Sign out" }).click();
+      unavailable = true;
+      await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+    }
+    await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    await go(page, "/brokers");
+    await expect(page.getByText("kelso-broker manage show", { exact: true })).toBeVisible();
+    await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
+    unavailable = false;
+    await expect(page.getByText("kelso-broker manage show", { exact: true })).toBeHidden({ timeout: 15_000 });
+    await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
+  });
+}
+
 test("devices shows when this browser's session ends and what a copied profile could do until then", async ({ signedIn: page }) => {
   await go(page, "/devices");
   const card = page.getByTestId("this-browser");

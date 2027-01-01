@@ -34,7 +34,8 @@ export function Connect() {
   const { api } = useSession();
   const identity = useLoad(async () => identityOf(await api.getDiscovery()), [api]);
   const origin = window.location.origin;
-  const login = loginCommand(origin, identity.data, useInstall());
+  const install = useInstall();
+  const login = loginCommand(origin, identity.data, install);
   return (
     <Page title="Connect a CLI or agent" description="Sign in the kelso CLI on your machine, or give an agent a login of its own.">
       <Card>
@@ -60,6 +61,7 @@ export function Connect() {
         <CardContent className="flex flex-col gap-3">
           {identity.loading && !identity.data ? <Loading what="the gateway identity" /> : <Command command={login} label="Sign in" />}
           <ErrorAlert error={identity.error} />
+          {!install && identity.data ? <p className="text-sm text-muted-foreground">The install details have not loaded. With a local or private CA, add <Code>--tls-binding-only</Code> after checking the gateway identity against the installer.</p> : null}
           <p className="text-sm text-muted-foreground">
             <code>--gateway-identity</code> pins this gateway: from then on the CLI refuses any server at this address that can&apos;t prove it holds the identity key, whatever certificate it shows. If you didn&apos;t install the gateway yourself, check the identity
             with whoever did: the installer printed it as <q>Gateway identity</q>. To limit what the CLI may do, add <code>--scope</code>, for example <code>--scope &quot;ops:read catalog:read&quot;</code>.

@@ -9,6 +9,8 @@
 import { Api, ApiError, Client, dpop, keystore, type Schemas, webauthn } from "@kelso/sdk-ts";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import { usePoll } from "./use-async";
+
 /** The idle timeout when the gateway names none (its default, 05 Lifetimes). */
 export const defaultIdleMs = 2 * 60 * 60 * 1000;
 
@@ -37,10 +39,10 @@ export class Core {
   private async newKey() {
     this.key = await dpop.createDPoPKey();
   }
-  /** keep stores the bound key and reads the full session before any screen uses it. */
-  private async keep(): Promise<Me> {
+  /** A failed metadata read must not undo a successful sign-in or spend an enrol code again. */
+  private async keep(signedIn: Me): Promise<Me> {
     if (this.key) await this.store.save(this.key);
-    const me = await this.api.getMe();
+    const me = await this.api.getMe().catch(() => signedIn);
     this.workspace = me.workspace;
     return me;
   }
@@ -78,15 +80,13 @@ export class Core {
     await this.newKey();
     const opts = await this.api.signInOptions();
     const cred = await this.ceremonies.get(webauthn.requestOptions(opts.public_key));
-    await this.api.signIn({ challenge_id: opts.challenge_id, credential: webauthn.assertionJSON(cred) });
-    return this.keep();
+    return this.keep(await this.api.signIn({ challenge_id: opts.challenge_id, credential: webauthn.assertionJSON(cred) }));
   }
   async enrol(code: string, displayName: string, passkeyName: string): Promise<Me> {
     await this.newKey();
     const opts = await this.api.enrolOptions({ enrol_code: code, ...(displayName ? { display_name: displayName } : {}) });
     const cred = await this.ceremonies.create(webauthn.creationOptions(opts.public_key));
-    await this.api.enrolComplete({ challenge_id: opts.challenge_id, ...(passkeyName ? { name: passkeyName } : {}), credential: webauthn.registrationJSON(cred) });
-    return this.keep();
+    return this.keep(await this.api.enrolComplete({ challenge_id: opts.challenge_id, ...(passkeyName ? { name: passkeyName } : {}), credential: webauthn.registrationJSON(cred) }));
   }
   /**
    * upstream begins a sign-in at the workspace's identity provider (ADR-0026), or with an enrol code the link of the
@@ -221,6 +221,13 @@ export function SessionProvider({
   const [restoring, setRestoring] = useState(true);
   const [signOutUnconfirmed, setSignOutUnconfirmed] = useState(false);
   const bc = useRef<BroadcastChannel | undefined>(undefined);
+
+  usePoll(() => {
+    if (me && !me.install) void core.api.background.getMe().then(
+      (full) => setMe((now) => now === me ? full : now),
+      () => undefined,
+    );
+  }, 5000);
 
   // At load: continue the session the stored key is bound to, if the gateway still has it.
   useEffect(() => {
