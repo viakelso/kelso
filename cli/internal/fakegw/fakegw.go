@@ -47,6 +47,9 @@ type Gateway struct {
 	Checker *dpopcheck.Checker
 	Now     func() time.Time
 
+	// Browser is its browser session (browsers.go).
+	Browser Browser
+
 	// Staged are the files CreateStage received (stages.go).
 	Staged []StagedFile
 

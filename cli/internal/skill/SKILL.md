@@ -46,6 +46,8 @@ Output: JSON on stdout. `--fields a,b.c` keeps some paths, `--envelope` adds `sc
 `--all` reads every page of a list, one JSON item a line: send it to a file. If it breaks off, run the
 `kelso continue …` it names.
 
+A signed-in browser: `kelso browser open --help`.
+
 ## Accounts
 
 A service can have several accounts (`github@work`, `github@oss`). Every result names the one it used
@@ -99,8 +101,8 @@ user confirms with a passkey.
 2. `kelso admin propose --dry-run` shows the draft; `kelso admin propose --title "…" --notes "…"` sends it and prints
    the link your user reviews. Follow it with `kelso admin change-sets show <id>`; confirming is your user's.
 
-If your user turned on setup mode for you (`kelso admin setup-mode show`), admin commands apply directly until it
-ends; end it with `kelso admin setup-mode end` when done.
+In setup mode (`kelso admin setup-mode show`) admin commands apply directly. When done:
+`kelso admin setup-mode end`.
 
 ## Never
 

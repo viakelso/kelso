@@ -4115,6 +4115,7 @@ paths:
         The answer comes at once. Read the session until its state is ready, and then get its address. The same request
         of the same access in the same work session finds its session again until that has ended, so a request that was
         broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+      x-kelso-cli: kelso browser open
       x-kelso-stability: alpha
       requestBody:
         required: true
@@ -4184,6 +4185,7 @@ paths:
       x-kelso-workspace: home
       x-kelso-scopes: []
       summary: End a browser session, or take back the request for one. Closing it again changes nothing.
+      x-kelso-cli: kelso browser close
       x-kelso-stability: alpha
       parameters:
         - { name: session, in: path, required: true, schema: { type: string } }
