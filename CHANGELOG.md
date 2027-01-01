@@ -108,6 +108,10 @@ This will be the first public release. **There is no upgrade path from an instal
   servers plus any listed trusted private origins, or only a list. The command explains what is open and what is
   closed. This prepares staged mail, Mattermost and self-run GitLab; it does not enable those sign-in methods yet.
 
+- The offline `admin restored` command ends open connect sessions and commits their cleanup before resetting managed
+  authority. Supply both runtime database logins as well as the schema owner's login; it prints the number ended and
+  safely repeats after interruption without changing already ended sessions.
+
 ### Services
 
 - Slack message and DM lists can read from the beginning with a zero start, without sending a timestamp Slack rejects.

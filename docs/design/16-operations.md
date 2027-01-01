@@ -239,17 +239,23 @@ database side (or both):
 1. Check that the command host and all gateway clocks are correct and synchronized. Keep every gateway process stopped,
    on every host; stop its broker pools too. Restore the database and keys as below,
    and apply the current migrations with `kelso-gateway init` before starting a service.
-2. With the installation's environment and schema-owner credentials (`KELSO_MIGRATE_DATABASE_URL` or its `_FILE`), run
+2. With the installation's environment, both runtime logins (`KELSO_DATABASE_URL` and `KELSO_IDENTITY_DATABASE_URL`,
+   or their `_FILE` settings), and schema-owner credentials (`KELSO_MIGRATE_DATABASE_URL` or its `_FILE`), run
    `kelso-gateway admin restored`. It resets only managed authority and stops every managing app. Both histories and
-   the reset commit together; if the command fails or is interrupted, correct the cause and run it again while still offline.
+   the reset commit together. First it ends open connect sessions and commits their broker cleanup orders, without
+   contacting a broker, then performs that reset. It prints how many sessions this run ended. If it fails or is interrupted
+   between the two steps, keep services stopped and run it again: the ended sessions and cleanup remain, the unfinished
+   reset is retried, and already ended sessions are not counted or changed again.
    For system packages, with the installed environment and the state directory selected:
 
    ```sh
-   sudo env KELSO_MIGRATE_DATABASE_URL_FILE=/path/to/migrate_database_url kelso-gateway admin restored
+   sudo env KELSO_DATABASE_URL_FILE=/path/to/database_url \
+     KELSO_IDENTITY_DATABASE_URL_FILE=/path/to/identity_database_url \
+     KELSO_MIGRATE_DATABASE_URL_FILE=/path/to/migrate_database_url kelso-gateway admin restored
    ```
 
    For Compose, from the installation directory, keep Postgres running and use the gateway service's existing state
-   volume with the migration secret mounted for this one command:
+   volume and its runtime secrets, with the migration secret mounted for this one command:
 
    ```sh
    docker compose stop gateway broker

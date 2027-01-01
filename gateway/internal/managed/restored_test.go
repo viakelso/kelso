@@ -104,7 +104,7 @@ func TestRestoredDoesNotReviveAnEarlierSignatureOnARepeatedCommand(t *testing.T)
 	assertion := u.client(key, "key", app.ID, "before-restore", func(c map[string]any) {
 		c["iat"], c["exp"] = at.Add(-10*time.Second).Unix(), at.Add(time.Minute).Unix()
 	})
-	first, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false)
+	first, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestRestoredDoesNotReviveAnEarlierSignatureOnARepeatedCommand(t *testing.T)
 	}
 	_, err = u.reg.VerifyClient(t.Context(), managed.SetManage, gwIssuer, tokens.ClientAssertionType, assertion)
 	want(t, err, problem.InvalidClient)
-	_, err = store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at.Add(-30 * time.Second) }, false)
+	_, err = store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at.Add(-30 * time.Second) }, false, nil)
 	if err == nil {
 		if _, err := u.reg.Start(t.Context(), app.ID); err != nil {
 			t.Fatal(err)
@@ -144,12 +144,12 @@ func TestRestoredCanCorrectAnIncorrectRecordedTime(t *testing.T) {
 	assertion := u.client(key, "key", app.ID, "before-restore", func(c map[string]any) {
 		c["iat"], c["exp"] = at.Add(-10*time.Second).Unix(), at.Add(time.Minute).Unix()
 	})
-	if _, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false); err != nil {
+	if _, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	u.clock.Advance(6 * time.Second)
 	corrected := at.Add(-30 * time.Second)
-	out, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return corrected }, true)
+	out, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return corrected }, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

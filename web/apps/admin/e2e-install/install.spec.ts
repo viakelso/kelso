@@ -1142,7 +1142,10 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       await host.root("systemctl stop kelso-broker kelso-gateway");
       try {
         note("kelso-gateway admin restored");
-        expect(await host.root(`set -a; . ${DB_ENV}; set +a; kelso-gateway admin restored`)).toContain("Managed restore complete:");
+        // The installed environment supplies runtime secret files; the root-only fixture supplies the owner login.
+        const out = await host.root(`set -a; . ${DB_ENV}; set +a; unset KELSO_DATABASE_URL KELSO_IDENTITY_DATABASE_URL; kelso-gateway admin restored`);
+        expect(out).toContain("Managed restore complete:");
+        expect(out).toContain("Open connect sessions ended: 0;");
       } finally {
         await host.root("systemctl start kelso-gateway kelso-broker");
       }
