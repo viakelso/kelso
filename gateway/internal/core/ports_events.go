@@ -230,6 +230,9 @@ type Watch struct {
 	BudgetSharedConnections int
 	LastBatchAt             time.Time
 	LastGapAt               time.Time
+	// CoveringSince is since when each change of the watch's kind reaches it as an event or shows as a gap (23 Covering);
+	// zero while that isn't so, or isn't known.
+	CoveringSince time.Time
 }
 
 // WatchPage is a page of watches.

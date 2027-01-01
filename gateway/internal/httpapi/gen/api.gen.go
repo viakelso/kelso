@@ -9717,10 +9717,13 @@ type Watch struct {
 	} `json:"cadence,omitempty"`
 
 	// CapS The effective latency cap of the watch.
-	CapS       *int     `json:"cap_s,omitempty"`
-	Connection string   `json:"connection"`
-	CreatedAt  Time     `json:"created_at"`
-	Events     []string `json:"events"`
+	CapS       *int   `json:"cap_s,omitempty"`
+	Connection string `json:"connection"`
+
+	// CoveringSince Since when each change of the watch's kind reaches it as an event, or shows as a gap (subscription.gap). A read of what was written before is complete with the watch once its covered_until is later. A gap moves it forward. Absent while the watch is paused, until its source has polled once or its stream is up, and with a broker of an earlier release. A client can't join a read of the past to the watch then: it waits, or reads again later. That the field is absent never says that nothing is missing.
+	CoveringSince *Time    `json:"covering_since,omitempty"`
+	CreatedAt     Time     `json:"created_at"`
+	Events        []string `json:"events"`
 
 	// ExpectedLatencyS The latency the source meets now, as its broker last reported it; absent when unknown.
 	ExpectedLatencyS *int   `json:"expected_latency_s,omitempty"`

@@ -795,6 +795,8 @@ type SourceState struct {
 	Reason   string // a short code ("retry_after", "http_401"); never content
 	// ExpectedLatencyS is the latency the source currently meets, in seconds (degraded: beyond its cap).
 	ExpectedLatencyS uint32
+	// Covering says whether the source finds every change of its kind from now on (23 Covering); nil: no news.
+	Covering *bool
 }
 
 // Source states a broker reports.
@@ -840,6 +842,16 @@ func (in *Intake) Status(ctx context.Context, wsp core.WorkspaceID, brk core.Bro
 			return fmt.Errorf("events: source state for a source the broker doesn't hold (%s)", logID(st.SourceID))
 		}
 		prev := core.SourceStatus(h.src.Status)
+		if st.Covering != nil && st.State != StateLapsed {
+			if err := q.SourceSetCovering(ctx, *st.Covering, now, string(wsp), h.src.ID); err != nil {
+				return err
+			}
+			if prev == core.SourcePending && status == core.SourceActive && h.src.BrokerID == nil {
+				// The first poll was faster than the broker's answer to the proposal, which makes the source active:
+				// a changed row would have it proposed again (SourceSynced).
+				return nil
+			}
+		}
 		if prev == status && h.src.StateReason == reason && h.src.ExpectedLatencyS == int32(lat) { //nolint:gosec // capped above
 			return nil
 		}
@@ -878,7 +890,7 @@ func (in *Intake) Status(ctx context.Context, wsp core.WorkspaceID, brk core.Bro
 // SourceStatus implements core.WatchIntake: the SourceStatus frame, as Status takes it.
 func (in *Intake) SourceStatus(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, s *brokerv1.SourceStatus) error {
 	return in.Status(ctx, wsp, brk, SourceState{SourceID: s.GetSourceId(), State: s.GetState(), Reason: s.GetReason(),
-		ExpectedLatencyS: s.GetExpectedLatencyS()})
+		ExpectedLatencyS: s.GetExpectedLatencyS(), Covering: s.Covering})
 }
 
 // BudgetShare implements core.WatchIntake: a broker's report that a connection it holds draws on a shared poll

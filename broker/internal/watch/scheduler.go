@@ -241,8 +241,24 @@ type source struct {
 	expected      time.Duration
 	sent          struct {
 		state, reason string
+		covers        *bool
 		at            time.Time
 	}
+
+	// pollCovers is whether the polls find every change from now on (pollspec.Cursor.Started), nil before one worked;
+	// streamCovers is whether the stream host has a standing stream for the source, which decides for a hosted one.
+	pollCovers           *bool
+	hosted, streamCovers bool
+}
+
+// covers is what the source reports as SourceStatus.covering. A stream that stands brings nothing to a source whose
+// stream status is failing: its consumer may not use the connection, or another program takes the updates.
+func (src *source) covers() *bool {
+	if src.hosted {
+		up := src.streamCovers && src.streamState != StateFailing
+		return &up
+	}
+	return src.pollCovers
 }
 
 // NewScheduler returns a scheduler. It takes the run's batch epoch from the store first (SourceStore.NextEpoch),
@@ -402,12 +418,13 @@ func (s *PollScheduler) dispatch(ctx context.Context) time.Time {
 	for _, src := range order {
 		if src.rec.Exp <= uint64(max(now.Unix(), 0)) {
 			s.setState(src, StateLapsed, "expired", 0)
+			src.pollCovers = nil
 			continue
 		}
 		if s.sender == nil {
 			continue // polls pause while the tunnel is down; Connected wakes the loop
 		}
-		if s.hosted(src) {
+		if src.hosted = s.hosted(src); src.hosted {
 			if src.polls.State != StateOK {
 				s.setState(src, StateOK, "", 0) // kept from when polls read the kind: none will clear it now
 			}
@@ -697,6 +714,7 @@ func (s *PollScheduler) poll(ctx context.Context, src *source) {
 		if o.res.Primed {
 			s.storePrimed(src)
 		}
+		s.pollCovers(src, o)
 		if o.seq != 0 {
 			s.sum.Count(src.rec.ID, o.seq)
 		}
@@ -993,8 +1011,19 @@ func (s *PollScheduler) emit(ctx context.Context, src *source, o outcome, now ti
 		s.schedule(src, o, false, now)
 		return "failed"
 	}
+	s.pollCovers(src, o)
 	s.schedule(src, o, true, now)
 	return "batch"
+}
+
+// pollCovers notes after a poll that worked whether the source finds every later change.
+func (s *PollScheduler) pollCovers(src *source, o outcome) {
+	started := o.res.Cursor.Started()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if src.state != StateLapsed {
+		src.pollCovers = &started
+	}
 }
 
 // storePrimed stores the cursor and seen-set of a poll that took a new source's start without delivering
@@ -1384,17 +1413,19 @@ func (s *PollScheduler) statusTick() time.Time {
 	var next time.Time
 	for _, id := range sortedKeys(s.srcs) {
 		src := s.srcs[id]
-		if src.state == src.sent.state && src.reason == src.sent.reason {
+		covers := src.covers()
+		news := covers != nil && (src.sent.covers == nil || *covers != *src.sent.covers)
+		if src.state == src.sent.state && src.reason == src.sent.reason && !news {
 			continue
 		}
-		if src.state != StateOK && !src.sent.at.IsZero() && now.Sub(src.sent.at) < StatusEvery {
+		if !news && src.state != StateOK && !src.sent.at.IsZero() && now.Sub(src.sent.at) < StatusEvery {
 			if at := src.sent.at.Add(StatusEvery); next.IsZero() || at.Before(next) {
 				next = at
 			}
 			continue
 		}
 		send = append(send, &brokerv1.SourceStatus{SourceId: id, State: src.state, Reason: src.reason,
-			ExpectedLatencyS: uint32(min(src.expected/time.Second, math.MaxUint32))}) //nolint:gosec // G115: bounded
+			ExpectedLatencyS: uint32(min(src.expected/time.Second, math.MaxUint32)), Covering: covers}) //nolint:gosec // G115: bounded
 		sent = append(sent, src)
 	}
 	s.mu.Unlock()
@@ -1407,6 +1438,9 @@ func (s *PollScheduler) statusTick() time.Time {
 		}
 		s.mu.Lock()
 		sent[i].sent.state, sent[i].sent.reason, sent[i].sent.at = f.GetState(), f.GetReason(), now
+		if f.Covering != nil {
+			sent[i].sent.covers = f.Covering
+		}
 		s.mu.Unlock()
 	}
 	return next
@@ -1483,6 +1517,7 @@ func (s *PollScheduler) Sources(changed []brokerlocal.SourceRecord) {
 			// arguments a running poll reads without s.mu stay as they are.
 			src.rec.V, src.rec.Cadence, src.rec.CapS, src.rec.Exp = r.V, r.Cadence, r.CapS, r.Exp
 			src.interval = min(max(src.interval, time.Duration(r.Cadence.MinS)*time.Second), maxInterval(src))
+			src.sent.covers = nil // a renewal, a proposal: said again, in case the gateway lost it or let go of it
 		default:
 			s.srcs[r.ID] = newSource(r, now)
 		}
@@ -1513,6 +1548,21 @@ func (s *PollScheduler) StreamState(id string, up bool) {
 	}
 	s.mu.Unlock()
 	s.poke()
+}
+
+// StreamCovers is the stream host's report on whether a standing stream has taken the source on. It counts for a source
+// that only the stream host reads (Hosted); the polls of any other find what its stream misses.
+func (s *PollScheduler) StreamCovers(id string, up bool) {
+	s.mu.Lock()
+	src, ok := s.srcs[id]
+	changed := ok && src.streamCovers != up
+	if changed {
+		src.streamCovers = up
+	}
+	s.mu.Unlock()
+	if changed {
+		s.poke()
+	}
 }
 
 // StreamStatus is the stream host's report on a source's stream: a stream that can't run (its URL

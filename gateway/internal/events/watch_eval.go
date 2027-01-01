@@ -238,6 +238,7 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 		s.notify(ctx, wsp, row, changed, core.PausePolicy)
 		return 1, nil
 	case "watch.resumed":
+		s.takeUp(ctx, wsp)
 		s.notify(ctx, wsp, row, changed, "")
 		s.syncSources(ctx, wsp)
 	}
@@ -447,7 +448,7 @@ func (s *Watches) Round(ctx context.Context, wsp core.WorkspaceID) (time.Duratio
 	}
 	_, wait, err := s.reevaluate(ctx, wsp, hash, version)
 	_, again := s.Enforce(ctx, wsp)
-	return wait, errors.Join(eerr, err, again)
+	return wait, errors.Join(eerr, err, again, s.takeUpNow(ctx, wsp))
 }
 
 // handOver gives the watches of an ended access to the one that read their subscription last, if that one still lives: two
