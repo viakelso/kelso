@@ -146,6 +146,12 @@ stop gets no events and no longer holds its source until it is resumed. The next
 and a `watch.paused` event, so that the product sees what it has to resume. A **token** given out before the stop works
 again after the start: the stop is the operator's emergency brake, not the retirement of a key.
 
+A managing app's watches use this live authority, rather than a consent in the ordinary app registry. The same
+holds for its users' helpers, within their own narrower rights. Proposals and renewals check the live authority;
+batches and deliveries check it again. A disconnected broker may still poll under its standing source lease until
+it expires (at most 24 hours); none of that work is handed out under the ended authority. There is no fresh gateway
+authorization per poll ([23](23-events-and-watches.md#source-records)).
+
 Suspending and resuming a workspace has such a number too, and so has every change that takes something out of the ceiling.
 A late clean-up touches only what is older than the number it was written for.
 
@@ -296,6 +302,11 @@ names the user it was made for: kelso's `usr_…` id, the product's `external_id
 nobody reads it as an identity kelso checked. An agent's calls name the user at the root of its chain in the same way.
 
 ### Which work session a token has
+
+The managing app's live automation setting chooses the session raised by a read, for both operations and event
+queue or stream delivery. The next read with an already-issued token uses that setting too; the client mirror is
+not its authority. Only the interactive app's own token uses a separate reader session. Its agents always raise
+the session they write under.
 
 Taint, the confidentiality mark, pseudonyms, withheld items and approvals belong to a [work
 session](05-identity-and-tokens.md#work-sessions). A product gets a new token with a new assertion every few minutes.

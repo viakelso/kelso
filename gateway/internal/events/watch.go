@@ -458,10 +458,12 @@ func refusal(d core.Decision) error {
 	return e
 }
 
-// consent checks an app chain's consent for the connection (23 Watches; ADR-0031): the consent of the chain's root
+// consent checks an ordinary app chain's consent for the connection (23 Watches; ADR-0031): the consent of the chain's root
 // user to the chain's app, read directly (AppRegistry.Consents serves only the user through kelso's own surfaces).
 func (s *Watches) consent(ctx context.Context, p core.Principal, con core.ConnectionID) error {
-	if p.App == "" || s.cfg.Apps == nil {
+	// A non-nil ceiling comes from the live check of the managing app in this workspace.
+	// That authority does not depend on an ordinary-app consent.
+	if p.App == "" || p.Ceiling != nil || s.cfg.Apps == nil {
 		return nil
 	}
 	c, err := s.cfg.Apps.ConsentOf(ctx, p.Workspace, core.UserID(p.Root()), core.AppID(p.App))

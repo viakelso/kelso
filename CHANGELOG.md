@@ -12,6 +12,12 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   immediately; broker retries run concurrently after local deadlines, and an explicit same-browser retry can replace
   an unaccepted return code without extending its deadline. Unchanged polls do not rewrite stored data.
 
+- Watches of a managing app in its own managed workspace use its live authority instead of requiring an ordinary-app
+  consent entry. Ordinary apps retain their existing consent checks.
+  Event reads by agents of interactive apps raise the session they write under, so later writes may need approval.
+  Managing apps use their current interactive or automated setting for event and operation reads, including tokens
+  issued before the setting changed.
+
 - A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
 
 - Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.

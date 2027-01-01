@@ -700,3 +700,39 @@ type folderIdentity struct{}
 func (folderIdentity) Identity(context.Context, core.WorkspaceID, screen.Connection, screen.Op) (*manifest.ItemIdentity, error) {
 	return &manifest.ItemIdentity{Type: "mail.folder", List: "/items", ID: "/name"}, nil
 }
+
+// A managing app's next read uses the live setting even if its mirrored client was created under the other setting.
+func TestManagingAppReadsUseCurrentAutomation(t *testing.T) {
+	for _, from := range []core.AppAutomation{core.AutomationInteractive, core.AutomationAutomated} {
+		t.Run(string(from), func(t *testing.T) {
+			w := newWorld(t, collaboratorsTrusted(), policy.Modes{})
+			app := w.register(from)
+			current := core.AutomationInteractive
+			if current == from {
+				current = core.AutomationAutomated
+			}
+			for _, kind := range []core.PrincipalKind{ids.KindUser, ids.KindAgent} {
+				p := w.actor(app, kind)
+				p.Ceiling = &core.AppCeiling{}
+				p.ManagedAutomation = current
+				if err := w.tracker.RaiseRead(w.ctx, p, p.Session, core.TaintHigh); err != nil {
+					t.Fatal(err)
+				}
+				ownWant, readerWant := core.TaintHigh, core.TaintNone
+				if current == core.AutomationInteractive && kind != ids.KindAgent {
+					ownWant, readerWant = readerWant, ownWant
+				}
+				if got := w.current(p.Session); got != ownWant {
+					t.Errorf("%s writing session: %s, want %s", kind, got, ownWant)
+				}
+				reader, err := w.tracker.ReaderSession(w.ctx, w.wsp, p.Family)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := w.current(reader); got != readerWant {
+					t.Errorf("%s reader session: %s, want %s", kind, got, readerWant)
+				}
+			}
+		})
+	}
+}
