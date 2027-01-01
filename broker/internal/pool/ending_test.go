@@ -85,7 +85,7 @@ func TestRemovalEndsOnlyEligibleGitHubTokens(t *testing.T) {
 		{"unknown purpose", true, false, brokerv1.RemoveStore_Purpose(900), nil, brokerv1.AccessEnding_RESULT_NOT_ENDED, 0},
 		{"refused", true, false, brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION, &fakes.Fault{Status: http.StatusForbidden}, brokerv1.AccessEnding_RESULT_NOT_ENDED, 1},
 		{"lost answer", true, false, brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION, &fakes.Fault{LoseAnswer: true}, brokerv1.AccessEnding_RESULT_NOT_KNOWN, 1},
-		{"rate limited with no retry budget", true, false, brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION, &fakes.Fault{Status: 403, Header: http.Header{"Retry-After": {"60"}}}, brokerv1.AccessEnding_RESULT_NOT_KNOWN, 1},
+		{"rate limited with no retry budget", true, false, brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION, &fakes.Fault{Status: 403, Header: &http.Header{"Retry-After": {"60"}}}, brokerv1.AccessEnding_RESULT_NOT_KNOWN, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, c, ref, env := endingPeer(t, tc.issued, tc.refresh)
@@ -224,7 +224,7 @@ func TestEndingWaitsForGitHubRateAdvice(t *testing.T) {
 			if tc.name == "primary reset" {
 				tc.header.Set("X-RateLimit-Reset", strconv.FormatInt(now.Unix()+tc.wait, 10))
 			}
-			env.Inject(fakes.HostGitHubAPI, fakes.Fault{Status: tc.status, Header: tc.header, Body: tc.body})
+			env.Inject(fakes.HostGitHubAPI, fakes.Fault{Status: tc.status, Header: &tc.header, Body: tc.body})
 			endingOrder(c, ref, brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION)
 			first := c.next()
 			if tc.wait == 0 {
@@ -265,7 +265,7 @@ func TestProviderAdviceNeverExtendsTheEndingDeadline(t *testing.T) {
 	c.p.c.Now = func() time.Time { return now }
 	window := time.Minute
 	c.p.c.EndingFor = &window
-	env.Inject(fakes.HostGitHubAPI, fakes.Fault{Status: 429, Header: http.Header{"Retry-After": {"86400"}}})
+	env.Inject(fakes.HostGitHubAPI, fakes.Fault{Status: 429, Header: &http.Header{"Retry-After": {"86400"}}})
 	endingOrder(c, ref, brokerv1.RemoveStore_PURPOSE_WORKSPACE_DELETION)
 	if c.next().GetRefusal() == nil {
 		t.Fatal("rate limit did not wait")
