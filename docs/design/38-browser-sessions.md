@@ -619,7 +619,7 @@ The gateway's part was written for an own browser host, which is now kelso's wor
 | `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
-| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract gets streams and loses `Token` and `View`; the program `kelso-browserd`, enrolment and the ways in for agents and people are still to come |
+| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract has streams and has lost `Token`, and `View` goes too; the program `kelso-browserd`, enrolment and the ways in for agents and people are still to come |
 | The profile is free when the host's lease has run out | gone for the worker too: only its confirmation frees the profile. The statement that it doesn't come back ends its sessions and frees its profiles, but has no page or command yet |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:

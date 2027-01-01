@@ -321,7 +321,8 @@ The worker brings the profile there and answers with the number it has reached.
 | gateway → worker | `EndView` | viewer → its streams close, it never comes back |
 | worker → gateway | `Events` | file sent or received, agent connected or disconnected |
 
-`Token` and `View` of the earlier draft go: the worker no longer hands out a secret or a link, because nobody connects to it.
+The worker hands out no secret and no link, because nobody connects to it. `View` of the earlier draft is still in the
+contract and goes with the person's way in.
 
 **`none` means that Docker has said that no container of that profile is left.** The worker says `unsure` while it can't
 tell, for example when Docker doesn't answer, and never says `none` from what it only remembers. A missing session never
@@ -541,7 +542,8 @@ gateway passes all but those about viewers, which it doesn't have yet. So does t
 
 ### Session tokens
 
-The gateway makes the token for the agent's CDP connection and stores only its hash, bound to the session and its number.
+The gateway makes the token for the agent's CDP connection (`kelso_cdp_…`) and stores only its hash, bound to the session and
+its number.
 CDP tools can't prove possession of a key (DPoP), so this is a **bearer token: whoever has it is the agent, for CDP, until
 control changes**. It opens nothing else at the gateway. Fetching a new one replaces the old one. It goes in the
 `Authorization` header; Playwright, Puppeteer and Playwright MCP all send one. Tools that take only an address may carry

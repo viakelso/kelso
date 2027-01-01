@@ -216,6 +216,10 @@ UPDATE browser_sessions SET state = @state, turn_at = sqlc.narg(turn_at), active
                             person_since = sqlc.narg(person_since), person_ms = @person_ms
 WHERE workspace_id = @workspace_id AND id = @id;
 
+-- name: BrowserSessionToken :exec
+-- The hash of a new token for the session's agent, in place of the one before.
+UPDATE browser_sessions SET agent_token = @token::bytea, agent_number = @number::bigint WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: BrowserSessionEnding :exec
 UPDATE browser_sessions SET state = 'ending', end_reason = @reason::text
 WHERE workspace_id = @workspace_id AND id = @id AND state NOT IN ('ending', 'ended');

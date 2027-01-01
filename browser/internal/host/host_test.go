@@ -274,9 +274,8 @@ func asked(h *Host) (n int) {
 	return n
 }
 
-func (r *real) Accepts(profile, token string) bool { return r.host().Accepts(profile, token) }
-func (r *real) Watching(string) bool               { return false }
-func (r *real) Tick()                              { r.host().Tick() }
+func (r *real) Watching(string) bool { return false }
+func (r *real) Tick()                { r.host().Tick() }
 
 func (r *real) MoveFile(profile string) {
 	e := &v1.Event{ProfileId: profile, SessionId: r.Running(profile),
@@ -417,15 +416,13 @@ func (w *wire) quiet() {
 	}
 }
 
-// token asks for one, and returns "" if the host refuses.
-func (w *wire) token(request uint64, profile string, number uint64) string {
+// opens asks for the agent's stream. Its refusal says what the host thinks: LIMIT is that it would be let in, for this
+// connection has no streams.
+func (w *wire) opens(stream uint64, profile string, number uint64) v1.Closed_Reason {
 	w.Helper()
-	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Token{Token: &v1.TokenRequest{RequestId: request, Profile: &v1.Held{ProfileId: profile, Number: number}}}})
-	a := w.next("an answer about a token", func(f *v1.HostFrame) bool { return f.GetToken() != nil }).GetToken()
-	if (a.GetToken() == "") != (a.GetFailure() == v1.Failure_FAILURE_NUMBER) {
-		w.Errorf("the answer %v", a)
-	}
-	return a.GetToken()
+	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Open{Open: &v1.Open{StreamId: stream, Kind: v1.Open_KIND_CDP,
+		Profile: &v1.Held{ProfileId: profile, Number: number}}}})
+	return w.next("a refusal", func(f *v1.HostFrame) bool { return f.GetRefused() != nil }).GetRefused().GetReason()
 }
 
 func (w *wire) runs(profile string, number uint64, session string) {
@@ -593,21 +590,20 @@ func TestHelloPresence(t *testing.T) {
 	}
 }
 
-// A browser that ends by itself ends its session, and its token.
+// A browser that ends by itself ends its session, and nobody gets a stream to it.
 func TestBrowserEndsByItself(t *testing.T) {
 	w := newWire(t, nil)
 	w.runs("p", 1, "a")
-	token := w.token(1, "p", 1)
-	if !w.h.Accepts("p", token) || w.h.Accepts("p", "") || w.h.Accepts("q", token) {
-		t.Errorf("the token %q", token)
+	if p, q := w.opens(1, "p", 1), w.opens(2, "q", 1); p != v1.Closed_REASON_LIMIT || q != v1.Closed_REASON_NUMBER {
+		t.Errorf("while it runs: %v, for another profile %v", p, q)
 	}
 	w.mu.Lock()
 	b := w.browsers["p"]
 	w.mu.Unlock()
 	b.gone()
 	w.reached("p", 1, v1.Failure_FAILURE_GONE)
-	if w.h.Accepts("p", token) {
-		t.Error("its token goes on")
+	if got := w.opens(3, "p", 1); got != v1.Closed_REASON_NUMBER {
+		t.Errorf("after its end: %v", got)
 	}
 }
 
@@ -652,24 +648,14 @@ func TestEmptyProfile(t *testing.T) {
 func TestIdle(t *testing.T) {
 	w := newWire(t, nil)
 	w.runs("p", 1, "a")
-	token := w.token(1, "p", 1)
-	idle := func(after time.Duration) time.Duration {
-		w.clock.Advance(after)
+	for i := range 2 {
+		w.clock.Advance(renewEvery)
 		w.h.Tick()
 		r := w.next("a question", func(f *v1.HostFrame) bool { return f.GetRenew() != nil }).GetRenew()
 		w.tell(yes(r.GetRequestId()))
-		return r.GetIdle().AsDuration()
-	}
-	if got := idle(renewEvery); got != renewEvery {
-		t.Errorf("idle for %v", got)
-	}
-	w.h.Accepts("p", "another")
-	if got := idle(renewEvery); got != 2*renewEvery {
-		t.Errorf("after a wrong token: %v", got)
-	}
-	w.h.Accepts("p", token)
-	if got := idle(renewEvery); got != renewEvery {
-		t.Errorf("after a use: %v", got)
+		if got, want := r.GetIdle().AsDuration(), time.Duration(i+1)*renewEvery; got != want {
+			t.Errorf("idle for %v, want %v", got, want)
+		}
 	}
 }
 
@@ -754,13 +740,12 @@ func TestLeases(t *testing.T) {
 	w.clock.Advance(browserhost.Lease - time.Second)
 	w.h.Tick()
 	w.quiet()
-	token := w.token(1, "p", 1)
-	if !w.h.Accepts("p", token) {
-		t.Error("it ended before its lease")
+	if got := w.opens(1, "p", 1); got != v1.Closed_REASON_LIMIT {
+		t.Errorf("before its lease ends: %v", got)
 	}
 	w.clock.Advance(time.Second)
-	if w.h.Accepts("p", token) { // no Tick has noticed yet
-		t.Error("it is used after its lease")
+	if got := w.opens(2, "p", 1); got != v1.Closed_REASON_ENDED { // no Tick has noticed yet
+		t.Errorf("after its lease: %v", got)
 	}
 }
 
@@ -802,24 +787,8 @@ func TestQuestionsWithoutAnswers(t *testing.T) {
 		}
 	}
 	w.quiet()
-	if n := w.starts(); n != 1 || w.token(1, "p", 1) == "" {
+	if n := w.starts(); n != 1 || w.opens(1, "p", 1) != v1.Closed_REASON_LIMIT {
 		t.Errorf("%d started, and the last one doesn't run any more", n)
-	}
-}
-
-func TestTokenRefused(t *testing.T) {
-	w := newWire(t, nil)
-	w.runs("p", 1, "a")
-	w.runs("p", 2, "a")
-	if w.token(1, "p", 1) != "" || w.token(2, "p", 3) != "" || w.token(3, "q", 1) != "" {
-		t.Error("a token for another number or profile")
-	}
-	person := want("p", 3, "a")
-	person.GetWant().GetRunning().Control = &v1.Running_ViewerId{ViewerId: "v"}
-	w.tell(person)
-	w.reached("p", 3, 0)
-	if w.token(4, "p", 3) != "" {
-		t.Error("a token while a person has control")
 	}
 }
 

@@ -66,8 +66,10 @@ type gatewayProfile struct {
 type session struct {
 	id, profile string
 	state       State
-	started     bool // a browser has run for it
-	lost        bool // its access is gone
+	started     bool   // a browser has run for it
+	lost        bool   // its access is gone
+	token       string // the agent's, for number
+	number      uint64
 }
 
 type pending struct {
@@ -225,14 +227,6 @@ func (g *FakeGateway) handle(f *v1.HostFrame) {
 		g.say(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: r}})
 		if lost != nil && lost.lost {
 			g.end(lost)
-		}
-	case *v1.HostFrame_Token:
-		if p := g.pending[f.Token.GetRequestId()]; p != nil {
-			delete(g.pending, f.Token.GetRequestId())
-			if t := f.Token.GetToken(); t != "" && (g.profiles[p.profile].want.GetNumber() == p.number || g.wrong == givesEarlierToken) {
-				p.answer <- t
-			}
-			close(p.answer)
 		}
 	case *v1.HostFrame_View:
 		if p := g.pending[f.View.GetRequestId()]; p != nil {
@@ -451,16 +445,24 @@ func (g *FakeGateway) Lose(id string) {
 // Token implements Gateway.
 func (g *FakeGateway) Token(session string) (string, error) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	s := g.sessions[session]
 	p := g.profiles[s.profile]
 	if s.state != Agent || p.want.GetRunning().GetAgent() == nil {
-		g.mu.Unlock()
 		return "", errors.New("the agent isn't in control")
 	}
-	held := &v1.Held{ProfileId: s.profile, Number: p.want.GetNumber()}
-	return g.request(held, func(id uint64) *v1.GatewayFrame {
-		return &v1.GatewayFrame{Frame: &v1.GatewayFrame_Token{Token: &v1.TokenRequest{RequestId: id, Profile: held}}}
-	})
+	s.token, s.number = rand.Text(), p.want.GetNumber()
+	return s.token, nil
+}
+
+// Accepts implements Gateway.
+func (g *FakeGateway) Accepts(profile, token string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	p := g.profiles[profile]
+	s := p.current
+	return s != nil && s.state == Agent && p.want.GetRunning().GetAgent() != nil && s.token != "" && s.token == token &&
+		(s.number == p.want.GetNumber() || g.wrong == takesEarlierToken)
 }
 
 // View implements Gateway.

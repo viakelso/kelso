@@ -30,7 +30,6 @@ var cases = []struct {
 	{name: "a hand-over crosses an end", run: handOverCrossesEnd},
 	{name: "two tokens at once", run: twoTokensAtOnce},
 	{name: "a token crosses a hand-over", run: tokenCrossesHandOver},
-	{name: "a token from before a person had control", run: tokenFromBeforeAPerson},
 	{name: "no lease before the first answer", run: noLeaseBeforeAnswer},
 	{name: "a lease counts from the question", run: leaseCountsFromQuestion},
 	{name: "a lease is too long", run: leaseTooLong},
@@ -90,12 +89,12 @@ func oneAfterTheOther(w *world) {
 func tokenEndsWithControl(w *world) {
 	s := w.open(w.p)
 	old := w.token(s)
-	if !w.host.Accepts(w.p, old) {
+	if !w.gw.Accepts(w.p, old) {
 		w.Fatal("a new token isn't accepted")
 	}
 	w.gw.TakeOver(s, "viewer")
 	w.state(s, Person)
-	if w.host.Accepts(w.p, old) {
+	if w.gw.Accepts(w.p, old) {
 		w.Error("the agent's token works while a person has control")
 	}
 	if _, err := w.gw.Token(s); err == nil {
@@ -103,10 +102,10 @@ func tokenEndsWithControl(w *world) {
 	}
 	w.gw.HandBack(s)
 	w.state(s, Agent)
-	if w.host.Accepts(w.p, old) {
+	if w.gw.Accepts(w.p, old) {
 		w.Error("the old token works again after handing back")
 	}
-	if !w.host.Accepts(w.p, w.token(s)) {
+	if !w.gw.Accepts(w.p, w.token(s)) {
 		w.Error("the new token isn't accepted")
 	}
 	if got := w.host.Running(w.p); got != s {
@@ -133,12 +132,15 @@ func earlierStateComesLate(w *world) {
 	tok := w.token(b)
 	w.link.toHost.forge(w, old)
 	w.link.toHost.forge(w, stopped)
-	w.token(b) // comes after them
+	w.told()
 	if got := w.host.Running(w.p); got != b {
 		w.Errorf("%q runs, want %q", got, b)
 	}
-	if w.host.Accepts(w.p, tok) {
-		w.Error("the token before the last one still works")
+	if !w.gw.Accepts(w.p, tok) {
+		w.Error("the token doesn't work any more")
+	}
+	if next := w.token(b); w.gw.Accepts(w.p, tok) || !w.gw.Accepts(w.p, next) {
+		w.Error("a new token doesn't replace the one before")
 	}
 	w.state(b, Agent)
 }
@@ -147,13 +149,9 @@ func oneNumberTwoContents(w *world) {
 	s := w.open(w.p)
 	other := proto.CloneOf(w.link.toHost.last(w, w.wanted(s)))
 	other.GetWant().GetRunning().SessionId = "other"
-	tok := w.token(s)
 	w.link.toGateway.stop()
 	w.link.toHost.forge(w, other)
 	w.until("the browser stops before the gateway knows", func() bool { return w.host.Running(w.p) == "" })
-	if w.host.Accepts(w.p, tok) {
-		w.Error("the token still works")
-	}
 	conflict := w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetReached().GetFailure() != 0 })
 	if got := conflict.GetReached().GetFailure(); got != v1.Failure_FAILURE_CONFLICT {
 		w.Errorf("answered %v", got)
@@ -183,62 +181,30 @@ func handOverCrossesEnd(w *world) {
 
 func twoTokensAtOnce(w *world) {
 	s := w.open(w.p)
-	w.link.toHost.stop()
 	got := make(chan string, 2)
 	for range 2 {
 		go func() { t, _ := w.gw.Token(s); got <- t }()
 	}
-	w.link.toHost.next(w)
-	w.link.toHost.next(w)
-	w.link.toHost.free()
-	if a, b := <-got, <-got; w.host.Accepts(w.p, a) == w.host.Accepts(w.p, b) {
-		w.Errorf("of two tokens, %q and %q, not exactly one works", a, b)
+	if a, b := <-got, <-got; w.gw.Accepts(w.p, a) == w.gw.Accepts(w.p, b) {
+		w.Error("of two tokens, not exactly one works")
 	}
 }
 
+// The token ends with the gateway's decision, not only once the host has confirmed who has control.
 func tokenCrossesHandOver(w *world) {
 	s := w.open(w.p)
+	tok := w.token(s)
 	w.heard()
 	w.link.toGateway.stop()
-	type result struct {
-		token string
-		err   error
-	}
-	got := make(chan result, 1)
-	go func() { t, err := w.gw.Token(s); got <- result{t, err} }()
-	made := w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetToken() != nil }).GetToken().GetToken()
 	w.gw.TakeOver(s, "viewer")
-	w.until("the token ends", func() bool { return !w.host.Accepts(w.p, made) })
+	if w.gw.Accepts(w.p, tok) {
+		w.Error("the agent's token works after a person has taken over")
+	}
+	if _, err := w.gw.Token(s); err == nil {
+		w.Error("the agent gets a token after a person has taken over")
+	}
 	w.link.toGateway.free()
-	if r := <-got; r.err == nil {
-		w.Errorf("a token of the control before was handed out")
-	}
 	w.state(s, Person)
-}
-
-// The agent has control again when the token comes, but the host has ended that token.
-func tokenFromBeforeAPerson(w *world) {
-	s := w.open(w.p)
-	w.heard()
-	w.link.toGateway.stop()
-	got := make(chan error, 1)
-	go func() { _, err := w.gw.Token(s); got <- err }()
-	w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetToken() != nil })
-	// The host's word on each change overtakes the token.
-	number := w.link.toHost.last(w, w.wanted(s)).GetWant().GetNumber()
-	word := func(n uint64) {
-		w.link.toGateway.forge(w, w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetReached().GetNumber() == n }))
-	}
-	w.gw.TakeOver(s, "viewer")
-	word(number + 1)
-	w.state(s, Person)
-	w.gw.HandBack(s)
-	word(number + 2)
-	w.state(s, Agent)
-	w.link.toGateway.free()
-	if <-got == nil {
-		w.Error("a token was handed out that the host has ended")
-	}
 }
 
 func renewed(f *v1.GatewayFrame) bool { return f.GetRenewed() != nil }
@@ -428,7 +394,7 @@ func unaskedLease(w *world) {
 		} {
 			w.link.toHost.forge(w, &v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: r}})
 		}
-		w.token(s) // comes after them
+		w.told()
 		if got := w.host.LeaseEnd(w.p); !got.Equal(end) || w.host.Running(w.p) != s {
 			w.Errorf("%s: the lease ends at %v, before at %v", when, got, end)
 		}
@@ -471,7 +437,7 @@ func leaseCrossesTwoHandOvers(w *world) {
 	w.link.toHost.forge(w, w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetWant().GetNumber() == number+2 }))
 	w.link.toHost.forge(w, &v1.GatewayFrame{Frame: &v1.GatewayFrame_Renewed{Renewed: &v1.RenewResult{RequestId: old}}})
 	w.link.toHost.free()
-	w.token(s) // comes after them
+	w.told()
 	w.state(s, Agent)
 	w.leased(w.p)
 	if got := w.host.Running(w.p); got != s {
@@ -515,12 +481,15 @@ func hostCutOff(w *world) {
 	tok := w.token(a)
 	w.link.drop()
 	w.gw.End(a)
+	if w.gw.Accepts(w.p, tok) {
+		w.Error("the token works after the session's end, while its browser runs")
+	}
 	w.advance(Lease - time.Second)
 	if sa, sb := w.gw.State(a), w.gw.State(b); sa != Ending || sb != Waiting || w.host.Running(w.p) != a {
 		w.Errorf("before the lease ends: %s and %s, %q runs", sa, sb, w.host.Running(w.p))
 	}
 	w.advance(time.Second)
-	if got := w.host.Running(w.p); got != "" || w.host.Accepts(w.p, tok) {
+	if got := w.host.Running(w.p); got != "" {
 		w.Errorf("%q runs after the lease", got)
 	}
 	w.advance(Lease)
@@ -542,7 +511,7 @@ func hostRestarts(w *world) {
 	w.host.Restart() // nothing else ends the connection
 	w.state(a, Ended)
 	w.state(b, Agent)
-	if got := w.host.Running(w.p); got != b || w.host.Accepts(w.p, tok) {
+	if got := w.host.Running(w.p); got != b || w.gw.Accepts(w.p, tok) {
 		w.Errorf("%q runs", got)
 	}
 }
@@ -662,7 +631,7 @@ func gatewayRestarts(w *world) {
 	w.advance(renewEvery)
 	w.leased(w.p)
 	w.state(a, Agent)
-	if w.host.Running(w.p) != a || !w.host.Accepts(w.p, tok) {
+	if w.host.Running(w.p) != a || !w.gw.Accepts(w.p, tok) {
 		w.Error("the session doesn't go on")
 	}
 	// It still knows how long the browser can run.
@@ -725,7 +694,6 @@ func forgedAnswers(w *world) {
 		{Frame: &v1.HostFrame_Reached{Reached: &v1.Reached{ProfileId: w.p, Number: number + 1}}},
 		{Frame: &v1.HostFrame_Reached{Reached: &v1.Reached{ProfileId: w.p, Number: number - 1, Failure: v1.Failure_FAILURE_GONE}}},
 		{Frame: &v1.HostFrame_Reached{Reached: &v1.Reached{ProfileId: "none", Number: number}}},
-		{Frame: &v1.HostFrame_Token{Token: &v1.TokenResult{RequestId: 1 << 40, Result: &v1.TokenResult_Token{Token: "x"}}}},
 		{Frame: &v1.HostFrame_View{View: &v1.ViewResult{RequestId: 1 << 40, Result: &v1.ViewResult_Link{Link: "x"}}}},
 		{Frame: &v1.HostFrame_Events{Events: &v1.Events{Events: []*v1.Event{{Sequence: 1 << 40, ProfileId: "none"}}}}},
 		{},
@@ -842,7 +810,7 @@ func restoredWithoutEvents(w *world) {
 	restore := w.gw.Backup()
 	w.heard()
 	w.link.toHost.last(w, func(f *v1.GatewayFrame) bool { return f.GetEventsStored().GetSequence() == 2 })
-	w.token(w.open(w.q)) // the host has handled that
+	w.told()
 	restore()
 	w.host.MoveFile(w.p)
 	w.until("the third is stored", func() bool { return slices.Contains(w.gw.Stored(), 3) })
@@ -882,7 +850,7 @@ func viewerEndsAlone(w *world) {
 	if err := w.gw.View(w.p, "told"); err == nil {
 		w.Error("an ended viewer came back")
 	}
-	if !w.host.Watching("stays") || !w.host.Accepts(w.p, tok) || w.host.Running(w.p) != s {
+	if !w.host.Watching("stays") || !w.gw.Accepts(w.p, tok) || w.host.Running(w.p) != s {
 		w.Error("more ended than the two viewers")
 	}
 	w.gw.End(s)

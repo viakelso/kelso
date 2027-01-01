@@ -333,6 +333,8 @@ type Querier interface {
 	BrowserSessionInsert(ctx context.Context, arg BrowserSessionInsertParams) error
 	BrowserSessionQueue(ctx context.Context, now time.Time, approvalID *string, workspaceID string, iD string) (int64, error)
 	BrowserSessionSet(ctx context.Context, arg BrowserSessionSetParams) error
+	// The hash of a new token for the session's agent, in place of the one before.
+	BrowserSessionToken(ctx context.Context, token []byte, number int64, workspaceID string, iD string) error
 	BrowserSessionsForgetAsked(ctx context.Context, workspaceID string, before time.Time) error
 	// Ends the sessions whose approval has ended without opening them, or only the one with this id.
 	BrowserSessionsNotApproved(ctx context.Context, now time.Time, workspaceID string, iD *string) error

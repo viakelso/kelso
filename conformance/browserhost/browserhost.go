@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/pkg/clock"
 )
 
@@ -49,8 +50,10 @@ type Gateway interface {
 	HandBack(session string)
 	// Lose takes away the access behind a session or viewer, without telling anybody. The next renewal finds out.
 	Lose(sessionOrViewer string)
-	// Token fetches a token for the session's agent.
+	// Token makes a token for the session's agent.
 	Token(session string) (string, error)
+	// Accepts reports whether an agent with this token may use the profile's browser now.
+	Accepts(profile, token string) bool
 	// View lets a new viewer watch, EndView ends one.
 	View(profile, viewer string) error
 	EndView(viewer string)
@@ -73,8 +76,6 @@ type Host interface {
 	LeaseEnd(profile string) time.Time
 	// Asked is how many questions about leases it still keeps an answer's place for.
 	Asked() int
-	// Accepts reports whether an agent with this token may use the profile's browser now.
-	Accepts(profile, token string) bool
 	Watching(viewer string) bool
 	// MoveFile makes an event, of the session whose browser runs. It waits until the gateway has confirmed the host's memory.
 	MoveFile(profile string)
@@ -119,7 +120,7 @@ const (
 	takesLateYes         = "host starts a browser again on a late yes"
 	takesEarlierAnswer   = "host takes an answer for an earlier number"
 	renewsEarlierNumber  = "gateway renews an earlier number"
-	givesEarlierToken    = "gateway hands out a token for an earlier number"
+	takesEarlierToken    = "gateway takes a token of an earlier number"
 	confirmsRefused      = "gateway confirms an event it refused"
 	refusesGap           = "gateway refuses events after a gap"
 	refusesLostSession   = "gateway refuses an event of a session it has lost"
@@ -159,6 +160,7 @@ type world struct {
 	link  *link
 	host  Host
 	p, q  string // the profiles
+	asked uint64 // by told
 }
 
 func (w *world) advance(d time.Duration) {
@@ -207,6 +209,15 @@ func (w *world) token(session string) string {
 		w.Fatalf("no token for %s: %v", session, err)
 	}
 	return tok
+}
+
+// told waits until the host has handled everything that it was sent, by its refusal of a stream that comes after it.
+func (w *world) told() {
+	w.Helper()
+	w.asked++
+	id := 1<<40 + w.asked
+	w.link.toHost.forge(w, &v1.GatewayFrame{Frame: &v1.GatewayFrame_Open{Open: &v1.Open{StreamId: id, Kind: v1.Open_KIND_CDP, Profile: &v1.Held{ProfileId: "none"}}}})
+	w.link.toGateway.last(w, func(f *v1.HostFrame) bool { return f.GetRefused().GetStreamId() == id })
 }
 
 // heard waits until the gateway has handled everything the host said, by an event that comes after it.

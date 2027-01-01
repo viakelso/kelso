@@ -516,6 +516,8 @@ type BrowserSession struct {
 	PersonSince   *time.Time
 	PersonMs      int64
 	EndedAt       *time.Time
+	AgentToken    []byte
+	AgentNumber   *int64
 }
 
 type CallStart struct {

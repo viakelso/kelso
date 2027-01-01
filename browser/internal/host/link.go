@@ -226,10 +226,6 @@ func (h *Host) handle(c *conn, f *v1.GatewayFrame) error {
 		return h.want(f.Want)
 	case *v1.GatewayFrame_Renewed:
 		h.renewed(f.Renewed)
-	case *v1.GatewayFrame_Token:
-		if c.first(f.Token.GetRequestId()) {
-			h.token(f.Token)
-		}
 	case *v1.GatewayFrame_View:
 		if c.first(f.View.GetRequestId()) { // nobody can watch yet
 			h.mu.Lock()
@@ -253,7 +249,7 @@ func (h *Host) handle(c *conn, f *v1.GatewayFrame) error {
 	return nil
 }
 
-// first reports whether a request is new. A repeated one would replace the token that was just handed out.
+// first reports whether a request is new.
 func (c *conn) first(request uint64) bool {
 	if request <= c.seen {
 		return false

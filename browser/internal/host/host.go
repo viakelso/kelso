@@ -7,9 +7,6 @@ package host
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -111,7 +108,6 @@ type run struct {
 	browser            backend.Browser
 	lines              *journal.Session
 	moved              time.Duration        // the end that the browser knows
-	token              [sha256.Size]byte    // the hash of the agent's token; zero: none
 	streams            map[*stream]struct{} // a stream's id is its connection's, so two can have one id
 	cdp                int                  // CDP streams among them
 	view               view                 // its viewers at Neko
@@ -342,7 +338,7 @@ func (h *Host) want(w *v1.Want) error {
 		switch {
 		case r == nil:
 		case r.session == session && !r.over && hosts:
-			goesOn, r.token = true, [sha256.Size]byte{}
+			goesOn = true
 			r.closeStreams(w.GetNumber(), v1.Closed_REASON_NUMBER) // nothing is carried over a hand-over
 		default:
 			r.stop()
@@ -467,7 +463,7 @@ func (h *Host) confirmed(n uint64) error {
 
 // stop ends a browser: nothing of it is of use from now on, and settle ends it. The caller holds h.mu.
 func (r *run) stop() {
-	r.over, r.token, r.questions = true, [sha256.Size]byte{}, nil
+	r.over, r.questions = true, nil
 	r.closeStreams(0, v1.Closed_REASON_ENDED)
 }
 
@@ -707,46 +703,6 @@ func (h *Host) renewed(a *v1.RenewResult) {
 		}
 		return
 	}
-}
-
-// token makes a new token for the agent in control. Only its hash stays here.
-func (h *Host) token(t *v1.TokenRequest) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	a := &v1.TokenResult{RequestId: t.GetRequestId(), Result: &v1.TokenResult_Failure{Failure: v1.Failure_FAILURE_NUMBER}}
-	if p := h.profiles[t.GetProfile().GetProfileId()]; p != nil && p.want.GetNumber() == t.GetProfile().GetNumber() && p.agent() != nil {
-		token := rand.Text()
-		p.run.token = sha256.Sum256([]byte(token))
-		a.Result = &v1.TokenResult_Token{Token: token}
-	}
-	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Token{Token: a}})
-}
-
-// agent is the browser that an agent may use now, nil for none. The caller holds h.mu.
-func (p *profile) agent() *run {
-	if r := p.run; r != nil && !r.over && r.browser != nil && r.session == p.want.GetRunning().GetSessionId() && p.want.GetRunning().GetAgent() != nil {
-		return r
-	}
-	return nil
-}
-
-// Accepts reports whether whoever has this token may use the profile's browser now. If so, it counts as used.
-func (h *Host) Accepts(profile, token string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	p := h.profiles[profile]
-	if p == nil {
-		return false
-	}
-	r, got := p.agent(), sha256.Sum256([]byte(token))
-	if r == nil || r.token == [sha256.Size]byte{} || h.cfg.Now() >= r.until {
-		return false
-	}
-	if subtle.ConstantTimeCompare(r.token[:], got[:]) != 1 {
-		return false
-	}
-	r.used = h.cfg.Now()
-	return true
 }
 
 // Report keeps an event about a profile until the gateway has it. Whoever caused it hears of success only after that. It

@@ -64,6 +64,12 @@ func (g *gateway) Token(session string) (string, error) {
 	return g.s().Token(g.ctx, g.agents[session], session)
 }
 
+func (g *gateway) Accepts(profile, token string) bool {
+	id := deref(g.wanted(profile).SessionID)
+	a, err := g.s().byToken(g.ctx, id, token)
+	return err == nil && a.con == profile
+}
+
 func (g *gateway) View(string, string) error { return kelso.New("not_found", "viewers") }
 func (g *gateway) EndView(string)            {}
 

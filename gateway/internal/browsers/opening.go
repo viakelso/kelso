@@ -3,6 +3,9 @@ package browsers
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -535,49 +538,79 @@ func (s *Service) Close(ctx context.Context, p core.Principal, id string) error 
 	return s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error { return p.end(b, "closed") })
 }
 
-// Token fetches a new token for a session from its host. It replaces the one before. Nothing here stores it.
+// TokenPrefix begins every token that an agent connects to its browser with.
+const TokenPrefix = "kelso_cdp_" //nolint:gosec // G101: only how it begins
+
+// Token makes a new token with which the session's agent connects to its browser. It replaces the one before, and ends when
+// control changes. Only its hash is stored.
 func (s *Service) Token(ctx context.Context, p core.Principal, id string) (string, error) {
-	var host, con string
-	var number int64
-	lost := ""
+	tok, lost := TokenPrefix+rand.Text()+rand.Text(), ""
 	if err := s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) (err error) {
-		if err := p.agentHas(b); err != nil {
+		if lost, err = p.agentMay(b); err != nil || lost != "" {
 			return err
 		}
-		if lost, err = p.lost(b); err != nil {
-			return err
-		}
-		if lost != "" {
-			return p.end(b, lost)
-		}
-		host, con, number = deref(p.con.BrowserHostID), p.con.ID, p.row.Number
-		return nil
+		sum := sha256.Sum256([]byte(tok))
+		return p.q.BrowserSessionToken(p.ctx, sum[:], p.row.Number, b.WorkspaceID, b.ID)
 	}); err != nil {
 		return "", err
 	}
 	if lost != "" {
 		return "", kelso.New(problem.PolicyDenied, "the browser session ends: "+lost)
 	}
-	tok, connection, err := s.line(host).token(ctx, con, number)
-	if err != nil {
+	return tok, nil
+}
+
+// agentMay refuses unless the session's agent has control now. If its access is gone, it ends the session and says why.
+func (p *profile) agentMay(b *store.BrowserSession) (lost string, err error) {
+	if err := p.agentHas(b); err != nil {
 		return "", err
 	}
-	// Control may have changed while the host answered, or the host may have connected to another gateway.
-	if err := s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error {
-		if err := p.agentHas(b); err != nil {
+	if lost, err = p.lost(b); err != nil || lost == "" {
+		return "", err
+	}
+	return lost, p.end(b, lost)
+}
+
+// access is what an agent's token opens: the browser of a profile, at one number of its wanted state.
+type access struct {
+	host, con string
+	number    int64
+}
+
+// byToken is what a token for the session id opens. Whoever has the token is the agent, so it is refused in one way,
+// whatever is wrong with it, and nobody waits for a profile's lock because of a guess.
+func (s *Service) byToken(ctx context.Context, id, token string) (a access, err error) {
+	sum := sha256.Sum256([]byte(token))
+	fits := func(b store.BrowserSession) bool { return subtle.ConstantTimeCompare(b.AgentToken, sum[:]) == 1 }
+	no := kelso.New(problem.Unauthenticated, "the token opens no browser; fetch a new one")
+	con, lost := "", ""
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		rows, err := q.BrowserSessionGet(ctx, string(s.cfg.Workspace), id)
+		if err != nil {
 			return err
 		}
-		if p.row.Number != number {
-			return kelso.New(problem.Conflict, "control of the browser changed; fetch a token again")
+		if len(rows) != 1 || !fits(rows[0]) {
+			return no
 		}
-		if p.hostConnection != connection {
-			return kelso.New(problem.Transient, "the browser host connected anew; fetch a token again")
-		}
+		con = rows[0].ConnectionID
 		return nil
 	}); err != nil {
-		return "", err
+		return a, err
 	}
-	return tok, nil
+	if err := s.change(ctx, con, func(p *profile) (err error) {
+		if p.cur == nil || p.cur.ID != id || !fits(*p.cur) || p.cur.AgentNumber == nil || *p.cur.AgentNumber != p.row.Number {
+			return no
+		}
+		a = access{host: deref(p.con.BrowserHostID), con: con, number: p.row.Number}
+		lost, err = p.agentMay(p.cur)
+		return err
+	}); err != nil {
+		return access{}, err
+	}
+	if lost != "" {
+		return access{}, no
+	}
+	return a, nil
 }
 
 // agentHas refuses unless the host has confirmed that the session's agent has control, and nothing else is wanted since.

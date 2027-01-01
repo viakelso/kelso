@@ -1829,7 +1829,7 @@ func (q *Queries) BrowserSessionForget(ctx context.Context, workspaceID string, 
 }
 
 const browserSessionGet = `-- name: BrowserSessionGet :many
-SELECT workspace_id, id, connection_id, place, family_id, work_session_id, approval_id, purpose, start_url, length_s, state, end_reason, created_at, queued_at, turn_at, active_at, person_since, person_ms, ended_at FROM browser_sessions WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, connection_id, place, family_id, work_session_id, approval_id, purpose, start_url, length_s, state, end_reason, created_at, queued_at, turn_at, active_at, person_since, person_ms, ended_at, agent_token, agent_number FROM browser_sessions WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) BrowserSessionGet(ctx context.Context, workspaceID string, iD string) ([]BrowserSession, error) {
@@ -1861,6 +1861,8 @@ func (q *Queries) BrowserSessionGet(ctx context.Context, workspaceID string, iD 
 			&i.PersonSince,
 			&i.PersonMs,
 			&i.EndedAt,
+			&i.AgentToken,
+			&i.AgentNumber,
 		); err != nil {
 			return nil, err
 		}
@@ -1953,6 +1955,21 @@ func (q *Queries) BrowserSessionSet(ctx context.Context, arg BrowserSessionSetPa
 	return err
 }
 
+const browserSessionToken = `-- name: BrowserSessionToken :exec
+UPDATE browser_sessions SET agent_token = $1::bytea, agent_number = $2::bigint WHERE workspace_id = $3 AND id = $4
+`
+
+// The hash of a new token for the session's agent, in place of the one before.
+func (q *Queries) BrowserSessionToken(ctx context.Context, token []byte, number int64, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, browserSessionToken,
+		token,
+		number,
+		workspaceID,
+		iD,
+	)
+	return err
+}
+
 const browserSessionsForgetAsked = `-- name: BrowserSessionsForgetAsked :exec
 DELETE FROM browser_sessions WHERE workspace_id = $1 AND state = 'asked' AND created_at < $2::timestamptz
 `
@@ -1977,7 +1994,7 @@ func (q *Queries) BrowserSessionsNotApproved(ctx context.Context, now time.Time,
 }
 
 const browserSessionsQueued = `-- name: BrowserSessionsQueued :many
-SELECT s.workspace_id, s.id, s.connection_id, s.place, s.family_id, s.work_session_id, s.approval_id, s.purpose, s.start_url, s.length_s, s.state, s.end_reason, s.created_at, s.queued_at, s.turn_at, s.active_at, s.person_since, s.person_ms, s.ended_at FROM browser_sessions s
+SELECT s.workspace_id, s.id, s.connection_id, s.place, s.family_id, s.work_session_id, s.approval_id, s.purpose, s.start_url, s.length_s, s.state, s.end_reason, s.created_at, s.queued_at, s.turn_at, s.active_at, s.person_since, s.person_ms, s.ended_at, s.agent_token, s.agent_number FROM browser_sessions s
 JOIN browser_profiles p ON p.workspace_id = s.workspace_id AND p.connection_id = s.connection_id
 WHERE s.workspace_id = $1 AND s.connection_id = $2 AND s.state = 'waiting'
   AND s.id IS DISTINCT FROM p.session_id
@@ -2014,6 +2031,8 @@ func (q *Queries) BrowserSessionsQueued(ctx context.Context, workspaceID string,
 			&i.PersonSince,
 			&i.PersonMs,
 			&i.EndedAt,
+			&i.AgentToken,
+			&i.AgentNumber,
 		); err != nil {
 			return nil, err
 		}

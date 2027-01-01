@@ -185,6 +185,38 @@ func TestCDPStream(t *testing.T) {
 	}
 }
 
+// How long the agent has sent nothing is what the gateway ends an idle session by. Without it, one that is at work would lose
+// its browser.
+func TestAgentsCommandsAreUse(t *testing.T) {
+	g, m := connected(t)
+	p, _ := g.Profiles()
+	session := g.Open(p)
+	until(t, g, session, browserhost.Agent)
+	st, err := g.OpenCDP(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle := func() time.Duration {
+		h := m.real.host()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.cfg.Now() - h.profiles[p].run.used
+	}
+	m.clock.Advance(time.Minute)
+	if got := idle(); got != time.Minute {
+		t.Errorf("idle for %v with a stream that says nothing", got)
+	}
+	if err := st.Send([]byte(`{"id":1,"method":"Page.enable"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Receive(); err != nil {
+		t.Fatal(err)
+	}
+	if got := idle(); got != 0 {
+		t.Errorf("idle for %v after a command", got)
+	}
+}
+
 // A command that is being written down when control moves never reaches the browser: the hand-over is acknowledged
 // only once the old stream can send nothing more, also if the journal lets the command go only after that.
 func TestHandOverFencesACommand(t *testing.T) {
@@ -347,4 +379,6 @@ func TestOpenRefused(t *testing.T) {
 	w.reached("p", 2, 0)
 	w.tell(open(4, 2))
 	refused(v1.Closed_REASON_CONTROL)
+	w.tell(open(5, 1))
+	refused(v1.Closed_REASON_NUMBER)
 }
