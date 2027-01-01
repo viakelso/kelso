@@ -32,7 +32,7 @@ type place struct {
 	failed map[string]error // those that failed the last time they were tried
 }
 
-// Each calls do for every row of page, which returns the next ids in order, all greater than after, or none. Its error names the
+// Each calls do for every row of page, which returns the next ids behind after, in an order that stays the same, or none. Its error names the
 // rows that failed, also in an earlier round, until they are tried again or are gone.
 func (r *Rows) Each(ctx context.Context, wsp ids.WorkspaceID, page func(ctx context.Context, after string) ([]string, error),
 	do func(ctx context.Context, id string) error) error {

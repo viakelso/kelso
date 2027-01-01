@@ -96,19 +96,21 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'approved' AND expi
   AND kelso_lease_live(@executor::text);
 
 -- name: ApprovalDueExpiry :many
--- Open approvals past their expiry (sweeps), from an id on, so that one that can't be ended isn't read again and again.
-SELECT id FROM approvals
-WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved') AND expires_at <= @now AND id > @after
-ORDER BY id
+-- Open approvals past their expiry (sweeps), the oldest first and from one on, so that one that can't be ended isn't read again and again.
+SELECT o.id FROM approvals o
+WHERE o.workspace_id = @workspace_id AND o.status IN ('pending', 'approved') AND o.expires_at <= @now
+  AND (@after::text = '' OR (o.expires_at, o.id) > (SELECT a.expires_at, a.id FROM approvals a WHERE a.workspace_id = @workspace_id AND a.id = @after))
+ORDER BY o.expires_at, o.id
 LIMIT @lim;
 
 -- name: ApprovalsFromBefore :many
 -- Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
--- app's ceiling (37 The ceiling and the stop), from an id on. One past its expiry is left to the expiry.
-SELECT id, managed_epoch < @stops::bigint AS stopped FROM approvals
-WHERE workspace_id = @workspace_id AND status IN ('pending', 'approved') AND expires_at > @now
-  AND (managed_epoch < @stops OR managed_narrowings < @narrowings::bigint) AND id > @after
-ORDER BY id
+-- app's ceiling (37 The ceiling and the stop), from one on. One past its expiry is left to the expiry.
+SELECT o.id, o.managed_epoch < @stops::bigint AS stopped FROM approvals o
+WHERE o.workspace_id = @workspace_id AND o.status IN ('pending', 'approved') AND o.expires_at > @now
+  AND (o.managed_epoch < @stops OR o.managed_narrowings < @narrowings::bigint)
+  AND (@after::text = '' OR (o.expires_at, o.id) > (SELECT a.expires_at, a.id FROM approvals a WHERE a.workspace_id = @workspace_id AND a.id = @after))
+ORDER BY o.expires_at, o.id
 LIMIT @lim;
 
 -- name: ApprovalLockHolder :many
