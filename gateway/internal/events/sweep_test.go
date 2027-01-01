@@ -244,6 +244,37 @@ func TestSweepEnforcesTheWorkspaceCap(t *testing.T) {
 	}
 }
 
+// The largest backlog can't drop its events, and never will. The next largest drops its own, but only until the others are within the
+// limit without it: none loses events in its place.
+func TestABacklogThatCantDropKeepsNoOther(t *testing.T) {
+	w := newWorld(t, func(c *events.QueueConfig) { c.Limits.WorkspaceQueueBytes = 50000 })
+	src := newSource()
+	stuck, large, small := w.create(w.appX, core.SubscriptionRequest{}), w.create(w.appZ, core.SubscriptionRequest{}), w.create(w.appZ, core.SubscriptionRequest{})
+	for i := range 12 {
+		w.enqueue(stuck.ID, w.event(src, "s", itoa(i), longText(2500), core.TaintNone))
+	}
+	for i := range 10 {
+		w.enqueue(large.ID, w.event(src, "l", itoa(i), longText(2500), core.TaintNone))
+	}
+	w.enqueue(small.ID, w.event(src, "1", "v1", "a", core.TaintNone))
+	w.audit.Fail = func(e core.AuditEntry) error {
+		if e.Event == core.EventSubscriptionGap && e.Fields["subscription"] == string(stuck.ID) {
+			return errors.New("no entry")
+		}
+		return nil
+	}
+	if _, err := w.q.Sweep(w.ctx, w.wsp); err == nil || !strings.Contains(err.Error(), string(stuck.ID)) {
+		t.Errorf("%v, want the stuck one named", err)
+	}
+	p := w.read(w.appZ, large.ID, "", 100)
+	if g := gaps(t, p); len(g) != 1 || g[0].Data.Reason != "workspace_storage" || len(p.Events) < 5 {
+		t.Errorf("the next largest has %d events and the gaps %+v", len(p.Events), g)
+	}
+	if p := w.read(w.appZ, small.ID, "", 10); len(p.Events) != 1 || len(gaps(t, p)) != 0 {
+		t.Error("the small backlog lost events")
+	}
+}
+
 // One overflow is one gap: a subscription that keeps overflowing over several batches while no reader has been given
 // its gap gets one gap event, whose dropped count and source ranges grow; once a reader has been given it, the next
 // overflow makes a new gap.

@@ -65,10 +65,7 @@ func newRewrapRunner(st *store.Store, km *keys.Manager, alog *audit.Log, pins *a
 // runRewrapJobs runs the workspace's re-wrap jobs for a bounded time (ADR-0053), and reports whether one goes on. Several
 // gateway instances may run them at once: they take turns on each job.
 func (g *gateway) runRewrapJobs(ctx context.Context, wsp core.WorkspaceID) (live bool, err error) {
-	jobs, err := g.rewrap.Run(ctx, wsp, rewrapBudget)
-	if err != nil {
-		return false, err
-	}
+	jobs, err := g.rewrap.Run(ctx, wsp, rewrapBudget) // the jobs that went on are there beside an error
 	for _, j := range jobs {
 		live = live || j.Live()
 		if j.Live() || j.State == rewrap.StateStuck {
@@ -84,7 +81,7 @@ func (g *gateway) runRewrapJobs(ctx context.Context, wsp core.WorkspaceID) (live
 				"state", j.State, "moved", j.Moved, "left_at_last_count", left, "pass", j.Pass, "error", j.LastError)
 		}
 	}
-	return live, nil
+	return live, err
 }
 
 // rewrapBudget bounds the re-wrap work of one round, so other workspaces get their turn.

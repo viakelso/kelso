@@ -2,10 +2,14 @@ package content_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/content"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/keys/rewrap"
@@ -69,3 +73,62 @@ func TestRewrapWithheldValues(t *testing.T) {
 		return nil
 	})
 }
+
+// source is a place of data keys under the data key whose Scan does what the test says.
+type source struct {
+	content.ValueKeys
+	scan func(ctx context.Context) error
+}
+
+func (source) Name() string { return "a place that fails" }
+
+func (s source) Scan(ctx context.Context, _ *store.Queries, _ core.WorkspaceID, _, _ string, _ int, _ time.Time) ([]rewrap.Item, error) {
+	return nil, s.scan(ctx)
+}
+
+// A purpose whose keys can't be moved, or a copy on this host that can't be sealed again, keeps its own old key and none of the
+// others. So does one that takes all the time it gets.
+func TestAPurposeThatFailsKeepsNoOther(t *testing.T) {
+	for name, c := range map[string]struct {
+		sources []rewrap.Source
+		local   []rewrap.Local
+	}{
+		"fails":   {sources: []rewrap.Source{source{scan: func(context.Context) error { return errors.New("no") }}}},
+		"is slow": {sources: []rewrap.Source{source{scan: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}}},
+		"a copy":  {local: []rewrap.Local{stuckCopy{}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			for _, p := range []keywrap.Purpose{keywrap.PurposeData, keywrap.PurposeEventQueue} {
+				if _, err := rewrap.Start(w.ctx, w.st, w.keys, w.wsp, p, w.clock.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, err := rewrap.New(rewrap.Config{Store: w.st, Keys: w.keys, Clock: w.clock, Grace: -1, Sources: c.sources, Local: c.local, OwnsLocal: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(w.ctx, 6*time.Second)
+			defer cancel()
+			jobs, err := r.Run(ctx, w.wsp, 0)
+			if err == nil || len(jobs) != 2 {
+				t.Errorf("%d jobs, %v; want both, and what failed", len(jobs), err)
+			}
+			for _, j := range jobs {
+				if retired := j.State == rewrap.StateRetired; retired != (j.Purpose == keywrap.PurposeEventQueue) {
+					t.Errorf("%s is %s", j.Purpose, j.State)
+				}
+			}
+		})
+	}
+}
+
+// stuckCopy is a copy under the data key that can't be sealed again.
+type stuckCopy struct{}
+
+func (stuckCopy) Name() string             { return "a copy" }
+func (stuckCopy) Purpose() keywrap.Purpose { return keywrap.PurposeData }
+func (stuckCopy) Current(context.Context, core.WorkspaceID, string) (bool, error) {
+	return false, nil
+}
+func (stuckCopy) Reseal(context.Context, core.WorkspaceID) error { return errors.New("no") }

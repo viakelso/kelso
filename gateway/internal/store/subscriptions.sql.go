@@ -468,7 +468,7 @@ func (q *Queries) EventInsert(ctx context.Context, arg EventInsertParams) error 
 
 const eventLargestBacklog = `-- name: EventLargestBacklog :many
 SELECT subscription_id, sum(body_bytes)::bigint AS bytes FROM event_queue
-WHERE workspace_id = $1
+WHERE workspace_id = $1 AND subscription_id <> ALL(coalesce($2::text[], '{}'))
 GROUP BY subscription_id
 ORDER BY bytes DESC, subscription_id
 LIMIT 1
@@ -479,9 +479,9 @@ type EventLargestBacklogRow struct {
 	Bytes          int64
 }
 
-// The subscription with the most queued bytes (the workspace cap drops its oldest events first).
-func (q *Queries) EventLargestBacklog(ctx context.Context, workspaceID string) ([]EventLargestBacklogRow, error) {
-	rows, err := q.db.Query(ctx, eventLargestBacklog, workspaceID)
+// The subscription with the most queued bytes (the workspace cap drops its oldest events first), but none of @but.
+func (q *Queries) EventLargestBacklog(ctx context.Context, workspaceID string, but []string) ([]EventLargestBacklogRow, error) {
+	rows, err := q.db.Query(ctx, eventLargestBacklog, workspaceID, but)
 	if err != nil {
 		return nil, err
 	}

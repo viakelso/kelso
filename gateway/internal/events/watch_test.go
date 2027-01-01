@@ -313,7 +313,7 @@ func TestWaitingSourcesHoldUpNobody(t *testing.T) {
 	})
 	var got []string
 	w.q(func(q *store.Queries) error {
-		rows, err := q.SourcesToSync(w.ctx, string(w.wsp), true, 0, 10)
+		rows, err := q.SourcesToSync(w.ctx, store.SourcesToSyncParams{WorkspaceID: string(w.wsp), Propose: true, Lim: 10})
 		for _, r := range rows {
 			got = append(got, r.ID)
 		}
@@ -808,6 +808,80 @@ func TestSourceSync(t *testing.T) {
 	if e := w.audited(core.EventSourceFailing); len(e) != 1 {
 		t.Fatalf("source.failing = %d", len(e))
 	}
+}
+
+// More sources than one read takes can't be told to their broker, and never will be. One that comes after them all is, in the same
+// Sync.
+func TestSourcesThatFailDontKeepTheOthers(t *testing.T) {
+	w := newWorld(t)
+	srcs := w.untold(5)
+	w.sources.batch = 2
+	w.tunnel.Hook = func(_ context.Context, source string) error {
+		if source != srcs[4] {
+			return kelso.New(problem.BrokerUnavailable, "")
+		}
+		return nil
+	}
+	w.sync()
+	for n, id := range srcs {
+		if got, want := w.source(core.SourceID(id)).Sync, map[bool]string{true: "none", false: "propose"}[n == 4]; got != want {
+			t.Errorf("source %d is %q, want %q", n, got, want)
+		}
+	}
+}
+
+// A broker that lets a proposal run out of time isn't asked again in the same Sync.
+func TestASilentBrokerIsAskedOnce(t *testing.T) {
+	w := newWorld(t)
+	w.untold(3)
+	w.sources.timeout = 50 * time.Millisecond
+	asked := 0
+	w.tunnel.Hook = func(ctx context.Context, _ string) error {
+		asked++
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	w.sync()
+	if asked != 1 {
+		t.Errorf("asked %d times", asked)
+	}
+}
+
+// A Sync whose time is over goes on behind the last source in the next one, and then around.
+func TestASyncGoesOnWhereTheLastOneEnded(t *testing.T) {
+	w := newWorld(t)
+	srcs := w.untold(3)
+	ctx, cancel := context.WithCancel(w.ctx)
+	var asked []string
+	w.tunnel.Hook = func(_ context.Context, source string) error {
+		asked = append(asked, source)
+		if len(asked) == 1 {
+			cancel()
+			return context.Canceled
+		}
+		return nil
+	}
+	if _, err := w.sources.Sync(ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	w.sync()
+	if want := []string{srcs[0], srcs[1], srcs[2], srcs[0]}; !slices.Equal(asked, want) {
+		t.Errorf("asked about %v, want %v", asked, want)
+	}
+}
+
+// untold makes n sources that no broker was told about, in the order in which a Sync takes them.
+func (w *world) untold(n int) (srcs []string) {
+	w.t.Helper()
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	w.tunnel.Unavailable = true
+	for i := range n {
+		w.clock.Advance(time.Second)
+		srcs = append(srcs, string(w.mustCreate(p, sub, map[string]any{"project": i + 1}, "issue.updated").Source))
+	}
+	w.tunnel.Unavailable = false
+	return srcs
 }
 
 // The broker clips a source's lifetime by its own clock. The gateway goes by what the broker stored: once that is over the
