@@ -109,6 +109,8 @@ type Config struct {
 	Audit core.AuditLog
 	Clock core.Clock
 	Log   *slog.Logger
+	// Leased is told after a profile got a lease and had none, so that somebody calls Sweep when it runs out. Optional.
+	Leased func()
 	// Providers are the adapters, by the connector of the connection that holds the provider's key.
 	Providers map[string]Provider
 	// Host is the browser host at the other end of a connection, from its certificate and never from what it says. Without

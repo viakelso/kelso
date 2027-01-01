@@ -10,6 +10,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/admin"
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/browsers"
 	"viakelso.com/kelso/gateway/internal/callstart"
 	"viakelso.com/kelso/gateway/internal/content"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -34,7 +35,8 @@ const (
 	watchJob    = "watches"
 	accountsJob = "unreachable accounts"
 	// managedJob finishes the managed workspaces whose creation or change of policy broke off.
-	managedJob = "managed workspaces"
+	managedJob  = "managed workspaces"
+	browsersJob = "browser sessions"
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -143,6 +145,16 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			}
 			return sweep, nil
 		}}),
+		// Access to a browser ends with its lease also when nobody asks any more. The short delay is how late that may be.
+		{Name: browsersJob, Active: true, Delay: 10 * time.Second, Limit: 1, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+			if wsp != g.cfg.Workspace {
+				return 0, nil // no other one has browsers
+			}
+			if err := g.browsers.Sweep(ctx); err != nil {
+				return 0, err
+			}
+			return g.nextDue(ctx, wsp, dues{"browser_profiles.lease_end": 0, "browser_sessions.queued_at": browsers.MaxWait})
+		}},
 		local("OAuth flows", sweep, dues{"oauth_flows.expires_at": admin.OAuthStateTTL, "sign_ins_under_way.begun_at": tunnelhub.SignInTime},
 			func(ctx context.Context, wsp core.WorkspaceID) error {
 				_, err := g.admin.SweepOAuthFlows(ctx, wsp)

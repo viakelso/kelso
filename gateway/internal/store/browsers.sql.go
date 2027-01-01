@@ -1070,11 +1070,14 @@ const browserProfilesDue = `-- name: BrowserProfilesDue :many
 SELECT p.connection_id FROM browser_profiles p
 WHERE p.workspace_id = $1 AND (p.lease_end <= $2::timestamptz OR EXISTS (
   SELECT 1 FROM browser_sessions s WHERE s.workspace_id = p.workspace_id AND s.connection_id = p.connection_id
-    AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= $3::timestamptz))
+    AND s.state = 'waiting' AND s.turn_at IS NULL AND s.queued_at <= $3::timestamptz)
+  OR (p.session_id IS NOT NULL OR p.uncertain_since IS NOT NULL) AND EXISTS (
+    SELECT 1 FROM connections c JOIN browser_hosts h ON h.workspace_id = c.workspace_id AND h.id = c.browser_host_id
+    WHERE c.workspace_id = p.workspace_id AND c.id = p.connection_id AND h.status = 'gone'))
 ORDER BY p.connection_id
 `
 
-// Profiles whose lease has run out, or with a session that has waited too long.
+// Profiles whose lease has run out, with a session that has waited too long, or taken on a browser host that was given up.
 func (q *Queries) BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error) {
 	rows, err := q.db.Query(ctx, browserProfilesDue, workspaceID, now, queuedBefore)
 	if err != nil {

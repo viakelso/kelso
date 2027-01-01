@@ -279,7 +279,7 @@ type Querier interface {
 	// The wanted state with its number, the session that has the profile and its lease, in one step.
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
 	BrowserProfilesAtProviders(ctx context.Context, workspaceID string) ([]string, error)
-	// Profiles whose lease has run out, or with a session that has waited too long.
+	// Profiles whose lease has run out, with a session that has waited too long, or taken on a browser host that was given up.
 	BrowserProfilesDue(ctx context.Context, workspaceID string, now time.Time, queuedBefore time.Time) ([]string, error)
 	// Connections to a provider's profile that were removed, or whose creation broke off, but that still keep it from being
 	// connected again. The provider keeps the sign-ins, so a personal one comes back to its same owner alone.

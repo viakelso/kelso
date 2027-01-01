@@ -424,7 +424,8 @@ func originOf(s string) string {
 }
 
 // Sweep ends what only time ends: the access of sessions whose lease has run out, those that have waited too long, and requests
-// that nobody can approve any more. It frees no profile: a machine that sleeps, or was taken over, stops nothing in time.
+// that nobody can approve any more. Time frees no profile: a machine that sleeps, or was taken over, stops nothing in time.
+// Only the statement that its host doesn't come back does.
 func (s *Service) Sweep(ctx context.Context) error {
 	var due []string
 	now := s.now()
@@ -454,6 +455,8 @@ func (s *Service) Sweep(ctx context.Context) error {
 				}
 			}
 			switch {
+			case p.hostGone && (p.cur != nil || p.uncertainHere()):
+				return p.finish("host_gone") // nobody else will ever say so
 			case p.cur == nil:
 			case p.row.LeaseEnd != nil && !p.now.Before(*p.row.LeaseEnd):
 				if p.atProvider() {

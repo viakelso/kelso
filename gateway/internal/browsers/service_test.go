@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1342,6 +1343,70 @@ func TestNoneEndsAnEndingSession(t *testing.T) {
 	w.isOver(id, stateEnding, "closed")
 	w.hello(con, &v1.ProfileState{Number: 1, Presence: v1.Presence_PRESENCE_NONE})
 	w.isOver(id, stateEnded, "closed")
+}
+
+// The job that ends leases sleeps while there is none. It hears of the first one; it has the later ones in view.
+func TestFirstLeaseIsAnnounced(t *testing.T) {
+	w := testWorld(t)
+	var leased atomic.Int32
+	w.cfg.Leased = func() { leased.Add(1) }
+	w.restart()
+	con := w.profile("shop")
+	w.ran(w.agent(w.owner.ID), con)
+	if n := leased.Load(); n != 1 {
+		t.Errorf("told %d times of the first lease", n)
+	}
+	w.clock.Advance(Lease / 2)
+	if !w.renew(con, 0) || leased.Load() != 1 {
+		t.Errorf("told %d times after a renewal", leased.Load())
+	}
+}
+
+// A host that was given up never gives its word, and its key never opens anything again. So its sessions end and its profiles are
+// uncertain no more. One that was only withdrawn can come back.
+func TestHostGivenUp(t *testing.T) {
+	status := func(w *world, s string) {
+		w.exec("UPDATE browser_hosts SET status = '%s' WHERE id = '%s'", s, w.host)
+		w.sweep()
+	}
+	free := func(w *world, con string) {
+		w.Helper()
+		if got := w.wanted(con); got.SessionID != nil || got.UncertainSince != nil || got.LeaseEnd != nil || got.Want != nil {
+			w.Errorf("%+v", got)
+		}
+	}
+	t.Run("its browser runs", func(t *testing.T) {
+		w := testWorld(t)
+		con := w.profile("shop")
+		id := w.ran(w.agent(w.owner.ID), con)
+		status(w, "gone")
+		w.isOver(id, stateEnded, "host_gone")
+		free(w, con)
+	})
+	t.Run("it is away", func(t *testing.T) {
+		w := testWorld(t)
+		con := w.profile("shop")
+		p := w.agent(w.owner.ID)
+		first, second := w.ran(p, con), w.approved(p, con)
+		w.clock.Advance(Lease)
+		w.sweep()
+		status(w, "removed")
+		w.isOver(first, stateEnding, "lease_ended")
+		if w.wanted(con).UncertainSince == nil {
+			t.Error("a withdrawn host frees its profile")
+		}
+		status(w, "gone")
+		w.isOver(first, stateEnded, "lease_ended")
+		w.isOver(second, stateEnded, "host_off")
+		free(w, con)
+	})
+	t.Run("the gateway knows of no session", func(t *testing.T) {
+		w := testWorld(t)
+		con := w.profile("shop")
+		w.hello(con, &v1.ProfileState{Number: 9, Presence: v1.Presence_PRESENCE_RUNNING})
+		status(w, "gone")
+		free(w, con)
+	})
 }
 
 // No time frees a profile whose host is away, whoever asks for it.
