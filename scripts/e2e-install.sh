@@ -18,6 +18,12 @@
 # sandboxing (ProtectSystem, PrivateTmp, InaccessiblePaths, SystemCallFilter…) makes mount namespaces and seccomp
 # filters, which Docker's default profiles refuse. Every container and network made here is removed on exit.
 #
+# On CI (CI set), the ubuntu run also sets up kelso's browser worker for real on the machine that runs this, with
+# kelso browser setup and that machine's own Docker, against the installed gateway (the suite's browserWorker). For
+# that it adds a line for the origin's name to the machine's /etc/hosts with sudo, and takes it out again on exit
+# with what the worker left in Docker. Run by hand, nothing of that happens: a developer's Docker and /etc/hosts stay
+# as they are.
+#
 # Environment:
 #   KELSO_E2E_INSTALL_KEEP=1   leave the containers running after a failure, to look around (remove them with
 #                              docker rm -f $(docker ps -aq --filter label=kelso-e2e-install))
@@ -46,8 +52,19 @@ run=e2e-$(date +%s)-$$
 label=kelso-e2e-install=$run
 work=$(mktemp -d "${TMPDIR:-/tmp}/kelso-e2e-install.XXXXXX")
 status=1
+worker=test-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+hosts_line=
 
 cleanup() {
+	if [[ -n $hosts_line ]]; then
+		sudo -n sed -i "\|^$hosts_line\$|d" /etc/hosts || true
+		local w
+		mapfile -t w < <(docker ps -aq --filter "label=com.viakelso.browser.host=$worker")
+		[[ ${#w[@]} -eq 0 ]] || docker rm -f "${w[@]}" >/dev/null || true
+		mapfile -t w < <(docker volume ls -q --filter "label=com.viakelso.browser.host=$worker")
+		docker rm -f "$worker-holder" >/dev/null 2>&1 || true
+		[[ ${#w[@]} -eq 0 ]] || docker volume rm "${w[@]}" >/dev/null || true
+	fi
 	if [[ $status != 0 && ${KELSO_E2E_INSTALL_KEEP:-} == 1 ]]; then
 		echo "e2e-install: failed; containers kept (KELSO_E2E_INSTALL_KEEP=1): docker ps --filter label=$label" >&2
 		return
@@ -142,8 +159,20 @@ for d in "${distros[@]}"; do
 	docker cp "$work/github/cert.pem" "$name:/usr/local/share/ca-certificates/kelso-e2e-github.crt" >/dev/null
 	docker exec "$name" update-ca-certificates >/dev/null
 
+	# kelso's browser worker on this machine's Docker: on CI only, once (above).
+	browser=()
+	if [[ -n ${CI:-} && $d == ubuntu ]]; then
+		echo "e2e-install: this machine's Docker for the browser worker:"
+		docker version --format '  docker {{.Server.Version}}, API {{.Server.APIVersion}}'
+		docker info --format '  storage driver {{.Driver}}, {{.NCPU}} CPUs, {{.MemTotal}} bytes of memory'
+		df -h / "$(docker info --format '{{.DockerRootDir}}')" | sed 's/^/  /'
+		hosts_line="$ip kelso.e2e.test # $run"
+		echo "$hosts_line" | sudo -n tee -a /etc/hosts >/dev/null
+		browser=(KELSO_E2E_BROWSER_WORKER="$root/dist/release/linux_$arch/kelso" KELSO_E2E_SOURCE="$root" KELSO_E2E_WORKER_NAME="$worker")
+	fi
+
 	echo "e2e-install: $d ($name, $ip, origin name by ${resolve[$d]})"
-	(cd web/apps/admin && KELSO_E2E_REAL=1 KELSO_E2E_INSTALL=1 KELSO_E2E_DISTRO="$d" KELSO_E2E_CONTAINER="$name" KELSO_E2E_HOST_IP="$ip" \
+	(cd web/apps/admin && env "${browser[@]}" KELSO_E2E_REAL=1 KELSO_E2E_INSTALL=1 KELSO_E2E_DISTRO="$d" KELSO_E2E_CONTAINER="$name" KELSO_E2E_HOST_IP="$ip" \
 		KELSO_E2E_GITHUB_CONTAINER="$github" \
 		KELSO_E2E_RESOLVE="${resolve[$d]}" KELSO_E2E_CURRENT="$current" KELSO_E2E_NEXT="$next" \
 		KELSO_E2E_WORK="$work/$d" KELSO_E2E_ORIGIN=https://kelso.e2e.test:8443 \

@@ -21,8 +21,8 @@ export class Proc {
   exited: Promise<number>;
   private readonly child: ChildProcess;
 
-  constructor(argv: string[], opts: { stdin?: string; keepStdin?: boolean } = {}) {
-    this.child = spawn(argv[0]!, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
+  constructor(argv: string[], opts: { stdin?: string; keepStdin?: boolean; env?: Record<string, string> } = {}) {
+    this.child = spawn(argv[0]!, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], env: opts.env ? { ...process.env, ...opts.env } : process.env });
     // A terminal ends lines with \r\n; the output is kept with \n alone.
     const add = (b: Buffer) => (this.out += b.toString("utf8").replaceAll("\r", ""));
     this.child.stdout!.on("data", (b: Buffer) => {
