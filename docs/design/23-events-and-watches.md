@@ -1319,7 +1319,8 @@ empty poll is not reported as `poll_unlogged`.
 - **Limits across subscriptions**, all checked, each answered with `limit_exceeded` naming the limit: subscriptions
   per principal (default 20) and per workspace (500), including those with system types only, both workspace
   settings ([Limit settings](#limit-settings)); queue storage per workspace (default 2 GB: past it, the
-  subscriptions with the largest backlog drop their oldest events with a gap event first); concurrent long-polls per
+  subscriptions with the largest backlog drop their oldest events with a gap event first. A backlog that can't drop its events
+  is left out, and the workspace stays over the limit by as much until it can); concurrent long-polls per
   principal (20) and per workspace (1 000); SSE streams per principal (10), one per subscription; watches per source
   (32), which bounds the distinct (policy hash, masking profile) pairs screened per batch.
 - **Order** is per source (the order of batches and, within a batch, of the service's change times). There is no

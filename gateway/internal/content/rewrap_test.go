@@ -2,6 +2,7 @@ package content_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"testing"
@@ -77,10 +78,21 @@ func TestRewrapWithheldValues(t *testing.T) {
 // source is a place of data keys under the data key whose Scan does what the test says.
 type source struct {
 	content.ValueKeys
+	name string
 	scan func(ctx context.Context) error
+	left func(ctx context.Context) error // optional
 }
 
-func (source) Name() string { return "a place that fails" }
+func (s source) Name() string { return cmp.Or(s.name, "a place that fails") }
+
+func (s source) Left(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, keep string, now time.Time) (int64, error) {
+	if s.left != nil {
+		if err := s.left(ctx); err != nil {
+			return 0, err
+		}
+	}
+	return s.ValueKeys.Left(ctx, q, wsp, keep, now)
+}
 
 func (s source) Scan(ctx context.Context, _ *store.Queries, _ core.WorkspaceID, _, _ string, _ int, _ time.Time) ([]rewrap.Item, error) {
 	return nil, s.scan(ctx)
@@ -92,10 +104,13 @@ func TestAPurposeThatFailsKeepsNoOther(t *testing.T) {
 	for name, c := range map[string]struct {
 		sources []rewrap.Source
 		local   []rewrap.Local
+		budget  time.Duration // 0: only the context's time
 	}{
 		"fails":   {sources: []rewrap.Source{source{scan: func(context.Context) error { return errors.New("no") }}}},
 		"is slow": {sources: []rewrap.Source{source{scan: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}}},
-		"a copy":  {local: []rewrap.Local{stuckCopy{}}},
+		"is slow, and the budget is small": {budget: 4 * time.Second,
+			sources: []rewrap.Source{source{scan: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}}},
+		"a copy": {local: []rewrap.Local{stuckCopy{}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -108,9 +123,17 @@ func TestAPurposeThatFailsKeepsNoOther(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(w.ctx, 6*time.Second)
+			limit := 6 * time.Second
+			if c.budget > 0 {
+				limit = time.Minute
+			}
+			ctx, cancel := context.WithTimeout(w.ctx, limit)
 			defer cancel()
-			jobs, err := r.Run(ctx, w.wsp, 0)
+			start := time.Now()
+			jobs, err := r.Run(ctx, w.wsp, c.budget)
+			if took := time.Since(start); c.budget > 0 && took > 15*time.Second {
+				t.Errorf("it took %s with a budget of %s", took, c.budget)
+			}
 			if err == nil || len(jobs) != 2 {
 				t.Errorf("%d jobs, %v; want both, and what failed", len(jobs), err)
 			}
@@ -118,6 +141,61 @@ func TestAPurposeThatFailsKeepsNoOther(t *testing.T) {
 				if retired := j.State == rewrap.StateRetired; retired != (j.Purpose == keywrap.PurposeEventQueue) {
 					t.Errorf("%s is %s", j.Purpose, j.State)
 				}
+			}
+		})
+	}
+}
+
+// takes is work that takes d, and is cut with ctx.
+func takes(d time.Duration) func(context.Context) error {
+	return func(ctx context.Context) error {
+		select {
+		case <-time.After(d):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// A slow move that works isn't a failure when a Run's budget ends within a step, and a step that needs more than its share of
+// the budget is done all the same after a few Runs.
+func TestASlowMoveGetsDone(t *testing.T) {
+	nothing := func(context.Context) error { return nil }
+	for name, c := range map[string]struct {
+		sources []rewrap.Source
+		budget  time.Duration
+		fails   int // the first Runs, which may
+	}{
+		"each batch": {budget: 3 * time.Second, sources: []rewrap.Source{source{name: "a", scan: takes(1200 * time.Millisecond)},
+			source{name: "b", scan: takes(1200 * time.Millisecond)}, source{name: "c", scan: takes(1200 * time.Millisecond)},
+			source{name: "d", scan: takes(1200 * time.Millisecond)}}},
+		"the count": {budget: time.Second, fails: 1, sources: []rewrap.Source{source{scan: nothing, left: takes(1500 * time.Millisecond)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			if _, err := rewrap.Start(w.ctx, w.st, w.keys, w.wsp, keywrap.PurposeData, w.clock.Now()); err != nil {
+				t.Fatal(err)
+			}
+			r, err := rewrap.New(rewrap.Config{Store: w.st, Keys: w.keys, Clock: w.clock, Grace: -1, Sources: c.sources})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(w.ctx, time.Minute)
+			defer cancel()
+			state := ""
+			for i := 0; i < 8 && state != rewrap.StateRetired; i++ {
+				jobs, err := r.Run(ctx, w.wsp, c.budget)
+				if err != nil && i >= c.fails {
+					t.Errorf("round %d: %v", i+1, err)
+				}
+				if len(jobs) != 1 {
+					t.Fatalf("%d jobs", len(jobs))
+				}
+				state = jobs[0].State
+			}
+			if state != rewrap.StateRetired {
+				t.Errorf("after all rounds it is %s", state)
 			}
 		})
 	}

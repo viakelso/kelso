@@ -75,6 +75,7 @@ func (s *Service) expireIfDue(ctx context.Context, wsp core.WorkspaceID, id core
 	now := s.now()
 	expired, aud := false, core.Audience{}
 	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		expired = false
 		rows, err := q.ApprovalGetForUpdate(ctx, string(wsp), string(id))
 		if err != nil {
 			return internal("lock approval", err)
@@ -99,7 +100,7 @@ func (s *Service) expireIfDue(ctx context.Context, wsp core.WorkspaceID, id core
 				"connection": string(rec.connection()), "call": rec.row.CallID, "expires_at": rec.row.ExpiresAt}),
 		})
 	})
-	if expired {
+	if err == nil && expired {
 		s.notify(id)
 		s.emit(ctx, wsp, aud, SystemExpired, id, nil)
 	}
