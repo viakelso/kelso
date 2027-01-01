@@ -70,6 +70,8 @@ type Config struct {
 	HTTP      *http.Client
 	UserAgent string
 	Now       func() time.Time
+	// Apps are the host's OAuth apps in the store of a pool whose workspace an app manages, else nil.
+	Apps HostApps
 }
 
 // Manager runs the authorization code flow and refreshes. It is safe for concurrent use.
@@ -228,7 +230,7 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 		return Begun{}, err
 	}
 	if !ok {
-		return Begun{}, refusal(grant.RefusalChangeRequired, "no OAuth app in the "+rec.AppSlot(slot)+" slot; set it on the broker host")
+		return Begun{}, m.noApp(rec, slot)
 	}
 	if len(scopes) == 0 {
 		scopes = slices.Clone(o.Scopes)
@@ -424,7 +426,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		}
 		return state.Committed{}, refusal(grantCode(err), "")
 	}
-	if p.client == nil || p.client.App {
+	if m.c.Apps == nil && (p.client == nil || p.client.App) { // the host's app is taken by the client the person was asked about
 		if id, ok, err := m.appClientID(p.rec, slot); err == nil && ok && id != p.clientID {
 			// The person was asked about another client, and the code is that one's.
 			return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the connection's OAuth app changed since the sign-in began: start again")
@@ -454,14 +456,14 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	if !state.SameDestination(p.rec, rec) {
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "the connection changed since the sign-in began: start again")
 	}
-	a, err := m.app(ctx, rec, slot)
-	if err != nil {
-		return state.Committed{}, err
-	}
-	defer a.cred.Secret.Clear()
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {p.redirect},
 		"code_verifier": {p.verifier}}
-	is, err := m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
+	is, err := m.withApp(ctx, rec, slot, p.clientID, func(a app) (issued, error) {
+		return m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
+	})
+	if _, refused := errors.AsType[*grant.Error](err); refused { // nothing was sent
+		return state.Committed{}, err
+	}
 	if err != nil {
 		if errors.Is(err, ErrFence) {
 			return state.Committed{}, refusal(grant.RefusalFenceViolation, "token url")
@@ -499,7 +501,7 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 		return state.Committed{}, commitRefusal(err)
 	}
 	if res.ClientID == "" {
-		res.ClientID = a.id
+		res.ClientID = is.app.Client
 	}
 	return res, nil
 }
@@ -610,6 +612,16 @@ func (m *Manager) lookup(con, slot string) (brokerlocal.ConnectionRecord, *state
 // appClientID returns the client id for a sign-in into slot, without opening the secret. It refuses an app whose
 // secret the exchange couldn't use (app), before the person is sent anywhere.
 func (m *Manager) appClientID(rec brokerlocal.ConnectionRecord, slot string) (string, bool, error) {
+	if m.c.Apps != nil {
+		app, err := m.c.Apps.ForSignIn(rec.Connector)
+		switch {
+		case rec.AppSlot(slot) != brokerlocal.SlotApp || errors.Is(err, store.ErrNotFound):
+			return "", false, nil
+		case err != nil:
+			return "", false, refusal(grant.RefusalStoreUnavailable, "")
+		}
+		return app.ClientID, true, appServers(rec, app)
+	}
 	var app store.CredentialMeta
 	_ = m.c.State.Store().View(func(tx *store.Tx) error {
 		if meta, ok, err := tx.CredentialMeta(rec.ID, rec.AppSlot(slot)); err == nil && ok && meta.Kind == store.KindApp {

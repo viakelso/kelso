@@ -19,7 +19,7 @@ import (
 // streamed copy of the same message.
 //
 // A connection's secrets are the values of every credential slot (a token; an OAuth access and refresh token; an
-// app's client secret) and the values registered with Conceal while they live (a socket URL's single-use ticket).
+// app's client secret), those of the host's app with which it signed in, and the values registered with Conceal while they live (a socket URL's single-use ticket).
 //
 // Plaintext in memory: to avoid opening every slot's credential on every call, the decoded values of a slot are
 // cached, keyed by the stored row's fingerprint (store.CredentialMeta.Fingerprint, new on every write, also when a
@@ -45,6 +45,7 @@ type secretCache struct {
 type cachedSlot struct {
 	fp   [32]byte
 	vals [][]byte
+	app  string // the client id of the app that a sign-in was made with
 	used time.Time
 }
 
@@ -135,9 +136,12 @@ func (o *Outbound) ConnectionSecrets(ctx context.Context, con string) [][]byte {
 // for every value (it never drops one).
 func (o *Outbound) connectionSecrets(ctx context.Context, con string, have [][]byte) [][]byte {
 	var metas []store.CredentialMeta
+	connector := ""
 	_ = o.st.View(func(tx *store.Tx) error {
 		metas = tx.Credentials(con)
-		return nil
+		rec, _, err := tx.Record(con)
+		connector = rec.Connector
+		return err
 	})
 	c := &o.secrets
 	now := time.Now()
@@ -151,24 +155,35 @@ func (o *Outbound) connectionSecrets(ctx context.Context, con string, have [][]b
 			out = append(out, slices.Clone(v))
 		}
 	}
-	for _, m := range metas {
-		key := con + "\x00" + m.Slot
+	// get adds the values of one credential and returns the client id of its app.
+	get := func(key string, fp [32]byte, read func() ([][]byte, string, error)) string {
 		present[key] = true
 		c.mu.Lock()
-		if cs := c.slots[key]; cs != nil && cs.fp == m.Fingerprint {
+		if cs := c.slots[key]; cs != nil && cs.fp == fp {
+			defer c.mu.Unlock()
 			cs.used = now
 			add(cs.vals) // copies, under the lock: a concurrent rotation can't zero them meanwhile
-			c.mu.Unlock()
-			continue
+			return cs.app
 		}
 		c.mu.Unlock()
 		reading := c.reading()
-		vals, err := o.slotSecrets(ctx, con, m.Slot)
+		vals, app, err := read()
 		if err != nil {
-			continue
+			return ""
 		}
 		add(vals) // this answer gets what was just read, whatever another call does with the cache meanwhile
-		c.keep(key, &cachedSlot{fp: m.Fingerprint, vals: vals, used: now}, reading)
+		c.keep(key, &cachedSlot{fp: fp, vals: vals, app: app, used: now}, reading)
+		return app
+	}
+	for _, m := range metas {
+		key := con + "\x00" + m.Slot
+		client := get(key, m.Fingerprint, func() ([][]byte, string, error) { return o.slotSecrets(ctx, con, m.Slot) })
+		if o.c.Apps == nil || client == "" {
+			continue
+		}
+		if app, err := o.c.Apps.App(connector, client); err == nil {
+			get(key+"\x00"+client, app.Fingerprint, func() ([][]byte, string, error) { return o.hostSecrets(ctx, connector, client) })
+		}
 	}
 	c.mu.Lock()
 	prefix := con + "\x00"
@@ -199,18 +214,22 @@ func (o *Outbound) connectionSecrets(ctx context.Context, con string, have [][]b
 }
 
 // slotSecrets opens a slot's current credential and returns its secret values: the token, an OAuth access and
-// refresh token, an app's client secret.
-func (o *Outbound) slotSecrets(ctx context.Context, con, slot string) ([][]byte, error) {
+// refresh token, an app's client secret. For a sign-in it also returns the client id of its app.
+func (o *Outbound) slotSecrets(ctx context.Context, con, slot string) ([][]byte, string, error) {
 	cred, err := o.st.Credential(ctx, con, slot)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer cred.Secret.Clear()
+	client := ""
+	if cred.App != nil {
+		client = cred.App.Client
+	}
 	switch cred.Kind {
 	case store.KindOAuth2:
 		t, err := oauth.DecodeTokens(cred.SecretUnsent())
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		out := [][]byte{slices.Clone(t.Access)}
 		if len(t.Refresh) > 0 {
@@ -220,10 +239,21 @@ func (o *Outbound) slotSecrets(ctx context.Context, con, slot string) ([][]byte,
 			out = append(out, slices.Clone(t.Client.Secret))
 		}
 		t.Clear()
-		return out, nil
+		return out, client, nil
 	default: // store.KindToken, store.KindApp: the secret itself
-		return [][]byte{slices.Clone(cred.SecretUnsent())}, nil
+		return [][]byte{slices.Clone(cred.SecretUnsent())}, "", nil
 	}
+}
+
+// hostSecrets opens the secrets of one of the host's apps.
+func (o *Outbound) hostSecrets(ctx context.Context, connector, client string) ([][]byte, string, error) {
+	creds, err := o.c.Apps.Secrets(ctx, connector, client)
+	var out [][]byte
+	for _, c := range creds {
+		out = append(out, slices.Clone(c.SecretUnsent()))
+		c.Secret.Clear()
+	}
+	return out, "", err
 }
 
 func (o *Outbound) log() *slog.Logger {

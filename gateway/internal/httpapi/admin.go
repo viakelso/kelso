@@ -34,6 +34,7 @@ type Admin interface {
 	PauseBrowserHost(ctx context.Context, req gen.PauseBrowserHostRequestObject) (gen.PauseBrowserHostResponseObject, error)
 	ResumeBrowserHost(ctx context.Context, req gen.ResumeBrowserHostRequestObject) (gen.ResumeBrowserHostResponseObject, error)
 	WithdrawBrowserHost(ctx context.Context, req gen.WithdrawBrowserHostRequestObject) (gen.WithdrawBrowserHostResponseObject, error)
+	GiveUpBrowserHost(ctx context.Context, req gen.GiveUpBrowserHostRequestObject) (gen.GiveUpBrowserHostResponseObject, error)
 	CreateConnection(ctx context.Context, req gen.CreateConnectionRequestObject) (gen.CreateConnectionResponseObject, error)
 	NewConnectionScope(ctx context.Context, p core.Principal) (string, error)
 	PrepareConnectionConfirmation(ctx context.Context, req gen.PrepareConnectionConfirmationRequestObject) (gen.PrepareConnectionConfirmationResponseObject, error)

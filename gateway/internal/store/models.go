@@ -686,6 +686,7 @@ type ConnectionActivity struct {
 	RateLimitedUntil    *time.Time
 	CredentialSource    string
 	CredentialExpiresAt *time.Time
+	CredentialSetBy     *string
 }
 
 type ConnectionBudgetShare struct {

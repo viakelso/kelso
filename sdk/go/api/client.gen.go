@@ -2580,6 +2580,16 @@ func (r GetBrowserHostResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GiveUpBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GiveUpBrowserHostResponse) GetBody() []byte {
+	return r.Body
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r PauseBrowserHostResponse) GetJSON200() *BrowserHostCut {
 	return r.JSON200
@@ -3010,6 +3020,22 @@ func (r UpdateUserResponse) Status() string {
 		return r.HTTPResponse.Status
 	}
 	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetUserLeavingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetUserLeavingResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response

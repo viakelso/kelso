@@ -904,7 +904,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.admin = adm
 	limitsOp.op = adm.Ops()[core.OpSettingsLimits]
 	teams, err := team.New(team.Config{Store: st, Identity: g.idn, Audit: alog, Hub: hub, Watches: g.watches, Subscriptions: g.events,
-		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, CatalogChanged: func() {
+		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, Account: adm.Account, CatalogChanged: func() {
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}
@@ -1821,6 +1821,13 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				}
 				return a.ConnectionStepUpDetails(ctx, p, r)
 			})
+		case "POST /v1/admin/browser-hosts/{host}/give-up":
+			// The personal profiles of other people on the host.
+			a := adm()
+			if a == nil {
+				return nil, kelso.New(problem.Internal, "the admin service isn't running yet")
+			}
+			return a.GiveUpStepUpDetails(ctx, p, req.Params["host"])
 		case "PATCH /v1/admin/apps/{app}":
 			// What an app's change widens, item by item (a scope added, the setting turned on).
 			patch, err := httpapi.AppPatchOf(req.Body)

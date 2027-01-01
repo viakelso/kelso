@@ -2607,6 +2607,14 @@ func (r GetBrowserHostResponse) ContentType() string {
 	return ""
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r GiveUpBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type ResumeBrowserHostResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2936,6 +2944,16 @@ func (r UpdateUserResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetUserLeavingResponse) GetJSON200() *MemberLeaving {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetUserLeavingResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
 }
 
 type RevokeUserRoleResponse struct {

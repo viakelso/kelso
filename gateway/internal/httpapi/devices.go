@@ -237,6 +237,8 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 	if err != nil {
 		return nil, err
 	}
+	// What the step-up showed is handed to the login, which compares it with what it derives under its lock.
+	ctx, _ = core.WithStepUpShown(ctx)
 	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
 		return nil, err
 	}

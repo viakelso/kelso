@@ -468,8 +468,15 @@ func (h *Hub) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string,
 // GiveUpHost records that a host doesn't come back, as whoever may manage it says with a step-up: its machine or its key
 // is lost. It is final. Its key is never let in again, also not to come back, so nothing can start in its profiles any
 // more, and their records may be closed. Their data may still be on that machine. The caller cuts its connection.
-func (h *Hub) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error) {
+// shown, if set, runs under the host's lock before the change, and refuses it with its error: what the person was shown
+// is compared there, since a profile can't be attached to the host while the lock is held (browsers.Service.CreateProfile).
+func (h *Hub) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID, shown func(*store.Queries) error) (store.BrowserHost, error) {
 	return h.changeHost(ctx, wsp, id, by, EventHostGone, nil, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
+		if shown != nil {
+			if err := shown(q); err != nil {
+				return nil, err
+			}
+		}
 		return q.BrowserHostGiveUp(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
 	})
 }
@@ -508,8 +515,8 @@ func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id string, b
 			return kelso.New(problem.NotFound, "browser host")
 		}
 		rows, err := change(q, hs[0])
-		if kelso.CodeOf(err) == problem.InvalidInput {
-			return err
+		if c := kelso.CodeOf(err); err != nil && c != problem.Internal {
+			return err // a refusal of the change's own
 		}
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")

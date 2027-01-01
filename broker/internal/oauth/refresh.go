@@ -67,13 +67,19 @@ func (f *flight) loseAnswer(cred [32]byte, now time.Time) {
 	}
 }
 
-// appFingerprint is the fingerprint of the app the sign-in in slot uses (zero when there is none or it can't be read).
-func (m *Manager) appFingerprint(con, slot string) [32]byte {
+// appFingerprint is the fingerprint of the app that the sign-in cur uses (zero when there is none or it can't be read).
+func (m *Manager) appFingerprint(con, slot string, cur store.Credential) [32]byte {
 	var fp [32]byte
 	_ = m.c.State.Store().View(func(tx *store.Tx) error {
 		rec, _, err := tx.Record(con)
 		if err != nil {
 			return err
+		}
+		if m.c.Apps != nil {
+			if meta, err := m.c.Apps.App(rec.Connector, clientOf(cur)); err == nil {
+				fp = meta.Fingerprint
+			}
+			return nil
 		}
 		if meta, ok, err := tx.CredentialMeta(con, rec.AppSlot(slot)); err == nil && ok {
 			fp = meta.Fingerprint
@@ -83,15 +89,23 @@ func (m *Manager) appFingerprint(con, slot string) [32]byte {
 	return fp
 }
 
-// stillRefused reports whether the refusal f remembers holds for the credential with fingerprint cred: the same
-// refresh token, and for a refusal of the client, the same app credential.
-func (m *Manager) stillRefused(f *flight, con, slot string, cred [32]byte) bool {
-	if !f.refused || f.refusedCred != cred {
+// clientOf is the client id of the app that a sign-in was made with, "" when that isn't recorded.
+func clientOf(c store.Credential) string {
+	if c.App == nil {
+		return ""
+	}
+	return c.App.Client
+}
+
+// stillRefused reports whether the refusal f remembers holds for the credential cur: the same refresh token, and for a
+// refusal of the client, the same app credential.
+func (m *Manager) stillRefused(f *flight, con, slot string, cur store.Credential) bool {
+	if !f.refused || f.refusedCred != cur.Fingerprint {
 		return false
 	}
 	var rr *state.RenewRefused
 	if errors.As(f.refusedErr, &rr) && rr.Code == grant.RefusalOAuthClientRejected {
-		return m.appFingerprint(con, slot) == f.refusedApp
+		return m.appFingerprint(con, slot, cur) == f.refusedApp
 	}
 	return true
 }
@@ -174,7 +188,7 @@ func (m *Manager) Prepare(ctx context.Context, con, slot string) (store.Credenti
 	}
 	f := m.flight(con, slot)
 	f.mu.Lock()
-	waiting, refused := f.pending != nil, m.stillRefused(f, con, slot, cur.Fingerprint)
+	waiting, refused := f.pending != nil, m.stillRefused(f, con, slot, cur)
 	f.mu.Unlock()
 	if !waiting && !refused && !m.expiring(cur) {
 		return cur, nil
@@ -242,7 +256,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 		cur.Secret.Clear()
 		return store.Credential{}, ErrNoRefresh
 	}
-	if m.stillRefused(f, con, slot, cur.Fingerprint) {
+	if m.stillRefused(f, con, slot, cur) {
 		cur.Secret.Clear()
 		return store.Credential{}, f.refusedErr
 	}
@@ -259,14 +273,17 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	if len(old.Refresh) == 0 {
 		return store.Credential{}, ErrNoRefresh
 	}
-	appFP := m.appFingerprint(con, slot) // before the app is read: a later change of it lifts a refusal of the client
-	is, mf, err := m.renew(ctx, con, slot, old)
+	appFP := m.appFingerprint(con, slot, cur) // before the app is read: a later change of it lifts a refusal of the client
+	is, mf, err := m.renew(ctx, con, slot, clientOf(cur), old)
 	if err != nil {
 		if errors.Is(err, ErrRefused) {
 			rr := &state.RenewRefused{Code: refreshRefusal(err), Err: err}
 			f.refused, f.refusedCred, f.refusedErr, f.refusedApp = true, cur.Fingerprint, rr, appFP
 			f.lost = 0
 			err = rr
+		} else if m.c.Apps != nil && grant.RefusalCode(err) == grant.RefusalChangeRequired {
+			// The host took the app away. It may give it back, so this isn't remembered.
+			err = &state.RenewRefused{Code: grant.RefusalOAuthClientRejected, Err: err}
 		} else if errors.Is(err, ErrTransport) {
 			f.loseAnswer(cur.Fingerprint, m.c.Now())
 		}
@@ -350,9 +367,9 @@ func renewedScopes(of []store.Consent, granted []string, mine func(string) bool)
 }
 
 // renew posts the refresh: an MCP server's own sign-in with its own client at its own endpoint (mcp.go), any other
-// with the manifest's variant and the app slot's client. It returns the manifest it used: once the service answered, the
+// with the manifest's variant and the app slot's client, or the host's app with that client id. It returns the manifest it used: once the service answered, the
 // connection may be disabled, and the new token is stored with its scopes all the same.
-func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issued, *state.Manifest, error) {
+func (m *Manager) renew(ctx context.Context, con, slot, client string, old Tokens) (issued, *state.Manifest, error) {
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {string(old.Refresh)}}
 	if cl := old.Client; cl != nil {
 		rec, mf, err := m.record(con, slot)
@@ -372,11 +389,8 @@ func (m *Manager) renew(ctx context.Context, con, slot string, old Tokens) (issu
 	if o.RefreshRedirectURI && old.Redirect != "" {
 		form.Set("redirect_uri", old.Redirect)
 	}
-	a, err := m.app(ctx, rec, slot)
-	if err != nil {
-		return issued{}, nil, err
-	}
-	defer a.cred.Secret.Clear()
-	is, err := m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
+	is, err := m.withApp(ctx, rec, slot, client, func(a app) (issued, error) {
+		return m.tokenRequest(ctx, rec, o, mf.Manifest.Headers, a, form)
+	})
 	return is, mf, err
 }
