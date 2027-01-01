@@ -10,8 +10,11 @@ WHERE EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = u.account_id 
 -- name: CountUnreachable :exec
 -- A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count. seen_at never goes
 -- back, though a round that began earlier can come here later, and a clock can be set back: the time up to it was counted.
-UPDATE unreachable_accounts SET seen_at = greatest(seen_at, now()),
-  waited = waited + CASE WHEN now() - seen_at BETWEEN '0' AND make_interval(secs => @max_gap_secs::float8) THEN now() - seen_at ELSE '0' END;
+-- A locked row is left to the next round, which counts its time too, so that it doesn't hold up the others.
+WITH free AS (SELECT f.account_id FROM unreachable_accounts f FOR NO KEY UPDATE SKIP LOCKED)
+UPDATE unreachable_accounts u SET seen_at = greatest(u.seen_at, now()),
+  waited = u.waited + CASE WHEN now() - u.seen_at BETWEEN '0' AND make_interval(secs => @max_gap_secs::float8) THEN now() - u.seen_at ELSE '0' END
+FROM free WHERE u.account_id = free.account_id;
 
 -- name: FindUnreachable :execrows
 INSERT INTO unreachable_accounts (account_id, since, seen_at)
@@ -20,10 +23,11 @@ WHERE NOT EXISTS (SELECT 1 FROM account_keepers k WHERE k.account_id = a.id AND 
 ON CONFLICT (account_id) DO NOTHING;
 
 -- name: DueUnreachable :many
--- Those never tried first, then those whose next try has come.
+-- Those never tried first, then those whose next try has come. One that is locked comes in a later round.
 SELECT account_id FROM unreachable_accounts
 WHERE waited >= make_interval(secs => @wait_secs::float8) AND (next_try IS NULL OR next_try <= now())
-ORDER BY next_try NULLS FIRST, account_id LIMIT @most;
+ORDER BY next_try NULLS FIRST, account_id LIMIT @most
+FOR NO KEY UPDATE SKIP LOCKED;
 
 -- name: PostponeUnreachable :many
 -- Before each try: the pause doubles from first_secs up to most_secs. None when another gateway took the account up, or its time

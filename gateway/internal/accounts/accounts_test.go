@@ -1,6 +1,7 @@
 package accounts_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -426,6 +427,30 @@ func TestAccountsThatFailDontKeepTheOthers(t *testing.T) {
 	w.round()
 	if w.there(one) {
 		t.Error("it stays although nothing keeps it any more")
+	}
+}
+
+// A row that somebody else has locked keeps its account only, and for as long as the lock lasts. The time it was locked counts.
+func TestALockedAccountDoesntKeepTheOthers(t *testing.T) {
+	w := newWorld(t)
+	w.Exec(`INSERT INTO ` + w.Ident("accounts") + ` (id, display_name)
+		SELECT 'acc_' || rpad(translate(n::text, '0123456789', 'abcdefghij'), 26, 'a'), 'Somebody' FROM generate_series(1, 5) n`)
+	w.round()
+	w.pass(accounts.Wait, accounts.Wait)
+	locked := w.Scalar(`SELECT min(account_id) FROM ` + w.Ident("unreachable_accounts")).(string)
+	release := storetest.HoldUnreachable(t, w.db, locked)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := w.acc.Round(ctx); err != nil {
+		t.Errorf("a locked row ends the round: %v", err)
+	}
+	if n := w.Count(`SELECT count(*) FROM ` + w.Ident("accounts")); n != 1 || !w.there(locked) {
+		t.Errorf("%d accounts are left, want the locked one", n)
+	}
+	release()
+	w.round()
+	if w.there(locked) {
+		t.Error("it stays although its lock is gone")
 	}
 }
 

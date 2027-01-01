@@ -32,6 +32,7 @@ type Querier interface {
 	CountStuckAuditOutbox(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count. seen_at never goes
 	// back, though a round that began earlier can come here later, and a clock can be set back: the time up to it was counted.
+	// A locked row is left to the next round, which counts its time too, so that it doesn't hold up the others.
 	CountUnreachable(ctx context.Context, maxGapSecs float64) error
 	// Account sign-in (29 Account, Passkey provenance, Web sessions): an account's passkeys,
 	// the sign-in and registration ceremonies, web sessions and their workspace grants. Run only through
@@ -62,7 +63,7 @@ type Querier interface {
 	// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made. A
 	// managed one is being made for as long as that takes.
 	DropDirectoryWorkspace(ctx context.Context, workspaceID string, ageSecs float64) (int64, error)
-	// Those never tried first, then those whose next try has come.
+	// Those never tried first, then those whose next try has come. One that is locked comes in a later round.
 	DueUnreachable(ctx context.Context, waitSecs float64, most int32) ([]string, error)
 	EndGatewayLease(ctx context.Context, instance string) error
 	EndMembership(ctx context.Context, now time.Time, accountID string, workspaceID string, userID string) (int64, error)

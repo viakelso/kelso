@@ -22,12 +22,15 @@ func (q *Queries) CountAllUnreachable(ctx context.Context) (int64, error) {
 }
 
 const countUnreachable = `-- name: CountUnreachable :exec
-UPDATE unreachable_accounts SET seen_at = greatest(seen_at, now()),
-  waited = waited + CASE WHEN now() - seen_at BETWEEN '0' AND make_interval(secs => $1::float8) THEN now() - seen_at ELSE '0' END
+WITH free AS (SELECT f.account_id FROM unreachable_accounts f FOR NO KEY UPDATE SKIP LOCKED)
+UPDATE unreachable_accounts u SET seen_at = greatest(u.seen_at, now()),
+  waited = u.waited + CASE WHEN now() - u.seen_at BETWEEN '0' AND make_interval(secs => $1::float8) THEN now() - u.seen_at ELSE '0' END
+FROM free WHERE u.account_id = free.account_id
 `
 
 // A longer gap than max_gap_secs is time in which no gateway ran, or a clock that was set, and doesn't count. seen_at never goes
 // back, though a round that began earlier can come here later, and a clock can be set back: the time up to it was counted.
+// A locked row is left to the next round, which counts its time too, so that it doesn't hold up the others.
 func (q *Queries) CountUnreachable(ctx context.Context, maxGapSecs float64) error {
 	_, err := q.db.Exec(ctx, countUnreachable, maxGapSecs)
 	return err
@@ -103,9 +106,10 @@ const dueUnreachable = `-- name: DueUnreachable :many
 SELECT account_id FROM unreachable_accounts
 WHERE waited >= make_interval(secs => $1::float8) AND (next_try IS NULL OR next_try <= now())
 ORDER BY next_try NULLS FIRST, account_id LIMIT $2
+FOR NO KEY UPDATE SKIP LOCKED
 `
 
-// Those never tried first, then those whose next try has come.
+// Those never tried first, then those whose next try has come. One that is locked comes in a later round.
 func (q *Queries) DueUnreachable(ctx context.Context, waitSecs float64, most int32) ([]string, error) {
 	rows, err := q.db.Query(ctx, dueUnreachable, waitSecs, most)
 	if err != nil {
