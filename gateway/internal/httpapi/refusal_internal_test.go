@@ -11,7 +11,8 @@ import (
 )
 
 // A management route added later writes no name of the product's either: its path is under one that logPath knows, and a parameter
-// is filled in only if it is listed as an id of kelso's own.
+// is filled in only if it is listed as an id of kelso's own. Every other route keeps its path, so that an operator sees which one
+// failed.
 func TestLogPathOfEveryManagementRoute(t *testing.T) {
 	s, set := &Server{}, routes.New()
 	classes, err := routeClasses()
@@ -28,11 +29,14 @@ func TestLogPathOfEveryManagementRoute(t *testing.T) {
 	}
 	param, wsp, seen := regexp.MustCompile(`\{[^}]+\}`), ids.New(ids.PrefixWorkspace), 0
 	for _, op := range ops {
+		named := param.ReplaceAllString(op.Route, "max-mustermann")
 		if !forManagingApps(op.Scopes) {
+			if got := s.logPath(named); got != named {
+				t.Errorf("%s %s: logged as %s", op.Method, named, got)
+			}
 			continue
 		}
 		seen++
-		named := param.ReplaceAllString(op.Route, "max-mustermann")
 		if got := s.logPath(named); got != op.Route {
 			t.Errorf("%s %s: logged as %s", op.Method, named, got)
 		}
@@ -50,8 +54,13 @@ func TestLogPathOfEveryManagementRoute(t *testing.T) {
 		"/v1//managed-workspaces/" + wsp + "/users/max":           "/v1/managed-workspaces/" + wsp + "/users/{external_id}",
 		"/v1/me/../managed-workspaces/" + wsp + "/people/max":     "/v1/managed-workspaces/…",
 		"/v1/managing-app/max":                                    "/v1/managing-app/…",
-		"/v1/managed-workspacesx":                                 "/v1/managed-workspacesx",
+		"/v1/managed-workspace/" + wsp + "/users/max":             "/v1/…",
+		"/v1/Managed-Workspaces/" + wsp + "/users/max":            "/v1/…",
+		"/V1/managed-workspaces/" + wsp + "/users/max":            "/…",
+		"/api/v1/managed-workspaces/" + wsp + "/users/max":        "/…",
 		"/v1/connections/con_1":                                   "/v1/connections/con_1",
+		"/oauth2/token":                                           "/oauth2/token",
+		"/.well-known/oauth-protected-resource/mcp":               "/.well-known/oauth-protected-resource/mcp",
 	} {
 		if got := s.logPath(path); got != want {
 			t.Errorf("%s: logged as %s, want %s", path, got, want)

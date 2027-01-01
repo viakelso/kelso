@@ -6,6 +6,10 @@
 -- The team's settings; NULL keeps the gateway's default (team.Settings).
 SELECT invite_ttl_s, users_per_workspace FROM workspaces WHERE workspace_id = @workspace_id;
 
+-- name: TeamSetUsersLimit :execrows
+-- How many users the workspace may hold; NULL is the gateway's default.
+UPDATE workspaces SET users_per_workspace = sqlc.narg(users_per_workspace) WHERE workspace_id = @workspace_id;
+
 -- name: TeamWorkspaceOffer :one
 -- What an invite's page shows of the workspace: its name, and whether joining needs the workspace's provider (the
 -- confirmation method is upstream, ADR-0027).
@@ -58,9 +62,11 @@ SELECT EXISTS (SELECT 1 FROM users WHERE workspace_id = @workspace_id AND handle
 
 -- name: TeamInsertUser :one
 -- A membership's workspace side (29 Membership): account_id is NULL for a managed user (27), and external_id for everybody
--- but a managing app's users (37).
+-- but a managing app's users (37). No row when the app's user is there already: as an error, the app's own name for them would
+-- stand in the database's log.
 INSERT INTO users (workspace_id, id, handle, display_name, account_id, external_id)
 VALUES (@workspace_id, @id, @handle, @display_name, sqlc.narg(account_id), sqlc.narg(external_id))
+ON CONFLICT (workspace_id, external_id) WHERE status IN ('active', 'disabled') DO NOTHING
 RETURNING *;
 
 -- name: TeamExternalUser :one

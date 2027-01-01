@@ -389,6 +389,7 @@ func TestNamesOfAnAppsUsersAreInNoLog(t *testing.T) {
 
 	home.serve(httptest.NewRequest(http.MethodPut, gwOrigin+user, nil)).is(t, "no token", http.StatusUnauthorized, "unauthenticated")
 	home.serve(httptest.NewRequest(http.MethodGet, gwOrigin+query, nil)).is(t, "no token, in the query", http.StatusUnauthorized, "unauthenticated")
+	home.serve(httptest.NewRequest(http.MethodPut, gwOrigin+strings.Replace(user, "workspaces", "workspace", 1), nil)).is(t, "misspelled, no token", http.StatusUnauthorized, "unauthenticated")
 	bare := p.signed(tok, http.MethodGet, user, "")
 	bare.Header.Set("DPoP", p.dpop.proof(t, http.MethodGet, gwOrigin+user, "", tok))
 	home.serve(bare).is(t, "no nonce", http.StatusUnauthorized, "use_dpop_nonce")
@@ -409,6 +410,9 @@ func TestNamesOfAnAppsUsersAreInNoLog(t *testing.T) {
 
 	if n := entries(path + "/users/{external_id}"); n < 3 {
 		t.Errorf("%d refusals in the log under the route's pattern", n)
+	}
+	if n := entries("/v1/…"); n != 1 {
+		t.Errorf("%d refusals in the log for the misspelled one", n)
 	}
 	if n := entries("/v1/managed-workspaces"); n != 1 {
 		t.Errorf("%d refusals in the log for the one with a query", n)

@@ -1638,7 +1638,8 @@ allow is refused with that state's code:
   | an approved call that hasn't begun | never runs, also not after resuming | never runs, also not after a restore |
   | tokens and sign-ins | rest, and work again after resuming | end for good |
 
-- **The operator** lists, suspends, resumes, deletes and restores every app's workspaces on the gateway's host with
+- **The operator** lists, suspends, resumes, deletes and restores every app's workspaces, and sets how many users one may hold, on the
+  gateway's host with
   `kelso-gateway admin managed-workspaces`, also those of a stopped app. No route does that. What the operator ordered
   only the operator takes back; they can also take back the app's own deletion during its grace period. An operator's
   deletion doesn't count for the app's hourly limit.
@@ -1687,15 +1688,16 @@ allow is refused with that state's code:
 - **Adding a user** makes a member without an account and with the role `member`. Who added or removed them, the app and its
   key, is in the workspace's log. An app can add users while the workspace is being created.
   A workspace has at most 1000 users who weren't removed, its setting `users_per_workspace`; one more is refused with
-  `limit_exceeded`. Nobody can change that number for a managed workspace yet. It will be the operator's setting, because
-  the app's key must not lift a limit.
+  `limit_exceeded`. Only the operator changes that number, with `kelso-gateway admin managed-workspaces limit`, because the
+  app's key must not lift a limit. A lower one removes nobody.
 - **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving), which stops their personal connections, and
   destroys the credentials of those. The destruction isn't built yet. Until it is, removing them again changes nothing and answers the one
   removed last; afterwards it repeats the destruction. The same `external_id` later makes a new
   user, with a new `usr_…` id and without the old one's connections, approvals or tokens. So a removal whose answer was lost is
   repeated before the name is added again.
 - **The product's names stay in the workspace.** kelso's logs outside it, the gateway's own and the home workspace's, name a request to
-  these routes by the route, with kelso's own ids and never with an `external_id`, whatever became of the request.
+  these routes by the route, with kelso's own ids and never with an `external_id`, whatever became of the request. Of a
+  request that fits no route they don't keep the path, since it may be one of these misspelled.
 
 ## API
 

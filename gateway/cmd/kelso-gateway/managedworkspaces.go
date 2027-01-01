@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strconv"
 	"text/tabwriter"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/removal"
+	"viakelso.com/kelso/gateway/internal/team"
 )
 
 // kelso-gateway admin managed-workspaces: what the operator does with the workspaces of managing apps (37 Lifecycle).
@@ -28,7 +30,8 @@ const managedWorkspacesUsage = `usage: kelso-gateway admin managed-workspaces <c
   suspend  end its use from the next check on (--workspace); its app can't resume it
   resume   lift that (--workspace); a suspension by the app itself stays
   delete   delete it (--workspace); it can be restored for 7 days, by you alone. With --without-grace --yes it can't be
-  restore  take a deletion back while it can be restored, also the app's own (--workspace)`
+  restore  take a deletion back while it can be restored, also the app's own (--workspace)
+  limit    set how many users it may hold (--workspace, --users); 0 is the default, 1000. Who is there already stays`
 
 var managedStates = []string{"creating", "active", managed.StateSuspended, "deleting", "deleted"}
 
@@ -73,7 +76,7 @@ func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspace
 	}
 	wsp := fs.String("workspace", "", "the workspace's id (wsp_…)")
 	var do func(ctx context.Context, o managed.Operator, id core.WorkspaceID) (managed.Workspace, error)
-	noGrace, yes := new(bool), new(bool)
+	noGrace, yes, users := new(bool), new(bool), new(int)
 	switch args[0] {
 	case "show":
 		do = func(ctx context.Context, o managed.Operator, id core.WorkspaceID) (managed.Workspace, error) {
@@ -91,6 +94,11 @@ func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspace
 		do = func(ctx context.Context, o managed.Operator, id core.WorkspaceID) (managed.Workspace, error) {
 			return o.Restore(ctx, id)
 		}
+	case "limit":
+		fs.IntVar(users, "users", -1, "how many users it may hold; 0 for the default")
+		do = func(ctx context.Context, o managed.Operator, id core.WorkspaceID) (managed.Workspace, error) {
+			return o.SetUsersLimit(ctx, id, *users)
+		}
 	case "delete":
 		fs.BoolVar(noGrace, "without-grace", false, "nobody can restore it")
 		fs.BoolVar(yes, "yes", false, "with --without-grace: yes, for good")
@@ -107,6 +115,9 @@ func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspace
 	if ids.Check(ids.PrefixWorkspace, *wsp) != nil {
 		return c, errors.New("--workspace must be a workspace id (wsp_…)")
 	}
+	if *users < 0 {
+		return c, errors.New("--users must say how many users the workspace may hold, or 0 for the default")
+	}
 	if *noGrace && !*yes {
 		return c, errors.New("--without-grace deletes the workspace for good, and nobody can restore it: add --yes")
 	}
@@ -115,7 +126,17 @@ func parseManagedWorkspaces(args []string, stderr io.Writer) (c managedWorkspace
 		if err != nil {
 			return err
 		}
-		return printManagedWorkspace(stdout, w)
+		users := "" // only of one in use: of another there may be nothing left to ask
+		if w.State == "active" || w.State == managed.StateSuspended {
+			n, err := o.UsersLimit(ctx, w.ID)
+			if err != nil {
+				return err
+			}
+			if users = strconv.Itoa(n); n == 0 {
+				users = fmt.Sprintf("%d (the default)", team.DefaultUsersPerWorkspace)
+			}
+		}
+		return printManagedWorkspace(stdout, w, users)
 	}
 	return c, nil
 }
@@ -199,13 +220,16 @@ func printManagedWorkspaces(stdout io.Writer, list []managed.Workspace) error {
 	return tw.Flush()
 }
 
-func printManagedWorkspace(stdout io.Writer, w managed.Workspace) error {
+func printManagedWorkspace(stdout io.Writer, w managed.Workspace, users string) error {
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	lines := [][2]string{{"id", string(w.ID)}, {"app", string(w.App)}, {"external_id", safeText(w.ExternalID)}, {"state", managedState(w)},
 		{"created", w.Created.UTC().Format(time.RFC3339)},
 		{"policy", fmt.Sprintf("read %s, write %s, outward %s, high_risk %s", w.Policy.Read, w.Policy.Write, w.Policy.Outward, w.Policy.HighRisk)}}
 	if w.Store != nil {
 		lines = append(lines, [2]string{"broker pool", string(w.Store.Pool)})
+	}
+	if users != "" {
+		lines = append(lines, [2]string{"users at most", users})
 	}
 	if why := w.Waits(); why != "" {
 		lines = append(lines, [2]string{"waits", why})

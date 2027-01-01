@@ -42,17 +42,18 @@ var (
 
 // logPath is a request's path as a log may keep it. A product's own names for its customers and their users may say something about a
 // person, and the home workspace's log outlives their workspace (37 Lifecycle). So of a management route it is the pattern, with
-// kelso's own ids alone filled in: a parameter that isn't known to be one stays as {name}.
+// kelso's own ids alone filled in: a parameter that isn't known to be one stays as {name}. A path that fits no route may be one of
+// those misspelled, so nothing of it is kept but that it was under /v1.
 func (s *Server) logPath(p string) string {
 	clean := path.Clean(p)
 	i := slices.IndexFunc(managingPaths, func(m string) bool { return clean == m || strings.HasPrefix(clean, m+"/") })
-	if i < 0 {
-		return p
-	}
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		pattern, params, ok := s.routeOf(method, clean)
+		pattern, params, ok := s.anyRouteOf(method, clean)
 		if !ok {
 			continue
+		}
+		if i < 0 {
+			return p
 		}
 		_, out, _ := strings.Cut(pattern, " ")
 		for name, v := range params {
@@ -62,7 +63,13 @@ func (s *Server) logPath(p string) string {
 		}
 		return out
 	}
-	return managingPaths[i] + "/…"
+	switch {
+	case i >= 0:
+		return managingPaths[i] + "/…"
+	case strings.HasPrefix(clean, "/v1/"):
+		return "/v1/…"
+	}
+	return "/…"
 }
 
 // auditRefusal appends a request.refused entry for err. p is the principal when one was authenticated. The entry goes to
