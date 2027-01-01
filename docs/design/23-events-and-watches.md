@@ -95,7 +95,9 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
   disabling the connection or removing the owner's membership pauses it, within one enforcement interval (15 s by
   default): these changes don't call the watch service; the gateway's per-workspace enforcement run finds them.
   So does closing the work session of an agent with a login of its own, which stops the agent for good; a session that only
-  ran out pauses nothing. Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
+  ran out pauses nothing. Each round checks the current connection selection and member list for every distinct root and connection with an active watch,
+  including changes made by another gateway. Losing visibility pauses the watches and releases their sources.
+  Each round also asks the [live check](05-identity-and-tokens.md#the-live-check) what the access of the watch may do now.
   If that or [the policy's version](05-identity-and-tokens.md#the-policys-version) changed, the watch is evaluated again,
   and one that may no longer run pauses with the reason `policy`. When its access ends, the living one of the same owner
   that read the subscription last takes the watch over, under its own rights; one without `events:watch` doesn't count.
@@ -109,6 +111,8 @@ A watch is created through the API (`POST /v1/watches`) by an app acting for a u
     rights decide. A reader with only `events:read` gets what a watch that may run found.
   - They go when no watch of the subscription is left on their source, or without the app's consent for the connection.
   Where the subscription goes too (an app revoked or disabled, a user removed), its watches are deleted with it.
+  Ending a workspace agent records revocation immediately; the queue sweep deletes its subscriptions and watches, retrying
+  until they are gone. Stopping the agent never waits for that cleanup.
   Until then the source may poll and enqueue, but the queued events can only be read with a live token of the same
   owner. In team mode a watch on a personal connection can only belong to the connection's owner
   ([14](14-team-mode.md#shared-and-personal-connections)).

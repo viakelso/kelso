@@ -666,6 +666,16 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "project_id",
+          "issue_id",
+          "key",
+          "status",
+          "changed"
+        ],
+        "op": "atlassian.jira.issue.get"
+      },
       "bind": [
         "project",
         "issue",
@@ -729,6 +739,15 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "project_id",
+          "issue_id",
+          "key",
+          "changed"
+        ],
+        "op": "atlassian.jira.issue.get"
+      },
       "bind": [
         "project",
         "issue",
@@ -753,7 +772,6 @@
       "id": "atlassian.jira.issue.labels.update",
       "idempotency": "natural",
       "kind": "write",
-      "raw_answers_with": "atlassian.jira.issue.get",
       "reads": [
         "atlassian.jira.issue.get"
       ],
@@ -1795,7 +1813,7 @@
     }
   ],
   "title": "Atlassian (test manifest for conformance/fakes)",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "watches": {
     "atlassian.jira.issue.changed": {
       "cadence": {

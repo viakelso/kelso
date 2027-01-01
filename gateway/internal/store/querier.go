@@ -1716,6 +1716,9 @@ type Querier interface {
 	SubOwnersTop(ctx context.Context, workspaceID string, root string) ([]SubOwnersTopRow, error)
 	// Reserves @n positions; returns the first. Run under SubGetForUpdate.
 	SubReserve(ctx context.Context, n int64, workspaceID string, iD string) (int64, error)
+	// Revocation is the durable cleanup work: a failed deletion leaves the subscriptions here for the next sweep. The agent row
+	// stays after its end, so this also covers a process stopping immediately after revocation commits.
+	SubRootsOfEndedWorkspaceAgents(ctx context.Context, workspaceID string, after string, lim int32) ([]string, error)
 	// The caller checked @pos <= delivered_through under the row lock.
 	SubSetAcked(ctx context.Context, pos int64, workspaceID string, iD string) error
 	SubSetReadBy(ctx context.Context, family string, workspaceID string, iD string) error
@@ -1989,6 +1992,9 @@ type Querier interface {
 	// Active watches whose owner no longer stands: the root user or agent of the workspace is gone or not active, or the owner's (live) token
 	// family no longer carries the events:watch scope (narrowed).
 	WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error)
+	// Check each distinct root and connection once, even when many watches share them. Selection and member lists can change on
+	// another gateway without changing the saved principal or policy version.
+	WatchesOfLostVisibility(ctx context.Context, workspaceID string) ([]string, error)
 	WatchesOfOwner(ctx context.Context, workspaceID string, principal json.RawMessage) ([]string, error)
 	// Active watches whose owner's token family (principal.family) is revoked, gone, stopped by the close of its work session, or past
 	// its absolute end (not_after): it can never be used again. One that ended alone, for lack of a renewal, doesn't count: the access

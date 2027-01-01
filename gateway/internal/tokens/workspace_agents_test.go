@@ -2,6 +2,7 @@ package tokens_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -9,8 +10,8 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
-	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/events"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/team"
@@ -33,8 +34,7 @@ func (e *env) makeWorkspaceAgent(name string, c core.ConnectionChoice) (core.Age
 
 // The agent works with what it was given and nothing else, for whoever made it too, and a new choice holds for the token it has.
 func TestMakeAWorkspaceAgent(t *testing.T) {
-	subs := &fakes.Subscriptions{}
-	e := setupDeps(t, func(d *tokens.Deps) { d.Subscriptions = subs })
+	e := setup(t)
 	given, other := e.connection("given"), e.connection("other")
 	e.connection("mail", e.owner)
 	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{Connections: []string{given}})
@@ -72,15 +72,40 @@ func TestMakeAWorkspaceAgent(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].Name != "nightly" || list[0].Drafts != 1 || list[0].Responsible != core.UserID(e.owner) || list[0].Access == nil {
 		t.Fatalf("%+v, %v", list, err)
 	}
-	for _, by := range []core.Principal{p, e.web(e.owner)} {
+	subs, err := events.NewQueue(events.QueueConfig{Store: e.st, Keys: e.keys, Wrapper: e.kw, Audit: e.audit, Clock: e.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	person := e.web(e.owner)
+	person.Scopes = []string{core.ScopeEventsRead}
+	for _, by := range []core.Principal{p, person} {
 		if _, err := subs.Create(e.ctx, by, core.SubscriptionRequest{}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	attempts := 0
+	e.audit.Fail = func(entry core.AuditEntry) error {
+		if entry.Event == core.EventSubscriptionDeleted {
+			attempts++
+			if attempts == 1 {
+				return errors.New("cleanup unavailable")
+			}
+		}
+		return nil
+	}
 	if err := e.svc.EndWorkspaceAgent(e.ctx, e.admin(), l.Agent.ID); err != nil {
 		t.Fatal(err)
 	}
-	if left, err := subs.List(e.ctx, e.web(e.owner), 10, ""); err != nil || len(left.Items) != 1 {
+	if attempts != 0 {
+		t.Fatal("ending waited for subscription cleanup")
+	}
+	if _, err := subs.Sweep(e.ctx, e.wsp); err == nil || attempts != 1 {
+		t.Fatalf("first cleanup: %v, %d attempts", err, attempts)
+	}
+	if _, err := subs.Sweep(e.ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := subs.List(e.ctx, person, 10, ""); err != nil || len(left.Items) != 1 {
 		t.Errorf("subscriptions left: %+v, %v", left.Items, err)
 	}
 	if left, err := subs.List(e.ctx, p, 10, ""); err != nil || len(left.Items) != 0 {

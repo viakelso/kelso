@@ -781,6 +781,9 @@ func CheckConnector(c Connector, m manifest.Manifest) []string {
 // hasField reports whether the object n has a field at path, its names joined by dots.
 func hasField(n *node, path string) bool {
 	for _, name := range strings.Split(path, ".") {
+		for n != nil && n.kind == kArray {
+			n = n.elem
+		}
 		if n == nil || n.kind != kObject || n.byName[name] == nil {
 			return false
 		}

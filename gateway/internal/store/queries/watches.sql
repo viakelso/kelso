@@ -202,6 +202,33 @@ WHERE w.workspace_id = @workspace_id AND w.status = 'active'
                   AND f.revoked_at IS NULL AND NOT ('events:watch' = ANY (f.scopes))))
 ORDER BY w.id LIMIT 5000;
 
+-- name: WatchesOfLostVisibility :many
+-- Check each distinct root and connection once, even when many watches share them. Selection and member lists can change on
+-- another gateway without changing the saved principal or policy version.
+WITH pairs AS MATERIALIZED (
+  SELECT DISTINCT workspace_id, root_principal_id, connection_id FROM watches
+  WHERE workspace_id = @workspace_id AND status = 'active'
+), lost AS MATERIALIZED (
+  SELECT p.* FROM pairs p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+  WHERE NOT (
+    (p.root_principal_id LIKE 'usr\_%' AND
+      (c.scope = 'personal' AND c.owner_user_id = p.root_principal_id OR c.scope = 'shared'))
+    OR (p.root_principal_id LIKE 'agt\_%' AND c.scope = 'shared'
+        AND kelso_agent_has(p.workspace_id, p.root_principal_id, p.connection_id))
+  ) OR c.scope = 'shared' AND EXISTS (
+    SELECT 1 FROM connection_members m WHERE m.workspace_id = p.workspace_id AND m.connection_id = p.connection_id
+  ) AND NOT EXISTS (
+    SELECT 1 FROM connection_members m WHERE m.workspace_id = p.workspace_id AND m.connection_id = p.connection_id
+      AND (m.principal_id = p.root_principal_id OR p.root_principal_id LIKE 'usr\_%' AND m.role_id IN (
+        SELECT b.role_id FROM role_bindings b WHERE b.workspace_id = p.workspace_id AND b.user_id = p.root_principal_id
+          AND b.scope = 'workspace'))
+  )
+)
+SELECT w.id FROM watches w JOIN lost p ON p.workspace_id = w.workspace_id AND p.root_principal_id = w.root_principal_id
+  AND p.connection_id = w.connection_id
+WHERE w.workspace_id = @workspace_id AND w.status = 'active'
+ORDER BY w.id LIMIT 5000;
+
 -- name: WatchesOnFailingSources :many
 -- Active watches whose source has been failing since before @before (the grace period), and whether a service's rule about agents is
 -- why. One without an agent that still shares an agent's source doesn't count then: it goes on once it gets its own.

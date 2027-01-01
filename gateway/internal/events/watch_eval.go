@@ -407,7 +407,7 @@ func internalOnly(err error) error {
 // Enforce pauses what the owner's standing no longer allows, outside policy: watches on a disabled or removed
 // connection (reason connection), watches whose owner's token family is revoked, gone or past its absolute end
 // (reason revoked; an idle expiry doesn't pause: a new login of the same owner reads the same queue), watches
-// whose root user is no longer an active member or whose family lost the events:watch scope (reason membership),
+// whose root lost its standing or its connection visibility, or whose family lost events:watch (reason membership),
 // watches on a source that has been failing for SourceFailingGrace (reason source_failing, or provider_rule where that is why), watches made or last
 // resumed before the workspace's last stop (reason stopped): those get nothing already, and without the pause nobody
 // would see it; and every watch of a workspace that is being deleted (reason stopped): its connections stay active for a
@@ -438,6 +438,11 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		if err != nil {
 			return err
 		}
+		lost, err := q.WatchesOfLostVisibility(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		mem = append(mem, lost...)
 		fail, err := q.WatchesOnFailingSources(ctx, string(wsp), s.cfg.Clock.Now().Add(-SourceFailingGrace))
 		if err != nil {
 			return err

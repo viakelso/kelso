@@ -2167,6 +2167,54 @@ func (q *Queries) WatchesOfLostStanding(ctx context.Context, workspaceID string)
 	return items, nil
 }
 
+const watchesOfLostVisibility = `-- name: WatchesOfLostVisibility :many
+WITH pairs AS MATERIALIZED (
+  SELECT DISTINCT workspace_id, root_principal_id, connection_id FROM watches
+  WHERE workspace_id = $1 AND status = 'active'
+), lost AS MATERIALIZED (
+  SELECT p.workspace_id, p.root_principal_id, p.connection_id FROM pairs p JOIN connections c ON c.workspace_id = p.workspace_id AND c.id = p.connection_id
+  WHERE NOT (
+    (p.root_principal_id LIKE 'usr\_%' AND
+      (c.scope = 'personal' AND c.owner_user_id = p.root_principal_id OR c.scope = 'shared'))
+    OR (p.root_principal_id LIKE 'agt\_%' AND c.scope = 'shared'
+        AND kelso_agent_has(p.workspace_id, p.root_principal_id, p.connection_id))
+  ) OR c.scope = 'shared' AND EXISTS (
+    SELECT 1 FROM connection_members m WHERE m.workspace_id = p.workspace_id AND m.connection_id = p.connection_id
+  ) AND NOT EXISTS (
+    SELECT 1 FROM connection_members m WHERE m.workspace_id = p.workspace_id AND m.connection_id = p.connection_id
+      AND (m.principal_id = p.root_principal_id OR p.root_principal_id LIKE 'usr\_%' AND m.role_id IN (
+        SELECT b.role_id FROM role_bindings b WHERE b.workspace_id = p.workspace_id AND b.user_id = p.root_principal_id
+          AND b.scope = 'workspace'))
+  )
+)
+SELECT w.id FROM watches w JOIN lost p ON p.workspace_id = w.workspace_id AND p.root_principal_id = w.root_principal_id
+  AND p.connection_id = w.connection_id
+WHERE w.workspace_id = $1 AND w.status = 'active'
+ORDER BY w.id LIMIT 5000
+`
+
+// Check each distinct root and connection once, even when many watches share them. Selection and member lists can change on
+// another gateway without changing the saved principal or policy version.
+func (q *Queries) WatchesOfLostVisibility(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, watchesOfLostVisibility, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchesOfOwner = `-- name: WatchesOfOwner :many
 SELECT id FROM watches WHERE workspace_id = $1 AND status = 'active' AND principal = $2::jsonb ORDER BY id LIMIT 5000
 `

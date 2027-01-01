@@ -39,7 +39,7 @@ func (q *Queries) EndWorkspaceGrants(ctx context.Context, now time.Time, workspa
 }
 
 const getWorkspaceRemoval = `-- name: GetWorkspaceRemoval :one
-SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, operators_in, stopped_in, settled_in, drafts_in, reopened_in, credentials FROM workspace_removals WHERE workspace_id = $1
+SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, operators_in, stopped_in, settled_in, drafts_in, reopened_in, credentials, unsigned_in, unsigned_at, unsigned_by, unsigned_why, unsigned_from FROM workspace_removals WHERE workspace_id = $1
 `
 
 func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error) {
@@ -69,6 +69,11 @@ func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (
 		&i.DraftsIn,
 		&i.ReopenedIn,
 		&i.Credentials,
+		&i.UnsignedIn,
+		&i.UnsignedAt,
+		&i.UnsignedBy,
+		&i.UnsignedWhy,
+		&i.UnsignedFrom,
 	)
 	return i, err
 }
@@ -103,7 +108,7 @@ const listWorkspaceRemovals = `-- name: ListWorkspaceRemovals :many
 SELECT r.workspace_id, r.generation, r.state, r.asked_by, r.closed_at, r.rows_after, r.log_after, r.final_at, r.outside_at,
        r.log_kept_at, r.keys_destroyed_at, r.rows_removed_at, coalesce(r.stopped_in = r.generation, false)::boolean AS stopped,
        coalesce(r.settled_in = r.generation, false)::boolean AS settled, coalesce(r.drafts_in = r.generation, false)::boolean AS drafts,
-       clock_timestamp()::timestamptz AS now
+       coalesce(r.unsigned_in = r.generation, false)::boolean AS unsigned, clock_timestamp()::timestamptz AS now
 FROM workspace_removals r
 WHERE r.state <> 'open' AND r.log_removed_at IS NULL OR r.state = 'open' AND r.reopened_in IS DISTINCT FROM r.generation
 ORDER BY r.closed_at, r.workspace_id
@@ -125,6 +130,7 @@ type ListWorkspaceRemovalsRow struct {
 	Stopped         bool
 	Settled         bool
 	Drafts          bool
+	Unsigned        bool
 	Now             time.Time
 }
 
@@ -155,6 +161,7 @@ func (q *Queries) ListWorkspaceRemovals(ctx context.Context) ([]ListWorkspaceRem
 			&i.Stopped,
 			&i.Settled,
 			&i.Drafts,
+			&i.Unsigned,
 			&i.Now,
 		); err != nil {
 			return nil, err

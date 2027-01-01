@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/gateway/internal/team"
 )
 
 // workspaceAgent is an agent of the workspace with a login of its own.
@@ -143,5 +145,142 @@ func TestTheWatchOfAWorkspaceAgentReadsForAnAgent(t *testing.T) {
 	w.clock.Advance(time.Hour)
 	if _, err := w.watches.Resume(w.ctx, admin, wt.ID); codeOf(err) != problem.ProviderRule {
 		t.Errorf("once the rule holds: %v", err)
+	}
+}
+
+// A change on another gateway must end standing polls even when the principal and policy version are unchanged.
+func TestWatchLosesCurrentConnectionVisibility(t *testing.T) {
+	for _, change := range []string{"another selection", "agent member list", "person member list"} {
+		t.Run(change, func(t *testing.T) {
+			w := newWorld(t)
+			w.activate(1)
+			p := w.workspaceAgent()
+			if change == "person member list" {
+				p = w.user(w.owner, "")
+				w.family(&p, p.Scopes...)
+			}
+			wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+			w.round()
+			w.sync()
+			if change == "another selection" {
+				other := core.ConnectionID(ids.New(ids.PrefixConnection))
+				if err := storetest.Exec(t, w.db, `INSERT INTO connections
+					(workspace_id, id, label, connector, connector_major, scope, broker_group_id, config, status, health, origin)
+					SELECT workspace_id, $2, 'other', connector, connector_major, scope, broker_group_id, config, status, health, origin
+					FROM connections WHERE workspace_id = $1 AND id = $3`, string(w.wsp), string(other), string(w.con)); err != nil {
+					t.Fatal(err)
+				}
+				if err := storetest.Exec(t, w.db, `UPDATE agents SET every_shared = false WHERE workspace_id = $1 AND id = $2`,
+					string(w.wsp), string(p.ID)); err != nil {
+					t.Fatal(err)
+				}
+				if err := storetest.Exec(t, w.db, `INSERT INTO agent_connections (workspace_id, agent_id, connection_id) VALUES ($1, $2, $3)`,
+					string(w.wsp), string(p.ID), string(other)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := storetest.Exec(t, w.db, `INSERT INTO connection_members (workspace_id, id, connection_id, principal_id, access)
+					VALUES ($1, $2, $3, $4, 'read_write')`, string(w.wsp), ids.New(ids.PrefixMember), string(w.con), string(w.newUser())); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if sees, err := team.NewMembership(w.st).Visible(w.ctx, p, w.con); err != nil || sees {
+				t.Fatalf("current visibility: %v, %v", sees, err)
+			}
+			w.round()
+			if status, reason := w.status(p, wt.ID); status != core.WatchPaused || reason != core.PauseMembership {
+				t.Fatalf("after withdrawal: %s %s", status, reason)
+			}
+			w.sync()
+			proposals := w.tunnel.proposals()
+			if len(proposals) != 2 || !isRemoval(t, proposals[1]) || w.liveSources() != 0 {
+				t.Fatalf("withdrawal left a poll: %d proposals, %d sources", len(proposals), w.liveSources())
+			}
+			w.clock.Advance(2 * time.Hour)
+			if err := w.sources.Renew(w.ctx, w.wsp); err != nil || len(w.tunnel.Renewals) != 0 {
+				t.Fatalf("withdrawn source renewed: %v, %d renewals", err, len(w.tunnel.Renewals))
+			}
+		})
+	}
+}
+
+// The committed revocation survives a failed cleanup and a new queue instance; no caller has to retry ending the agent.
+func TestEndedWorkspaceAgentCleanupRetries(t *testing.T) {
+	w := newWorld(t)
+	p := w.workspaceAgent()
+	sub := w.subscription(p, "full")
+	wt := w.mustCreate(p, sub, project42, "issue.updated")
+	person := w.user(w.owner, "")
+	kept := w.subscription(person, "full")
+	if err := storetest.Exec(t, w.db, `UPDATE agents SET status = 'revoked' WHERE workspace_id = $1 AND id = $2`,
+		string(w.wsp), string(p.ID)); err != nil {
+		t.Fatal(err)
+	}
+	failed := false
+	w.audit.Fail = func(e core.AuditEntry) error {
+		if e.Event == core.EventSubscriptionDeleted && !failed {
+			failed = true
+			return errors.New("cleanup unavailable")
+		}
+		return nil
+	}
+	if _, err := w.sink.Sweep(w.ctx, w.wsp); err == nil || !failed {
+		t.Fatalf("first cleanup: %v, failed %v", err, failed)
+	}
+	if _, err := w.watches.Get(w.ctx, p, wt.ID); err != nil {
+		t.Fatalf("failed deletion did not roll back: %v", err)
+	}
+	restarted, err := NewQueue(w.sink.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restarted.Sweep(w.ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restarted.Get(w.ctx, p, sub); codeOf(err) != problem.NotFound {
+		t.Fatalf("subscription survives cleanup: %v", err)
+	}
+	if _, err := w.watches.Get(w.ctx, p, wt.ID); codeOf(err) != problem.NotFound {
+		t.Fatalf("watch survives cleanup: %v", err)
+	}
+	if _, err := restarted.Get(w.ctx, person, kept); err != nil {
+		t.Fatalf("a person's subscription was deleted: %v", err)
+	}
+	w.sync()
+	if w.liveSources() != 0 {
+		t.Fatal("the ended agent still holds a source")
+	}
+}
+
+// A listed person, their workspace role, and a listed workspace agent keep their standing polls.
+func TestWatchKeepsCurrentConnectionVisibility(t *testing.T) {
+	for _, member := range []string{"agent", "person", "role"} {
+		t.Run(member, func(t *testing.T) {
+			w := newWorld(t)
+			w.activate(1)
+			p := w.workspaceAgent()
+			if member != "agent" {
+				p = w.user(w.owner, "")
+				w.family(&p, p.Scopes...)
+			}
+			wt := w.mustCreate(p, w.subscription(p, "full"), project42, "issue.updated")
+			var err error
+			if member == "role" {
+				err = storetest.Exec(t, w.db, `INSERT INTO connection_members (workspace_id, id, connection_id, role_id, access)
+					SELECT $1, $2, $3, b.role_id, 'read_write' FROM role_bindings b
+					WHERE b.workspace_id = $1 AND b.user_id = $4 AND b.scope = 'workspace' LIMIT 1`,
+					string(w.wsp), ids.New(ids.PrefixMember), string(w.con), string(p.Root()))
+			} else {
+				err = storetest.Exec(t, w.db, `INSERT INTO connection_members (workspace_id, id, connection_id, principal_id, access)
+					VALUES ($1, $2, $3, $4, 'read_write')`, string(w.wsp), ids.New(ids.PrefixMember), string(w.con), string(p.Root()))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.round()
+			if status, reason := w.status(p, wt.ID); status != core.WatchActive {
+				t.Fatalf("listed member: %s %s", status, reason)
+			}
+		})
 	}
 }

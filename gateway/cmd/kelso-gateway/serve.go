@@ -547,10 +547,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
 			return g.keeper.EndAll(ctx, wsp, last)
 		},
-		// No deletion ends before all of these are there. The pull request that brings the last one takes this out, with a test
-		// of a whole deletion from the request to the removed rows (#138):
-		//   - the notice about drafts that nobody could delete;
-		//   - the operator's commands for the pin of the audit log.
+		// All parts of a deletion are there. The pull request that takes this out brings a test of a whole deletion, from the
+		// request to the removed rows (#138).
 		Hold: true,
 		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
 		Log:  log}); err != nil {
@@ -689,7 +687,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
-			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Subscriptions: g.events, Log: log,
+			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Log: log,
 			CatalogChanged: g.catalogChanged})
 	if err != nil {
 		return err

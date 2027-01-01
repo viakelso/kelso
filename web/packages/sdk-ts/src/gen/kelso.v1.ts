@@ -5249,7 +5249,7 @@ export interface components {
         AgentLimits: {
             /** @description The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too. */
             connections?: string[];
-            /** @description What the agent may do on some of these connections; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. */
+            /** @description What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. */
             may?: components["schemas"]["ConnectionRights"];
             /** @description The agent may change nothing, on any connection. */
             read_only: boolean;
@@ -10398,7 +10398,7 @@ export interface operations {
                     connections?: string[];
                     /** @description The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
                     ops?: string[];
-                    /** @description What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it. */
+                    /** @description What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it. */
                     may?: components["schemas"]["ConnectionRights"];
                     /** @description Access bundles the login follows: it reaches what is in them, from the next request after each change of theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't ask for this. */
                     follow?: components["schemas"]["FollowBundle"][];

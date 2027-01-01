@@ -39,18 +39,27 @@ export function ConnectionLimit({ label, choice, onChange }: { label: string; ch
                   <input
                     type="checkbox"
                     aria-describedby={`${ids}-${c}`}
-                    disabled={c === "read"}
-                    checked={c === "read" || choice.includes(c)}
+                    checked={choice.includes(c)}
                     onChange={(e) => onChange(e.target.checked ? [...choice, c] : choice.filter((x) => x !== c))}
                   />
                   {t.name}
                 </label>
                 <span id={`${ids}-${c}`} className="text-xs text-muted-foreground">
-                  {c === "read" ? "stays: most changes read their target first" : t.what}
+                  {t.what}
                 </span>
               </span>
             );
           })}
+          {!choice.length ? (
+            <span className="text-sm" role="status">
+              Tick at least one, or untick the connection.
+            </span>
+          ) : !choice.includes("read") ? (
+            <span className="text-sm" role="status">
+              It gets only the outcome of each change. From that it can tell whether what it names exists, its state, and whether a value it
+              gives is already there. A few changes still need reading, such as linking another page in Notion.
+            </span>
+          ) : null}
         </span>
       ) : null}
     </>
@@ -90,9 +99,10 @@ export function AgentLimits({ agent, name, onDone, onCancel }: { agent: string; 
     const may = Object.fromEntries(x.picked.flatMap((id) => (limit(id) ? [[id, limit(id)!]] : [])));
     return { read_only: x.readOnly, ...(x.all ? {} : { connections: [...x.picked], ...(Object.keys(may).length ? { may } : {}) }) };
   };
+  const next = sent(d);
+  const nothing = next.read_only ? Object.entries(next.may ?? {}).filter(([, x]) => x.length && !x.includes("read")) : [];
   const save = useAction(async () => {
     const etag = loaded.data?.etag ?? "";
-    const next = sent(d);
     try {
       await api.putAgentLimits(agent, next, etag);
     } catch (e) {
@@ -191,12 +201,13 @@ export function AgentLimits({ agent, name, onDone, onCancel }: { agent: string; 
           <input type="radio" name={`${group}-may`} checked={d.readOnly} onChange={() => setDraft({ ...d, readOnly: true })} /> only read
         </label>
       </div>
+      {nothing.length ? <p role="status">It can do nothing on {nothing.map(([id]) => label(id)).join(", ")}: it may only read, and not there.</p> : null}
       <p className="text-xs text-muted-foreground">
         It keeps its key and login. What you take away is gone from its next request, also for a call that waits for an approval; a request that a service has already can&apos;t be called back. Anything more asks for your passkey and can take up to 10 minutes. What the agent lent to others loses with it, and gets back no more than it was lent.
       </p>
       <ErrorAlert error={save.error} />
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={!draft || save.busy || empty}>
+        <Button type="submit" size="sm" disabled={!draft || save.busy || empty || Object.values(next.may ?? {}).some((x) => !x.length)}>
           Save
         </Button>
         <Button type="button" size="sm" variant="outline" onClick={onCancel}>

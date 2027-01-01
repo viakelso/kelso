@@ -527,21 +527,11 @@ func (s *Service) ResetWorkspaceAgentKey(ctx context.Context, p core.Principal, 
 
 // EndWorkspaceAgent implements core.WorkspaceAgentAdmin. A helper hangs on the agent's families, so it ends with them.
 func (s *Service) EndWorkspaceAgent(ctx context.Context, p core.Principal, agent core.AgentID) error {
-	if err := s.changeAgents(ctx, p, func(q *store.Queries) error {
+	return s.changeAgents(ctx, p, func(q *store.Queries) error {
 		a, err := workspaceAgentOf(ctx, q, p, agent)
 		if err != nil {
 			return err
 		}
 		return s.endAgent(ctx, q, p.Workspace, a, string(p.ID))
-	}); err != nil {
-		return err
-	}
-	if s.subscriptions == nil {
-		return nil
-	}
-	// Nobody reads them any more. What fails here pauses by itself, and a queue that nobody reads runs out.
-	if _, err := s.subscriptions.DeleteForChain(context.WithoutCancel(ctx), p.Workspace, core.PrincipalID(agent), ""); err != nil {
-		s.log.WarnContext(ctx, "the subscriptions of an ended agent", "agent", string(agent), "err", err.Error())
-	}
-	return nil
+	})
 }

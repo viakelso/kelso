@@ -298,7 +298,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
       throw e;
     }
   });
-  const valid = name.trim() !== "" && (all || sum.length > 0) && scopes.length > 0;
+  const valid = name.trim() !== "" && (all || sum.length > 0) && limited.every((c) => c.limit.length > 0) && scopes.length > 0;
   return (
     <Card>
       <form

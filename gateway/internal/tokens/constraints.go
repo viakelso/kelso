@@ -167,10 +167,6 @@ func mayByID(may map[string][]string, idOf map[string]string) (map[string][]stri
 		if slices.ContainsFunc(cats, func(c string) bool { return !slices.Contains(manifest.Categories, c) }) {
 			return nil, mayError("the categories are " + strings.Join(manifest.Categories, ", "))
 		}
-		// A write finds its target with reads of the login's own, so without this it would fail with a reason nobody understands.
-		if !slices.Contains(cats, manifest.CategoryRead) {
-			return nil, mayError("changing things without reading isn't possible today, because most changes read their target first; add read")
-		}
 		out[id] = inOrder(cats)
 	}
 	return out, nil

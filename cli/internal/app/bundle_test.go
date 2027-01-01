@@ -208,6 +208,15 @@ func TestAgentTokenFollowsBundles(t *testing.T) {
 	if body.Connections == nil || !slices.Equal(*body.Connections, []string{"slack"}) || body.May == nil || !slices.Equal((*body.May)["slack"], []gen.ActionCategory{"read"}) {
 		t.Fatalf("with a limit asked for %+v", body)
 	}
+	// So does one that leaves reading out.
+	if r = token("--bundle", "work", "--follow", "--connections", "slack:write+outward"); r.code != 0 || strings.Contains(r.err, "slack (only reads") {
+		t.Fatalf("with a limit without reading: %d %s", r.code, r.err)
+	}
+	body = h.g.Policy.Logins[len(h.g.Policy.Logins)-1].Body
+	if body.Connections == nil || !slices.Equal(*body.Connections, []string{"slack"}) || body.May == nil ||
+		!slices.Equal((*body.May)["slack"], []gen.ActionCategory{"write", "outward"}) || body.Follow == nil {
+		t.Fatalf("with a limit without reading asked for %+v", body)
+	}
 	agents := len(h.g.Policy.Agents)
 	if r = token("--follow", "--connections", "github"); r.code != 2 || !strings.Contains(r.err, "--follow needs --bundle") || len(h.g.Policy.Agents) != agents {
 		t.Fatalf("without a bundle: %d %s", r.code, r.err)

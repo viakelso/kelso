@@ -184,19 +184,26 @@ masking:
 // where only the roles are in question.
 func TestConditionsThatAllowByRole(t *testing.T) {
 	for when, named := range map[string]bool{
-		`"member" in principal.roles`:                                      true,
-		`!("guest" in principal.roles)`:                                    true,
-		`principal.roles.exists(r, r == "member")`:                         true,
-		`principal.roles.size() > 0 && op.kind == "read"`:                  true,
-		`principal.kind == "agent" && "member" in principal.roles`:         true,
-		`principal.kind == "user" || "member" in principal.roles`:          true,
-		`principal.of == "person" ? true : "member" in principal.roles`:    true,
-		`"workspace" != principal.of || "member" in principal.roles`:       true,
-		`principal.kind == "agent" || "member" in principal.roles`:         false,
-		`op.kind == "read" || "member" in principal.roles`:                 false,
-		`principal.kind == "user" && "member" in principal.roles`:          false,
-		`principal.level == "top" && "member" in principal.roles`:          false,
-		`op.effects.exists(x, x == "send" || "member" in principal.roles)`: false,
+		`["owner", "admin"].exists(r, r in principal.roles)`:                      true,
+		`!["owner", "admin"].exists(r, r in principal.roles)`:                     true,
+		`["owner", "admin"].all(r, r in principal.roles)`:                         true,
+		`[].all(r, r in principal.roles)`:                                         false,
+		`op.effects.all(r, r in principal.roles)`:                                 false,
+		`[].exists(r, r in principal.roles)`:                                      false,
+		`["owner", "admin"].exists(r, r in principal.roles || op.kind == "read")`: false,
+		`"member" in principal.roles`:                                             true,
+		`!("guest" in principal.roles)`:                                           true,
+		`principal.roles.exists(r, r == "member")`:                                true,
+		`principal.roles.size() > 0 && op.kind == "read"`:                         true,
+		`principal.kind == "agent" && "member" in principal.roles`:                true,
+		`principal.kind == "user" || "member" in principal.roles`:                 true,
+		`principal.of == "person" ? true : "member" in principal.roles`:           true,
+		`"workspace" != principal.of || "member" in principal.roles`:              true,
+		`principal.kind == "agent" || "member" in principal.roles`:                false,
+		`op.kind == "read" || "member" in principal.roles`:                        false,
+		`principal.kind == "user" && "member" in principal.roles`:                 false,
+		`principal.level == "top" && "member" in principal.roles`:                 false,
+		`op.effects.exists(x, x == "send" || "member" in principal.roles)`:        false,
 		`op.kind == "read"`: false,
 	} {
 		t.Run(when, func(t *testing.T) {
@@ -207,6 +214,12 @@ func TestConditionsThatAllowByRole(t *testing.T) {
 			}
 			if named && decide(p, desc(ofWorkspace)).Outcome != core.OutcomeDeny {
 				t.Error("it is said to open nothing, and opens the call")
+			}
+			if when == `["owner", "admin"].exists(r, r in principal.roles)` {
+				withRole := desc(func(d *core.Descriptor) { d.Principal.Roles = []string{"admin"} })
+				if decide(p, withRole).Outcome != core.OutcomeAllow {
+					t.Error("the role condition does not allow an admin")
+				}
 			}
 		})
 	}

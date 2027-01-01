@@ -766,6 +766,12 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id"
+        ],
+        "op": "mail.message.get"
+      },
       "effects": [],
       "flow": [],
       "id": "mail.message.flags.update",
@@ -1198,7 +1204,7 @@
     }
   },
   "title": "Mail (IMAP and SMTP)",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "watches": {
     "mail.message.received": {
       "cadence": {

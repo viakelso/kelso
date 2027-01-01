@@ -498,8 +498,13 @@ other what its person may.
 - It is the login's own, also beside [bundles it follows](#access-bundles): a connection it names stays limited when a bundle
   holds it too. One that only a bundle holds can't be limited for a single login, since no entry would keep the limit; that is
   refused.
-- `read` has to be among the categories today: most changes find their target with a read of the caller's own. `may`
-  without a list, or for a connection outside it, is refused.
+- **Without `read`** the login changes things and gets only the [outcome](07-policy-model.md#covered-ops) of each. What kelso
+  reads for the change is the change's: the lookup of its target, if the login may make the change at all, and what its approver
+  sees. From the outcome it can tell whether what it names exists, its state, and whether a value it gives is already there. It
+  still gets the definitions of the remote tools it may call. An operation that covers a read, such as sending a mail draft, needs
+  `read`, and so does deciding an approval. So does a change that reads something else than its target, such as linking another page
+  in Notion; its refusal says so, and nothing is sent.
+- `may` without a list, with an empty list of categories, or for a connection outside the list, is refused.
 
 A person gives it on the page that makes an agent's login, beside each connection, or with
 `kelso agent token --connections slack-a:read,slack-b:read+write`; what they confirm names each connection that has a limit. Both look

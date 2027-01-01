@@ -139,8 +139,27 @@ func mayBe(e ast.Expr, want, roles bool) bool {
 			}
 		}
 	}
-	// A list that is gone through is undecided only if the roles are in the list itself: an entry before them may decide.
 	if e.Kind() == ast.ComprehensionKind && !readsRoles(e.AsComprehension().IterRange()) {
+		c := e.AsComprehension()
+		// exists accumulates acc || predicate from false; all accumulates acc && predicate from true. An empty
+		// range can decide without its predicate, but a nonempty one also depends on the roles read there.
+		init, step, result := c.AccuInit(), c.LoopStep(), c.Result()
+		if init.Kind() == ast.LiteralKind && step.Kind() == ast.CallKind &&
+			(init.AsLiteral() == types.False && step.AsCall().FunctionName() == operators.LogicalOr ||
+				init.AsLiteral() == types.True && step.AsCall().FunctionName() == operators.LogicalAnd) &&
+			result.Kind() == ast.IdentKind && result.AsIdent() == c.AccuVar() {
+			args := step.AsCall().Args()
+			if len(args) == 2 && args[0].Kind() == ast.IdentKind && args[0].AsIdent() == c.AccuVar() {
+				empty := init.AsLiteral() == types.Bool(want)
+				if r := c.IterRange(); r.Kind() == ast.ListKind {
+					if len(r.AsList().Elements()) == 0 {
+						return empty
+					}
+					return mayBe(args[1], want, roles)
+				}
+				return empty || mayBe(args[1], want, roles)
+			}
+		}
 		return true
 	}
 	return roles || !readsRoles(e)

@@ -213,15 +213,7 @@ type Deps struct {
 	Locators Locators
 	// CatalogChanged, optional, is called after a change of which connections an agent of the workspace may use. It must not block.
 	CatalogChanged func()
-	// Subscriptions takes those of an agent of the workspace, with the watches that feed them, when it ends. Without it they stay until
-	// they run out.
-	Subscriptions SubscriptionDropper
-	Log           *slog.Logger // optional
-}
-
-// SubscriptionDropper deletes every subscription of a chain root (events.Queue.DeleteForChain with no client).
-type SubscriptionDropper interface {
-	DeleteForChain(ctx context.Context, wsp core.WorkspaceID, root core.PrincipalID, client string) (int, error)
+	Log            *slog.Logger // optional
 }
 
 // DefaultDeviceRequests is the default of Config.DeviceRequests.
@@ -257,7 +249,6 @@ type Service struct {
 	managing        ManagingApps
 	locators        Locators
 	catalogChanged  func()
-	subscriptions   SubscriptionDropper
 	clients         map[string]Client
 	issuer          string
 	log             *slog.Logger
@@ -353,8 +344,7 @@ func New(cfg Config, d Deps) (*Service, error) {
 		log: log, boot: clock.Now(),
 		cfg: cfg, st: d.Store, keys: d.Keys, clock: clock, audit: d.Audit, stepUp: d.StepUp, clients: clients,
 		apps: d.Apps, children: d.Children, upstream: d.Upstream, managed: d.Managed, managing: d.ManagingApps, locators: d.Locators, catalogChanged: d.CatalogChanged,
-		subscriptions: d.Subscriptions,
-		issuer:        iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},
+		issuer: iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},
 	}
 	s.nonces = &nonceSource{cache: map[nonceKey]nonceTag{}, mac: func(ctx context.Context, wsp ids.WorkspaceID, label string, data []byte) ([]byte, error) {
 		m, _, err := d.Keys.MAC(ctx, wsp, label, data)

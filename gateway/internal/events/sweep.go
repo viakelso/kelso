@@ -15,6 +15,7 @@ const sweepBatch = 1000
 
 // Sweep implements core.SubscriptionStore; the gateway runs it at most a minute after something is due or was queued. It:
 //
+//   - deletes subscriptions and watches of ended workspace agents, retrying failures on the next sweep;
 //   - deletes the events whose TTL is up, per subscription under its row lock, with one subscription.gap event per
 //     subscription naming the sources and time ranges lost (the rows are deleted, not shredded: see the package
 //     comment on what is);
@@ -24,8 +25,9 @@ const sweepBatch = 1000
 //     largest backlog drops its oldest tenth, with a gap event.
 //
 // Subscriptions themselves don't expire; they go when their owner deletes them, an admin does, or their chain is
-// revoked (DeleteForChain). Sweep returns how many events went.
+// revoked (DeleteForChain). Sweep returns how many events expired or were dropped to enforce queue limits.
 func (s *Queue) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
+	cleanup := s.sweepEndedAgents(ctx, wsp)
 	now := s.now()
 	total := 0
 	expired := s.expiring.Each(ctx, wsp, func(ctx context.Context, after string) (subs []string, err error) {
@@ -62,7 +64,7 @@ func (s *Queue) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 		}
 		return nil
 	})
-	errs := []error{expired} // what fails keeps nothing that comes after it
+	errs := []error{cleanup, expired} // what fails keeps nothing that comes after it
 	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
 		_, err := q.DeadLetterExpire(ctx, string(wsp), now)
 		return err
@@ -143,4 +145,18 @@ func (s *Queue) dropOldest(ctx context.Context, wsp core.WorkspaceID, over int64
 		return s.gap(ctx, q, wsp, rows[0], nil, ls, "workspace_storage", s.now())
 	})
 	return big, dropped, err
+}
+
+// sweepEndedAgents locks subscriptions before sources, without holding the agent and token-family locks of revocation.
+func (s *Queue) sweepEndedAgents(ctx context.Context, wsp core.WorkspaceID) error {
+	return s.ended.Each(ctx, wsp, func(ctx context.Context, after string) (roots []string, err error) {
+		err = s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+			roots, err = q.SubRootsOfEndedWorkspaceAgents(ctx, string(wsp), after, s.page)
+			return err
+		})
+		return roots, err
+	}, func(ctx context.Context, root string) error {
+		_, err := s.DeleteForChain(ctx, wsp, core.PrincipalID(root), "")
+		return err
+	})
 }

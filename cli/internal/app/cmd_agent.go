@@ -172,8 +172,8 @@ func sayLimit(name string, limit []api.ActionCategory) string {
 	return name + " (only " + strings.Join(words, ", ") + ")"
 }
 
-// splitLimits takes the limits off the connections of a flag such as --connections (slack:read+write). What the gateway would refuse is refused
-// here, before an agent is registered.
+// splitLimits takes the limits off the connections of a flag such as --connections (slack:read+write). What can't be meant is
+// refused here, before an agent is registered.
 func splitLimits(flag string, items []string) ([]string, api.ConnectionRights, error) {
 	var conns []string
 	may, named := api.ConnectionRights{}, map[string]bool{}
@@ -199,9 +199,6 @@ func splitLimits(flag string, items []string) ([]string, api.ConnectionRights, e
 				return nil, nil, clierr.Usage(flag + " " + output.Clean(item) + ": after the colon come read, write, outward and high_risk, joined by +")
 			}
 			may[ref] = append(may[ref], c)
-		}
-		if !slices.Contains(may[ref], api.ActionCategoryRead) {
-			return nil, nil, clierr.Usage(flag + " " + output.Clean(item) + ": add read, since most changes read their target first")
 		}
 	}
 	return conns, may, nil
