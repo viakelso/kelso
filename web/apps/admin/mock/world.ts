@@ -1640,7 +1640,7 @@ export function handlers(w: World) {
   route("POST", "/v1/agents/{agent}/login", { stepUp: true, status: 201 }, (c) => {
     const a = w.agents.get(c.params.agent!);
     if (!a) throw new MockError(404, "not_found");
-    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
+    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; may?: S["ConnectionRights"]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
     const m = /^(\d+)(m|h)$/.exec(b.ttl ?? "");
     const ms = m ? Number(m[1]) * (m[2] === "h" ? 3600e3 : 60e3) : 0;
     if (b.ttl !== undefined && (ms < 60e3 || ms > 720 * 3600e3)) throw new MockError(400, "invalid_input", "ttl: 1m to 720h");
@@ -1651,7 +1651,8 @@ export function handlers(w: World) {
       if (!x || x.status === "removed") throw new MockError(400, "invalid_input", `connections: entry ${i + 1} names no connection you can use`);
       return x;
     });
-    const reach = picked ? { connections: picked.map((x) => x.id) } : {};
+    if (Object.entries(b.may ?? {}).some(([ref, cats]) => !picked?.some((x) => x.id === ref || x.label === ref) || !cats.includes("read"))) throw new MockError(400, "invalid_input", "may: refused");
+    const reach = { ...(picked ? { connections: picked.map((x) => x.id) } : {}), ...(b.may ? { may: b.may } : {}) };
     const res = b.resources ?? ["api", "mcp"];
     const refresh_tokens: Record<string, string> = {};
     for (const r of res) refresh_tokens[r === "api" ? "/v1" : "/mcp"] = "kelso_rt_" + b64url.encode(rnd(24));

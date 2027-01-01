@@ -242,19 +242,20 @@ func runBundleEdit(ctx context.Context, inv *invocation) error {
 	return inv.printBundle(*r.JSON200)
 }
 
-// fromBundles is what an agent authorized from the named bundles, and from the connections beside them, gets: the ids of
-// the bundles and the connections to ask for, by id where they come from a bundle. What it leaves out is said, never
+// fromBundles adds the connections of the named bundles to conns, those beside them, and returns the bundles' ids. A connection
+// from a bundle goes by its id, in may too: a limit given beside the bundle holds for it. What it leaves out is said, never
 // dropped in silence, and a bundle with nothing left is refused.
-func (inv *invocation) fromBundles(ctx context.Context, s *session, refs, beside []string) (bundles, connections []string, err error) {
+func (inv *invocation) fromBundles(ctx context.Context, s *session, refs []string, conns *[]string, may api.ConnectionRights) (bundles []string, err error) {
 	all, err := listBundles(ctx, s)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var names, sum []string
+	beside := *conns
+	var connections, names, sum []string
 	for _, ref := range refs {
 		b, err := findBundle(all, ref)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if slices.Contains(bundles, b.Id) {
 			continue
@@ -267,18 +268,33 @@ func (inv *invocation) fromBundles(ctx context.Context, s *session, refs, beside
 				continue
 			}
 			usable++
-			if !slices.Contains(connections, e.Connection) {
-				connections, sum = append(connections, e.Connection), append(sum, entryName(e))
+			if slices.Contains(connections, e.Connection) {
+				continue
+			}
+			connections, sum = append(connections, e.Connection), append(sum, entryName(e))
+			if e.Label != nil && slices.Contains(beside, *e.Label) {
+				limit, limited := may[*e.Label]
+				if slices.Contains(beside, e.Connection) && (limited || may[e.Connection] != nil) {
+					return nil, clierr.Usage("--connections names " + entryName(e) + " twice, with a limit")
+				}
+				if limited {
+					delete(may, *e.Label)
+					may[e.Connection] = limit
+				}
 			}
 			beside = slices.DeleteFunc(beside, func(c string) bool { return c == e.Connection || e.Label != nil && c == *e.Label })
 		}
 		if usable == 0 {
-			return nil, nil, clierr.Usage("nothing in the access bundle " + output.Clean(b.Name) + " can be used; `kelso bundle show " + b.Id + "` says why")
+			return nil, clierr.Usage("nothing in the access bundle " + output.Clean(b.Name) + " can be used; `kelso bundle show " + b.Id + "` says why")
 		}
 	}
 	for _, c := range beside {
 		connections, sum = append(connections, c), append(sum, output.Clean(c))
 	}
+	for i, c := range connections {
+		sum[i] = sayLimit(sum[i], may[c])
+	}
 	inv.note("The agent can use: %s (from %s). Later changes of a bundle don't reach it.", strings.Join(sum, ", "), strings.Join(names, ", "))
-	return bundles, connections, nil
+	*conns = connections
+	return bundles, nil
 }

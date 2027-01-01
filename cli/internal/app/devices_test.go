@@ -51,6 +51,39 @@ func TestDevicesListAndRevoke(t *testing.T) {
 	}
 }
 
+// The list says what each can reach and what it may do there. A limit that doesn't show would read as full access.
+func TestDevicesListNamesConnectionsAndLimits(t *testing.T) {
+	h := newHarness(t)
+	h.tty = true
+	a, b := "con_aaaaaaaaaaaaaaaaaaaaaaaaaa", "con_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	agent := func(name string, connections []string, may *gen.ConnectionRights) gen.SignedInDevice {
+		d := gen.SignedInDevice{Id: "agt_" + strings.Repeat(name[:1], 26), Kind: gen.SignedInDeviceKindAgent, Name: name, Level: gen.Standard, Scopes: []string{"ops:read"},
+			CreatedAt: time.Now(), ConnectionLabels: &map[string]string{a: "slack-a"}, May: may}
+		if connections != nil {
+			d.Connections = &connections
+		}
+		return d
+	}
+	h.g.SignedIn = []gen.SignedInDevice{agent("free", nil, nil), agent("empty", []string{}, nil),
+		agent("half", []string{a, b}, &gen.ConnectionRights{a: {"read", "write"}, b: {}})}
+	h.loginAdmin()
+	r := h.run("devices", "list")
+	want := map[string]string{"free": "all, later ones too", "empty": "none", "half": "slack-a (only reads, writes), " + b + " (may do nothing)"}
+	for _, line := range strings.Split(strings.TrimSpace(r.out), "\n") {
+		for name, says := range want {
+			if strings.Contains(line, " "+name+" ") && strings.HasSuffix(strings.TrimSpace(line), says) {
+				delete(want, name)
+			}
+		}
+	}
+	if r.code != 0 || len(want) != 0 {
+		t.Fatalf("missing %v in %d\n%s%s", want, r.code, r.out, r.err)
+	}
+	if r := h.run("devices", "list", "--json"); r.code != 0 || strings.Contains(r.out, "reaches") || !strings.Contains(r.out, `"may"`) {
+		t.Fatalf("--json: %d %s", r.code, r.out)
+	}
+}
+
 // An agent that works rarely is kept from the CLI: once, until its person ends it (with a confirmation), and back. Without the
 // top level nothing changes, and a holder without an access of its own is an error, not a success that kept nothing.
 func TestDevicesKeep(t *testing.T) {
