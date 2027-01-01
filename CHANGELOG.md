@@ -6,6 +6,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection and user assertions remain unavailable on a real gateway.
+
 - The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
   endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
@@ -26,6 +28,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
 
 ### Services
+
+- Slack message and DM lists can read from the beginning with a zero start, without sending a timestamp Slack rejects.
 
 - Connectors for Atlassian (Jira and Confluence Cloud), GitHub, GitLab, Google (Gmail and Calendar), Linear, mail over
   IMAP and SMTP, Mattermost, Notion, Slack and Telegram.

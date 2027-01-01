@@ -4,7 +4,7 @@
 > ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for building it, except where a
 > sentence says what holds today. The broker can already number sign-ins, [destroy a
 > credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
-> but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
+> and the pool opens one for each enrolled workspace. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
@@ -13,8 +13,7 @@
 > A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too.
 > While the grace period of a deletion runs, it can be taken back as described. Afterwards the gateway
 > [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding), except that it doesn't end the
-> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Of the hourly limits only the one for destructions is in use, for deleting a workspace, removing a user and disconnecting an account. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
-> isn't built either.
+> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Of the hourly limits only the one for destructions is in use, for deleting a workspace, removing a user and disconnecting an account. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. User assertions are not built yet.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -23,7 +22,7 @@
 > [schema](../../api/schemas/managed-answers.v1.json) too. A gateway answers those that aren't built yet, tag
 > `not-built`, with `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
 > together, and there is a [fake gateway](../../conformance/managed/README.md) to build and test a product against, with
-> a suite for the product and one for the gateway.
+> suites for the product and gateway. The management suite also runs against a real gateway and broker pool; passing it alone does not provide account connection. Discovery advertises `managed_workspaces` and a stable `history`, but neither `connect_sessions` nor `user_assertion_v1`.
 
 A product built on kelso gives each of its customers, a person or a team, a workspace. Their people connect accounts on
 a short page in the product's style and never sign up for kelso. The product then calls operations for them, through the
@@ -591,8 +590,7 @@ gateway runs:
 - `workspace_deleted` and `user_unknown` are answered only when both sides show that history. Otherwise the answer is
   `check_unavailable`.
 
-The command that gives a new history isn't built yet ([After a restore](#after-a-restore)). Until it is, a restore changes
-none, and nothing here notices it.
+The command that gives a new history is not built yet ([After a restore](#after-a-restore)). It is required before the first release that lets customers connect accounts, not before a test installation can exercise the flow. Until then a restore changes none, and nothing here notices it.
 
 **The rule.** A client keeps one record that all its processes share: the `history` it knows, whether it has
 **reconciled** with it, and a `generation`, a random value that is new with every change of the other two.
@@ -1549,8 +1547,7 @@ also hide a destruction from a restored pool. So today a pool's key backend must
 stores: a store key destroyed there stays destroyed. An encrypted backup of both together can be added later without a
 new format, because every store catches up before it is used. It would still have the gap named here.
 
-**Built at the broker:** the held store, catching up, and the enrolment record that a store is made with and never opens
-without. No command and no message uses them yet.
+**Built:** the held store, catching up, and the enrolment record that a store is made with and never opens without. The pool commands and protocol use them before a store is admitted.
 
 ## OAuth apps
 

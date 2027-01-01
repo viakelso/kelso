@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -220,6 +221,9 @@ func TestDiscoveryServesRotatedLogKeysWithTheirCheckpoint(t *testing.T) {
 	if d.McpRevision != system.MCPRevision || d.AuditOrigin != "gw.test/"+string(wsp) || d.GatewayIdentityPub == nil || d.TlsBinding != nil {
 		t.Fatalf("%+v", d)
 	}
+	if d.History == nil || *d.History == "" || d.Features == nil || !slices.Equal(*d.Features, []string{"managed_workspaces"}) {
+		t.Fatal("discovery does not name its history and exactly the managed features it serves")
+	}
 	keys := *d.PublicKeys.AuditLog
 	if keys[0].Checkpoint != nil || *keys[0].Until != 6 || keys[1].Checkpoint == nil || *keys[1].Checkpoint != "note-7" ||
 		keys[2].Checkpoint != nil {
@@ -235,7 +239,7 @@ func TestDiscoveryServesRotatedLogKeysWithTheirCheckpoint(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 	again, err := src.Discovery(ctx, wsp)
-	if err != nil || *again.AuditKeysStatement != *d.AuditKeysStatement {
+	if err != nil || *again.History != *d.History || *again.AuditKeysStatement != *d.AuditKeysStatement {
 		t.Fatalf("re-signed per request: %v", err)
 	}
 }
