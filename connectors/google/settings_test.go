@@ -31,8 +31,8 @@ func TestSettingsManifestDefaults(t *testing.T) {
 			t.Errorf("%s: %+v, want default %d", name, f, want)
 		}
 	}
-	if len(m.Config) != len(settingNames) || manifest.TakesConfig(m) {
-		t.Errorf("config %+v: the settings only, and the fence takes none", m.Config)
+	if len(m.Config) != len(settingNames)+1 || manifest.TakesConfig(m) {
+		t.Errorf("config %+v: the settings and one_app, and the fence takes none", m.Config)
 	}
 }
 

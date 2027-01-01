@@ -314,6 +314,7 @@ type run struct {
 	mcp     *core.MCPCall    // 2r: a vendor tool call (mcp.go)
 	// mcpManifest is the manifest whose tool patterns classified the call's tool, mcpTool that tool's address.
 	mcpManifest *manifest.Manifest
+	mcpConfig   map[string]string
 	mcpTool     string
 	pinned      bool // the tool call is bound to the definition the owner pinned
 	// shape, when set, turns the runtime's output into what is screened, and wrap the screened output into the

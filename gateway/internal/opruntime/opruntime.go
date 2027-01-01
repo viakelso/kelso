@@ -287,7 +287,7 @@ func (r *Runtime) Describe(ctx context.Context, p core.Principal, def core.OpDef
 		Session: core.SessionRef{ID: p.Session, Taint: core.TaintNone}, Now: dc.now,
 	}
 	if byTool {
-		desc.Slots = e.Manifest.ToolSlots(e.Op)
+		desc.Slots = e.Manifest.ToolSlots(e.Op, conn.Config)
 	}
 	if desc.Args == nil {
 		desc.Args = map[string]any{}

@@ -157,11 +157,27 @@ A connection added before this release gets the line once, when the upgraded gat
    people can ever sign in with it over the project's lifetime. Google's verification requests for the Gmail scopes
    concern apps offered to the public. Staying in Testing works too, if you sign in again each week.
 
-## A second app for Google's MCP servers
+## An app for Google's MCP servers
 
 You don't need this today: kelso's operations use Google's API. Google also runs MCP servers for AI agents, and lets only an
-OAuth app in that is marked for them. To make kelso ready for the ones for Gmail, Calendar and Drive, or to give agents their tools as
-they are, add a second app to the same connection:
+OAuth app in that is marked for them. There are two ways to make kelso ready for the ones for Gmail, Calendar and Drive, or to give
+agents their tools as they are.
+
+**One app for everything** is the simplest start if you run kelso for yourself and your AI agents are what uses it. Enable the MCP APIs (step 1 below) and tick **Use this
+client for an AI-powered agent** when you create [the OAuth client](#the-oauth-client-and-its-redirect-uri). When you add
+the connection, tick the setting `one_app`. kelso then uses the one sign-in for Google's API and for its MCP servers. Tick it only if the
+client is marked: kelso can't see that, and Google's servers refuse another one.
+
+A connection that you have already gets it on the broker's host (google 1.26.0 or later; update the connection first). Name its
+other settings too if you changed them, because this replaces them all. Then sign in again: a sign-in from before isn't used for
+the MCP servers.
+
+```sh
+kelso-broker credential delete --connection ID
+kelso-broker connection set ID --config one_app=yes
+```
+
+**A second app** keeps the two kinds of use apart, if other programs use the connection too. Add it to the same connection:
 
 1. Enable the MCP APIs you want in the project, beside the APIs themselves: Gmail's (`gmailmcp.googleapis.com`), Calendar's
    (`calendarmcp.googleapis.com`) and Drive's (`drivemcp.googleapis.com`).
@@ -172,7 +188,7 @@ they are, add a second app to the same connection:
    Another account is refused (`account_mismatch`). A connection made before google 1.25.0 is updated first (Connector
    updates, or `kelso connections refresh <connection>`).
 
-Until you have signed in there, calls of Google's MCP servers are refused. kelso never uses the first sign-in for them.
+Until you have signed in there, calls of Google's MCP servers are refused. Without `one_app`, kelso never uses the first sign-in for them.
 
 Google counts 5,000 calls a day for each project and server, a search of mail as ten, and the connection's health shows about how many are used.
 While kelso holds sign-in codes and links back on the connection, the Gmail server's own tools stay closed, because they don't say what

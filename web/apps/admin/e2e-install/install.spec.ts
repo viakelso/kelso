@@ -406,7 +406,7 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
   const confirmHandOff = async (p: Proc, n: string) => {
     const summary = new RegExp(`Create a join token for the browser worker ${n} on `);
     const link = (await p.waitFor(new RegExp(`Confirm with your passkey: ${summary.source}[^\\n]*\\n\\s+(\\S+/step-up/\\S+)`), 8 * 60_000))[1]!;
-    await go(page, new URL(link).pathname);
+    await page.goto(new URL(link).pathname);
     const card = page.getByTestId("step-up-hand-off");
     await expect(card).toContainText(`Create a join token for a browser host (name: "${n}", scope: "personal"`);
     await card.getByRole("button", { name: "Confirm with passkey" }).click();
@@ -462,6 +462,8 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
 
   let id = "";
   await step("kelso browser setup builds the images, enrols the worker and starts it", async () => {
+    // Docker helpers change host interfaces; leave no admin polls or loads running during that work.
+    await page.goto("about:blank");
     const started = Date.now();
     const p = setup();
     await confirmHandOff(p, name);
@@ -485,6 +487,7 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
   });
 
   await step("kelso browser setup again keeps the worker's enrolment and starts it anew", async () => {
+    await page.goto("about:blank");
     const before = (await record()).connection;
     const out = await ok(setup());
     expect(out).toContain(`The worker ${name} is here already, active in kelso as ${id}.`);
@@ -495,6 +498,7 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
   });
 
   await step("kelso browser setup --enrol-again keeps the active worker's key, state and profiles", async () => {
+    await page.goto("about:blank");
     const before = (await record()).connection;
     const created = await docker(["volume", "inspect", "--format", "{{.CreatedAt}}", state]);
     const p = setup("--enrol-again");
@@ -508,6 +512,7 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
   });
 
   await step("kelso browser remove keeps the key and the profiles; with --delete-profiles nothing stays", async () => {
+    await page.goto("about:blank");
     await ok(kelso(["browser", "remove", "--name", name, "--yes"]));
     expect(await containers()).toEqual([]);
     expect(await volumes()).toEqual([profile, state].sort());
@@ -524,6 +529,11 @@ async function browserWorker(page: Page, procs: Proc[], login: string) {
     // kelso still lists it: remove touches only this machine.
     expect((await record()).status).toBe("active");
   });
+
+  const restored = page.waitForResponse((r) => new URL(r.url()).pathname === "/v1/approvals" && r.request().method() === "GET");
+  await page.goto("/approvals");
+  expect((await restored).status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "Approvals", exact: true })).toBeVisible();
 
   console.log(`lasting browser-worker steps took ${Math.round((Date.now() - started) / 1000)} s`);
   console.log((await new Proc(["df", "-B1", "/"]).result()).stdout);
