@@ -22,6 +22,30 @@ browser with the tools it already has (Playwright, Puppeteer, Playwright MCP).
 | **Lease** | until when the present holder may go on | an end time with the profile. At a cloud provider in its first version the session's end, later moved by a sign of life; kelso's own worker renews it with the gateway ([annex](38-browser-host.md#leases)) |
 | **CDP** | Chrome DevTools Protocol, the language browser tools speak | |
 
+## Setting up a worker now
+
+`kelso browser setup` runs on Linux with Docker 28 or later. It does not run on a Mac yet.
+Setup builds the images locally and asks before changing the worker. Before accepting, mounting or resetting its state
+or sockets volume, it checks that the volume's worker label matches the chosen name. Remove checks that label before
+any volume deletion too; an absent or different label stops the command and suggests `--name`.
+
+A newly created state volume records the gateway's public identity and address, workspace and user as labels. No token
+or key material is a label. An unfinished setup in the same context resumes. For a different or unknown context the
+plan names what is there and says that the unfinished state is replaced after confirmation, including with `--yes`.
+After confirmation and the builds, setup stops the enrolment helper and waits for it to end, then reads enrolment
+again before any reset. If it finished in another context, setup refuses and keeps the completed state. Only unfinished
+state is recreated; profile volumes remain. A completed enrolment for
+another gateway, workspace or person is refused by setup. Remove is local maintenance: it names the recorded gateway
+and context in its plan, but does not check the person signed in to that gateway.
+
+A running process alone is not success. Setup waits at most three minutes for the gateway's `last_connection` report
+to advance beyond the value read before this start. That report advances only when a worker connection is accepted,
+not on a pause or withdrawal. Failure shows the worker's last messages and names the recovery command. With
+`--enrol-again`, an owned active worker receives a fresh certificate after confirmation and passkey step-up, keeping
+its key, memory and profile volumes. This also repairs a certificate refused after replacement of the worker CA.
+A worker already known to be paused is refused at once with advice to resume it. Profile creation on the worker is not
+available through kelso yet, so setup ends by saying that step remains.
+
 ## Providers and what they can do
 
 What a provider can do is said ability by ability. The resource and the way to ask for it are the same everywhere; the

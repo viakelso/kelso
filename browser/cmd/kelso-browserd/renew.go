@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -43,7 +44,7 @@ const (
 	saidWithdrawn = "a person withdrew this worker at the gateway, so it gets no work; its profiles stay on this machine. Taking it back isn't built yet: only removing it here is"
 	saidGone      = "the gateway says this worker doesn't come back, so it gets no work ever again; its profiles can only be deleted on this machine"
 	saidCA        = "the gateway refuses this worker's certificate, as when the workspace's CA was replaced: enrol it again with a new join token; its key, its memory and its profiles stay"
-	saidClock     = "the certificate the gateway just renewed is due again at once by this machine's clock, so the clock seems wrong, fast by hours or slow by minutes: it is renewed again in an hour"
+	saidClock     = "the certificate the gateway just renewed is due again at once by this machine's clock, so this machine's clock seems wrong, fast by hours or slow by minutes, or the gateway's was ahead when it signed: it is renewed again in an hour"
 )
 
 // link is what the worker needs to reach its gateway: the enrolment, its key and certificate, and an HTTP client whose
@@ -255,7 +256,7 @@ func (k *link) certificateRefused() {
 	}
 }
 
-// connected forgets a refusal of the certificate: the gateway let a Connect in.
+// connected forgets a refusal of the certificate: the gateway took it, on a Connect or a renewal.
 func (k *link) connected() {
 	k.mu.Lock()
 	k.refused = time.Time{}
@@ -275,6 +276,9 @@ type refusals struct{ k *link }
 func (r refusals) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 		res, err := next(ctx, req)
+		if err == nil {
+			r.k.connected() // a renewal proves the CA right, also while a Connect is refused for another reason
+		}
 		r.k.heard(err, true) // the Link's only unary call is RenewCertificate
 		return res, err
 	}
@@ -282,7 +286,7 @@ func (r refusals) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 
 func (r refusals) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
 	return func(ctx context.Context, s connect.Spec) connect.StreamingClientConn {
-		return heardConn{next(ctx, s), r.k, s.Procedure == browserhostv1connect.LinkConnectProcedure}
+		return &heardConn{StreamingClientConn: next(ctx, s), k: r.k, connect: s.Procedure == browserhostv1connect.LinkConnectProcedure}
 	}
 }
 
@@ -293,18 +297,21 @@ func (refusals) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.
 type heardConn struct {
 	connect.StreamingClientConn
 	k       *link
-	connect bool // the Connect, whose answer says that the gateway let the worker in
+	connect bool        // the Connect, whose first answer says that the gateway let the worker in
+	first   atomic.Bool // that answer came
 }
 
-func (c heardConn) Send(m any) error {
+func (c *heardConn) Send(m any) error {
 	err := c.StreamingClientConn.Send(m)
 	c.k.heard(err, false)
 	return err
 }
 
-func (c heardConn) Receive(m any) error {
+// Receive forgets a refusal only at the first frame of a Connect, the gateway's Settings. Each later one would start the
+// time of a refusal anew: the answers to the renewals of running browsers come more often than caAfter.
+func (c *heardConn) Receive(m any) error {
 	err := c.StreamingClientConn.Receive(m)
-	if err == nil && c.connect {
+	if err == nil && c.connect && !c.first.Swap(true) {
 		c.k.connected()
 	}
 	c.k.heard(err, false)
