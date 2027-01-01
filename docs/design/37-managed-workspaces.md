@@ -941,6 +941,15 @@ token, without extending that window on retries. This is a provider rule, not a 
 keep their separate sealed-input path. Local removal does not claim that either service ended its authorization;
 [the service-ending rules](40-oauth-app-use.md#revoking-at-the-service) still apply.
 
+[Notion](https://developers.notion.com/guides/authorization/overview) also uses this path: its browser authorization
+selects pages with `owner=user`, and exchange and renewal use
+JSON with client Basic authentication. Its stable account is the workspace plus human owner, not the integration's
+bot id; a missing stable owner cannot become staged. Page selection and integration capabilities stay enforced by
+Notion, rather than becoming invented OAuth scopes. A replacement bot for the same workspace/person can reconnect;
+a different person cannot. Rotated refresh pairs use the same serialized commit-before-use path. Notion has no
+documented refresh-answer recovery promise here, so a lost answer is uncertain and a subsequent definitive refusal
+requires a new sign-in. Service-side ending remains manual under the rules linked above.
+
 Final refusal codes are `superseded`, `access_ended`, `other_account`, `already_connected`, `account_busy`,
 `account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `oauth_failed` and `probe_failed`. Bad syntax or
 unknown signed orders are `grant_invalid`; malformed staging bodies are `request_mismatch` or `binding_mismatch`.
