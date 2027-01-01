@@ -1,0 +1,27 @@
+{
+  "args": {
+    "link": "https://github.com/orgs/kelso-test/projects/1"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "the link names no repository, but another page of GitHub"
+  },
+  "input": {
+    "link": "https://github.com/orgs/kelso-test/projects/1"
+  },
+  "op": "github.link.resolve@1",
+  "requests": [],
+  "summary": "Find what a link into orgs/kelso-test points to",
+  "targets": {
+    "name": [
+      "kelso-test"
+    ],
+    "owner": [
+      "orgs"
+    ],
+    "repo": [
+      "orgs/kelso-test"
+    ]
+  }
+}

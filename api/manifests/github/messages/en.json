@@ -131,6 +131,10 @@
     "label": "Upload release assets",
     "description": "Add files to a release that everyone who can read the repository can download."
   },
+  "github.link.resolve": {
+    "label": "Find what a link (URL) points to",
+    "description": "Take the repository and the item from a pasted link, and read the repository's details."
+  },
   "github.repo.activity.list": {
     "label": "Read a repository's activity",
     "description": "Read everything written or changed in a repository since a time: issues, pull requests, comments and reviews."

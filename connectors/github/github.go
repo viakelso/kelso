@@ -169,6 +169,7 @@ func Ops() []kit.AnyOp {
 	return []kit.AnyOp{
 		UserGet,
 		RepoList, RepoGet,
+		LinkResolve,               // the place a pasted link names (1.22.0, link_resolve.go)
 		CollaboratorPermissionGet, // trusted collaborators (1.10.0, trust.go)
 		RepoDelete,
 		IssueList, IssueGet,
