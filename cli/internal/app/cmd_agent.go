@@ -361,6 +361,11 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	}
 	ar, err := s.api().CreateAgentWithResponse(ctx, &api.CreateAgentParams{}, body)
 	if err := check(ar, err, http.StatusCreated); err != nil {
+		if failure := clierr.From(err); failure.Code == "conflict" {
+			recoverable := *failure
+			recoverable.Hint = "Inspect `kelso agent list`. If an interrupted attempt left this agent, end it with `kelso agent remove <id>` before retrying; otherwise choose another name."
+			return &recoverable
+		}
 		return err
 	}
 	n.Agent = *ar.JSON201
@@ -541,6 +546,7 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, co
 	inv.note("%s", ownLoginEnds(l))
 	inv.note("It doesn't depend on your own sign-in. Run the agent with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; end it with `kelso agent remove %s`.",
 		dir, n.Id)
+	inv.agentMCPClients(n.out.Dir, resources)
 	res := map[string]any{"agent": l.Agent, "config_dir": n.out.Dir, "scope": strings.Join(l.Scopes, " "), "resources": resources,
 		"lent": false, "until_ended": l.UntilEnded, "session": deref(l.Session), "reach": l.Reach}
 	if l.Follows != nil {
@@ -677,8 +683,19 @@ func (inv *invocation) lendAgent(ctx context.Context, n newAgent, scopes []strin
 	inv.note("Agent %s (%s) can sign in from %s; its tokens are bound to its own key (%s).", n.Id, output.Clean(n.Name), dir, n.ks.Name())
 	inv.note("It works with a part of your own sign-in, and stops when that ends, at %s at the latest, or after 24h without use (its work session's idle limit, the gateway's default). Run it with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp` or `kelso call …`; remove it with `kelso agent remove %s`.",
 		expires.Format(time.RFC3339), dir, n.Id)
+	inv.agentMCPClients(n.out.Dir, resources)
 	return map[string]any{"agent": n.Agent, "config_dir": n.out.Dir, "scope": scope, "constraints": cons,
 		"resources": resources, "expires_at": expires, "session": session, "lent": true}, nil
+}
+
+// Each launcher gets the agent's saved directory, including when a shell must quote its path.
+func (inv *invocation) agentMCPClients(dir string, resources []string) {
+	if !slices.Contains(resources, kelso.ResourceMCP) {
+		return
+	}
+	inv.note("With kelso on PATH, add this agent's MCP server to your client:")
+	inv.note("%s", shellJoin([]string{"claude", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--transport", "stdio", "--", "kelso", "mcp"}))
+	inv.note("%s", shellJoin([]string{"codex", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--", "kelso", "mcp"}))
 }
 
 // agentsNamed lists the agents registered under the caller for idByName.

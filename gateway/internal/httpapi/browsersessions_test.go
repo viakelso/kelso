@@ -18,10 +18,11 @@ import (
 
 // sessions has one browser session, of whoever asks first.
 type sessions struct {
-	owner   core.FamilyID
-	asked   browsers.OpenRequest
-	address string
-	closed  bool
+	owner       core.FamilyID
+	asked       browsers.OpenRequest
+	address     string
+	closed      bool
+	conditional bool
 }
 
 func (s *sessions) of(p core.Principal, id string) error {
@@ -44,8 +45,9 @@ func (s *sessions) Connect(_ context.Context, p core.Principal, id string) (stri
 	return s.address, s.of(p, id)
 }
 
-func (s *sessions) Close(_ context.Context, p core.Principal, id string) error {
+func (s *sessions) Close(_ context.Context, p core.Principal, id string, onlyWithoutPerson ...bool) error {
 	s.closed = true
+	s.conditional = len(onlyWithoutPerson) > 0 && onlyWithoutPerson[0]
 	return s.of(p, id)
 }
 
@@ -111,5 +113,24 @@ func TestBrowserSessions(t *testing.T) {
 	b.closed = false
 	if r := w.send(agent, "POST", "/v1/browser-sessions/brs_one/close", nil); r.code != http.StatusNoContent || !b.closed {
 		t.Errorf("close: %d %s", r.code, r.body)
+	}
+}
+
+// The close condition must cross the HTTP boundary; checking it only in the CLI leaves a takeover race.
+func TestBrowserCloseForwardsNoPersonCondition(t *testing.T) {
+	b := &sessions{}
+	w := newWorld(t, func(c *httpapi.Config) { c.Browsers = b })
+	p := w.principal(core.ScopeOpsWrite)
+	p.Family = core.FamilyID(ids.New(ids.PrefixFamily))
+	b.owner = p.Family
+	for _, conditional := range []bool{true, false} {
+		path := "/v1/browser-sessions/brs_one/close"
+		if conditional {
+			path += "?only_without_person=true"
+		}
+		r := w.send(p, "POST", path, nil)
+		if r.code != http.StatusNoContent || b.conditional != conditional {
+			t.Fatalf("close: %d %s, conditional %v", r.code, r.body, b.conditional)
+		}
 	}
 }

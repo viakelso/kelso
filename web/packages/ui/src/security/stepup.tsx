@@ -1,12 +1,8 @@
-// The step-up dialog (22 Step-up dialog). Before the OS passkey prompt, which names only the site, the admin shows
-// its own dialog with the exact change; only after the user confirms there does it ask the gateway for a challenge
-// bound to the request and run the ceremony. The gateway hashes the request itself and writes the summary it logs from
-// the route; the summary text sent along is informational. When the gateway answers with details (what the request
-// loosens, every line), the dialog shows them in full under the page's own account of the change, as what the passkey
-// signs, and the ceremony starts only from a second confirmation.
+// The complete change is loaded before its single confirmation. Every page line and gateway detail stays visible
+// before the passkey prompt; cancellation while loading or reviewing starts no ceremony.
 
 import { stepup, type StepUpSigner, webauthn } from "@kelso/sdk-ts";
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "../components/button";
 import { Dialog } from "../components/dialog";
@@ -20,6 +16,8 @@ export interface StepUpWords {
   cancel: string;
   confirm: string;
   waiting: string;
+  loadingReview: string;
+  changedReview: string;
   /** signs heads the gateway's details: what the passkey signs. */
   signs: string;
   /** sign is the button that starts the passkey prompt once the details are shown. */
@@ -32,6 +30,8 @@ export const stepUpWordsEn: StepUpWords = {
   cancel: "Cancel",
   confirm: "Confirm with passkey",
   waiting: "Waiting for your passkey…",
+  loadingReview: "Loading what you will confirm…",
+  changedReview: "The gateway’s details changed. Review them before confirming.",
   signs: "What your passkey signs",
   sign: "Sign with passkey",
 };
@@ -68,11 +68,11 @@ export interface StepUpDeps {
     requestHash: string,
     summary: string,
     locale?: string,
-  ): Promise<{ challenge_id: string; public_key: Record<string, unknown>; details?: string[] }>;
+  ): Promise<{ challenge_id: string; public_key: Record<string, unknown>; details?: string[]; expires_at?: string }>;
   ceremonies: webauthn.Ceremonies;
 }
 
-type Pending = { change: Change; phase: "confirm" | "options" | "review" | "passkey"; details?: string[]; resolve: () => void; reject: (e: Error) => void };
+type Pending = { change: Change; phase: "options" | "confirm" | "passkey"; details?: string[]; changed?: boolean; confirm?: () => void; controller: AbortController };
 
 const Ctx = createContext<((c: Change) => StepUpSigner) | null>(null);
 
@@ -97,24 +97,51 @@ export function StepUpProvider({ deps, children }: { deps: StepUpDeps; children:
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
+  useEffect(() => () => abort.current?.abort(), []);
+
   const signerFor = useCallback(
     (change: Change): StepUpSigner =>
       async (target) => {
         setError(null);
-        await new Promise<void>((resolve, reject) => setPending({ change, phase: "confirm", resolve, reject }));
-        setPending((p) => (p ? { ...p, phase: "options" } : p));
         const ctl = new AbortController();
         abort.current = ctl;
+        setPending({ change, phase: "options", controller: ctl });
         try {
           const hash = await stepup.requestHash(target);
-          const opts = await deps.options(target, hash, summaryText(change), change.locale);
-          if (ctl.signal.aborted) throw new StepUpCancelled(); // closed while the options were on their way
-          if (opts.details?.length) {
-            // What the gateway binds and logs, every line: shown before the passkey prompt, which a second
-            // confirmation starts.
-            await new Promise<void>((resolve, reject) => setPending((p) => (p ? { ...p, phase: "review", details: opts.details, resolve, reject } : p)));
+          if (ctl.signal.aborted) throw new StepUpCancelled();
+          const load = async () => {
+            const started = Date.now();
+            const opts = await deps.options(target, hash, summaryText(change), change.locale);
+            if (ctl.signal.aborted) throw new StepUpCancelled();
+            const expires = Date.parse(opts.expires_at ?? "");
+            const timeout = opts.public_key.timeout;
+            return { opts, expires: Number.isFinite(expires) ? expires : started + (typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 ? timeout : 60_000) };
+          };
+          let current = await load();
+          let changed = false;
+          for (;;) {
+            await new Promise<void>((resolve, reject) => {
+              const cancelled = () => reject(new StepUpCancelled());
+              ctl.signal.addEventListener("abort", cancelled, { once: true });
+              setPending({ change, phase: "confirm", details: current.opts.details, changed, controller: ctl, confirm: () => {
+                ctl.signal.removeEventListener("abort", cancelled);
+                resolve();
+              } });
+            });
+            if (ctl.signal.aborted) throw new StepUpCancelled();
+            // Reading must not use up the challenge: leave at least 30 seconds for the passkey prompt.
+            if (current.expires - Date.now() > 30_000) break;
+            setPending((p) => p?.controller === ctl ? { ...p, phase: "options", confirm: undefined } : p);
+            const fresh = await load();
+            const before = current.opts.details ?? [];
+            const after = fresh.opts.details ?? [];
+            const same = before.length === after.length && before.every((line, i) => line === after[i]);
+            current = fresh;
+            if (same) break;
+            changed = true;
           }
-          setPending((p) => (p ? { ...p, phase: "passkey" } : p));
+          const opts = current.opts;
+          setPending((p) => p?.controller === ctl ? { ...p, phase: "passkey" } : p);
           let cred: PublicKeyCredential;
           try {
             cred = await deps.ceremonies.get(webauthn.requestOptions(opts.public_key), ctl.signal);
@@ -122,18 +149,23 @@ export function StepUpProvider({ deps, children }: { deps: StepUpDeps; children:
             throw new StepUpCancelled();
           }
           return stepup.encodeStepUp(webauthn.stepUpAssertion(opts.challenge_id, cred));
+        } catch (e) {
+          if (ctl.signal.aborted) throw new StepUpCancelled();
+          throw e;
         } finally {
-          abort.current = null;
-          setPending(null);
+          if (abort.current === ctl) {
+            abort.current = null;
+            setPending((p) => p?.controller === ctl ? null : p);
+          }
         }
       },
     [deps],
   );
 
   const cancel = () => {
-    abort.current?.abort();
-    pending?.reject(new StepUpCancelled());
-    setPending(null);
+    const ctl = pending?.controller;
+    ctl?.abort();
+    setPending((p) => p?.controller === ctl ? null : p);
   };
 
   const value = useMemo(() => signerFor, [signerFor]);
@@ -144,43 +176,31 @@ export function StepUpProvider({ deps, children }: { deps: StepUpDeps; children:
       <Dialog open={pending !== null} onClose={cancel} title={w.heading} description={w.description}>
         {pending ? (
           <div className="flex flex-col gap-4" data-testid="step-up-dialog">
-            {/* A long change (a policy diff's lines) scrolls in its box, so the passkey and cancel buttons stay in view. */}
-            <div tabIndex={0} className="max-h-[50vh] overflow-y-auto rounded-lg border bg-muted/40 p-3 focus-visible:outline-2 focus-visible:outline-ring">
-              <p className="font-medium">
-                <PlainText text={pending.change.title} />
-              </p>
-              {pending.change.lines.length ? (
-                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-                  {pending.change.lines.map((l, i) => (
-                    <div key={i} className="contents">
-                      <dt className="text-muted-foreground">{l.label}</dt>
-                      <dd className="min-w-0">
-                        <PlainText text={l.value} mono={l.code} className={l.code ? "whitespace-pre-wrap" : undefined} />
-                      </dd>
+            {pending.phase === "options" ? <p role="status">{w.loadingReview}</p> : (
+              <div tabIndex={0} className="max-h-[50vh] overflow-y-auto rounded-lg border bg-muted/40 p-3 focus-visible:outline-2 focus-visible:outline-ring">
+                <p className="font-medium"><PlainText text={pending.change.title} max={Number.MAX_SAFE_INTEGER} /></p>
+                <ul className="mt-2 flex flex-col gap-2 text-sm" data-testid="step-up-review">
+                  {pending.change.lines.map((l, i) => <li key={`page-${i}`}>
+                    <span className="text-muted-foreground"><PlainText text={l.label} max={Number.MAX_SAFE_INTEGER} />: </span>
+                    <PlainText text={l.value} max={Number.MAX_SAFE_INTEGER} mono={l.code} className={l.code ? "block whitespace-pre-wrap" : undefined} />
+                  </li>)}
+                  {pending.details?.length ? <li>
+                    <p className="text-sm font-medium">{w.signs}</p>
+                    <div className="mt-2 flex flex-col gap-2" data-testid="step-up-details">
+                      {pending.details.map((l, i) => <p key={i}><PlainText text={l} max={Number.MAX_SAFE_INTEGER} perWord /></p>)}
                     </div>
-                  ))}
-                </dl>
-              ) : null}
-            </div>
-            {pending.details?.length ? (
-              <div data-testid="step-up-details" className="rounded-lg border p-3">
-                <p className="text-sm font-medium">{w.signs}</p>
-                <ul className="mt-2 flex flex-col gap-1 text-sm">
-                  {pending.details.map((l, i) => (
-                    <li key={i}>
-                      <PlainText text={l} max={Number.MAX_SAFE_INTEGER} perWord />
-                    </li>
-                  ))}
+                  </li> : null}
                 </ul>
               </div>
-            ) : null}
+            )}
+            {pending.changed && pending.phase === "confirm" ? <p role="status" className="text-sm text-muted-foreground">{w.changedReview}</p> : null}
             {error ? <Alert variant="destructive">{error}</Alert> : null}
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" onClick={cancel}>
                 {w.cancel}
               </Button>
-              <Button onClick={() => pending.resolve()} disabled={pending.phase === "options" || pending.phase === "passkey"} autoFocus>
-                {pending.phase === "confirm" ? w.confirm : pending.phase === "review" ? w.sign : w.waiting}
+              <Button key={pending.phase} onClick={() => pending.confirm?.()} disabled={pending.phase !== "confirm"} autoFocus>
+                {pending.phase === "options" ? w.loadingReview : pending.phase === "passkey" ? w.waiting : pending.details?.length ? w.sign : w.confirm}
               </Button>
             </div>
           </div>

@@ -1,0 +1,1 @@
+{"error":{"code":"usage","message":"the browser address needs a private file (mode 0600), a pipe or a terminal","hint":"make the output file private with chmod 600, or run a command after -- to pass the address through its environment","exit":2}}

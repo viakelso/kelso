@@ -47,6 +47,8 @@ type Gateway struct {
 	Checker *dpopcheck.Checker
 	Now     func() time.Time
 
+	// Browser is its browser session (browser_sessions.go).
+	Browser Browser
 	// BrowserHostConnection reports accepted worker connections in machine-backed CLI tests.
 	BrowserHostConnection func(id string) int64
 

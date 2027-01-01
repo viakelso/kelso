@@ -10,6 +10,14 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
   endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
 
+- Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
+  cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
+  `kelso-gateway admin managed-workspaces list --state deleting` command and check `CAN BE RESTORED`; `no more` means the deletion
+  cannot be taken back. The gateway names these pending deletions in its startup log before continuing them. There has been no
+  release yet. The database seal rechecks present and former pool stores; a return before it requires removal again and a
+  new confirmation or settlement, and the final credential outcome follows that decision. Earlier former-store records without
+  an epoch or an operator's settlement need a new confirmation or a fresh settlement after their pool is revoked.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
@@ -261,6 +269,16 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Control
 
+- `kelso browser open [profile] --purpose "..." -- command` waits for a browser and passes its address through the
+  command's environment, then closes the session when the command ends or is interrupted. Without a command it prints
+  the address for another tool; redirected files must be private. `kelso browser close` ends such a session.
+  A live wrapper owns an identical local request. Automatic cleanup preserves person control at the gateway; unread
+  output cannot hold cleanup up. Stdout stays direct; masked diagnostics stream with ordinary pipe backpressure, and
+  session cleanup precedes the final drain. A silent inherited pipe can close without changing the command's exit code;
+  read diagnostics that could not be delivered give an explicit notice and failure. POSIX commands with a controlling
+  terminal keep shell job control even with piped input; otherwise cancellation gives their process group ten seconds
+  to finish before forcing it. Windows does not stop descendants; their browser access ends with the session. It also
+  warns that file access rights cannot be verified there.
 - Agents can open a browser session, read its state, fetch its address and close it through `/v1/browser-sessions`.
   Repeating the same request finds the session already opened or waiting for approval. The profile may be omitted
   when the login has access to only one.
@@ -281,10 +299,15 @@ This will be the first public release. **There is no upgrade path from an instal
   **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
   confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
   `--unknown` too.
+- A passkey change has one complete review list and one confirmation before the passkey prompt. The page loads the
+  gateway's details first, keeps every line and every changed action, and starts no ceremony if loading fails or is cancelled.
+  A challenge close to expiry is refreshed on confirmation; changed details are shown for another review.
 - Permission confirmations explain categories, reviewer choices and removed action overrides in plain English.
   Connection, action, pattern and tool identifiers stay quoted; every reason stays present, including unknown details.
 - Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
   reaches at once.
+- `kelso permissions set` labels its preview "If saved", so a refused, pending or dry-run change does not read as
+  the current settings. The saved version and result are still printed after success.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
   keys that kelso recognises in what a service returns: held back as before (`hold`), or let through to the agent and marked
   (`mark`), in files too. *Full access* sets it; the log and the previews never show the text. Existing connections stay as
@@ -531,6 +554,9 @@ This will be the first public release. **There is no upgrade path from an instal
   the agent's machine within 10 minutes. Limits, end, last use and what the agent has read stay. Its watches pause with the new
   `paused_reason` `reset`, until you let each go on or delete it on the Watches page. In the API: `POST /v1/agents/{agent}/reset`
   and `POST /v1/agents/{agent}/key`, `awaits_key` in the list of devices, and a person's web session may resume such a watch.
+- Connect and `kelso agent token` give Claude Code and codex commands with the agent's own login directory.
+- When an agent name is already taken, `kelso agent token` points to `kelso agent list` and `kelso agent remove <id>`
+  for an interrupted attempt, or choosing another name. It never removes an agent on its own.
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
@@ -601,7 +627,10 @@ This will be the first public release. **There is no upgrade path from an instal
   `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
-  suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). Each gets its store
+  suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). A deleted one goes
+  for good after its grace period: kelso orders removal of its pool credentials and browser profiles, then removes its rows, and
+  its audit log later. The record distinguishes confirmed destruction from copies nobody confirmed. kelso doesn't end the access
+  at the services, which people do there. Each gets its store
   from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
   connected there. An app can already list and disconnect its users' accounts: the pool then destroys the credential, after the
   scheduled drafts that need it. What can't be deleted there stays named. `kelso-gateway serve --backup-days` tells apps how long your backups may still hold one.
@@ -611,6 +640,9 @@ This will be the first public release. **There is no upgrade path from an instal
   that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool. When such a sign-in
   fails because of the app, people are told that it is for the host (`host_oauth_app`), not to enter one:
   after the sign-in, on the connection's page, in the health report and by a refused call. The host's log says what is wrong with which app.
+
+- `kelso-fake-managed --help` lists its commands. Both commands' help exits successfully too; unknown commands
+  and invalid flags remain errors.
 
 ### Operating it
 
@@ -640,6 +672,11 @@ This will be the first public release. **There is no upgrade path from an instal
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
   the connection (`account_mismatch`), though calls go on.
+- CLI help starts with where to get the first login line, before the command list; a first login missing its address
+  points there too. `kelso call --help` explains the markers around returned service text.
+- The README starts with running kelso, connecting one account and connecting an agent. Docker Compose and binary
+  source installs each have their own block, and the Compose block includes the local registry. Service setup guides
+  and the test-only development stack are linked from the first-run path.
 - The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - Let logins follow access bundles only once every gateway is new. An older gateway adds a connection to a bundle without

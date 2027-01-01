@@ -57,10 +57,10 @@ ON CONFLICT (workspace_id) DO NOTHING;
 
 -- name: PoolStoreKeepFormer :exec
 -- Before PoolStoreForget. A store that was never offered leaves nothing. One that the operator settled isn't kept as removed: nobody
--- knows what became of it, and a deletion of the workspace would call its credentials destroyed.
-INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
+-- knows what became of it. Its settlement is kept separately from the pool's confirmation.
+INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, gone_epoch, gone_at, settled_at, replaced_at)
 SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id,
-       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END,
+       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END, s.gone_epoch, s.gone_at, s.settled_at,
        @now::timestamptz FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = @workspace_id AND s.enrolment_id IS NOT NULL;
 
@@ -75,16 +75,46 @@ SELECT * FROM former_pool_stores WHERE enrolment_id = @enrolment_id OR broker_id
 SELECT * FROM former_pool_stores WHERE enrolment_id = @enrolment_id FOR UPDATE;
 
 -- name: FormerPoolStoreGone :exec
--- Only by a word of the pool's present connection: a late one of an older may be from before the store came back.
-UPDATE former_pool_stores f SET state = 'removed' WHERE f.enrolment_id = @enrolment_id AND f.state <> 'removed'
+-- Only the present connection's word counts; a repeat at that epoch keeps its time.
+UPDATE former_pool_stores f SET state = 'removed', gone_epoch = @epoch::bigint,
+  gone_at = CASE WHEN f.gone_epoch = @epoch::bigint THEN f.gone_at ELSE clock_timestamp() END
+WHERE f.enrolment_id = @enrolment_id
   AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = @epoch::bigint);
 
 -- name: FormerPoolStoreBack :exec
--- The pool has it again, from a backup. Once the workspace is sealed, its deletion has recorded what was true before, and the row
--- takes no change any more.
-UPDATE former_pool_stores f SET state = 'removing' WHERE f.enrolment_id = @enrolment_id AND f.state <> 'removing'
+-- A return takes back the pool's word and the operator's settlement until the workspace is sealed. After it, the record is history.
+UPDATE former_pool_stores f SET state = 'removing', gone_epoch = NULL, gone_at = NULL, settled_at = NULL
+WHERE f.enrolment_id = @enrolment_id
   AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = @epoch::bigint)
   AND NOT EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'sealed');
+
+-- name: FormerPoolStores :many
+SELECT * FROM former_pool_stores WHERE workspace_id = @workspace_id ORDER BY enrolment_id;
+
+-- name: FormerPoolStoresLock :many
+-- Only a final deletion asks the operator to settle former stores too.
+SELECT f.* FROM former_pool_stores f JOIN workspace_removals r ON r.workspace_id = f.workspace_id
+WHERE f.workspace_id = @workspace_id AND r.state = 'closed' AND r.final_at IS NOT NULL
+ORDER BY f.enrolment_id FOR UPDATE OF f;
+
+-- name: FormerPoolStoresInPool :many
+SELECT f.* FROM former_pool_stores f JOIN broker_pools p ON p.id = f.pool_id
+WHERE f.pool_id = @pool_id AND f.app_id <> '' AND f.settled_at IS NULL
+  AND NOT coalesce(f.state = 'removed' AND f.gone_at IS NOT NULL AND f.gone_epoch = p.epoch, false)
+  AND EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'closed' AND r.final_at IS NOT NULL)
+ORDER BY f.enrolment_id;
+
+-- name: FormerPoolStoresWaiting :many
+SELECT sqlc.embed(f), p.status AS pool_status, p.epoch AS pool_epoch
+FROM former_pool_stores f JOIN broker_pools p ON p.id = f.pool_id
+WHERE f.app_id <> '' AND f.settled_at IS NULL
+  AND NOT coalesce(f.state = 'removed' AND f.gone_at IS NOT NULL AND f.gone_epoch = p.epoch, false)
+  AND EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'closed' AND r.final_at IS NOT NULL)
+ORDER BY f.replaced_at, f.enrolment_id;
+
+-- name: FormerPoolStoreSettle :exec
+UPDATE former_pool_stores SET state = 'removed', gone_epoch = NULL, gone_at = NULL, settled_at = @now::timestamptz
+WHERE enrolment_id = @enrolment_id;
 
 -- name: PoolStoreGet :many
 SELECT * FROM pool_stores WHERE workspace_id = @workspace_id;

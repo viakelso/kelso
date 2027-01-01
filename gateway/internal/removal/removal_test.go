@@ -136,14 +136,14 @@ func (w *world) endStore(ctx context.Context, wsp core.WorkspaceID) (bool, error
 	if gone, err := w.pool(wsp); err != nil {
 		return false, err
 	} else if gone {
-		epoch := int64(w.fix.Count(`SELECT epoch::int FROM ` + w.fix.Ident("broker_pools")))
+		epoch := int64(w.fix.Count(`SELECT p.epoch::int FROM `+w.fix.Ident("broker_pools")+` p JOIN `+w.fix.Ident("pool_stores")+` s ON s.pool_id = p.id WHERE s.workspace_id = $1`, string(wsp)))
 		if _, err := w.pools.Gone(ctx, wsp, epoch, time.Now(), func(brokerpools.Store) bool { return true }); err != nil {
 			return false, err
 		}
 	}
 	// The gateway delivers the entry about the order to the workspace's log by itself, and the seal waits for it.
 	w.fix.Exec(`DELETE FROM `+w.fix.Ident("audit_outbox")+` WHERE workspace_id = $1`, string(wsp))
-	at, err := w.pools.Ended(ctx, wsp)
+	at, err := w.pools.EndedAll(ctx, wsp)
 	return at != nil, err
 }
 

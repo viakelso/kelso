@@ -218,3 +218,11 @@ describe("send as you", () => {
     expect(settingChanges(t, base, setSendAsYou(base, "deny"))).toContainEqual({ label: t.sendAsYou, value: "Ask me → Forbidden", loosens: false });
   });
 });
+
+it("the confirmation names every changed action instead of counting the ones left out", () => {
+  const before = { shortcut: "read-only" } as Settings;
+  const after = { shortcut: "full-access" } as Settings;
+  const changes = Array.from({ length: 10 }, (_, i) => ({ ops: [`example.action${i}`], label: `Action ${i}`, service: "work", from: "deny", to: "allow" })) as Parameters<typeof stepUpLines>[4];
+  const shown = stepUpLines(text.en, {}, before, after, changes, "").map((l) => l.value).join("\n");
+  for (const action of changes) expect(shown).toContain(action.label);
+});

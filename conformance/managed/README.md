@@ -9,6 +9,8 @@ For whoever builds a product on managed workspaces, or the gateway's side of the
 - `Product`: the suite a product has to pass. A gateway's rules are only half of the protection; the other half is what
   the product does, such as whose session it completes and when it believes that something is gone.
 
+`kelso-fake-managed --help` lists the commands; `serve --help` and `check --help` list their flags.
+
 ## Test a product
 
 In any language. Start the fake with the address your product takes people back at:

@@ -635,8 +635,9 @@ func (s *Service) Get(ctx context.Context, p core.Principal, id string) (out Ses
 }
 
 // Close ends a session. The approval of one that waits for it is taken back first: the same request would join it, and
-// whoever approved would open nothing.
-func (s *Service) Close(ctx context.Context, p core.Principal, id string) error {
+// whoever approved would open nothing. Automatic cleanup may set onlyWithoutPerson: the last profile lock decides
+// whether control has passed to a person since the caller read the state.
+func (s *Service) Close(ctx context.Context, p core.Principal, id string, onlyWithoutPerson ...bool) error {
 	var approval core.ApprovalID
 	if err := s.of(ctx, p, id, func(_ *profile, b *store.BrowserSession) error {
 		if b.State == stateAsked {
@@ -653,7 +654,18 @@ func (s *Service) Close(ctx context.Context, p core.Principal, id string) error 
 			return asKelso(err)
 		}
 	}
-	return s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error { return p.end(b, "closed") })
+	return s.of(ctx, p, id, func(p *profile, b *store.BrowserSession) error {
+		if len(onlyWithoutPerson) > 0 && onlyWithoutPerson[0] {
+			run, err := p.running()
+			if err != nil {
+				return err
+			}
+			if b.State == statePerson || p.cur != nil && p.cur.ID == b.ID && run.GetViewerId() != "" {
+				return nil
+			}
+		}
+		return p.end(b, "closed")
+	})
 }
 
 // TokenPrefix begins every token that an agent connects to its browser with.
