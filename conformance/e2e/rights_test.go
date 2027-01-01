@@ -28,6 +28,9 @@ func TestAgentReadsOneSlackAndWritesTheOther(t *testing.T) {
 	b.signIn()
 	w.owner = b
 	h := w.joinBroker(b, "broker-a")
+	// slack-a holds a person's token: without this kelso refuses it as shared, whatever the agent's login may do.
+	b.must(http.StatusOK, request{method: "POST", route: "/v1/admin/workspace-settings", stepUp: true,
+		body: map[string]any{"shared_person_accounts": true}})
 	connect := func(label, shortcut, token string) string {
 		c := w.createAtGateway(b, "slack", label, shortcut)
 		w.sealCredential(b, c.ID, h.sas, token)
