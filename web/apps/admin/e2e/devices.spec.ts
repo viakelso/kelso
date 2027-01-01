@@ -93,6 +93,18 @@ test("devices names what a login reaches, also when that is nothing", async ({ s
   await axe(page, "devices with limited logins");
 });
 
+test("an API-only agent login does not offer MCP client commands", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("API bot");
+  await page.getByRole("radio", { name: /All connections you can use/ }).check();
+  await page.getByLabel("For", { exact: true }).selectOption("api");
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await expect(page.getByTestId("agent-login")).toBeVisible();
+  await expect(page.getByTestId("agent-mcp-clients")).toHaveCount(0);
+  await expect(page.getByTestId("agent-login")).toContainText("KELSO_CONFIG_DIR=~/.config/kelso-agent-api-bot kelso call");
+});
+
 test("an agent login for picked connections asks, says and lists them by name", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connect");
   await page.getByLabel("Agent name").fill("Picky bot");
@@ -100,6 +112,13 @@ test("an agent login for picked connections asks, says and lists them by name", 
   await page.getByRole("button", { name: "Create login with passkey" }).click();
   await confirmStepUp(page, "Give an agent a login");
   await expect(page.getByTestId("agent-login")).toContainText("Connections: work-github.");
+  const clients = page.getByTestId("agent-mcp-clients");
+  await expect(clients.locator("[data-command]")).toHaveText([
+    'claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent-picky-bot" --transport stdio -- kelso mcp',
+    'codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent-picky-bot" -- kelso mcp',
+  ]);
+  await expect(clients.getByRole("button", { name: "Copy the Claude Code command", exact: true })).toBeVisible();
+  await expect(clients.getByRole("button", { name: "Copy the codex command", exact: true })).toBeVisible();
   const { stepUps } = await mockLog();
   expect(stepUps.at(-1)?.summary).toContain("Connections: work-github");
   await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
