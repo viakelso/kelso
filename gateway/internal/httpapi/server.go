@@ -104,7 +104,7 @@ type Config struct {
 	Managing          ManagingTokens
 	ManagingApps      ManagingApps
 	ManagedWorkspaces ManagedWorkspaces
-	// BackupDays is how long the operator keeps backups of the stores or of their keys; nil: they say nothing.
+	// BackupDays is how long the operator keeps backups of the stores, of their keys or of the database; nil: they say nothing.
 	BackupDays *int
 	// Refusals appends an audit entry for a request refused before the pipeline (EventRequestRefused), in its own
 	// transaction in the entry's workspace; optional (no entry without it).
@@ -128,6 +128,7 @@ type Config struct {
 	WorkspaceAgents core.WorkspaceAgentAdmin // agents that belong to the workspace
 	// Connections lists the workspace's connections, for the preview of the rules that hold for these agents.
 	Connections  func(ctx context.Context, wsp core.WorkspaceID) ([]catalog.Connection, error)
+	Browsers     BrowserSessions // browser sessions (browsersessions.go)
 	Content      ContentReleases // content release (content.go)
 	CLIDownloads *downloads.Set  // optional: the CLI builds served under /downloads/cli/
 	// Ready reports readiness checks by name (database, keys, audit); a non-nil error fails that check. Only the names

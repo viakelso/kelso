@@ -214,7 +214,10 @@ This will be the first public release. **There is no upgrade path from an instal
   deletes nothing and says how many drafts wait and when the first one posts. A notice about a draft of a member who has
   left goes to the owners and admins. Nor do they post when a stricter rule is saved later, or when whoever made one is
   taken off the connection: kelso goes on moving it to a later time until somebody sends or deletes it, or the connection
-  is removed.
+  is removed. When the connection may no longer be used for a draft, as after a withdrawn consent, kelso deletes it at
+  Slack once it would have to be moved, and tells you; update the brokers for this. A notice about a draft that kelso
+  can't move or delete says when it posts. A failed cleanup stays recorded for another try. The ending notice says
+  nothing was posted only when deletion was confirmed for every recorded part, including a pending copy.
 - Removing a connection stops it at the gateway at once and at its broker once its drafts are deleted. The gateway goes on
   telling a broker that was away or didn't answer until it has confirmed; before, a connection removed while its broker was
   away stayed enabled there. `disabled_at_broker` on a connection says whether the broker has it disabled. To stop a
@@ -238,6 +241,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Control
 
+- Agents can open a browser session, read its state, fetch its address and close it through `/v1/browser-sessions`.
+  Repeating the same request finds the session already opened or waiting for approval. The profile may be omitted
+  when the login has access to only one.
 - The gateway decides, and never holds a service credential; a separate broker holds it and makes the call.
 - Agent permissions by category (read, write, outward, high-risk), per service and per action, and a policy language
   with conditions for what they don't cover.
@@ -573,6 +579,8 @@ This will be the first public release. **There is no upgrade path from an instal
   from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
   connected there. An app can already list and disconnect its users' accounts: the pool then destroys the credential, after the
   scheduled drafts that need it. What can't be deleted there stays named. `kelso-gateway serve --backup-days` tells apps how long your backups may still hold one.
+  It now covers backups of the database too: if you set it for the stores alone, state the longest of them.
+  Of a deleted workspace an app reads whether its credentials are confirmed to be destroyed, and when which scheduled items may still go out.
 - The host of a broker pool enters OAuth apps with `kelso-broker pool oauth-app`: its own, for the managing apps that it allows, or one
   that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool. When such a sign-in
   fails because of the app, people are told that it is for the host (`host_oauth_app`), not to enter one:
@@ -612,6 +620,12 @@ This will be the first public release. **There is no upgrade path from an instal
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
   choice for a broker on another host. Connections that exist stay as they are.
+- At a terminal the installer asks who will open kelso: only this computer, or others too, and then under which address.
+  `--origin` answers it. It no longer asks about a first connection: add it in the browser. Every run, an upgrade too,
+  ends with the address to open and the CLI's sign-in line. The address is kept for good; a different `--origin` is
+  refused before files are written. A resumed setup repeats CA trust instructions while the owner has no way in.
+- With Docker Compose the install folder now has `kelso-gateway` and `kelso-broker`, scripts that run the commands the
+  pages name in the containers.
 - A connection added in the admin, except a read-only one, now asks its broker for raw requests, the service's own tools
   and uploads too. It gets them only where the broker's host has allowed that for new connections, and its page says in
   one line what is closed, with the command for it once an account is connected. Nothing is asked for that the service doesn't have.

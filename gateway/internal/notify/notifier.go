@@ -1,5 +1,5 @@
-// Package notify tells a person that approvals wait for them (and, KindKeepFailing, KindKeepReleased and KindKeepLeft, that kelso
-// can't renew an item it keeps alive, stopped keeping one or left some at the service), through a channel the person owns (ADR-0054): their
+// Package notify tells a person that approvals wait for them (and, KindKeepFailing, KindKeepReleased, KindKeepEnded and KindKeepLeft,
+// that kelso can't renew an item it keeps alive, stopped keeping one, ended one or left some at the service), through a channel the person owns (ADR-0054): their
 // own Telegram bot, an ntfy topic or a Standard Webhooks endpoint. A notification carries a count, a link to the
 // approvals page and, only at the opt-in "names" level, who asked and the action categories: never a preview, an
 // argument, a summary, a target or any text a service supplied. It never carries a decision token; approving stays
@@ -39,6 +39,8 @@ const (
 	// KindKeepReleased: kelso stopped keeping an item the service says is no longer its to keep (a draft the person
 	// rescheduled to post sooner); it ends by itself at its own time. Keep says which, by ids.
 	KindKeepReleased Kind = "keep_released"
+	// KindKeepEnded: kelso ended an item, because the connection may not be used for it any more (40). Keep says which, by ids.
+	KindKeepEnded Kind = "keep_ended"
 	// KindKeepLeft: a connection ended, and kelso couldn't end the items it kept with it, so the service acts on each by
 	// itself (a draft posts). Keep.Left names them, by ids, times and codes.
 	KindKeepLeft Kind = "keep_left"
@@ -82,7 +84,7 @@ type Notification struct {
 	OfWorkspace int
 	// ID is the same when a message is sent again because nobody knows whether it arrived; empty where that isn't known.
 	ID string
-	// Keep is what kelso can't renew, released or left (KindKeepFailing, KindKeepReleased, KindKeepLeft): ids, times
+	// Keep is what kelso can't renew, released, ended or left (KindKeep…): ids, times
 	// and codes.
 	Keep *core.KeepNotice
 	// Dest is where the open adapters deliver: the user's destination, opened from its seal for this call only. A

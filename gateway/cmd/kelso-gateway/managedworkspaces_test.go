@@ -236,7 +236,8 @@ func TestTheHostsAppInAManagedWorkspace(t *testing.T) {
 // what it did itself, and of a deleted workspace the proof is left, without the app's own name for the customer.
 func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	const path = "/v1/managed-workspaces"
-	home, other, _ := newSides(t)
+	days := 30
+	home, other, _ := newSides(t, func(f *serveFlags) { f.backupDays = &days })
 	p, fix := newProduct(t, home), team.New(t, home.db)
 	doc, err := contract.LoadContract()
 	if err != nil {
@@ -245,6 +246,14 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	wsp, app, tok := string(other.cfg.Workspace), string(p.app.ID), p.token("m1")
 	storetest.Manage(t, home.db, wsp, app)
 	type workspace struct {
+		Credentials string     `json:"credentials"`
+		Gone        *time.Time `json:"credentials_destroyed_at"`
+		BackupDays  *int       `json:"backup_days"`
+		Until       time.Time  `json:"backups_until"`
+		Left        *struct {
+			Count int
+			Items []map[string]string
+		} `json:"scheduled_left"`
 		External    string    `json:"external_id"`
 		State       string    `json:"state"`
 		SuspendedBy string    `json:"suspended_by"`
@@ -322,21 +331,37 @@ func TestManagedWorkspaceIsDeleted(t *testing.T) {
 	if err := home.removal.Restore(t.Context(), other.cfg.Workspace, "operator", ""); err != nil {
 		t.Fatal(err)
 	}
-	if w := order(del, "?grace=none", http.StatusAccepted); w.State != "deleting" || !w.Restorable.IsZero() {
+	if w := order(del, "?grace=none", http.StatusAccepted); w.State != "deleting" || !w.Restorable.IsZero() || w.Credentials != "" || w.Left != nil {
 		t.Errorf("without grace: %+v", w)
 	}
 	refused(post, "/restore", http.StatusForbidden, "workspace_deleting", "by_app")
 
 	// Nothing here can confirm what brokers have, so the end of the deletion is written by hand.
-	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now(), rows_removed_at = now() WHERE workspace_id = $1`, wsp)
-	if w := order(del, "", http.StatusAccepted); w.State != "deleting" {
+	con := team.NewID("con_")
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET state = 'sealed', sealed_at = now(), rows_removed_at = now(), final_at = now(), outside_at = now(), credentials = 'not_confirmed',
+		scheduled_left = 2, scheduled_items = jsonb_build_array(jsonb_build_object('connection', $2::text, 'acts_at', '2030-01-02T03:04:05Z'), jsonb_build_object('connection', $2::text))
+		WHERE workspace_id = $1`, wsp, con)
+	if w := order(del, "", http.StatusAccepted); w.State != "deleting" || w.Credentials != "not_confirmed" || w.Gone != nil || w.BackupDays != nil || !w.RowsRemoved.IsZero() || !w.Until.IsZero() {
 		t.Errorf("while its rows are being removed: %+v", w)
 	}
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET credentials = 'destroyed', credentials_destroyed_at = now() WHERE workspace_id = $1`, wsp)
 	storetest.SetManaged(t, home.db, wsp, "state = 'deleted', external_id = NULL, restorable_until = NULL")
+	// Without a grace period the rows are gone long before the audit log, which backups have too.
+	logStays, _ := fix.Scalar(`SELECT log_after FROM `+fix.Ident("workspace_removals")+` WHERE workspace_id = $1`, wsp).(time.Time)
 	for _, w := range []workspace{order(del, "", http.StatusOK), order(http.MethodGet, "", http.StatusOK)} {
-		if w.State != "deleted" || w.External != "" || w.DeletedBy != "by_app" || w.RowsRemoved.IsZero() {
+		if w.State != "deleted" || w.External != "" || w.DeletedBy != "by_app" || w.RowsRemoved.IsZero() || logStays.Sub(w.RowsRemoved) < 6*24*time.Hour || !w.Until.Equal(logStays.Add(30*24*time.Hour)) {
 			t.Errorf("the proof: %+v", w)
 		}
+		if w.Credentials != "destroyed" || w.Gone == nil || w.BackupDays == nil || *w.BackupDays != 30 {
+			t.Errorf("of its credentials: %+v", w)
+		}
+		if w.Left == nil || w.Left.Count != 2 || len(w.Left.Items) != 2 || w.Left.Items[0]["connection"] != con || w.Left.Items[0]["acts_at"] != "2030-01-02T03:04:05Z" || len(w.Left.Items[1]) != 1 {
+			t.Errorf("what may still go out: %+v", w.Left)
+		}
+	}
+	fix.Exec(`UPDATE `+fix.Ident("workspace_removals")+` SET log_after = rows_removed_at - interval '1 hour' WHERE workspace_id = $1`, wsp)
+	if w := order(http.MethodGet, "", http.StatusOK); !w.Until.Equal(w.RowsRemoved.Add(30 * 24 * time.Hour)) {
+		t.Errorf("when the rows go last: %+v", w)
 	}
 	refused(post, "/restore", http.StatusForbidden, "workspace_deleted", "history")
 

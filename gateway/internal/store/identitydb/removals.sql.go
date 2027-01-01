@@ -39,7 +39,7 @@ func (q *Queries) EndWorkspaceGrants(ctx context.Context, now time.Time, workspa
 }
 
 const getWorkspaceRemoval = `-- name: GetWorkspaceRemoval :one
-SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, operators_in, stopped_in, settled_in, drafts_in, reopened_in, credentials, unsigned_in, unsigned_at, unsigned_by, unsigned_why, unsigned_from FROM workspace_removals WHERE workspace_id = $1
+SELECT workspace_id, generation, state, asked_by, closed_at, rows_after, log_after, credentials_destroyed_at, outside_at, sealed_at, keys_destroyed_at, rows_removed_at, log_removed_at, final_at, log_checkpoint, log_keys, log_kept_at, operators_in, stopped_in, settled_in, drafts_in, reopened_in, credentials, unsigned_in, unsigned_at, unsigned_by, unsigned_why, unsigned_from, scheduled_left, scheduled_items FROM workspace_removals WHERE workspace_id = $1
 `
 
 func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error) {
@@ -74,6 +74,8 @@ func (q *Queries) GetWorkspaceRemoval(ctx context.Context, workspaceID string) (
 		&i.UnsignedBy,
 		&i.UnsignedWhy,
 		&i.UnsignedFrom,
+		&i.ScheduledLeft,
+		&i.ScheduledItems,
 	)
 	return i, err
 }

@@ -329,6 +329,7 @@ type run struct {
 	hidErrors bool                                                              // the answer left out errors that the service reported
 	forCall   bool                                                              // a tool listing that a tool call makes for itself (mcp.go currentTool)
 	released  string                                                            // the reason a renewal released its item (keep.go recordKeeps)
+	gone      bool                                                              // an end op found its item gone (RenewResult.Gone)
 	ending    bool                                                              // renewal is ended instead of renewed (keep.go End)
 	start     *callstart.Record                                                 // set once the call runs, if Config.Starts is
 	again     func(context.Context, core.ConnectionNow) (core.Principal, error) // judges an approved call again (core.Claimed.Again)

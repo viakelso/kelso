@@ -2,6 +2,7 @@ package outbound_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -83,6 +84,88 @@ func TestNoCallAfterAWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+}
+
+// After a withdrawal the broker still serves the op that ends a kept draft, for the gateway would otherwise have to let it post:
+// its look for the draft and its delete. It serves neither as another op or a raw request, nor the draft's renewal. The look says
+// whether the recorded draft is there and when it posts, whether or not a deletion follows: nothing of another message, and no text.
+func TestAKeptDraftEndsAfterAWithdrawal(t *testing.T) {
+	ms, err := state.EmbeddedManifests()
+	must(t, err)
+	w := newWorldManifests(t, ms)
+	con := w.connection("slack", true)
+	if _, err := w.token(con, fakes.SlackBotToken); err != nil {
+		t.Fatal(err)
+	}
+	n, err := w.st.NewConsent()
+	must(t, err)
+	w.withdraw(con, store.Workspace, n)
+	const api = "https://slack.com/api/"
+	list := httpReq{method: http.MethodGet, url: api + "chat.scheduledMessages.list?channel=C0KELSOGEN&limit=100"}
+	post := func(method, body string) httpReq {
+		return httpReq{method: http.MethodPost, url: api + method, header: http.Header{"Content-Type": {"application/json"}}, body: []byte(body)}
+	}
+	del := post("chat.deleteScheduledMessage", `{"channel":"C0KELSOGEN","scheduled_message_id":"Q0KELSO0001"}`)
+	before := len(w.env.Requests(fakes.HostSlack))
+	for what, r := range map[string]verify.Result{
+		"the list":            w.call(con, "slack.draft.list@1", list, "read"),
+		"the raw list":        w.call(con, "http.raw", list, "read"),
+		"a person's deletion": w.call(con, "slack.draft.delete@1", del, "write", grant.EffectDestructive),
+		"a renewal":           w.call(con, "slack.draft.renew@1", del, "write", grant.EffectOutward),
+	} {
+		refusedUse(t, what, r)
+	}
+	if n := len(w.env.Requests(fakes.HostSlack)) - before; n != 0 {
+		t.Errorf("%d requests reached the service", n)
+	}
+	// The fake has a message of its own in the same conversation, which is no draft of kelso's.
+	kept := w.env.Slack.ScheduleAs(w.env.Slack.Scheduled()[0].Account, "C0KELSOGEN", "the kept draft", time.Now().Add(100*24*time.Hour))
+	all := w.env.Slack.Scheduled()
+	slices.Reverse(all)
+	if len(all) != 2 || all[0].ID != kept || kept != "Q0KELSO0001" {
+		t.Fatalf("scheduled: %+v", all)
+	}
+	look := func(wanted string) httpReq {
+		r := list
+		r.header, r.body = http.Header{"Content-Type": {"application/json"}}, []byte(wanted)
+		return r
+	}
+	discard := func(r httpReq) verify.Result {
+		return w.call(con, "slack.draft.discard@1", r, "write", grant.EffectDestructive)
+	}
+	expect(t, discard(list), brokerv1.ExecResult_REFUSED, grant.RefusalRouteMismatch) // it names no item
+	none := `"scheduled_messages":[]`
+	for _, c := range []struct{ name, wanted, has string }{
+		{"the draft", `{"id":"` + all[0].ID + `"}`, fmt.Sprintf(`"scheduled_messages":[{"channel_id":%q,"id":%q,"post_at":%d}]`, all[0].Channel, all[0].ID, all[0].PostAt)},
+		{"one by its time and text", fmt.Sprintf(`{"at":%d,"digest":%q}`, all[0].PostAt, manifest.TextDigest(all[0].Text)), `"id":"` + all[0].ID + `"`},
+		{"another text at that time", fmt.Sprintf(`{"at":%d,"digest":%q}`, all[0].PostAt, manifest.TextDigest("x")), none},
+		{"one that isn't there", `{"id":"Q0NOWHERE"}`, none},
+	} {
+		r := discard(look(c.wanted))
+		expect(t, r, brokerv1.ExecResult_OK, "")
+		if !strings.Contains(string(r.Body), c.has) || !strings.Contains(string(r.Body), `"ok":true`) {
+			t.Errorf("%s: %s", c.name, r.Body)
+		}
+		for i, m := range all {
+			if strings.Contains(string(r.Body), m.Text) || i > 0 && strings.Contains(string(r.Body), m.ID) {
+				t.Errorf("%s: the answer shows message %d: %s", c.name, i, r.Body)
+			}
+		}
+	}
+	for _, r := range w.env.Requests(fakes.HostSlack)[before:] {
+		if len(r.Body) != 0 || r.Header.Get("Content-Type") != "" {
+			t.Errorf("the service was sent what the broker was to look for: %s", r.Body)
+		}
+	}
+	expect(t, discard(del), brokerv1.ExecResult_OK, "")
+	if left := w.env.Slack.Scheduled(); len(left) != 1 || left[0].ID == kept {
+		t.Errorf("left at the service: %+v", left)
+	}
+	if n := len(w.env.Requests(fakes.HostSlack)) - before; n != 5 {
+		t.Errorf("%d requests of the ending reached the service", n)
+	}
+	posts := post("chat.postMessage", `{"channel":"C0KELSOGEN","text":"x"}`)
+	expect(t, w.call(con, "slack.draft.discard@1", posts, "write", grant.EffectDestructive), brokerv1.ExecResult_REFUSED, grant.RefusalRouteMismatch)
 }
 
 // The same for file steps, on the service's own host and through a storage host's link, which carries no credential.

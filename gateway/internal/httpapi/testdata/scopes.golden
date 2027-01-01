@@ -22,6 +22,7 @@ CheckAppReturn -
 CheckApprovalReturn -
 CheckConnection admin:connections admin:personal_connections
 CheckPolicy admin:policy
+CloseBrowserSession -
 CloseSession -
 CompleteConnectionConfirmation -
 CompleteStepUpHandOff -
@@ -82,6 +83,8 @@ GetApproval -
 GetApprovalEvidence audit:read
 GetBroker admin:brokers
 GetBrowserHost admin:brokers admin:personal_connections
+GetBrowserSession -
+GetBrowserSessionAddress ops:write
 GetCatalog catalog:read ops:read
 GetChangeSet admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
 GetConfirmation -
@@ -161,6 +164,7 @@ MoveBroker admin:brokers
 NarrowBrokerSettings admin:brokers
 NarrowChangeSet -
 NarrowConnectionCeiling admin:connections admin:personal_connections
+OpenBrowserSession ops:write
 OpenConnectionConfirmationHandOff -
 OpenHeldMail admin:connections admin:personal_connections
 OpenSetupMode -

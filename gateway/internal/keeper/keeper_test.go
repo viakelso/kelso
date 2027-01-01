@@ -242,17 +242,22 @@ type renewer struct {
 	mu       sync.Mutex
 	got      []pipeline.Renewal
 	outcome  func(rn pipeline.Renewal) (bool, error)
-	released map[string]string // item → the reason its renewal releases it
-	ended    []string          // the items End was asked for
-	hang     chan struct{}     // End doesn't answer before it is closed or the caller gives up
+	ending   func(rn pipeline.Renewal) (bool, error) // of End; nil: outcome
+	released map[string]string                       // item → the reason its renewal releases it
+	ended    []string                                // the items End was asked for
+	hang     chan struct{}                           // End doesn't answer before it is closed or the caller gives up
 	s        *items
 }
 
 func (r *renewer) Renew(_ context.Context, rn pipeline.Renewal) (pipeline.RenewResult, error) {
+	return r.run(rn, r.outcome)
+}
+
+func (r *renewer) run(rn pipeline.Renewal, outcome func(pipeline.Renewal) (bool, error)) (pipeline.RenewResult, error) {
 	r.mu.Lock()
 	r.got = append(r.got, rn)
 	r.mu.Unlock()
-	ran, err := r.outcome(rn)
+	ran, err := outcome(rn)
 	var in struct{ ID string }
 	_ = json.Unmarshal(rn.Input, &in)
 	r.s.mu.Lock()
@@ -277,6 +282,9 @@ func (r *renewer) End(ctx context.Context, rn pipeline.Renewal) (pipeline.RenewR
 		case <-ctx.Done():
 			return pipeline.RenewResult{}, ctx.Err()
 		}
+	}
+	if r.ending != nil {
+		return r.run(rn, r.ending)
 	}
 	return r.Renew(ctx, rn)
 }
@@ -309,6 +317,14 @@ func (n *notices) Keep(_ context.Context, _ core.WorkspaceID, u core.UserID, k c
 		for _, l := range k.Left {
 			n.got = append(n.got, string(u)+": "+l.Item+" left "+l.Code)
 		}
+		return n.err
+	}
+	if k.Ended {
+		n.got = append(n.got, string(u)+": "+k.Item+" ended")
+		return n.err
+	}
+	if k.Withdrawn && !k.Released {
+		n.got = append(n.got, string(u)+": "+k.Item+" not ended, acts "+k.ActsAt.Format(time.DateOnly)+" "+k.Code)
 		return n.err
 	}
 	if k.Released {
@@ -575,6 +591,110 @@ func TestKeeperReleasedAndOwners(t *testing.T) {
 	}
 	if s.rows[key(*rel)] != nil || s.rows[key(*app)] == nil {
 		t.Fatalf("rows %v", s.rows)
+	}
+}
+
+// An item whose connection may not be used for it any more is ended at the service as the keeper, with the input that its
+// renewal left, and its owner is told. One that can't be ended is named with the time it acts and tried again; consent given
+// again meanwhile keeps it. Nothing is ended for another failure, or where the workspace lets nothing be ended.
+func TestKeeperEndsWhatItMayNotRenew(t *testing.T) {
+	ctx := t.Context()
+	clk := clock.NewFake(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	now := clk.Now()
+	acts := now.Add(7 * 24 * time.Hour)
+	s := &items{rows: map[string]*store.KeptItem{}}
+	fam := "fam_alive"
+	for _, id := range []string{"QEND", "QGONE", "QSTUCK", "QMOVED", "QDOWN", pipeline.TentativeItem("call_1")} {
+		it := item(id, now, &fam)
+		it.ActsAt, it.Consumer = &acts, "app_maker"
+		if pipeline.IsTentative(id) {
+			it.Input = json.RawMessage(`{"channel":"C1","pending_at":"2027-04-12T09:00:00Z"}`) // nobody knows its id
+		}
+		s.rows[key(*it)] = it
+	}
+	row := func(id string) *store.KeptItem { return s.rows["con_a/slack.draft.renew/"+id] }
+	withdrawn, stuck, resting := true, true, true
+	pended := json.RawMessage(`{"channel":"C1","id":"QEND","pending_at":"2027-04-12T09:00:00Z"}`)
+	gone := &kelso.Error{Code: problem.NotFound, Err: &kit.CallError{Code: problem.NotFound, Reason: "no draft"}}
+	r := &renewer{s: s, released: map[string]string{"QMOVED": "rescheduled sooner"}}
+	r.outcome = func(rn pipeline.Renewal) (bool, error) {
+		switch {
+		case rn.Item == "QDOWN":
+			return true, kelso.New(problem.UpstreamError, "slack is down")
+		case !withdrawn:
+			return true, nil
+		case rn.Item == "QEND":
+			s.mu.Lock()
+			row("QEND").Input = pended
+			s.mu.Unlock()
+		}
+		return true, kelso.New(problem.UseNotPermitted, "")
+	}
+	r.ending = func(rn pipeline.Renewal) (bool, error) {
+		if p := rn.Principal; p.ID != keeper.PrincipalID || p.Consumer() != "app_maker" || p.ManagedEpoch != 7 {
+			t.Errorf("%s: ended by %+v", rn.Item, p)
+		}
+		switch {
+		case rn.Item == "QEND" && string(rn.Input) != string(pended):
+			t.Errorf("ended with %s", rn.Input)
+		case rn.Item == "QSTUCK" && stuck:
+			return true, kelso.New(problem.UpstreamError, "slack is down")
+		case rn.Item == "QGONE", pipeline.IsTentative(rn.Item):
+			return true, gone
+		}
+		return true, nil
+	}
+	n := &notices{}
+	k, err := keeper.New(keeper.Config{Items: s, Renewer: r, Lineage: lineage{alive: map[core.FamilyID]bool{core.FamilyID(fam): true}}, Notifier: n, Clock: clk,
+		InUse: core.AlwaysInUse, MayKeep: core.AlwaysUsable,
+		MayEnd: func(context.Context, core.WorkspaceID) (core.Begun, *kelso.Error, error) {
+			if resting {
+				return core.Begun{}, kelso.New(problem.WorkspaceSuspended, ""), nil
+			}
+			return core.Begun{Stops: 7}, nil, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sweep := func(want ...string) {
+		t.Helper()
+		n.got = nil
+		if done, err := k.Sweep(ctx, wsp); err != nil || done != 0 {
+			t.Fatalf("sweep: %d %v", done, err)
+		}
+		slices.Sort(n.got)
+		if !slices.Equal(n.got, want) {
+			t.Fatalf("notices %v, want %v", n.got, want)
+		}
+	}
+	tent := pipeline.TentativeItem("call_1")
+	sweep("usr_owner: QDOWN upstream_error 1", "usr_owner: QEND use_not_permitted 1", "usr_owner: QGONE use_not_permitted 1",
+		"usr_owner: QMOVED use_not_permitted 1", "usr_owner: QSTUCK use_not_permitted 1", "usr_owner: "+tent+" use_not_permitted 1")
+	if len(r.ended) != 0 || len(s.rows) != 6 {
+		t.Fatalf("ended %v while nothing may be", r.ended)
+	}
+
+	resting = false
+	clk.Set(now.Add(25 * time.Hour))
+	sweep("usr_owner: QDOWN upstream_error 2", "usr_owner: QEND ended", "usr_owner: QMOVED released",
+		"usr_owner: QSTUCK not ended, acts 2026-12-21 upstream_error")
+	if slices.Contains(r.ended, "QDOWN") || row("QEND") != nil || row("QGONE") != nil || row("QMOVED") != nil {
+		t.Fatalf("ended %v, left %v", r.ended, s.rows)
+	}
+	if f := row("QSTUCK"); f == nil || f.Attempts != 2 || !f.NextTry.After(clk.Now()) {
+		t.Fatalf("one that couldn't be ended: %+v", f)
+	}
+	if f := row(tent); f == nil || *f.LastError != "absent" {
+		t.Fatalf("a tentative one after one absence: %+v", f)
+	}
+
+	// Somebody consents again: it is renewed, not ended.
+	withdrawn, stuck, r.ended = false, false, nil
+	delete(s.rows, "con_a/slack.draft.renew/QDOWN")
+	delete(s.rows, "con_a/slack.draft.renew/"+tent)
+	clk.Set(row("QSTUCK").NextTry)
+	if done, err := k.Sweep(ctx, wsp); err != nil || done != 1 || len(r.ended) != 0 || row("QSTUCK") != nil {
+		t.Fatalf("after consent: %d %v, ended %v", done, err, r.ended)
 	}
 }
 

@@ -303,6 +303,15 @@ runs no connector code, so a watch kind is data only:
   request there counts as both, and whoever may have only the details can't fetch the content. So do a request for a revision
   of a file, which has its content too, and one for its comments, which quote it. The refusal names the operations,
   so that the caller can call the one it may;
+- `find` on the GET route of the op that ends a kept item (`keep.end`), the one op that a broker serves [without anybody's
+  consent](40-oauth-app-use.md#where-it-is-decided). The request's body names one item, by its id or by its time and a
+  digest of its text. It is for the broker, which doesn't send it on: the broker looks for the item in the service's answer
+  and gives the gateway only the fields named in `show` of it, and those in `keep` of what is around it, such as an error
+  code or the next page's cursor. Lint refuses such an op that reads without `find`, a `find` anywhere else, and one that
+  would show the text. A response must be one whole JSON document with a valid list of items; fields needed for
+  completeness, including cursors up to 2,048 bytes, are kept faithfully. Otherwise the response is an error without
+  its original body, and cleanup remains retryable. Optional item fields do not prevent cleanup when the item can
+  already be identified or excluded by its id or time. Text is required only for a possible copy compared by digest;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
@@ -1356,8 +1365,13 @@ the manifest, `pkg/manifest/keep.go`, `gateway/internal/keeper`):
    the connection (below). There is no time limit, and no change of the policy, of a role or of who may use the
    connection ends it. Only the service's own answer counts: a `not_found` from the gateway is a failed renewal. A draft
    the person moved in Slack to post sooner is **released**: kelso leaves it as it is, stops keeping it and tells the
-   owner once (`keep_released`). When kelso itself has to stop renewing, it deletes the item at the service first
-   (below).
+   owner once (`keep_released`). A draft whose connection may no longer be used for it (`use_not_permitted`,
+   [40](40-oauth-app-use.md#where-it-is-decided)) is deleted at the service when its renewal is due, and whoever can act
+   is told (`keep_ended`). The notice says that nothing was posted only if the service confirmed the deletion: a draft
+   or a recorded copy whose deletion was not confirmed has an uncertain past: it may have been posted, deleted earlier,
+   or, for a pending copy, never created. The notice says so. If the deletion fails, it names the time
+   the draft posts, and each later try asks for the renewal first, so that consent given again keeps the draft. When
+   kelso itself has to stop renewing, it deletes the item at the service first (below).
 8. **Several gateways:** a due item is claimed for five minutes by compare-and-set, and a renewal is cut off half way
    through, so two don't overlap.
 
@@ -1371,8 +1385,8 @@ is refused.
   each item, and only then is the broker told to disable the connection, because the broker holds the credential. A stop
   that somebody made before the removal, or makes after it, doesn't wait for this. The end op runs
   like a renewal: under single-use grants, audited, without asking the policy, never listed, and with only the gateway's
-  own record as its input. It is the one op, with the read it declares, that runs on a connection the gateway has
-  stopped.
+  own record as its input. It is the one op, with the reads it declares, that runs on a connection the gateway has
+  stopped. Slack's declares none: it looks for the draft itself, with `find`.
 - **A request doesn't wait long:** it takes 10 seconds and 50 items at most, also when a broker is connected but doesn't
   answer; then it says that the broker hasn't confirmed yet. The gateway's
   [background work](16-operations.md#background-work) goes on with the rest about a minute later, and again when the broker

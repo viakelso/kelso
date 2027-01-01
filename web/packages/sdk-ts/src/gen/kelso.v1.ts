@@ -2814,6 +2814,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/browser-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a browser profile for the agent that asks, or ask a person whether it may.
+         * @description The answer comes at once. Read the session until its state is ready, and then get its address. The same request of the same access in the same work session finds its session again until that has ended, so a request that was broken off can be sent again. It needs a work session, which keeps that its agent has read untrusted pages.
+         */
+        post: operations["openBrowserSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A browser session, for the access that opened it, in its work session. */
+        get: operations["getBrowserSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-sessions/{session}/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Where the agent's tool connects to its browser. Whoever has the address drives the browser.
+         * @description For the access that opened the session, while its agent has control: conflict before the browser is ready and while a person has it. On a machine of the workspace's own each answer has a new address, and the one before opens no new connection any more. The address is a secret: a proxy in front of the gateway writes it into its own log, with what opens it. A tool that can send headers may take the token out of the address and send it as a bearer token.
+         */
+        post: operations["getBrowserSessionAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-sessions/{session}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a browser session, or take back the request for one. Closing it again changes nothing. */
+        post: operations["closeBrowserSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/browser-hosts/join-tokens": {
         parameters: {
             query?: never;
@@ -7705,6 +7779,29 @@ export interface components {
          * @enum {string}
          */
         BrowserHostStatus: "pending" | "active" | "paused" | "leaving" | "removed" | "gone";
+        BrowserSession: {
+            /** @description "brs_" and a random part. */
+            id: string;
+            /** @description The label of its browser profile. */
+            profile: string;
+            /**
+             * @description asked: a person decides about its approval. waiting: for the sessions before it and for its browser. ready: its agent can connect. active: its agent has connected. person: a person has control. ending: its browser is being closed.
+             * @enum {string}
+             */
+            state: "asked" | "waiting" | "ready" | "active" | "person" | "ending" | "ended";
+            /** @description The approval it waits for, while it is asked. */
+            approval?: string;
+            /** @description Why it waits longer than for the sessions before it, and who can change that. */
+            waits_for?: string;
+            end_reason?: string;
+            /** @description How long its agent may use it, in seconds. A person's time doesn't count. */
+            length_s: number;
+            ends_by?: components["schemas"]["Time"];
+        };
+        BrowserSessionAddress: {
+            /** @description A WebSocket address for the Chrome DevTools Protocol, with what opens it. */
+            url: string;
+        };
         BrowserHost: {
             /** @description "brh_" and a random part. */
             id: string;
@@ -8657,17 +8754,24 @@ export interface components {
             deleted_by?: "by_app" | "by_operator";
             /** @description In deleting: the end of the grace period. Absent without one, and once the rows are being removed. */
             restorable_until?: components["schemas"]["Time"];
-            /** @description In deleting and deleted: when the workspace's credentials were gone, by the word of the brokers that held them. Absent until then, and so during the whole grace period. It stays absent when nobody could confirm all of them, or there were none. */
+            /**
+             * @description In deleting and deleted, once the deletion got that far, and so never during the grace period. destroyed: everybody who held some said that they are gone (credentials_destroyed_at). not_confirmed: for some of them kelso has nobody's word, for example because their broker was revoked first or a browser worker is gone for good. They may still exist there: have the person end the access at the service. none: there never were any. It says what was true when it was recorded, and doesn't change if a broker comes back from a backup later.
+             * @enum {string}
+             */
+            credentials?: "destroyed" | "not_confirmed" | "none";
+            /** @description With credentials destroyed: when the last of them were gone. */
             credentials_destroyed_at?: components["schemas"]["Time"];
             /** @description With credentials_destroyed_at: the operator's backups may still hold the encrypted credentials, or the keys they were encrypted with, for this many days after it. Whoever has both can read them. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
             /** @description In deleted. */
             rows_removed_at?: components["schemas"]["Time"];
-            /** @description In deleted: until when the operator's backups may still hold the workspace's rows, counted from rows_removed_at. Absent when the operator states nothing. */
+            /** @description In deleted: until when the operator's backups may still hold something of the workspace, counted from when the last of it goes: rows_removed_at, or the end of its audit log if that is later. The log stays for 7 days after the deletion began, also without a grace period. Absent when the operator states nothing. */
             backups_until?: components["schemas"]["Time"];
         };
         ManagedWorkspaceAnswer: components["schemas"]["ManagedWorkspace"] & {
             history: components["schemas"]["HistoryId"];
+            /** @description In deleting and deleted: what goes out after the deletion began, of connections disconnected before it too. Absent until the deletion got that far; once credentials is there, absent means that nothing goes out. */
+            scheduled_left?: components["schemas"]["ScheduledLeft"];
         };
         ManagedWorkspacePage: components["schemas"]["PageInfo"] & {
             items: components["schemas"]["ManagedWorkspace"][];
@@ -8845,7 +8949,7 @@ export interface components {
             /** @description The connection may do less than the ceiling allows, because of a limit that belongs to the account. */
             limited: boolean;
         };
-        /** @description How many days the operator keeps a backup of the stores or of their keys, whichever is longer, as the operator states it; kelso can't check it. 0, none is kept. */
+        /** @description How many days the operator keeps a backup of the stores, of their keys or of kelso's database, whichever is longest, as the operator states it; kelso can't check it. 0, none is kept. */
         BackupDays: number;
         ManagedConnection: {
             id: string;
@@ -12973,6 +13077,110 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Broker"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    openBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The profile's label or id. Without it the only one that the caller can see; if there are several, the refusal names them. */
+                    profile?: string;
+                    /** @description What the browser is for, as a person who approves it reads it. */
+                    purpose: string;
+                    /** @description http or https, without a user name or password; a blank page without it. */
+                    start_url?: string;
+                    /**
+                     * @description How long the agent may use it: a Go duration in whole seconds, from 1m to 4h.
+                     * @default 30m
+                     */
+                    length?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserSessionAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address. It is never stored, logged or repeated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSessionAddress"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    closeBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It ends. The profile is free once its browser is known to be gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };
