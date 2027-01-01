@@ -8,6 +8,8 @@ import (
 	"io"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -29,6 +31,20 @@ func cmdRestored(ctx context.Context, args []string, now func() time.Time, stdou
 	if dsn == "" {
 		return errors.New("admin restored needs KELSO_MIGRATE_DATABASE_URL or KELSO_MIGRATE_DATABASE_URL_FILE (the owner's role)")
 	}
+	workspaceDSN, err := secretEnv("KELSO_DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	if workspaceDSN == "" {
+		return errors.New("admin restored needs KELSO_DATABASE_URL or KELSO_DATABASE_URL_FILE (the kelso_app role)")
+	}
+	identityDSN, err := secretEnv("KELSO_IDENTITY_DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	if identityDSN == "" {
+		return errors.New(identityDSNHelp)
+	}
 	if err := dropToOwner(*dir, stderr); err != nil {
 		return err
 	}
@@ -39,13 +55,28 @@ func cmdRestored(ctx context.Context, args []string, now func() time.Time, stdou
 	if !ok {
 		return errors.New("admin restored: no gateway state; use the installation's state directory")
 	}
-	// End open connect sessions here with managed.EndConnectSessionsForRestore(ctx, st, idn).
-	// Its durable drop orders must commit before the new history below; rerunning after an interruption must repeat them safely.
 	opts, err := dbOptions()
 	if err != nil {
 		return err
 	}
-	out, err := store.RestoreManagedDSN(ctx, dsn, opts, cfg.Workspace, now, *earlier)
+	st, idn, err := openPools(ctx, workspaceDSN, identityDSN)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	defer idn.Close()
+	if err := checkInstance(ctx, idn, cfg); err != nil {
+		return err
+	}
+	endSessions := func(ctx context.Context, workspaces []ids.WorkspaceID) error {
+		count, err := managed.EndConnectSessionsForRestore(ctx, st, workspaces)
+		if err != nil {
+			return fmt.Errorf("admin restored: ended %d open connect sessions before cleanup failed: %w", count, err)
+		}
+		_, err = fmt.Fprintf(stdout, "Open connect sessions ended: %d; cleanup committed before the managed reset.\n", count)
+		return err
+	}
+	out, err := store.RestoreManagedDSN(ctx, dsn, opts, cfg.Workspace, now, *earlier, endSessions)
 	if err != nil {
 		return err
 	}

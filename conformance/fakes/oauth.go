@@ -47,6 +47,8 @@ type Client struct {
 	// HeldUserScopes are user scopes an earlier authorization of the same app and user granted: Slack adds them
 	// to every later user token of that app and user, whatever user_scope asks.
 	HeldUserScopes []string
+	// OmitScopes leaves the granted scopes out of a Slack answer.
+	OmitScopes bool
 	// JSONBody: the token endpoint takes a JSON object with client_secret_basic and refuses a form (Notion).
 	JSONBody bool
 	// NoScopes: the service has no scopes. A scope parameter is refused, a token gets everything in Scopes (what the app
@@ -54,6 +56,8 @@ type Client struct {
 	NoScopes bool
 	// RefreshRedirect: a renewal must name the redirect URI of the authorization request, as GitLab documents.
 	RefreshRedirect bool
+	// RefreshReplay permits recovery of a lost rotating-token answer for this fixed window.
+	RefreshReplay time.Duration
 }
 
 // Fixture clients. Confidential ones have canary secrets.
@@ -99,6 +103,8 @@ type OAuthServer struct {
 
 	// AccessTTL is the lifetime of issued access tokens (default 1h).
 	AccessTTL time.Duration
+	// RefreshNow controls only the refresh-answer recovery window; nil uses the host clock.
+	RefreshNow func() time.Time
 	// CodeTTL is the lifetime of authorization codes (default 60s).
 	CodeTTL time.Duration
 	// OnIssue, when set, runs before the server answers with new tokens, so a test can change something while a token
@@ -118,10 +124,12 @@ type authCode struct {
 }
 
 type refreshToken struct {
-	client, account string
-	scopes          []string
-	redirect        string // the authorization request's redirect URI
-	used            bool
+	client, account             string
+	scopes                      []string
+	redirect                    string // the authorization request's redirect URI
+	used                        bool
+	replayUntil                 time.Time
+	replayAccess, replayRefresh string
 }
 
 func newOAuthServer(t *Tokens) *OAuthServer {
@@ -356,7 +364,7 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, c, at, rt, ac.account, ac.scopes)
 	case "refresh_token":
 		old, ok := s.refresh[f.Get("refresh_token")]
-		if !ok || old.client != c.ID || old.used {
+		if !ok || old.client != c.ID {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "unknown, used or revoked refresh token")
 			return
 		}
@@ -364,9 +372,23 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "redirect_uri mismatch")
 			return
 		}
+		if old.used {
+			replacement := s.refresh[old.replayRefresh]
+			if replacement != nil && !replacement.used && s.refreshNow().Before(old.replayUntil) {
+				s.respond(w, c, old.replayAccess, old.replayRefresh, old.account, old.scopes)
+				return
+			}
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "unknown, used or revoked refresh token")
+			return
+		}
 		old.used = true
 		scopes := s.granted(c.ID, old.scopes)
 		at, rt := s.issue(c, old.account, scopes)
+		if c.RefreshReplay > 0 {
+			old.replayUntil = s.refreshNow().Add(c.RefreshReplay)
+			old.replayAccess, old.replayRefresh = at, rt
+			old.scopes = slices.Clone(scopes)
+		}
 		if rt != "" {
 			s.refresh[rt].redirect = old.redirect
 		}
@@ -406,17 +428,20 @@ func (s *OAuthServer) issue(c Client, account string, scopes []string) (access, 
 		access = canary.GitHubOAuth(name)
 	case ServiceSlack:
 		access = canary.SlackUser(name)
+		if account == SlackBotUserID {
+			access = canary.SlackBot(name)
+		}
 	case ServiceGoogle:
 		access = canary.GoogleAccess(name)
 	default:
 		access = canary.New(name)
 	}
 	if c.NoExpiry {
-		s.tokens.Add(access, Grant{Service: c.Service, Account: account, Scopes: scopes, Expires: time.Now().AddDate(10, 0, 0), Client: c.ID})
+		s.tokens.Add(access, Grant{Service: c.Service, Account: account, Scopes: scopes, Bot: c.Service == ServiceSlack && account == SlackBotUserID, Expires: time.Now().AddDate(10, 0, 0), Client: c.ID})
 		return access, ""
 	}
 	refresh = canary.Refresh(name)
-	s.tokens.Add(access, Grant{Service: c.Service, Account: account, Scopes: scopes, Expires: time.Now().Add(s.AccessTTL), Client: c.ID})
+	s.tokens.Add(access, Grant{Service: c.Service, Account: account, Scopes: scopes, Bot: c.Service == ServiceSlack && account == SlackBotUserID, Expires: time.Now().Add(s.AccessTTL), Client: c.ID})
 	s.refresh[refresh] = &refreshToken{client: c.ID, account: account, scopes: scopes}
 	return access, refresh
 }
@@ -452,29 +477,44 @@ func (s *OAuthServer) respondSlack(w http.ResponseWriter, c Client, ac *authCode
 	s.issued++
 	body := map[string]any{"ok": true, "app_id": "A0KELSOAPP", "team": map[string]any{"id": SlackTeamID, "name": "Kelso Test"}}
 	if len(ac.scopes) > 0 || c.BotWithUser {
-		bot := canary.SlackBot(fmt.Sprintf("%s-%d", c.ID, s.issued))
-		s.tokens.Add(bot, Grant{Service: ServiceSlack, Account: SlackBotUserID, Scopes: ac.scopes, Bot: true,
-			Expires: time.Now().AddDate(10, 0, 0), Client: c.ID})
+		bot, refresh := s.issue(c, SlackBotUserID, ac.scopes)
+		if refresh != "" {
+			body["refresh_token"], body["expires_in"] = refresh, int(s.AccessTTL/time.Second)
+			ac.issued = append(ac.issued, refresh)
+		}
 		ac.issued = append(ac.issued, bot)
 		body["access_token"], body["token_type"], body["scope"] = bot, "bot", strings.Join(ac.scopes, ",")
 		body["bot_user_id"] = SlackBotUserID
 	}
 	if len(ac.userScopes) > 0 {
-		user := canary.SlackUser(fmt.Sprintf("%s-%d", c.ID, s.issued))
 		granted := slices.Clone(ac.userScopes)
 		for _, h := range c.HeldUserScopes {
 			if !slices.Contains(granted, h) {
 				granted = append(granted, h)
 			}
 		}
-		s.tokens.Add(user, Grant{Service: ServiceSlack, Account: ac.account, Scopes: granted,
-			Expires: time.Now().AddDate(10, 0, 0), Client: c.ID})
+		user, refresh := s.issue(c, ac.account, granted)
 		ac.issued = append(ac.issued, user)
 		body["authed_user"] = map[string]any{"id": ac.account, "scope": strings.Join(granted, ","),
 			"access_token": user, "token_type": "user"}
+		if c.OmitScopes {
+			delete(body["authed_user"].(map[string]any), "scope")
+		}
+		if refresh != "" {
+			body["authed_user"].(map[string]any)["refresh_token"] = refresh
+			body["authed_user"].(map[string]any)["expires_in"] = int(s.AccessTTL / time.Second)
+			ac.issued = append(ac.issued, refresh)
+		}
 	} else {
 		body["authed_user"] = map[string]any{"id": ac.account}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, body)
+}
+
+func (s *OAuthServer) refreshNow() time.Time {
+	if s.RefreshNow != nil {
+		return s.RefreshNow()
+	}
+	return time.Now()
 }

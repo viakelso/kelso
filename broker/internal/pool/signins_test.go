@@ -109,6 +109,42 @@ func TestSignInOffersAreUnknownWhenTheRegistryCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestSlackOffersUseTheSharedAppTeamLimiter(t *testing.T) {
+	s, _, _ := newApps(t)
+	ms, err := state.EmbeddedManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := ms.Get("slack", 1)
+	if !ok {
+		t.Fatal("Slack manifest missing")
+	}
+	_, err = s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: app1}}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.SetSecret(context.Background(), "slack", "slack-app", "", []string{"https://slack.com"}, []byte(canary.ClientSecret("slack-offer")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Allow("slack", "slack-app", app1, true); err != nil {
+		t.Fatal(err)
+	}
+	offers, err := s.Of(app1).SignIns([]manifest.Manifest{m.Manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offers.Offers) != 4 {
+		t.Fatal("Slack OAuth authorizations missing")
+	}
+	for _, row := range offers.Offers {
+		if row.Reason != "" || row.App != "shared" {
+			t.Fatalf("Slack offer unavailable: %s", row)
+		}
+	}
+	canary.AssertAbsent(t, "Slack offers", []byte(offers.String()))
+}
+
 func TestBuildingSignInOffersNeverOpensAnAppSecret(t *testing.T) {
 	s, _, _ := newApps(t)
 	if _, err := s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: app1}}}, 0); err != nil {
@@ -217,10 +253,16 @@ func TestSignInOffersDoNotNeedUnrelatedConnectionSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Offers) == 0 {
-		t.Fatal("no authorizations")
+	if len(out.Offers) != 3 {
+		t.Fatal("missing OAuth or sealed authorization")
 	}
 	for _, row := range out.Offers {
+		if row.Authorization == "token" {
+			if row.Method != "sealed" || row.App != "" || row.Reason != "destination_not_admitted" {
+				t.Fatalf("token needs its own admission, not an OAuth app: %s", row)
+			}
+			continue
+		}
 		if row.App != "product" || row.Reason != "" {
 			t.Fatalf("fixed OAuth server needs no API host setting: %s", row)
 		}
@@ -249,7 +291,7 @@ func TestSignInOffersIncludeOnlyImplementedSealedMethodsForTheEnrolledProduct(t 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(offers.Offers) != 2 {
+		if len(offers.Offers) != 3 {
 			t.Fatalf("implemented methods missing: %s", offers)
 		}
 		row := offers.Offers[0]
@@ -266,6 +308,10 @@ func TestSignInOffersIncludeOnlyImplementedSealedMethodsForTheEnrolledProduct(t 
 		}
 		if mail.Connector != "mail" || mail.Authorization != "password" || mail.Method != "sealed" || mail.Reason != want || mail.App != "" {
 			t.Fatalf("mail product/admission binding: %s", mail)
+		}
+		server := offers.Offers[2]
+		if server.Connector != "mattermost" || server.Authorization != "token" || server.Method != "sealed" || server.Reason != want || server.App != "" {
+			t.Fatalf("server product/admission binding: %s", server)
 		}
 	}
 	for _, policy := range []struct {

@@ -2938,9 +2938,16 @@ func TestOAuthSlot(t *testing.T) {
 		Body: &gen.BeginConnectionOAuthJSONRequestBody{Slot: ptr("default")}}); err != nil {
 		t.Fatal(err)
 	}
+	preset := gen.ShortcutReadOnly
+	mcp, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{
+		BrokerGroup: "default", Connector: "notion", Label: "notes", Shortcut: &preset}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpID := gen.Connection(mcp.(gen.CreateConnection201JSONResponse)).Id
 	for state, slot := range map[string]string{
-		string(w.broker.brk) + "." + c.Id + ".mcp~forged": "mcp",
-		string(w.broker.brk) + "." + c.Id + ".forged":     "default",
+		string(w.broker.brk) + "." + mcpID + ".mcp~forged": "mcp",
+		string(w.broker.brk) + "." + c.Id + ".forged":      "default",
 	} {
 		_, _ = w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
 			State: state, Code: ptr("code")}})

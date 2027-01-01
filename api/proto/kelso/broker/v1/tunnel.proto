@@ -505,7 +505,7 @@ message StagingInputResult {
 // StagingReference and StagingBegin are jointly bound by the grant's staging_hash.
 message StagingReference {
   string session = 1;
-  uint64 generation = 2; // zero on begin, the assigned number on every later order
+  uint64 generation = 2; // zero on begin or an unknown-number drop; otherwise the assigned number
   string connection = 3; // proposed connection, unchanged after canonical selection
   string slot = 4;
 }

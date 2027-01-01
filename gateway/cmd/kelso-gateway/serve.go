@@ -353,6 +353,7 @@ type gateway struct {
 	removal  *removal.Remover    // the deletions of workspaces
 	accounts *accounts.Remover
 	managed  *managed.Workspaces
+	connect  *managed.ConnectSessions
 	inUse    core.InUse     // whether background work may use a workspace, and under which numbers
 	keys     *keys.Manager  // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
@@ -971,7 +972,14 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	watchesRef.WatchService = g.watches
 	g.events.SetWatches(g.watches, g.sources)
-	adm, err := admin.New(admin.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Hub: hub, Registry: reg, Policy: pstore,
+	adm, err := admin.New(admin.Config{Workspace: cfg.Workspace,
+		OAuthWorkspace: func(ctx context.Context, brk core.BrokerID) (core.WorkspaceID, error) {
+			wsp, err := pools.WorkspaceForBroker(ctx, brk)
+			if errors.Is(err, brokerpools.ErrUnknown) {
+				return cfg.Workspace, nil
+			}
+			return wsp, err
+		}, Tx: st.WithWorkspace, Hub: hub, Registry: reg, Policy: pstore,
 		Audit: alog, Grants: signer, Origin: cfg.Origin, TunnelOrigin: g.tunnelOrigin, GID: g.identity.GID(), Clock: clock,
 		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: g.catalogChanged, Rule: tp, Drafts: g.keeper, Histories: cat.Histories, Hosts: hub, Cut: g.browsers.CutEverywhere,
 		Managed: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
@@ -982,6 +990,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.admin = adm
+	g.connect, err = managed.NewConnectSessions(managed.ConnectConfig{Workspaces: g.managed, Keys: km, Standings: g.live, Port: adm.ConnectPort(), Audit: alog, Origin: cfg.Origin})
+	if err != nil {
+		return err
+	}
 	limitsOp.op = adm.Ops()[core.OpSettingsLimits]
 	teams, err := team.New(team.Config{Store: st, Identity: g.idn, Audit: alog, Hub: hub, Watches: g.watches, Subscriptions: g.events,
 		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, Destroy: adm.OrderDestroyed, TwoPerson: tp, Account: adm.Account, CatalogChanged: g.catalogChanged})
@@ -1053,7 +1065,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			return out
 		},
 		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, WorkspaceAgents: tok, Connections: conns.List, Bundles: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
-		Catalog: cat, Describer: tg.Runtime(rt), Pipeline: pl, Results: results, Discovery: disc, Admin: adm,
+		Catalog: cat, Describer: tg.Runtime(rt), Pipeline: pl, Results: results, Discovery: disc, Admin: adm, ConnectionReads: adm.ReadConnections,
 		RP: webauthn.RelyingParty{ID: u.Hostname(), Origin: cfg.Origin, Name: "Kelso"}, TrustedProxies: proxies,
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,
 		Apps: appReg, ReturnTo: appReg, Files: fetcher, Stages: g.files.Stager,

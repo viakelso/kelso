@@ -36,6 +36,7 @@ type connection struct {
 	Generation, Newest          int       // of the sign-in in use, and the newest ever staged for it
 	Created, Destroyed          time.Time // Destroyed: the first confirmation
 	Repeated                    bool      // ordered destroyed again since, and not confirmed yet
+	Unended                     string    // why nothing ended the access at the service, as ManagedServiceAccess.reason
 }
 
 func (s *session) final() bool {

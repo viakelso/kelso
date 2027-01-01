@@ -3,9 +3,9 @@
 
 -- name: ConsentsReported :many
 -- Takes the place of a broker's report, if it is later than the last one's. The caller holds the broker's row.
-INSERT INTO broker_consents (workspace_id, broker_id, run, number)
-VALUES (@workspace_id, @broker_id, @run, @number)
-ON CONFLICT (workspace_id, broker_id) DO UPDATE SET run = excluded.run, number = excluded.number
+INSERT INTO broker_consents (workspace_id, broker_id, run, number, sign_ins)
+VALUES (@workspace_id, @broker_id, @run, @number, sqlc.narg(sign_ins)::jsonb)
+ON CONFLICT (workspace_id, broker_id) DO UPDATE SET run = excluded.run, number = excluded.number, sign_ins = excluded.sign_ins
 WHERE (broker_consents.run, broker_consents.number) < (excluded.run, excluded.number)
 RETURNING broker_id;
 
@@ -27,3 +27,9 @@ ON CONFLICT (workspace_id, connection_id, slot) DO UPDATE SET consents = exclude
 -- name: ConsentsOf :many
 SELECT connection_id, slot, consents FROM credential_consents WHERE workspace_id = @workspace_id AND connection_id = ANY (@connections::text[])
 ORDER BY connection_id, slot;
+
+-- name: BrokerSignInOffers :many
+-- A new broker run must report before its old availability can be used.
+SELECT bc.sign_ins FROM broker_consents bc JOIN brokers b
+ ON b.workspace_id = bc.workspace_id AND b.id = bc.broker_id AND b.runs = bc.run
+WHERE bc.workspace_id = @workspace_id AND bc.broker_id = @broker_id AND b.status = 'active';

@@ -42,6 +42,21 @@ func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, 
 			return nil, ErrInvalid
 		}
 		for _, v := range m.Auth.Variants {
+			if (m.ID == "mattermost" || m.ID == "gitlab") && v.ID == "token" && v.Kind == manifest.AuthBearer {
+				row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Method: "sealed", Reason: "staging_unsupported"}
+				if known && state.StagedInputAuthorization(m, v.ID) {
+					row.Reason = "destination_not_admitted"
+					for _, rule := range list.SignInServers {
+						if rule.Service == m.ID && (rule.Mode == brokerlocal.SignInPublic || slices.ContainsFunc(rule.Servers, func(origin string) bool {
+							return strings.HasPrefix(origin, "https://") && strings.HasSuffix(origin, ":443")
+						})) {
+							row.Reason = ""
+						}
+					}
+				}
+				out.Offers = append(out.Offers, row)
+				continue
+			}
 			if m.ID == "mail" && v.ID == "password" && v.Kind == manifest.AuthPassword {
 				row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Method: "sealed", Reason: "staging_unsupported"}
 				if known && state.StagedInputAuthorization(m, v.ID) {
@@ -77,9 +92,6 @@ func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, 
 			needsServers := fenceErr == nil && app.ClientID != "" && state.CheckServers(manifest.Manifest{}, brokerlocal.ConnectionRecord{Fence: fence}, app.meta()) != nil
 			row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Method: "oauth2", Reason: "no_oauth_app"}
 			usable := known && fenceErr == nil && app.ClientID != "" && manifest.TokenURLListed(m, v.OAuth.TokenURL) && manifest.OAuthInFence(v.OAuth, fence)
-			if m.RateShare != nil && m.RateShare.By == manifest.RateShareApp {
-				usable = false
-			}
 			if usable && needsServers {
 				row.Reason = "app_needs_servers"
 			} else if usable {

@@ -130,13 +130,13 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		}
 		e.buf = nil
 		ch, at := e.w.c(), time.Now()
-		p, sess, err := e.rd.allowed(ctx)
+		p, _, err := e.rd.allowed(ctx)
 		if err != nil {
 			return core.Delivery{}, err
 		}
 		few := e.few
 		e.few = true
-		items, more, _, err := e.s.deliver(ctx, p, sess, e.id,
+		items, more, _, err := e.s.deliver(ctx, p, e.id,
 			readFrom{pos: &e.pos, begun: at, few: few}, streamBatch, e.epoch)
 		switch {
 		case errors.Is(err, errOutdated):
@@ -153,10 +153,6 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 			e.s.cfg.Used(ctx, p)
 		}
 		if len(items) > 0 {
-			// Again: access may have ended before the last of them was queued. What is refused here comes again.
-			if _, _, err := e.rd.allowed(ctx); err != nil {
-				return core.Delivery{}, err
-			}
 			e.buf, e.bufAt = items, at
 			continue
 		}
@@ -169,12 +165,16 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 	}
 }
 
-// first hands out the first event of the buffer, and only then counts it: what stays in the buffer when the stream ends was
-// not delivered. It asks the database, which also says whether the stream is still the subscription's. Not ok: another
+// first checks the reader again, then counts and marks only the first buffered event before returning it. The rest of the
+// buffer has not been read. The database also checks whether the stream is still the subscription's. Not ok: another
 // reader acked the event or got its last delivery, or the buffer got too old meanwhile, so the queue has to be read again.
 func (e *eventStream) first(ctx context.Context) (d core.Delivery, ok bool, err error) {
+	p, sess, err := e.rd.allowed(ctx)
+	if err != nil {
+		return core.Delivery{}, false, err
+	}
 	it := e.buf[0]
-	out, err := e.s.handOut(ctx, e.rd.p.Workspace, e.id, []item{it}, e.epoch, e.bufAt, e.rd)
+	out, err := e.s.handOut(ctx, p, sess, e.id, []item{it}, e.epoch, e.bufAt, e.rd)
 	if errors.Is(err, errOutdated) {
 		e.few = true
 		return core.Delivery{}, false, nil

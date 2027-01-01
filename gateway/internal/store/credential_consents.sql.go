@@ -10,6 +10,33 @@ import (
 	"encoding/json"
 )
 
+const brokerSignInOffers = `-- name: BrokerSignInOffers :many
+SELECT bc.sign_ins FROM broker_consents bc JOIN brokers b
+ ON b.workspace_id = bc.workspace_id AND b.id = bc.broker_id AND b.runs = bc.run
+WHERE bc.workspace_id = $1 AND bc.broker_id = $2 AND b.status = 'active'
+`
+
+// A new broker run must report before its old availability can be used.
+func (q *Queries) BrokerSignInOffers(ctx context.Context, workspaceID string, brokerID string) ([]json.RawMessage, error) {
+	rows, err := q.db.Query(ctx, brokerSignInOffers, workspaceID, brokerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []json.RawMessage{}
+	for rows.Next() {
+		var sign_ins json.RawMessage
+		if err := rows.Scan(&sign_ins); err != nil {
+			return nil, err
+		}
+		items = append(items, sign_ins)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const consentsDropOthers = `-- name: ConsentsDropOthers :exec
 DELETE FROM credential_consents cc USING connections c
 WHERE cc.workspace_id = $1 AND c.workspace_id = cc.workspace_id AND c.id = cc.connection_id
@@ -89,22 +116,31 @@ func (q *Queries) ConsentsPut(ctx context.Context, arg ConsentsPutParams) error 
 
 const consentsReported = `-- name: ConsentsReported :many
 
-INSERT INTO broker_consents (workspace_id, broker_id, run, number)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (workspace_id, broker_id) DO UPDATE SET run = excluded.run, number = excluded.number
+INSERT INTO broker_consents (workspace_id, broker_id, run, number, sign_ins)
+VALUES ($1, $2, $3, $4, $5::jsonb)
+ON CONFLICT (workspace_id, broker_id) DO UPDATE SET run = excluded.run, number = excluded.number, sign_ins = excluded.sign_ins
 WHERE (broker_consents.run, broker_consents.number) < (excluded.run, excluded.number)
 RETURNING broker_id
 `
 
+type ConsentsReportedParams struct {
+	WorkspaceID string
+	BrokerID    string
+	Run         int64
+	Number      int64
+	SignIns     json.RawMessage
+}
+
 // The consents of the connections' credentials, as their brokers last reported them (40 Where it is decided). Every query runs
 // inside store.WithWorkspace and also filters by @workspace_id.
 // Takes the place of a broker's report, if it is later than the last one's. The caller holds the broker's row.
-func (q *Queries) ConsentsReported(ctx context.Context, workspaceID string, brokerID string, run int64, number int64) ([]string, error) {
+func (q *Queries) ConsentsReported(ctx context.Context, arg ConsentsReportedParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, consentsReported,
-		workspaceID,
-		brokerID,
-		run,
-		number,
+		arg.WorkspaceID,
+		arg.BrokerID,
+		arg.Run,
+		arg.Number,
+		arg.SignIns,
 	)
 	if err != nil {
 		return nil, err

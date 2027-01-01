@@ -365,3 +365,17 @@ func (h *Hub) OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of Store
 	}
 	return noted, nil
 }
+
+// RetireGeneration records cleanup of one late activation in the caller's transaction. It does not cover a newer
+// sign-in, or turn the fixed boundary into a standing order that grows with later sign-ins.
+func (h *Hub) RetireGeneration(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string, generation uint64) error {
+	row, _, err := known(ctx, q, wsp)
+	if err != nil {
+		return orderErr(err)
+	}
+	if row.Ordinary || row.BrokerID != string(brk) {
+		return kelso.New(problem.Conflict, "the workspace's store changed")
+	}
+	_, err = h.learnIn(ctx, q, wsp, poolwire.List{Highest: generation, Retired: []poolwire.Retirement{{Connection: connection, Slot: slot, UpTo: generation}}}, 0, nil)
+	return orderErr(err)
+}

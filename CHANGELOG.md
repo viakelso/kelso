@@ -6,6 +6,27 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Changed contract: `ManagedConnection.service_access` replaces `provider_revocation` with a per-connection state,
+  reason and available manual revocation guidance. It currently says `not_attempted`, with a reason for a disconnected
+  account, a removed user and a credential out of reach: the person may still need to remove access at the service.
+  No compatibility field is retained.
+
+- A managed user's token and its derived agents can read their identity and their own accepted personal accounts
+  in the authenticated workspace, without what concerns only the operator. Reads follow token constraints and the host's
+  connector ceiling; ordinary apps keep their existing consent checks.
+
+- The managed Connect engine now uses the real pool staging protocol and schedules its retries and cleanup. Public OAuth
+  callbacks find the pool workspace, and accepted completion publishes the account transactionally. Accepted activation
+  retries recover after a lost answer without extending deadlines. Settled unused proposals follow ordinary removal,
+  and policy entries and default locks are written only for a newly activated account. Connect API routes
+  remain unavailable while their browser adapter and managed-user integration are completed.
+
+- A managed sign-in can be cancelled even when its begin answer was lost, without reopening sign-in after access ends.
+  The broker accepts an unknown-number drop with the original binding and expires cancellations for never-begun attempts.
+
+- Live browser paste and Keyboard now send printable ASCII with the correct Shift state. Unsupported non-ASCII
+  text is refused explicitly before sending any of it, instead of silently changing or dropping characters.
+
 - The managed-account session engine now keeps repeatable broker orders and transactional cleanup, with host-controlled
   return addresses and branding (`admin managing-apps connect-settings`). The public Connect routes remain unavailable
   until the browser and pool integration is complete. Ended attempts discard callback and unaccepted account data
@@ -30,9 +51,16 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - A managing product can sign approval decisions with its act key for the person it acts for, using the existing statement and decision routes. The operator controls the approval scope, and replay protection covers all the product's workspaces.
 
+- Event reads mark only what is handed out, using the session from the last live check. Unread stream buffers and events
+  refused by the final live check leave no session mark or read reference. A failed session mark returns no events.
+
 - Managing apps can exchange profile-v1 user assertions for DPoP-bound tokens, within the operator's ceiling and hourly user limit. New assertions keep separate reader and agent work without clearing taint or confidentiality marks; work keys remain unavailable. Calls and approvals identify the user as the product's statement.
 
 - Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection remains unavailable on a real gateway.
+
+- Pool brokers offer Slack OAuth with shared app/workspace rate limits, staged activation and rotating tokens.
+  A read-only connection can retain accumulated Slack rights while the broker still refuses writes; ending one
+  store leaves other stores using the same installation intact. Customer Connect routes are unchanged.
 
 - Pool brokers can stage sealed mail passwords with editable per-try servers and one login/password for IMAP and
   optional SMTP. Activation makes them usable; probes send no test message. Offers include local provider defaults,
@@ -41,6 +69,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - A managed workspace activates promptly after its pool enrolment and first background rounds finish. These completions
   wake the gateway that handled them; periodic discovery still recovers work after an interruption.
+
+- Pool brokers can stage sealed Mattermost and GitLab access tokens for admitted HTTPS servers. Read-only probes
+  identify the account before activation; GitLab reports verified API scopes or unknown rights. Reconnecting to
+  another server requires a new connection. Copied tokens need manual revocation at the service. This does not
+  open the gateway's customer-account Connect routes.
 
 - Broker pools can use OAuth apps whose limits are shared by app. Calls, polling and background reads share the
   provider's budget by app, service workspace and method group, with turns for waiting stores and a shared `429` wait.
@@ -109,6 +142,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - Pool operators can set server admission once per service with `kelso-broker pool sign-in-servers`: public
   servers plus any listed trusted private origins, or only a list. The command explains what is open and what is
   closed. This prepares staged mail, Mattermost and self-run GitLab; it does not enable those sign-in methods yet.
+
+- The offline `admin restored` command ends open connect sessions and commits their cleanup before resetting managed
+  authority. Supply both runtime database logins as well as the schema owner's login; it prints the number ended and
+  safely repeats after interruption without changing already ended sessions.
 
 ### Services
 

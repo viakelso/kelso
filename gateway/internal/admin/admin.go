@@ -76,6 +76,10 @@ type AppRules interface {
 
 // Config wires an Admin.
 type Config struct {
+	// OAuthWorkspace locates a pool store from the public broker id in a provider's callback. It grants no authority.
+	// An unknown broker stays in the home workspace; the normal state checks still apply there.
+	OAuthWorkspace func(context.Context, core.BrokerID) (core.WorkspaceID, error)
+
 	Workspace core.WorkspaceID
 	Tx        tunnelhub.Tx
 	Hub       Hub
@@ -182,6 +186,16 @@ func New(cfg Config) (*Admin, error) {
 	}
 	return &Admin{cfg: cfg, oauth: newOAuthStates(), checking: map[string]bool{}, probed: map[string]time.Time{},
 		slots: map[string]slotCheck{}, numbers: map[core.PrincipalID][]time.Time{}}, nil
+}
+
+// ReadConnections selects a workspace for read-only handlers; its caller still has to belong to that workspace.
+func (a *Admin) ReadConnections(wsp core.WorkspaceID) (httpapi.ConnectionReader, error) {
+	if wsp == a.cfg.Workspace {
+		return a, nil
+	}
+	cfg := a.cfg
+	cfg.Workspace = wsp
+	return New(cfg)
 }
 
 func (a *Admin) now() time.Time { return a.cfg.Clock.Now().UTC() }

@@ -130,6 +130,12 @@ func (o *Outbound) Probe(ctx context.Context, req state.ProbeRequest) (state.Acc
 			out.Admin = admin.IsAdmin(func(ptr string) (any, bool) { return verify.Pointer(doc, ptr) })
 		}
 	}
+	if req.StagedInput && req.Record.Connector == "gitlab" {
+		out.TokenScopes, out.TokenExpiresAt, err = o.gitLabTokenFacts(ctx, req, b, out.ID)
+		if err != nil {
+			return state.Account{}, err
+		}
+	}
 	return out, nil
 }
 
@@ -199,8 +205,17 @@ func (o *Outbound) probeStream(ctx context.Context, req state.ProbeRequest) erro
 // contentType isn't empty) and returns the 2xx answer's body and the secret values it injected, which the caller clears.
 func (o *Outbound) probeSend(ctx context.Context, req state.ProbeRequest, method string, t netguard.Target, rb io.Reader,
 	contentType string) ([]byte, [][]byte, error) {
-	if err := o.checkHost(ctx, t); err != nil {
+	var checkErr error
+	if server := o.tokenServer(req.Record.Connector, typedToken(req.Credential.Kind, req.Credential.Variant, req.Credential.Generation), t); server != nil {
+		checkErr = server.Check(ctx)
+	} else {
+		checkErr = o.checkHost(ctx, t)
+	}
+	if checkErr != nil {
 		if req.StagedInput {
+			if o.tokenServer(req.Record.Connector, typedToken(req.Credential.Kind, req.Credential.Variant, req.Credential.Generation), t) != nil && state.Code(checkErr) != brokerlocal.CodeEndpointUnreachable {
+				return nil, nil, &state.ProbeFailure{Code: "destination_not_admitted", Class: "configuration"}
+			}
 			return nil, nil, &state.ProbeFailure{Code: "server_unreachable", Class: "unavailable"}
 		}
 		return nil, nil, ErrProbe
@@ -222,7 +237,7 @@ func (o *Outbound) probeSend(ctx context.Context, req state.ProbeRequest, method
 	if err != nil {
 		return nil, injected, ErrProbe
 	}
-	client := &http.Client{Transport: o.transport, CheckRedirect: func(*http.Request, []*http.Request) error {
+	client := &http.Client{Transport: o.tokenTransport(req.Record.Connector, typedToken(req.Credential.Kind, req.Credential.Variant, req.Credential.Generation), o.transport), CheckRedirect: func(*http.Request, []*http.Request) error {
 		return netguard.ErrRedirect
 	}}
 	var sent atomic.Bool
@@ -239,12 +254,22 @@ func (o *Outbound) probeSend(ctx context.Context, req state.ProbeRequest, method
 				code = "certificate_invalid"
 				class = "configuration"
 			}
+			if state.Code(err) == "destination_not_admitted" {
+				code, class = "destination_not_admitted", "configuration"
+			}
 			return nil, injected, &state.ProbeFailure{Code: code, Class: class, Sent: sent.Load()}
 		}
 		return nil, injected, ErrProbe
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if req.StagedInput && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		if req.Record.Connector == "mattermost" || req.Record.Connector == "gitlab" {
+			code := "token_rejected"
+			if resp.StatusCode == http.StatusForbidden {
+				code = "access_denied"
+			}
+			return nil, injected, &state.ProbeFailure{Code: code, Class: "rejected", Sent: true}
+		}
 		return nil, injected, &state.ProbeFailure{Code: "credentials_rejected", Class: "rejected", Sent: true}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxProbeResponse+1))

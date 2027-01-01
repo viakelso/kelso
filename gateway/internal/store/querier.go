@@ -241,6 +241,8 @@ type Querier interface {
 	// was dropped counts as a new run if it ever connects again.
 	BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSecs float64) error
 	BrokerSeen(ctx context.Context, now time.Time, workspaceID string, iD string) error
+	// A new broker run must report before its old availability can be used.
+	BrokerSignInOffers(ctx context.Context, workspaceID string, brokerID string) ([]json.RawMessage, error)
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
 	// The browser host of any connection, null for one of a broker.
 	BrowserConnectionHost(ctx context.Context, workspaceID string, iD string) ([]*string, error)
@@ -524,11 +526,17 @@ type Querier interface {
 	ConfirmSpendUnconfirmed(ctx context.Context, arg ConfirmSpendUnconfirmedParams) (ConfirmChallenge, error)
 	// Forgets consumed tokens past their exp plus the skew (@before): such a token is refused as expired anyway.
 	ConfirmSweepTokens(ctx context.Context, workspaceID string, before time.Time) (int64, error)
+	// The session and its accepted account become visible in the same transaction. The caller holds its connection lock.
+	ConnectConnectionActivated(ctx context.Context, arg ConnectConnectionActivatedParams) (int64, error)
+	// Only the original still-pending proposal can be abandoned. A published canonical account is never changed.
+	ConnectProposalAbandon(ctx context.Context, now time.Time, told bool, workspaceID string, iD string) ([]string, error)
+	ConnectSessionByBinding(ctx context.Context, workspaceID string, brokerID string, connectionID string) ([]string, error)
 	ConnectSessionDue(ctx context.Context, workspaceID string, now time.Time) ([]string, error)
 	ConnectSessionFailing(ctx context.Context, workspaceID string) (bool, error)
 	ConnectSessionGet(ctx context.Context, workspaceID string, iD string) (ConnectSession, error)
 	ConnectSessionInsert(ctx context.Context, arg ConnectSessionInsertParams) error
 	ConnectSessionLock(ctx context.Context, workspaceID string, iD string) (ConnectSession, error)
+	ConnectSessionNext(ctx context.Context, workspaceID string) ([]time.Time, error)
 	ConnectSessionPage(ctx context.Context, workspaceID string, after string, lim int32) ([]ConnectSession, error)
 	ConnectSessionPrune(ctx context.Context, workspaceID string, before *time.Time, now time.Time) (int64, error)
 	ConnectSessionSave(ctx context.Context, arg ConnectSessionSaveParams) error
@@ -558,8 +566,8 @@ type Querier interface {
 	// since: traffic that alternates successes and benign failures rewrites the row about twice a minute, not on every
 	// alternation, and a benign failure doesn't replace a recent one that raises an issue.
 	ConnectionActivityError(ctx context.Context, arg ConnectionActivityErrorParams) error
-	// Every connection's row, or one connection's (@connection_id; NULL for all).
-	ConnectionActivityList(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionActivity, error)
+	// Every connection's row, or those of @connection_ids (NULL for all).
+	ConnectionActivityList(ctx context.Context, workspaceID string, connectionIds []string) ([]ConnectionActivity, error)
 	// Connection activity (22 Screens: Connections, Health). Every query runs inside store.WithWorkspace and
 	// also filters by @workspace_id. Writes run in the transaction that appends the audit entry they summarise.
 	// A call completed. last_ok_at moves when it is older than @ok_before (the caller passes now less a minute), so a
@@ -607,7 +615,7 @@ type Querier interface {
 	// find nothing are :many (zero or one row).
 	// Every connection that isn't removed, by label (a workspace has a bounded number of connections).
 	ConnectionList(ctx context.Context, workspaceID string) ([]Connection, error)
-	// Every connection, removed ones too, by label (GET /v1/connections?include_removed, the state sweep).
+	// Connections, removed ones too, except abandoned proposals that never became accounts (the state sweep too).
 	ConnectionListWithRemoved(ctx context.Context, workspaceID string) ([]Connection, error)
 	// Locks connections before a transaction that writes more than one of them does so. All in one statement and by id: this is
 	// the one order for them (11 Workspace isolation, Order of locks).
@@ -686,12 +694,12 @@ type Querier interface {
 	ConnectionStopNoted(ctx context.Context, workspaceID string, iD string) error
 	// The live membership decision for bounded root/connection pairs, shared by watch enforcement and source lease extensions.
 	ConnectionVisibility(ctx context.Context, workspaceID string, pairs json.RawMessage) ([]ConnectionVisibilityRow, error)
-	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
+	// Per connection (every one, or @connection_ids alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
 	// sources that budget slows (poll_budget_shared). Times are Unix seconds, 0 for none (an aggregate over no value).
-	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error)
-	// Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
+	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionIds []string) ([]ConnectionWatchSummaryRow, error)
+	// Removed ones too, whose access at the service nobody ended; pending and abandoned proposals never became accounts.
 	ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error)
 	// Notes of the ended connections, or the one that is named, that the store has now confirmed everything that is ordered: the first
 	// time stays.
@@ -702,6 +710,8 @@ type Querier interface {
 	// The shared connections that list who may use them without this agent; for an agent that is still to be made (''), all that have a list.
 	ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]ConnectionsLeavingOutRow, error)
 	ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error)
+	// A user's own connections after one, by id: as ConnectionListWithRemoved, or without removed ones.
+	ConnectionsOfUser(ctx context.Context, arg ConnectionsOfUserParams) ([]Connection, error)
 	// The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
 	// a newer one is telling the broker): disabled or removed, not confirmed, not deleted at the broker, and not held back
 	// (KeptHoldsStop). In pages by id
@@ -724,7 +734,7 @@ type Querier interface {
 	// The consents of the connections' credentials, as their brokers last reported them (40 Where it is decided). Every query runs
 	// inside store.WithWorkspace and also filters by @workspace_id.
 	// Takes the place of a broker's report, if it is later than the last one's. The caller holds the broker's row.
-	ConsentsReported(ctx context.Context, workspaceID string, brokerID string, run int64, number int64) ([]string, error)
+	ConsentsReported(ctx context.Context, arg ConsentsReportedParams) ([]string, error)
 	// approved → consumed, once, recording the family issued for it.
 	ConsumeDeviceAuthorization(ctx context.Context, arg ConsumeDeviceAuthorizationParams) (DeviceAuthorization, error)
 	ConsumeEnrolCode(ctx context.Context, now time.Time, workspaceID string, secretHash []byte) (EnrolCode, error)

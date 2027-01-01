@@ -172,6 +172,12 @@
           "read_post": true
         }
       ],
+      "scopes": [
+        "channels:read",
+        "groups:read",
+        "im:read",
+        "mpim:read"
+      ],
       "version": 1
     },
     {
@@ -244,6 +250,9 @@
           "method": "POST",
           "path": "/chat.postMessage"
         }
+      ],
+      "scopes": [
+        "chat:write"
       ],
       "version": 1
     }

@@ -7,8 +7,15 @@
 SELECT * FROM connections WHERE workspace_id = @workspace_id AND status <> 'removed' ORDER BY label, id LIMIT 5000;
 
 -- name: ConnectionListWithRemoved :many
--- Every connection, removed ones too, by label (GET /v1/connections?include_removed, the state sweep).
-SELECT * FROM connections WHERE workspace_id = @workspace_id ORDER BY label, id LIMIT 5000;
+-- Connections, removed ones too, except abandoned proposals that never became accounts (the state sweep too).
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND NOT (status = 'removed' AND label = id)
+ORDER BY label, id LIMIT 5000;
+
+-- name: ConnectionsOfUser :many
+-- A user's own connections after one, by id: as ConnectionListWithRemoved, or without removed ones.
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND scope = 'personal' AND owner_user_id = @user_id::text
+  AND (status <> 'removed' OR @removed::bool AND label <> id) AND id > @after::text
+ORDER BY id LIMIT @lim;
 
 -- name: ConnectionSetAppState :execrows
 -- Records the state announced to client apps, only when it is still prev (NULL included): the instance whose update
@@ -75,9 +82,9 @@ UPDATE connections SET end_stop = 0 WHERE workspace_id = @workspace_id AND id = 
 
 -- name: ManagedConnections :many
 -- The connections of a managed workspace's users as its app sees them, removed ones included: never one without an account.
-SELECT sqlc.embed(c), u.external_id::text AS external_id
+SELECT sqlc.embed(c), u.external_id::text AS external_id, (u.status IN ('left', 'deleted'))::bool AS user_removed
 FROM connections c JOIN users u ON u.workspace_id = c.workspace_id AND u.id = c.owner_user_id
-WHERE c.workspace_id = @workspace_id AND c.scope = 'personal' AND c.account_id IS NOT NULL AND u.external_id IS NOT NULL
+WHERE c.workspace_id = @workspace_id AND c.scope = 'personal' AND c.status <> 'pending' AND c.account_id IS NOT NULL AND u.external_id IS NOT NULL
   AND (@external_id::text = '' OR u.external_id = @external_id) AND (@id::text = '' OR c.id = @id)
   AND c.id > @after::text
 ORDER BY c.id LIMIT @lim;
@@ -184,7 +191,9 @@ UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, re
                          CASE WHEN connections.broker_id = @broker_id::text THEN connections.record_revision ELSE 0 END),
                        config = COALESCE(sqlc.narg(config)::jsonb, connections.config),
                        connector_major = COALESCE(sqlc.narg(connector_major)::int, connections.connector_major),
-                       stored_ceiling = sqlc.narg(stored_ceiling), account_id = sqlc.narg(account_id), updated_at = @now,
+                       stored_ceiling = sqlc.narg(stored_ceiling),
+                       account_id = CASE WHEN NOT (connections.status = 'removed' AND connections.label = connections.id)
+                         THEN sqlc.narg(account_id)::text ELSE NULL::text END, updated_at = @now,
                        -- A label describes the account it came with: another account drops it until its own arrives. So does the same id
                        -- at another server (moved), where it can be another person's.
                        account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean
@@ -193,7 +202,8 @@ UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, re
                          THEN connections.account_kind END,
                        account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean
                          THEN connections.account_context END,
-                       account_acts_as = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL THEN sqlc.narg(account_acts_as)::text
+                       account_acts_as = CASE WHEN connections.status = 'removed' AND connections.label = connections.id THEN NULL
+                         WHEN sqlc.narg(account_acts_as)::text IS NOT NULL THEN sqlc.narg(account_acts_as)::text
                          WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean THEN connections.account_acts_as END,
                        account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean
                          THEN connections.account_admin ELSE false END,
@@ -227,7 +237,7 @@ UPDATE connections SET account_label = coalesce(sqlc.narg(account_label), accoun
                        acts_as_revision = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL AND (acts_as_run, acts_as_revision) <= (@run::bigint, @revision::bigint)
                          THEN @revision::bigint ELSE acts_as_revision END,
                        account_admin = @account_admin::boolean, updated_at = @now
-WHERE workspace_id = @workspace_id AND id = @id AND account_id = @account_id::text;
+WHERE workspace_id = @workspace_id AND id = @id AND NOT (status = 'removed' AND label = id) AND account_id = @account_id::text;
 
 -- name: ConnectionSetAccount :execrows
 -- The account a credential action pinned (put, rotate, oauth.complete, check), as the broker returned it, until its
@@ -243,7 +253,7 @@ WHERE workspace_id = @workspace_id AND id = @id AND account_id = @account_id::te
 -- As in ConnectionReported, another account than before forgets who set the credential; a sign-in names its person after this.
 WITH old AS (
   SELECT c.id AS connection, c.account_id AS was FROM connections c
-  WHERE c.workspace_id = @workspace_id AND c.id = @id AND sha256(c.record) = c.record_digest
+  WHERE c.workspace_id = @workspace_id AND c.id = @id AND NOT (c.status = 'removed' AND c.label = c.id) AND sha256(c.record) = c.record_digest
     AND (c.record_digest = sqlc.narg(seen_digest)::bytea OR c.account_id = @account_id::text)
   FOR NO KEY UPDATE
 ), forgotten AS (
@@ -277,7 +287,7 @@ UPDATE connections SET credential_scopes = sqlc.narg(scopes)::text[],
                        scopes_run = @run::bigint, scopes_revision = @revision::bigint,
                        updated_at = CASE WHEN credential_scopes IS NOT DISTINCT FROM sqlc.narg(scopes)::text[]
                          THEN updated_at ELSE @now::timestamptz END
-WHERE workspace_id = @workspace_id AND id = @id
+WHERE workspace_id = @workspace_id AND id = @id AND NOT (status = 'removed' AND label = id)
   AND @run::bigint > 0 AND @revision::bigint > 0
   AND (scopes_run, scopes_revision) < (@run::bigint, @revision::bigint);
 
@@ -288,7 +298,7 @@ UPDATE connections SET credential_scopes = sqlc.narg(scopes)::text[],
                        scopes_run = @run::bigint, scopes_revision = @revision::bigint,
                        updated_at = CASE WHEN credential_scopes IS NOT DISTINCT FROM sqlc.narg(scopes)::text[]
                          THEN updated_at ELSE @now::timestamptz END
-WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text
+WHERE workspace_id = @workspace_id AND id = @id AND NOT (status = 'removed' AND label = id) AND broker_id = @broker_id::text
   AND @run::bigint > 0 AND @revision::bigint > 0
   AND (scopes_run, scopes_revision) < (@run::bigint, @revision::bigint);
 
@@ -296,13 +306,13 @@ WHERE workspace_id = @workspace_id AND id = @id AND broker_id = @broker_id::text
 -- Whether an account id is the account's own, in the broker's word, with the id it speaks of. It can depend on the
 -- credential, so one of an older credential than the scopes' changes nothing.
 UPDATE connections SET account_id_steady = sqlc.narg(steady)::boolean, steady_account_id = @account_id::text
-WHERE workspace_id = @workspace_id AND id = @id
+WHERE workspace_id = @workspace_id AND id = @id AND NOT (status = 'removed' AND label = id)
   AND @run::bigint > 0 AND @revision::bigint > 0
   AND (scopes_run, scopes_revision) <= (@run::bigint, @revision::bigint);
 
 -- name: ConnectionSetAppClient :exec
 -- The OAuth app client id a credential put for slot app stored, as the broker returned it (not secret).
-UPDATE connections SET app_client_id = @app_client_id::text, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
+UPDATE connections SET app_client_id = @app_client_id::text, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id AND NOT (status = 'removed' AND label = id);
 
 -- name: ConnectionSetHealth :exec
 -- The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
@@ -359,5 +369,5 @@ FROM held WHERE connections.workspace_id = @workspace_id AND connections.id = he
 RETURNING connections.id;
 
 -- name: ConnectionsAtBroker :one
--- Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
-SELECT count(*) FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND NOT (status = 'removed' AND label = id);
+-- Removed ones too, whose access at the service nobody ended; pending and abandoned proposals never became accounts.
+SELECT count(*) FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'pending' AND NOT (status = 'removed' AND label = id);

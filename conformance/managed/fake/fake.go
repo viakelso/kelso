@@ -99,6 +99,7 @@ type workspace struct {
 	Sessions            []*session
 	Connections         []*connection
 	Requests            []*request
+	Watches             []*watch
 	Queues              []*queue
 }
 

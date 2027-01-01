@@ -17,17 +17,21 @@ import (
 )
 
 // BeginStaging fixes the binding and generation before the provider sees an authorization request.
-func (s *State) BeginStaging(binding store.StageBinding) (out store.StageOutcome, created bool, err error) {
-	return s.beginStaging(binding, 10*time.Minute)
+func (s *State) BeginStaging(binding store.StageBinding, validUntil time.Time) (out store.StageOutcome, created bool, err error) {
+	return s.beginStaging(binding, 10*time.Minute, validUntil)
 }
 
-func (s *State) beginStaging(binding store.StageBinding, ttl time.Duration) (out store.StageOutcome, created bool, err error) {
+func (s *State) beginStaging(binding store.StageBinding, ttl time.Duration, validUntil time.Time) (out store.StageOutcome, created bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.st.TakesOrders() || s.st.ManagingApp() == "" {
 		return out, false, store.ErrNoOrders
 	}
 	err = s.st.Update(func(tx *store.Tx) error {
+		// A queued begin may outlive a cancellation's short receipt. Check again before it can allocate anything.
+		if !s.now().Before(validUntil) {
+			return &grant.Error{Code: grant.RefusalGrantExpired}
+		}
 		_, exists, err := tx.StageOutcome(binding.Session)
 		if err != nil {
 			return err
@@ -138,6 +142,9 @@ func (s *State) stageCredential(ctx context.Context, binding store.StageBinding,
 	if !grant.AccountIDOK(acct.ID) || stageAccountLeaks(acct, injected) {
 		return store.StageOutcome{}, refuse(brokerlocal.CodeAccountProbeFailed, "")
 	}
+	if c.Kind == store.KindToken && rec.Connector == "gitlab" {
+		cred.Scopes, cred.ExpiresAt = slices.Clone(acct.TokenScopes), acct.TokenExpiresAt
+	}
 	instance, err := s.accountInstance(rec)
 	if err != nil {
 		return store.StageOutcome{}, err
@@ -154,6 +161,9 @@ func (s *State) stageCredential(ctx context.Context, binding store.StageBinding,
 	cred.Identity = &store.CredentialIdentity{RequestedCeiling: &requested, ID: acct.ID, Label: stageLabel(acct.Label), Host: store.FenceInstance(rec.Fence), Steady: mf.Manifest.Account.IsSteady(acct.Kind, said), Earlier: acct.Earlier, ActsAs: acct.ActsAs, ActsAsFixed: acct.ActsAsFixed}
 	if c.Consent != nil {
 		one := *c.Consent
+		if c.Kind == store.KindToken && rec.Connector == "gitlab" {
+			one.Scopes, one.NoScopes = slices.Clone(cred.Scopes), brokerlocal.NoScopes(cred.Scopes)
+		}
 		if c.App != nil {
 			one.App = *c.App
 		}
@@ -227,7 +237,9 @@ func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding,
 	if err != nil {
 		return store.StageOutcome{}, err
 	}
-	admission, err = s.checkMailInput(ctx, expected)
+	if detailsBefore.SealedInput {
+		admission, err = s.checkInput(ctx, expected)
+	}
 	current, readErr := s.StagingDetails(binding, generation)
 	if readErr != nil {
 		return store.StageOutcome{}, readErr

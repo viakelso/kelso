@@ -293,6 +293,13 @@ including its always-forbidden and operator-added ranges. The setting does not w
 turn off TLS. A guarded dialer re-reads admission after resolution and after connecting; a changed admission/private decision
 refuses the result and closes an opened connection before returning it. Each staged adapter must also
 check preparation, activation and use, including reused connections, before its sign-in method is offered.
+Staged Mattermost/GitLab tokens use a fresh HTTP/1 connection and recheck its original admission/private decision
+after TLS before any credential is sent; Mattermost socket reads/writes keep that check, and use of streamed
+content rechecks admission. GitLab token rights that cannot be read remain unknown as in ordinary pasted entry,
+not an invented scope; known scopes restrict operations and the same product consent. The probes only read
+identity/token metadata. Another hostname is another account namespace, not proof of an instance move; explicit
+reconnect refuses it. Copied tokens are forgotten locally, with manual revocation instructions, not revoked at
+the service where other integrations may share them. Gateway-served JavaScript retains the limits above.
 
 ### A gateway that serves several workspaces
 
@@ -308,13 +315,21 @@ of the design.
 
 ### An app that runs managed workspaces
 
+A managed user's identity and account reads use the token's authenticated workspace and verified acting user. The
+view contains only that person's accepted personal accounts, narrowed by token selection and the live connector
+ceiling. Pending proposals, other users and shared connections are absent. Ordinary registered apps still require
+ordinary app consent. The product's management key alone can disconnect an account; reading it grants no credential
+mutation or destruction authority.
+
 Watches of the managing app in its own workspace rely on the live managed authority rather than ordinary-app
 consent rows. Users and derived helpers keep their narrower rights. The gateway checks source proposals and
 renewals and each batch and delivery; a disconnected broker may continue service reads until its standing lease
 ends (at most 24 hours), but that work is not handed out under ended authority. Source removal and stop epochs
 prevent an app restart from silently reviving an ended watch ([23](23-events-and-watches.md#source-records)).
 Event delivery and ordinary reads choose the same taint session: agents raise their writing session, and a
-managing app's own tokens use its live automation setting, including tokens issued before it changed.
+managing app's own tokens use its live automation setting, including tokens issued before it changed. The session and
+read references are marked for only the events selected at the final hand-out, after its last live check; unread
+stream buffers and refused deliveries create neither mark.
 
 Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
 workspaces for customers who have no kelso account. Management, the user assertion grant and client-signed approvals
@@ -323,7 +338,9 @@ app-wide durable replay records and DPoP. Ownership precedes state, user and cei
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
 A copied database backup still forgets later replay records and state. Before serving outside products again, the
 operator runs the offline [`admin restored` command](37-managed-workspaces.md#after-a-restore): managed authority ends,
-apps stop and both histories change together. Starting an app requires operator review; its product repeats its own
+apps stop and both histories change together. The command first ends open connect sessions with the runtime logins
+and commits their broker cleanup, without broker contact; interruption and retry cannot revive ended sessions.
+Starting an app requires operator review; its product repeats its own
 removals before customer work. Earlier managed signatures remain refused after the app starts. Home and ordinary
 workspace authority is unchanged. Matching old backups cannot reveal their own lost intentions; the command and the
 product's durable ledger supply that boundary. Independent audit-pin admission evidence remains a later addition.
@@ -367,9 +384,13 @@ enforce all local endings before up to eight concurrent broker calls, dispatch o
 within their deadline, so one slow pool does not postpone other sessions' local endings. User removal and
 disconnect record cancellation and cleanup with the end of access. Restore can cancel every open session without
 broker contact; a late activation is retired through its generation rather than reviving a cancelled session.
+An unknown-number drop settles the original bound attempt without new sign-in authority, including after app stop,
+user removal or loss of the connection record. A never-begun cancellation is kept only through the maximum grant and
+clock window; begin checks its signed expiry again under the store lock before allocation.
 Host-only settings register exact HTTPS return addresses and permitted connectors, and re-encode bounded logo images.
-They grant no permission to use an OAuth app: the pool host still controls that choice. Browser HTTP protections and
-the live pool adapter must be in place before the Connect routes open.
+They grant no permission to use an OAuth app: the pool host still controls that choice. The real port signs live actions
+only for the stored user and manager, keeps proposed accounts private until accepted completion, and records a fixed
+retirement for a late activation. Browser HTTP protections must be in place before the Connect routes open.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the
@@ -795,6 +816,13 @@ open stores, and health reports detect changes independently. The report does no
 those still check the current host state themselves.
 
 ### Staged pool sign-in orders
+
+A Slack read-only staged sign-in can retain accumulated wider service scopes only with a read-only connection
+ceiling; broker execution still refuses writes, while account metadata names actual granted rights. Missing scope
+metadata remains unknown, and what the person chose still bounds the use, also after the ceiling is raised; raw
+requests and operations that declare no scopes are then refused. Bot ownership is checked by team and bot user,
+without disclosing the other owner.
+Ending one pool store never revokes a shared Slack installation; service-side access may remain.
 
 A pool advertises staging_v1 only with the staged handler and immutable managing-app enrolment. A signed staging hash
 binds the session, original connection/owner/authorization/scopes, generation and callback inputs; unknown orders and

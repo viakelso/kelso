@@ -61,6 +61,14 @@ Products should send a random or internal id, not an e-mail address.
 bot or service account, come later. For each of them the product will name the users who may act through it and the
 users who may approve, because there is no owner to fall back on.
 
+A managed user's token and its derived agents read `/v1/me` and only that user's own accepted personal accounts with
+`GET /v1/connections` and `GET /v1/connections/{id}`. Token selection and the operator's connector ceiling still narrow
+that view; pending proposals and other users' accounts are absent. Ordinary app-consent records are not involved.
+They get a reduced view of a connection: the account, its connector, whether it works or why not, and what it can do. What
+concerns the operator (brokers, ceilings, the OAuth app, set-up steps, host commands) is left out. A removed account stays
+readable by its id and with `include_removed`. `/v1/me` names no page of the gateway's web admin, which these users can't open.
+The product disconnects an account through its management route; the user's act key cannot destroy credentials.
+
 ## The ceiling and the stop
 
 The operator sets a ceiling per managing app:
@@ -842,6 +850,14 @@ one staged credential, and only these transitions, each one transaction at the b
 | **Drop N** | retires N and destroys it if it is staged. If N isn't staged yet, it can't be any more | N was activated: says so, and changes nothing |
 | **Destroy up to N** | retires every generation up to N and destroys the live and the staged credential among them, and [this user's other staged sign-ins](#disconnecting-while-a-sign-in-waits) to the account | nothing left: the same answer again |
 
+- **A lost begin number needs no sign-in authority to settle.** A drop may carry generation zero with the complete original
+  binding. The broker resolves the existing number, or records a bound final cancellation if begin never arrived, even
+  without the original connection record. It creates no OAuth flow or input target. A late begin sees that cancellation.
+  Only this never-begun cancellation is temporary: the maximum grant life, both clock allowances and the inclusive boundary
+  second (121 seconds today). Repeated drops do not renew it; normal expiry work deletes both the receipt and binding.
+  Ordinary begun outcomes keep their existing retention. Before allocating an unknown attempt, OAuth and sealed preparation
+  check the original signed grant expiry again under the state/store lock; a queued begin cannot outlive this fence.
+  The gateway never signs a new begin for a terminal session and uses its destructive signing path for the drop.
 - **A retired generation never comes back.** The broker keeps, per slot, the newest generation ever staged, the retired
   ones and the outcome of each order, durably and in the transaction of the order itself. A generation is retired when
   it is dropped, destroyed, replaced or past its deadline. *Stage* and *activate* check this record when they commit,
@@ -874,7 +890,7 @@ is stored and again at activation, without naming the connection.
 
 The pool store keeps staged ciphertext outside its live credential bucket. Ordinary credential reads and reports have
 no path to it. Its transaction records the session binding before an exchange and keeps a compact secret-free outcome
-for the store's life: session, generation, status, code, canonical connection, whether it reconnected, and a digest of its immutable binding.
+for the store's life for an attempt that began: session, generation, status, code, canonical connection, whether it reconnected, and a digest of its immutable binding. A cancellation before begin has only the short replay fence described above.
 The digest covers workspace, managing app, session, generation, owner, proposed connection, slot, reconnect target and
 authorization and original requested scopes; it never includes account data. Every repeated action checks it, including after an attempt ended or a
 restored unknown generation was dropped; different data is `binding_mismatch`. Account id,
@@ -882,8 +898,7 @@ label and scopes are not copied into that outcome. A repeat reads them from the 
 when its credential has since been replaced. After access ends, it returns no account and says `access_ended`.
 
 A measured batch of 100,000 cancelled-session outcomes, with 30-byte session ids, occupies 63,373,312 bytes (60.4 MiB)
-in the BoltDB store, including page allocation. These small records have no count limit or age-based cleanup. Pending
-bindings and ciphertext, unlike the outcomes, go when the attempt ends.
+in the BoltDB store, including page allocation. Outcomes of attempts that began have no count limit or age-based cleanup. The temporary receipt and binding for a cancellation before begin expire together after the grant fence. Other pending bindings and ciphertext, unlike their outcomes, go when the attempt ends.
 
 The store and staged OAuth/tunnel handlers are built. A managed pool store with host-selected apps advertises
 `Hello.staging_protocol = 1` (`staging_v1`); ordinary brokers advertise zero. Its signed credential actions are
@@ -896,7 +911,7 @@ The broker chooses the allowed OAuth app. The grant binds all effect-bearing fie
 The additive message names are `CredentialAction.staging` (`session`, `generation`, `connection`, `slot`) and
 `CredentialAction.staging_begin` (`owner`, `reconnect`, `authorization`); both objects and the original outer `scopes`
 accompany every order unchanged. Stage uses the existing callback fields. The reference owns generation: it is zero
-on begin and equals the signed grant's `gen` afterwards; the old outer `generation` stays zero. A resolved default
+on begin or a drop whose number is unknown, and otherwise equals the signed grant's `gen`; the old outer `generation` stays zero. A resolved default
 variant or scope list does not replace the original selector/scopes on retries.
 The grant's `staging_hash` is SHA-256 of canonical dCBOR of the `kelso.staging.v1` domain, the complete action binding,
 original scopes, callback issuer and hashes of callback state/code (`grant.StagingHash`). The existing `sh` also binds
@@ -915,6 +930,25 @@ original ceiling is sealed with the credential so clipping the new record does n
 | `staging.stage` | `staged`: fixed 5-minute completion deadline, canonical target when known, private account metadata; a repeat never exchanges again |
 | `staging.activate` | `activated`: canonical connection and reconnected; a repeat retains this decision after replacement or destruction |
 | `staging.drop` | `dropped` or `expired`; if activation won, `already_activated` with its activation result |
+
+GitLab.com and Linear use this same path with their shipped full and read-only OAuth variants. GitLab's account pin
+is the service user id at the pinned host; Linear's is the organization id and person id together. Reconnection cannot
+replace that account. The token response supplies granted rights; selecting a full variant does not prove full rights.
+Renewal serializes each credential slot and commits the rotated pair before use. A definitive refresh refusal asks for
+a new sign-in, rather than reporting an outage. A lost answer remains uncertain: GitLab can refuse the spent token;
+[Linear documents a 30-minute recovery window](https://linear.app/developers/oauth-2-0-authentication) for the same refresh
+token, without extending that window on retries. This is a provider rule, not a new operator limit. Pasted GitLab tokens
+keep their separate sealed-input path. Local removal does not claim that either service ended its authorization;
+[the service-ending rules](40-oauth-app-use.md#revoking-at-the-service) still apply.
+
+[Notion](https://developers.notion.com/guides/authorization/overview) also uses this path: its browser authorization
+selects pages with `owner=user`, and exchange and renewal use
+JSON with client Basic authentication. Its stable account is the workspace plus human owner, not the integration's
+bot id; a missing stable owner cannot become staged. Page selection and integration capabilities stay enforced by
+Notion, rather than becoming invented OAuth scopes. A replacement bot for the same workspace/person can reconnect;
+a different person cannot. Rotated refresh pairs use the same serialized commit-before-use path. Notion has no
+documented refresh-answer recovery promise here, so a lost answer is uncertain and a subsequent definitive refusal
+requires a new sign-in. Service-side ending remains manual under the rules linked above.
 
 Final refusal codes are `superseded`, `access_ended`, `other_account`, `already_connected`, `account_busy`,
 `account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `oauth_failed` and `probe_failed`. Bad syntax or
@@ -939,9 +973,9 @@ and browser cookies have no place at the broker. The public Connect routes stay 
 A managed pool store with its sealing key also advertises `Hello.sealed_staging_protocol = 1`. It takes the same four
 orders for sealed input, separately from ordinary `put`/`rotate`, which stay refused in a pool. Session binding,
 generation ordering, retirement, ownership, account limits, canonical reconnection and activation/drop transactions
-do not change. Telegram's `bot_token` and mail's `password` are implemented. Telegram's `getMe` probe identifies the bot, not the
+do not change. Telegram's `bot_token`, mail's `password` and Mattermost/GitLab's `token` are implemented. Telegram's `getMe` probe identifies the bot, not the
 human who controls it, and sends no message, webhook or subscription. Mail authenticates for reading and optional
-sending without sending a test message. Other typed methods are not enabled here.
+sending without sending a test message. Mattermost and GitLab use read-only API probes. Other typed methods are not enabled here.
 
 `CredentialAction.staging_input` is `{try_id, config, number, sealed}`. Begin carries try_id/config without number or
 ciphertext, with reference generation zero. Later prepares keep the session's generation and deadline. Stage repeats
@@ -967,8 +1001,8 @@ activation. Explicit reconnect retains its server/account pin. The host chooses 
 address plus optional trusted origins, or only a list that may include trusted private addresses. Existing DNS/all-address/connect-time,
 forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal is
 `destination_not_admitted`, before secret entry or a service try. Mail must support reading alone; optional SMTP uses
-the same password, and the form says that separate SMTP credentials are not yet supported. Mail is implemented below;
-Mattermost and self-run GitLab follow later.
+the same password, and the form says that separate SMTP credentials are not yet supported. Mail, Mattermost and
+self-run GitLab are specified below.
 
 Five tries may reach the service within thirty minutes from first begin. A form, binding or seal refusal before
 sending costs none. A durable per-try ciphertext/number digest claims the external boundary before the probe;
@@ -1047,6 +1081,65 @@ association. On `password_rejected` or `credentials_rejected`, a row marked `app
 and its help link, without claiming this person's account supports it. A network/certificate failure must not be
 presented as an app-password problem. Account metadata remains private until completion. This broker path does not
 open the gateway's public Connect routes or build its form.
+
+#### Mattermost and GitLab tokens in stages
+
+Both reuse `authorization: token`, `staging_input` and the sealed form's existing fields. GitLab must explicitly
+select `token`: its empty selector is the default OAuth authorization, not a way to change method mid-attempt. The only editable form
+configuration is `host`; other connector settings are preserved. The host admits `https://HOST:443` under the
+`mattermost` or `gitlab` rule before entry, after probing, at activation and on use. A known product's sealed
+offer needs a public rule or at least one listed HTTPS/443 origin; actual destinations are checked per try.
+Configuration and its fence stay private until activation. Correcting a server/token uses a new try within the
+same thirty minutes and five service-reaching tries; preparing again after restart renews an unspent number.
+No protocol field or ordinary credential-entry fallback is added.
+The Connect page trims surrounding whitespace and line endings from a pasted token before encrypting it, so
+incidental paste padding does not cause an input error; the broker refuses every token byte at or below `0x20`,
+or `0x7f`, before claiming a try.
+
+Mattermost probes `GET /api/v4/users/me`, learning the service user id and bounded username, with the manifest's
+bot/admin facts. A personal access token has that account's rights, not selectable scopes: the form explains this
+and recommends a non-admin account. The administrator must enable token creation. GitLab probes
+`GET /api/v4/user`, then optionally `GET /api/v4/personal_access_tokens/self` for matching user id, live status,
+classic scopes and expiry. No message, mutation or project/channel enumeration is sent; other profile/response
+data and token names/ids are discarded. Requests/responses and waits are bounded; credentials follow no redirect.
+
+Verified GitLab `read_api` enables reads; `api` also enables writes, within the connection's ceiling and GitLab's
+resource roles. The same verified scopes are recorded with the credential and its product consent, and returned
+in the existing private `account.scopes`. Known scopes with neither API scope give `scopes_insufficient`.
+Ordinary pasted-token entry accepts identity with unknown rights: an unavailable/unreadable self endpoint or
+fine-grained rights outside the classic scope model keep that behavior. Empty scopes with `no_scopes: false`
+mean **rights unknown**, not no rights or an invented permission. The service and kelso's ceiling still decide
+each operation. The optional token-metadata request gets at most five seconds and half the remaining probe
+budget, so a slow endpoint leaves time to stage unknown rights. Current admission is still rechecked in the
+committing transaction. The form explains that broader token rights remain usable outside kelso and are not reduced by
+its ceiling; completed access shows verified rights or says they are unknown. Typed GitLab.com uses this same
+adapter with the host fixed to `gitlab.com`; its OAuth authorizations are unchanged.
+
+The account key keeps its server authority and service user id, not its username. Mattermost's id is steady;
+GitLab pasted tokens retain unknown steadiness and the existing reconnect warning. Neither probe proves that
+two authorities name one server. Reconnecting with another host gives `server_changed`: **create a new connection
+to use another server**. It does not migrate the old identity or its limit. The current manifests substitute a
+hostname into HTTPS fences with no port configuration, so these methods support port 443 only. Another port
+needs a separate small connector pull request: validated/defaulted port configuration, generated fences/router
+support, admission origins and reconnect/probe/use tests, reusing the config map without a new tunnel field.
+A path or colon in `host` does not bypass this restriction.
+
+Staged HTTP tokens use fresh HTTP/1 connections, not an idle pool or multiplexed HTTP/2 session. The connection's
+original admission/private decision is checked again after TLS before sending a credential; Mattermost socket
+reads/writes retain that decision, and per-event use checks refuse withdrawn admission. Ordinary tokens and
+OAuth sign-in keep their behavior. The pool host's forbidden ranges, verified TLS and exact fences still hold.
+
+Fixed probe codes are `token_rejected` (invalid, expired, revoked or disabled without claiming to distinguish
+them), `access_denied` (other forbidden access), `scopes_insufficient`, `server_unreachable`,
+`certificate_invalid` and `probe_failed`. `failure_part` is empty; no service text is forwarded. Existing
+pre-entry refusals spend no try. These tokens were copied, not minted for kelso: destruction destroys our retained
+secret/account metadata and reports `not_ended` with the manifest's manual revocation instructions. It sends no
+GitLab self-revoke or Mattermost token-deletion request that could break another user's integration.
+
+Provider references: [Mattermost personal access tokens](https://docs.mattermost.com/developers/integrate/reference/personal-access-token),
+[GitLab token self API](https://docs.gitlab.com/api/personal_access_tokens/),
+[GitLab token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
+The gateway's public Connect routes/forms remain a separate integration.
 
 #### An account the operator has limited
 
@@ -1281,13 +1374,16 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   without its pool or revoked the pool, when people ran a broker themselves, or when a browser host is gone with its profiles.
   The app isn't left to guess: `credentials` says `destroyed`, `not_confirmed` or `none`. With `not_confirmed` the product
   should have the person end the access at the service.
-- **At the service.** kelso doesn't revoke the token there until [40](40-oauth-app-use.md#revoking-at-the-service) is
-  built, and says so in the answer (`provider_revocation: not_attempted`). Then the answer says `ending`, `ended` or
-  `could_not_be_ended`. While it is `ending`, for up to 7 days, no call can use the credential, but it isn't destroyed
-  yet, so `destroyed_at` and `credentials_destroyed_at` stay absent. The pool keeps it under a key of its own, outside
-  the workspace's store, so an order's new store key, the end of the grace period and `grace=none` don't wait for it.
-  It holds up no new sign-in to the account. The product can have it destroyed at once. At Google revoking ends all
-  tokens of the same user and project, so it isn't tried while another connection uses them.
+- **At the service.** Whole-workspace deletion tries eligible service endings in the pool before removing its store,
+  as [40](40-oauth-app-use.md#revoking-at-the-service) describes. Disconnecting an account or removing its user currently
+  destroys kelso's own copy without attempting a service ending. The connection's `service_access` then says `not_attempted`,
+  plus the connector's manual revocation page and instructions when known. Its `reason` is
+  `individual_disconnect_not_supported`, `user_removed`, or `credential_out_of_reach` when the credential was in a store
+  that the workspace has no more. A connection that only the workspace's deletion ended has none.
+  The service may still list the access until the person removes it there. This replaces `provider_revocation`;
+  there is no compatibility copy. The per-connection vocabulary also has `ending`, `ended`, `not_ended` and
+  `not_known`, for a later implementation of individual service ending. Ending one connection must not end another
+  connection's or product's access.
 - Other connections and the shared OAuth app are untouched. A restored workspace has its connections as they were,
   but none that was destroyed by an order of its own.
 
@@ -1460,8 +1556,8 @@ private-address permission: a changed decision refuses the result, closing an op
 is sent. No host-list lock is held across these waits. The staged service must also recheck before activation and
 use, including a reused network connection. Admission cannot widen a manifest's fence or weaken TLS.
 Mail uses this setting for staged password sign-in, activation, authentication and live use, including cached
-IMAP sessions. Ordinary credentials and standalone brokers keep their existing local network policy. Mattermost
-and self-run GitLab are not offered yet.
+IMAP sessions. Staged Mattermost and GitLab tokens also check activation, HTTP/socket use and streamed content;
+ordinary credentials, OAuth and standalone brokers keep their existing local network policy.
 
 ## Broker pool
 
@@ -1681,7 +1777,10 @@ credentials that were destroyed since.
   The schema owner gives both sides one new `history`, revokes managed token families and ends open managed approvals
   and approved calls that have not run, and **stops every managing app**. An execution that may have left is unknown,
   never replayed. Home and ordinary-workspace tokens and approvals are unchanged. The reset and both histories commit
-  together; an interrupted command is safely run again. The operator checks each app's keys, ceiling and stops before
+  together. Open connect sessions are ended first, with their cleanup orders committed before this reset and no broker
+  contact. An interrupted command is safely run again; already ended sessions and their cleanup are unchanged. The command
+  needs the workspace and identity runtime logins as well as the schema owner and prints the number of sessions ended.
+  The operator checks each app's keys, ceiling and stops before
   starting it. The product then repeats its own removals under the new history **before serving customers again**.
 - **Earlier signatures stay refused after an app starts.** Management tokens, managed client authentication and user
   assertions must be issued after the command's time plus the existing 5-second clock allowance. The allowance is added
@@ -1739,8 +1838,9 @@ stores: a store key destroyed there stays destroyed. An encrypted backup of both
 new format, because every store catches up before it is used. It would still have the gap named here.
 
 **Built:** the held store, catching up, enrolment and the offline managed-authority reset. The pool commands and protocol
-use catch-up before admission. Ending open gateway connect sessions belongs immediately before publishing the new history;
-the session engine must wire `managed.EndConnectSessionsForRestore` there before account connection is released.
+use catch-up before admission. Under the restore lock the owner inventories managed workspaces surviving on either side,
+then releases the table locks before `managed.EndConnectSessionsForRestore` uses the workspace runtime login. Session
+endings and cleanup commit before the owner resets authority and publishes the new history.
 
 ## OAuth apps
 
@@ -1759,7 +1859,29 @@ is unavailable with `app_needs_servers`: the host re-enters it for the present s
 metadata-only destination check over the complete resolved OAuth fence, not only the selected authorization's endpoint.
 There is no client id, product name or secret. App choice is the same as sign-in; the selected app must
 be allowed for the immutable enrolment's managing app, which the host's list must name as a product, and entered for
-the listed token server. Connectors whose per-app limits a pool cannot keep apart are not offered.
+the listed token server. Slack is offered with the pool's shared app/workspace limiter; independent stores do
+not acquire independent service budgets.
+
+Slack offers bot, read-only person, full person and person without search authorizations. Only the selected
+token is retained when one install returns both bot and person tokens. Identity is `auth.test`'s team and user:
+for the bot this is the bot user, not its installer. Another person's connection to that bot in the same managed
+workspace returns `already_connected` without account metadata: "This Slack bot is already connected by somebody
+else in this workspace; you can connect as yourself instead." Separate stores can retain the same installation;
+ending one destroys only its local copies, reports `not_ended`, and does not revoke or uninstall it at Slack.
+The service may still list the app. A pool does not infer exclusive ownership from an installation.
+
+Slack can add previously granted user rights to a read-only sign-in. A staged `oauth_user_read` selection with
+a durable read-only connection ceiling may accept these, retaining actual granted `account.scopes`; the broker
+still refuses writes. The session page compares the selected authorization with the actual scopes and says:
+"Slack gave more than you chose; kelso uses only reading." With a writable ceiling the existing extra-scope
+refusal remains. Ordinary sign-in behavior is unchanged. Rotation-enabled apps use the general serialized
+refresh and durable rotated-pair commit; refresh is used whenever Slack returns one, including nested user
+tokens. A definitive renewal refusal keeps the existing sign-in-again classification rather than retrying the
+spent token. Slack API authentication refusals retain their connector classification and plain reason.
+
+Products get the chosen token's operations within the ceiling and polling watches, with no customer Events
+socket provisioned. Bulk history remains closed through a shared cloud app; the host's existing switch for a
+product's own app is unchanged. No public gateway Connect route is opened by this broker work.
 
 Absent `sign_ins` means unknown (an older broker or an unreadable host registry); a present empty message is a known
 snapshot with no authorizations. The existing `ConsentReport.number` and `Hello.run` order it. The initial state
@@ -2092,11 +2214,33 @@ without renewing the staged credential or its five-minute deadline. Once a compl
 person cannot be replaced. Product reads and a consumed link without the cookie have no recovery authority.
 
 User removal and the first disconnect record session endings and drops with the end of access. Restore calls
-`managed.EndConnectSessionsForRestore(ctx, st, idn)` to end every open session without broker contact. A late activation
+`managed.EndConnectSessionsForRestore(ctx, st, workspaces)` to end every open session without broker contact. A late activation
 answer cannot change such a final cancellation: destruction through its generation is recorded, leaving newer
 credentials alone. An ordinary cancellation racing activation still lets the broker decide which committed first.
-The runtime round, browser HTTP adapter and real pool port are not wired yet; the five Connect operations still
-answer 501. Their wiring must include deadline and retry scheduling before those routes open.
+The runtime round and real pool port are wired. The round schedules deadlines, retry leases and result retention.
+The port checks the live managed actor before signing begin, stage or activate; a recorded drop uses only its immutable
+binding and may settle after access ends. Proposed connections stay pending and absent from management reads until
+accepted completion publishes the account in its transaction. A late activation records a fixed destruction boundary,
+without making a standing order that would grow over a newer sign-in.
+
+An accepted activation may fetch the broker's durable decision after its completion deadline; it retains the original
+binding, positive generation and accepted person, and every live manager and user check. The broker still enforces the
+original deadline when it first commits. The gateway writes a pending target's own policy entry and connector default locks
+after live activation chooses it, before publishing the account, even if a different attempt proposed that canonical
+target. A failed policy write leaves it pending and is retried against the durable broker outcome. Reconnecting to
+an already published account keeps its settings and adds no proposal entry.
+
+Once an attempt settles, its original still-pending proposal becomes an abandoned, removed row with its label freed
+and gateway account metadata cleared. Reports cannot restore that display metadata. A begin never claimed needs no
+broker call; otherwise the ordinary keeper records and repeats the disabling, independently of the session's seven-day
+retention. An accepted canonical connection is never abandoned. As with ordinary removal, a disabled broker record
+keeps its immutable account pin if activation had committed; late activation also retains fixed-generation retirement.
+
+The public OAuth callback locates a pool workspace by its unique broker id, then verifies state inside that workspace.
+An attempt belonging to a connect session cannot fall through to ordinary OAuth completion. Sign-in offers are kept
+with their ordered consent report and become unknown at a new broker run until it reports again.
+The browser HTTP adapter is still closed, and the five Connect operations answer 501. No `connect_sessions` feature is
+advertised until the page, managed-user routes and whole real-stack conformance are complete.
 
 ## Branding
 

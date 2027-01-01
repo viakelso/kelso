@@ -168,11 +168,11 @@ type BrowserCall struct {
 	Until     time.Time // after which it may not be sent any more, if set
 }
 
-// destroyingKey marks an order to destroy a credential (admin.SendOrders).
+// destroyingKey marks a bound credential destruction or connect-session drop.
 type destroyingKey struct{}
 
-// WithDestroying returns ctx marked as an order to destroy a credential in a broker pool's store. Only admin.SendOrders sets it. Such
-// an order gives nobody access, so it is signed for a stopped workspace and one that is being deleted too.
+// WithDestroying marks bound credential destruction or a recorded connect-session drop in a broker pool's store.
+// Neither gives anybody access, so it is signed for a stopped workspace and one that is being deleted too.
 func WithDestroying(ctx context.Context) context.Context {
 	return context.WithValue(ctx, destroyingKey{}, true)
 }

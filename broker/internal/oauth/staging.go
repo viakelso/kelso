@@ -74,6 +74,7 @@ func (m *Manager) ExecStaging(ctx context.Context, g grant.Grant, a *brokerv1.Cr
 		return nil, stagingError(err)
 	}
 	binding := stagingBinding(fields)
+	validUntil := time.Unix(int64(min(g.Exp, uint64(253402300799)))+grant.ClockSkewSeconds+1, 0) // inclusive grant-time allowance
 	if fields.Input != nil {
 		if !m.SealedStagingSupported() {
 			return nil, refusal(grant.RefusalStagingUnsupported, "")
@@ -85,7 +86,7 @@ func (m *Manager) ExecStaging(ctx context.Context, g grant.Grant, a *brokerv1.Cr
 		defer release()
 		var result *brokerv1.StagingResult
 		if fields.Op == grant.OpStagingBegin {
-			result, err = m.c.State.PrepareStagedInput(ctx, binding, a.StagingInput)
+			result, err = m.c.State.PrepareStagedInput(ctx, binding, a.StagingInput, validUntil)
 		} else {
 			result, err = m.c.State.SubmitStagedInput(ctx, binding, fields.Generation, a.StagingInput)
 		}
@@ -93,7 +94,7 @@ func (m *Manager) ExecStaging(ctx context.Context, g grant.Grant, a *brokerv1.Cr
 	}
 	switch fields.Op {
 	case grant.OpStagingBegin:
-		return m.beginStaging(ctx, binding)
+		return m.beginStaging(ctx, binding, validUntil)
 	case grant.OpStagingStage:
 		return m.stage(ctx, binding, fields.Generation, a)
 	case grant.OpStagingActivate:
@@ -105,8 +106,10 @@ func (m *Manager) ExecStaging(ctx context.Context, g grant.Grant, a *brokerv1.Cr
 			return nil, refusal(grant.RefusalRequestMismatch, "")
 		}
 	case grant.OpStagingDrop:
-		_, err = m.c.State.DropStaging(ctx, binding, fields.Generation)
+		outcome, dropErr := m.c.State.DropStaging(ctx, binding, fields.Generation)
+		err = dropErr
 		if err == nil {
+			fields.Generation = outcome.Generation
 			m.forgetStaging(binding.Session, fields.Generation)
 		}
 	default:
@@ -126,7 +129,7 @@ func (m *Manager) ExecStaging(ctx context.Context, g grant.Grant, a *brokerv1.Cr
 	return m.c.State.StagingResult(ctx, binding, fields.Generation, fields.Op)
 }
 
-func (m *Manager) beginStaging(ctx context.Context, binding store.StageBinding) (*brokerv1.StagingResult, error) {
+func (m *Manager) beginStaging(ctx context.Context, binding store.StageBinding, validUntil time.Time) (*brokerv1.StagingResult, error) {
 	release, err := m.stageFlight(ctx, binding.Session)
 	if err != nil {
 		return nil, err
@@ -144,7 +147,7 @@ func (m *Manager) beginStaging(ctx context.Context, binding store.StageBinding) 
 		}
 		defer room.release()
 	}
-	out, created, err := m.c.State.BeginStaging(binding)
+	out, created, err := m.c.State.BeginStaging(binding, validUntil)
 	if err != nil {
 		return nil, stagingError(err)
 	}
@@ -305,7 +308,7 @@ func stagingError(err error) error {
 		return nil
 	}
 	switch code := state.Code(err); code {
-	case brokerlocal.CodeEntryEnded, brokerlocal.CodeSealMismatch, brokerlocal.CodeEndpointUnreachable, grant.RefusalBindingMismatch, "input_invalid", "destination_not_admitted", "access_ended":
+	case brokerlocal.CodeEntryEnded, brokerlocal.CodeSealMismatch, brokerlocal.CodeEndpointUnreachable, grant.RefusalStagingUnsupported, grant.RefusalBindingMismatch, "input_invalid", "destination_not_admitted", "server_changed", "access_ended":
 		return refusal(code, "")
 	}
 	switch {

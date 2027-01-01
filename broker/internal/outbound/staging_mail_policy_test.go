@@ -171,7 +171,7 @@ func TestMailLateProbeCannotUndoRetirement(t *testing.T) {
 				err    error
 			}
 			done := make(chan answer, 1)
-			go func() { r, err := w.oauth.ExecStaging(ctx, stagingUnsigned(submit), submit); done <- answer{r, err} }()
+			go func() { r, err := w.oauth.ExecStaging(ctx, w.stagingUnsigned(submit), submit); done <- answer{r, err} }()
 			select {
 			case <-entered:
 			case <-ctx.Done():
@@ -180,7 +180,7 @@ func TestMailLateProbeCannotUndoRetirement(t *testing.T) {
 			switch retire {
 			case "drop":
 				r := inputNext(submit, grant.OpStagingDrop)
-				_, err := w.oauth.ExecStaging(ctx, stagingUnsigned(r), r)
+				_, err := w.oauth.ExecStaging(ctx, w.stagingUnsigned(r), r)
 				must(t, err)
 			case "destroy":
 				must(t, w.st.Update(func(tx *store.Tx) error {
@@ -195,10 +195,10 @@ func TestMailLateProbeCannotUndoRetirement(t *testing.T) {
 				next := proto.Clone(a).(*brokerv1.CredentialAction)
 				next.Staging.Session = "cse_mail_newer"
 				next.StagingInput.TryId = "newer"
-				b, err := w.oauth.ExecStaging(ctx, stagingUnsigned(next), next)
+				b, err := w.oauth.ExecStaging(ctx, w.stagingUnsigned(next), next)
 				must(t, err)
 				r := sealInput(t, w.hostWorld, w.key, next, b, w.srv.Password)
-				_, err = w.oauth.ExecStaging(ctx, stagingUnsigned(r), r)
+				_, err = w.oauth.ExecStaging(ctx, w.stagingUnsigned(r), r)
 				must(t, err)
 			}
 			close(resume)

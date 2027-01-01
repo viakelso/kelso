@@ -1223,7 +1223,7 @@ type Me struct {
 	// Access When the caller's own access ends, as the lists of devices and connected apps say it: warn the person when soon is true. Absent for a web session, a token without renewal, and an agent that works with the access of somebody else.
 	Access *AccessEnd `json:"access,omitempty"`
 
-	// AccessPage Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself.
+	// AccessPage Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead them there: it can't keep the access itself. Absent for a managed user, who has no page on this gateway.
 	AccessPage *string `json:"access_page,omitempty"`
 
 	// Account The person's account (29 Account). It carries no verified address yet.
@@ -1236,7 +1236,8 @@ type Me struct {
 	// ConfirmationMethod How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
 	// per_person the caller's default (their passkey when they have one, otherwise at the provider when its
 	// settings can take confirmations, otherwise a passkey). A page says "confirm with your passkey" or "confirm at your identity provider"
-	// before it asks. Absent when the gateway has no confirmation settings, and for an app and its agents.
+	// before it asks. Absent when the gateway has no confirmation settings, for an app and its agents, and in another
+	// workspace than the gateway's own.
 	ConfirmationMethod *ConfirmMethod `json:"confirmation_method,omitempty"`
 
 	// ConfirmationMethodChangedAt When the confirmation method last changed; absent while it never did. Every user sees a notice for 7 days

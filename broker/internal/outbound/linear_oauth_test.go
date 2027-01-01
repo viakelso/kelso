@@ -87,7 +87,7 @@ func TestLinearOAuthScopesRefused(t *testing.T) {
 // TestLinearRefreshRotation: Linear rotates the refresh token on every refresh. Through the broker's
 // own refresh path, with the Linear manifest against the fake, each expiring access token is renewed before the
 // call and the rotated refresh token is committed before the new access token is used; after several rotations
-// exactly one refresh token is live at the fake, the one the broker stored.
+// only the newest pair advances the authorization; its spent predecessor can recover that pair within the service window.
 func TestLinearRefreshRotation(t *testing.T) {
 	w := newWorld(t)
 	con := w.connection("linear", false)
@@ -112,7 +112,7 @@ func TestLinearRefreshRotation(t *testing.T) {
 		}
 		refreshes = append(refreshes, tk.Refresh)
 	}
-	// Exactly one refresh token is live at the fake: the newest, which the broker holds.
+	// Only the newest token advances the authorization; its spent predecessor can recover that exact pair.
 	live := 0
 	for i, r := range refreshes {
 		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {string(r)},
@@ -120,11 +120,25 @@ func TestLinearRefreshRotation(t *testing.T) {
 		req, _ := http.NewRequestWithContext(w.ctx, http.MethodPost, "https://"+fakes.HostOAuth+fakes.OAuthTokenPath,
 			bytes.NewBufferString(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		issued := w.env.OAuth.Issued()
 		resp, err := w.env.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
+		var response map[string]any
+		decodeErr := json.NewDecoder(resp.Body).Decode(&response)
 		_ = resp.Body.Close()
+		must(t, decodeErr)
+		if i == len(refreshes)-2 {
+			if resp.StatusCode != http.StatusOK || response["refresh_token"] != string(refreshes[len(refreshes)-1]) || w.env.OAuth.Issued() != issued {
+				t.Fatal("lost-answer replay changed or spent the retained pair")
+			}
+			continue
+		}
+		if i < len(refreshes)-2 && (resp.StatusCode != http.StatusBadRequest || response["error"] != "invalid_grant") {
+			t.Fatal("an older pair advanced the authorization")
+		}
+
 		if resp.StatusCode == http.StatusOK {
 			live++
 			if i != len(refreshes)-1 {

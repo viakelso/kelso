@@ -70,7 +70,7 @@ func TestASignInHasItsPlaceAndNumber(t *testing.T) {
 	if _, err := w.admin.OauthCallback(w.as(), gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{State: state, Code: ptr("code")}}); err != nil {
 		t.Fatal(err)
 	}
-	said("its end", "numbered @ 3, sent 3")
+	said("its end", "begins @, sent 2", "numbered @ 3 of 1, sent 3")
 
 	w.broker.ordered = kelso.New(problem.Conflict, "it goes with an order")
 	if url, err := w.beginOAuth("work"); kelso.CodeOf(err) != problem.Conflict {

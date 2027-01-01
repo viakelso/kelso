@@ -82,7 +82,7 @@ func (a *Admin) ListConnectionHealth(ctx context.Context, req gen.ListConnection
 		if rows, err = q.ConnectionList(ctx, string(a.cfg.Workspace)); err != nil {
 			return internal(err)
 		}
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, nil)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed)
 		return err
 	}); err != nil {
 		return nil, err
@@ -112,7 +112,7 @@ func (a *Admin) GetConnectionHealth(ctx context.Context, req gen.GetConnectionHe
 	managed := a.managed(ctx, string(a.cfg.Workspace))
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, &c)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, c)
 		return err
 	}); err != nil {
 		return nil, err
@@ -141,24 +141,27 @@ type healthSources struct {
 // maxHealthBrokers bounds the brokers read; a workspace has a handful.
 const maxHealthBrokers = 1000
 
-// healthSources reads the sources of the report of every connection of in, or of one's (one != nil). managed is what Admin.managed
+// healthSources reads the sources of the report of every connection of in, or of those named. managed is what Admin.managed
 // says of in, asked before q's transaction: the answer may need one of its own.
-func (a *Admin) healthSources(ctx context.Context, q *store.Queries, in core.WorkspaceID, managed bool, one *store.Connection) (healthSources, error) {
+func (a *Admin) healthSources(ctx context.Context, q *store.Queries, in core.WorkspaceID, managed bool, of ...store.Connection) (healthSources, error) {
 	wsp := string(in)
 	hs := healthSources{activity: map[string]store.ConnectionActivity{}, watches: map[string]store.ConnectionWatchSummaryRow{},
 		brokers: map[string]store.Broker{}, online: map[core.BrokerID]bool{}, managed: managed}
-	var con *string
-	if one != nil {
-		con = &one.ID
+	var cons, brokers []string
+	for _, c := range of {
+		cons = append(cons, c.ID)
+		if c.BrokerID != nil && !slices.Contains(brokers, *c.BrokerID) {
+			brokers = append(brokers, *c.BrokerID)
+		}
 	}
-	acts, err := q.ConnectionActivityList(ctx, wsp, con)
+	acts, err := q.ConnectionActivityList(ctx, wsp, cons)
 	if err != nil {
 		return hs, internal(err)
 	}
 	for _, x := range acts {
 		hs.activity[x.ConnectionID] = x
 	}
-	ws, err := q.ConnectionWatchSummary(ctx, wsp, con)
+	ws, err := q.ConnectionWatchSummary(ctx, wsp, cons)
 	if err != nil {
 		return hs, internal(err)
 	}
@@ -166,14 +169,17 @@ func (a *Admin) healthSources(ctx context.Context, q *store.Queries, in core.Wor
 		hs.watches[x.ConnectionID] = x
 	}
 	var bs []store.Broker
-	switch {
-	case one == nil:
-		bs, err = q.BrokerList(ctx, wsp, "", nil, maxHealthBrokers)
-	case one.BrokerID != nil:
-		bs, err = q.BrokerGet(ctx, wsp, *one.BrokerID)
+	if len(of) == 0 {
+		if bs, err = q.BrokerList(ctx, wsp, "", nil, maxHealthBrokers); err != nil {
+			return hs, internal(err)
+		}
 	}
-	if err != nil {
-		return hs, internal(err)
+	for _, id := range brokers {
+		b, err := q.BrokerGet(ctx, wsp, id)
+		if err != nil {
+			return hs, internal(err)
+		}
+		bs = append(bs, b...)
 	}
 	for _, b := range bs {
 		hs.brokers[b.ID] = b
@@ -244,8 +250,7 @@ func (a *Admin) HostsApp(ctx context.Context, wsp core.WorkspaceID, con core.Con
 	}
 	var acts []store.ConnectionActivity
 	err := a.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-		id := string(con)
-		acts, err = q.ConnectionActivityList(ctx, string(wsp), &id)
+		acts, err = q.ConnectionActivityList(ctx, string(wsp), []string{string(con)})
 		return err
 	})
 	return err == nil && len(acts) == 1 && acts[0].CredentialSource == credentialOAuth
