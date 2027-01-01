@@ -721,7 +721,7 @@ stranger's browser. kelso itself:
 | State | Next | When |
 |---|---|---|
 | `created` | `started`, `expired`, `cancelled` | the link is valid for 10 minutes. In a workspace still `creating` the page waits; the person can go on once it is `active` |
-| `started` | `awaiting_completion`, `failed`, `expired`, `cancelled` | the person clicked; the provider's answer is awaited for 10 minutes |
+| `started` | `awaiting_completion`, `failed`, `expired`, `cancelled` | the person clicked; OAuth waits 10 minutes, a typed-secret attempt 30 minutes |
 | `awaiting_completion` | `completing`, `failed`, `expired`, `cancelled` | the credential is staged at the broker; the code is valid for 5 minutes |
 | `completing` | `completed`, `expired`, `failed`, `cancelled` | the gateway recorded the completion; the broker's answer decides which |
 | `completed`, `failed`, `expired`, `cancelled` | — | final; readable for 7 days, or until the workspace's rows are removed |
@@ -922,6 +922,68 @@ was lost. It never says `begun` without a usable URL. A crash after an exchange 
 fails closed and requires a new attempt; the broker never repeats an uncertain single-use exchange. Provider and probe
 failures carry only a bounded class (`configuration`, `unavailable`, `rejected`), never provider text. Completion codes
 and browser cookies have no place at the broker. The public Connect routes stay closed until the complete flow is built.
+
+#### Typed secrets on the staged path
+
+A managed pool store with its sealing key also advertises `Hello.sealed_staging_protocol = 1`. It takes the same four
+orders for sealed input, separately from ordinary `put`/`rotate`, which stay refused in a pool. Session binding,
+generation ordering, retirement, ownership, account limits, canonical reconnection and activation/drop transactions
+do not change. Telegram's `bot_token` is the first implemented method. Its `getMe` probe identifies the bot, not the
+human who controls it, and sends no message, webhook or subscription. Other typed methods are not enabled here.
+
+`CredentialAction.staging_input` is `{try_id, config, number, sealed}`. Begin carries try_id/config without number or
+ciphertext, with reference generation zero. Later prepares keep the session's generation and deadline. Stage repeats
+try_id/config and carries number/ciphertext instead of OAuth state/code/issuer; activate/drop carry no input.
+Unknown/mixed fields are refused. `stagingwire.Hash` binds the input in the `kelso.staging.sealed.v1` domain, hashing
+ciphertext before canonical encoding. Empty config maps are omitted, so protobuf normalization does not change the
+signature. Existing OAuth hashes keep their encoding; `sh` is absent on a sealed stage and still required for OAuth.
+
+Begin returns `StagingResult.input`, not `oauth`: `{method: sealed, try_id, config, destination, number,
+number_deadline_ms, tries_left, authorization, same_account_unverified}`. The existing per-store signed sealing key,
+broker identity and HPKE suite supply the rest of the seal target. The client verifies the identity and shows the
+destination before secret entry, fetches again just before sealing, and seals only if configuration/destination are
+still as shown. Reuse `SealEntry`; no new encryption scheme. Numbers have a separate staged namespace bound to the
+attempt/owner/connection/slot, try and exact destination. They are random, in memory only, limited to 16,384 current
+preparations per store and valid for at most ten minutes, ending earlier with the attempt. A newer prepared try ends
+the unspent older number. Ordinary entry handlers never accept them. Restart loses the number but preserves an
+unspent attempt: prepare gives it a new number within its original thirty minutes, without a new generation or try cost.
+
+Configuration is fixed per try, not per session, so correcting a server need not start a new session. Telegram has no
+configuration; nonempty configuration is refused here. Configurable-service implementation must admit the address
+before secret entry, seal each try for precisely that configuration and keep candidate configuration private until
+activation. Explicit reconnect retains its server/account pin. The host chooses either any manifest-valid public
+address, or a list that may include explicitly trusted private addresses. Existing DNS/all-address/connect-time,
+forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal is
+`destination_not_admitted`, before secret entry or a service try. Mail must support reading alone; optional SMTP uses
+the same password, and the form says that separate SMTP credentials are not yet supported. These services follow later.
+
+Five tries may reach the service within thirty minutes from first begin. A form, binding or seal refusal before
+sending costs none. A durable per-try ciphertext/number digest claims the external boundary before the probe;
+confirmed pre-send failures release the reservation, uncertain sends consume it. A duplicate reads its receipt without
+probing again. After a crash an unresolved claim becomes `submission_lost`, consuming one try; a new try can proceed
+in the same session. Only five charged receipts and the current uncharged preparation are kept with the pending
+attempt; they go when it ends. Permanent outcomes keep the same compact form and cost as above.
+
+A failed try returns `status: retry`, fixed `code`, `failure_class` and `input.tries_left`, with no account or usable
+number. The gateway keeps the session `started` and prepares a fresh try after correction. The fifth charged failure
+ends `failed`/`tries_exhausted`. Probe waits are bounded to twenty seconds. TLS verification failure is
+`certificate_invalid`/`configuration`; no service request means no charged try. A transport failure is
+`server_unreachable`/`unavailable`; refusal of a token is `credentials_rejected`/`rejected`, without service text.
+Unusable identity answers are `probe_failed`; an unavailable service has class `unavailable`. The added `failure_part`
+is empty for Telegram, reserved for `reading`/`sending` in mail. Success stages the secret with the usual five-minute
+completion deadline; the old live credential keeps working until activation.
+
+The token records the managed product's consent without an OAuth app, encrypted with its identity and secret;
+activation renews it only for the bound generation. It creates no guest product's consent and changes no ordinary
+pasted entry. The gateway only relays ciphertext. Browser sealing does not protect against malicious gateway-served
+JavaScript: a stronger guarantee needs a separately trusted client/origin and broker identity. This broker
+implementation opens no public Connect route or browser form.
+
+Sign-in offers use the existing optional `ConsentReport.sign_ins`. `SignInOffer.method` is `oauth2` or `sealed`;
+an empty method from an older broker means OAuth. A supported sealed row has no OAuth `app` and an empty `reason`;
+`staging_unsupported` means that method is unavailable for this store. The first such row is Telegram `bot_token`,
+only for the immutable enrolment's known product. The gateway also requires the sealed-staging Hello capability.
+OAuth's product/shared app and `no_oauth_app`/`app_needs_servers` reasons retain their meanings.
 
 #### An account the operator has limited
 

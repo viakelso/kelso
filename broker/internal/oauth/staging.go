@@ -26,6 +26,10 @@ func (m *Manager) StagingSupported() bool {
 	return m.c.Apps != nil && m.c.State.Store().TakesOrders() && m.c.State.Store().ManagingApp() != ""
 }
 
+func (m *Manager) SealedStagingSupported() bool {
+	return m.StagingSupported() && m.c.State.SealedStagingSupported()
+}
+
 func stagingBinding(fields grant.StagingAction) store.StageBinding {
 	return store.StageBinding{Session: fields.Session, Connection: fields.Connection, Slot: fields.Slot, Owner: fields.Owner, Reconnect: fields.Reconnect, Authorization: fields.Authorization, Scopes: slices.Clone(fields.Scopes)}
 }
@@ -70,6 +74,23 @@ func (m *Manager) ExecStaging(ctx context.Context, g grant.Grant, a *brokerv1.Cr
 		return nil, stagingError(err)
 	}
 	binding := stagingBinding(fields)
+	if fields.Input != nil {
+		if !m.SealedStagingSupported() {
+			return nil, refusal(grant.RefusalStagingUnsupported, "")
+		}
+		release, err := m.stageFlight(ctx, binding.Session)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		var result *brokerv1.StagingResult
+		if fields.Op == grant.OpStagingBegin {
+			result, err = m.c.State.PrepareStagedInput(ctx, binding, a.StagingInput)
+		} else {
+			result, err = m.c.State.SubmitStagedInput(ctx, binding, fields.Generation, a.StagingInput)
+		}
+		return result, stagingError(err)
+	}
 	switch fields.Op {
 	case grant.OpStagingBegin:
 		return m.beginStaging(ctx, binding)
@@ -260,6 +281,9 @@ func (m *Manager) stageFlight(ctx context.Context, session string) (func(), erro
 }
 
 func (m *Manager) checkStagingApp(ctx context.Context, rec brokerlocal.ConnectionRecord, c store.Credential) error {
+	if c.Kind == store.KindToken {
+		return nil
+	}
 	if c.App == nil {
 		return refusal(grant.RefusalChangeRequired, "")
 	}
@@ -277,6 +301,13 @@ func (m *Manager) checkStagingApp(ctx context.Context, rec brokerlocal.Connectio
 }
 
 func stagingError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch code := state.Code(err); code {
+	case brokerlocal.CodeEntryEnded, brokerlocal.CodeSealMismatch, "input_invalid", "destination_not_admitted", "access_ended":
+		return refusal(code, "")
+	}
 	switch {
 	case errors.Is(err, store.ErrStageBindingMismatch), errors.Is(err, stagingwire.ErrBindingMismatch):
 		return refusal(grant.RefusalBindingMismatch, "")

@@ -623,7 +623,7 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 		}
 		slot := slotOf(c.GetSlot())
 		if grant.IsStaging(c.GetOp()) {
-			if e.StagingProtocol() == 0 {
+			if e.StagingProtocol() == 0 || c.GetStagingInput() != nil && e.SealedStagingProtocol() == 0 {
 				return refusedCode(7, grant.RefusalStagingUnsupported)
 			}
 			if _, err := stagingwire.Match(g, c); err != nil {
@@ -640,7 +640,7 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 			ck.slot = slot
 			return nil
 		}
-		if c.GetStaging() != nil || c.GetStagingBegin() != nil {
+		if c.GetStaging() != nil || c.GetStagingBegin() != nil || c.GetStagingInput() != nil {
 			return mismatch
 		}
 		if c.GetGeneration() != g.Act.Gen {
@@ -1188,6 +1188,14 @@ func retryAfterMs(d time.Duration) uint32 {
 func (e *Executor) StagingProtocol() uint32 {
 	if s, ok := e.c.Credentials.(StagingCredentials); ok && s.StagingSupported() {
 		return grant.StagingProtocol
+	}
+	return 0
+}
+
+// SealedStagingProtocol never opens ordinary credential.put on a pool store.
+func (e *Executor) SealedStagingProtocol() uint32 {
+	if s, ok := e.c.Credentials.(interface{ SealedStagingSupported() bool }); ok && s.SealedStagingSupported() {
+		return grant.SealedStagingProtocol
 	}
 	return 0
 }
