@@ -821,3 +821,18 @@ func encodeEndings(items []poolwire.AccessEnding) json.RawMessage {
 	b, _ := json.Marshal(items)
 	return b
 }
+
+// WorkspaceForBroker locates a pool store by the public broker id in an OAuth state. The workspace must still verify
+// the complete state and the connection. A removed store provides no callback authority.
+func (r *Records) WorkspaceForBroker(ctx context.Context, brk core.BrokerID) (wsp core.WorkspaceID, err error) {
+	err = r.db.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		broker := string(brk)
+		s, e := q.PoolStoreWorkspace(ctx, &broker)
+		wsp = core.WorkspaceID(s)
+		return e
+	})
+	if store.IsNotFound(err) {
+		err = ErrUnknown
+	}
+	return
+}

@@ -227,7 +227,7 @@ func connectResultMatches(a StagingAction, r StagingResult) bool {
 }
 
 func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, a StagingAction, v StagingResult, r *store.ConnectSession, p *connectPrivate) error {
-	if a.Op == "staging.begin" {
+	if a.Generation == 0 {
 		r.Generation = strconv.FormatUint(v.Generation, 10)
 	}
 	// The request may have ended while its signed action was in flight. Its final state is immutable.
@@ -338,4 +338,22 @@ func connectFailure(v StagingResult) (state, reason string) {
 		}
 	}
 	return "failed", "kelso_error"
+}
+
+// Next is when a local deadline, broker retry, or readable-result retention needs another round. Zero means no work.
+func (s *ConnectSessions) Next(ctx context.Context, wsp core.WorkspaceID) (next time.Duration, err error) {
+	err = s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		rows, e := q.ConnectSessionNext(ctx, string(wsp))
+		if e != nil {
+			return e
+		}
+		if len(rows) > 0 {
+			next = rows[0].Sub(s.now())
+			if next <= 0 {
+				next = -1
+			}
+		}
+		return nil
+	})
+	return
 }

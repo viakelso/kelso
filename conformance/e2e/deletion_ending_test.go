@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -106,35 +105,39 @@ func TestWorkspaceDeletionEndsItsIndependentGitHubToken(t *testing.T) {
 			if !strings.HasPrefix(callback, s.Origin+"/oauth/callback?") {
 				return fmt.Errorf("authorization returned an unexpected callback")
 			}
-			// Managed-workspace connect sessions will route the public callback. Until then, complete
-			// this local sign-in at the broker: the real exchange and issued-here provenance still run.
-			loc, err := url.Parse(callback)
-			if err != nil {
-				return err
-			}
-			conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", filepath.Join(h.Dir, "control.sock"))
-			if err != nil {
-				return err
-			}
-			defer conn.Close()
-			if err = conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
-				return err
-			}
-			err = json.NewEncoder(conn).Encode(map[string]any{"cmd": "e2e.oauth.complete", "args": map[string]string{
-				"connection": record.ID, "state": loc.Query().Get("state"), "code": loc.Query().Get("code"), "issuer": loc.Query().Get("iss"),
-			}})
-			if err != nil {
-				return err
-			}
-			var answer struct {
-				OK   bool   `json:"ok"`
-				Code string `json:"code"`
-			}
-			if err = json.NewDecoder(conn).Decode(&answer); err != nil {
-				return err
-			}
-			if !answer.OK {
-				return fmt.Errorf("broker completion refused: %s", answer.Code)
+			// A local sign-in also returns through the public gateway, which locates its pool store.
+			until := time.NewTimer(10 * time.Second)
+			defer until.Stop()
+			tick := time.NewTicker(100 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				request, e := http.NewRequestWithContext(t.Context(), http.MethodGet, callback, nil)
+				if e != nil {
+					return e
+				}
+				response, e := target.HTTP.Do(request)
+				if e != nil {
+					return e
+				}
+				_ = response.Body.Close()
+				location, e := url.Parse(response.Header.Get("Location"))
+				if e != nil || response.StatusCode != http.StatusSeeOther {
+					return fmt.Errorf("public callback status %d", response.StatusCode)
+				}
+				if location.Query().Get("result") == "connected" {
+					break
+				}
+				if location.Query().Get("reason") != "oauth_state_unknown" {
+					return fmt.Errorf("public callback refused: %s", location.Query().Get("reason"))
+				}
+				// The local connection's report can follow its immediate authorize answer.
+				select {
+				case <-tick.C:
+				case <-until.C:
+					return fmt.Errorf("public callback did not find the pool connection")
+				case <-t.Context().Done():
+					return t.Context().Err()
+				}
 			}
 			return nil
 		}

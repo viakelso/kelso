@@ -161,3 +161,7 @@ WHERE s.state IN ('wanted', 'removing') ORDER BY s.changed_at, s.workspace_id;
 -- What a store's tunnel is admitted by on this side.
 SELECT s.state, s.broker_id, p.status AS pool_status, p.epoch, p.run, p.connected_at FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = @workspace_id;
+
+-- name: PoolStoreWorkspace :one
+-- broker_id is unique. The public OAuth state uses this as a locator, not as proof of a flow.
+SELECT workspace_id FROM pool_stores WHERE broker_id = @broker_id AND state = 'active';

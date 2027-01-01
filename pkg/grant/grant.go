@@ -315,7 +315,7 @@ func validateAction(a Action) error {
 		if !allowed(iOp, iSlot, iChange, iSH, iGen, iStagingHash) || !slices.Contains(credOps, a.Op) ||
 			(slices.Contains(slotCredOps, a.Op) && a.Slot == "") ||
 			((a.Op == "put" || a.Op == "rotate") != (a.Change != "")) ||
-			((a.Op == "destroy" || IsStaging(a.Op) && a.Op != OpStagingBegin) != (a.Gen != 0)) ||
+			(a.Op != OpStagingDrop && ((a.Op == "destroy" || IsStaging(a.Op) && a.Op != OpStagingBegin) != (a.Gen != 0))) ||
 			(a.Op == "oauth.complete" && a.SH == nil) || (a.Op != "oauth.complete" && a.Op != OpStagingStage && a.SH != nil) || (a.SH != nil && len(a.SH) != 32) {
 			return invalid("bad credential action")
 		}

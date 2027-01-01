@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/dcbor"
 	"viakelso.com/kelso/pkg/keywrap"
 )
@@ -60,9 +62,13 @@ type StageAccount struct {
 // On activation it also persists the account limit and returns the canonical record within that limit.
 type StagePolicy func(*Tx, brokerlocal.ConnectionRecord, bool) (brokerlocal.ConnectionRecord, error)
 
+// UnknownStageRetention covers both issue-time and expiry-time clock allowance, including the boundary second.
+const UnknownStageRetention = time.Duration(grant.MaxLifetimeSeconds+2*grant.ClockSkewSeconds+1) * time.Second
+
 type stagePending struct {
-	Account StageAccount `cbor:"account"`
-	Input   *stageInput  `cbor:"input,omitempty"`
+	Cancellation bool         `cbor:"cancellation,omitempty"`
+	Account      StageAccount `cbor:"account"`
+	Input        *stageInput  `cbor:"input,omitempty"`
 
 	Binding       StageBinding `cbor:"binding"`
 	BeginDeadline int64        `cbor:"begin_deadline"`
@@ -453,6 +459,16 @@ func (t *Tx) ExpireStages() error {
 	for _, p := range pending {
 		session := p.Binding.Session
 		if p.Deadline <= t.s.now().UnixMilli() {
+			if p.Cancellation {
+				if err := t.tx.Bucket(bucketStageOutcomes).Delete([]byte(session)); err != nil {
+					return err
+				}
+				if err := t.tx.Bucket(bucketStaging).Delete([]byte(session)); err != nil {
+					return err
+				}
+				t.unsummed = true
+				continue
+			}
 			out, _, err := t.StageOutcome(session)
 			if err != nil {
 				return err
@@ -646,10 +662,26 @@ func (t *Tx) DropStage(binding StageBinding, generation uint64) (StageOutcome, e
 		return out, err
 	}
 	if ok {
+		if generation == 0 {
+			generation = out.Generation
+		}
 		if err := t.matchStageBinding(out, binding, generation); err != nil {
 			return StageOutcome{}, err
 		}
 		return t.EndStage(binding.Session, generation, "cancelled")
+	}
+	if generation == 0 {
+		// No connection or provider is needed: the final binding alone fences any already-signed late begin.
+		deadline := t.s.now().Add(UnknownStageRetention).UnixMilli()
+		out, err = t.BeginStage(binding, deadline)
+		if err != nil {
+			return out, err
+		}
+		out.Status, out.Code = "dropped", "cancelled"
+		if err := t.putStagePending(stagePending{Binding: binding, Deadline: deadline, BeginDeadline: deadline, Cancellation: true}); err != nil {
+			return out, err
+		}
+		return out, t.putStageOutcome(out)
 	}
 	given := t.number(keyGiven)
 	if generation == 0 || generation > MaxGeneration || generation > given+maxAhead || binding.Session == "" || binding.Connection == "" || binding.Slot == "" {

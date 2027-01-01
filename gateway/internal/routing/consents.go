@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"google.golang.org/protobuf/encoding/protojson"
+
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -18,14 +20,22 @@ const maxConsentSlot = 128
 
 // consents stores for whom people agreed to the broker's credentials, in place of what it said before (40 Where it is decided).
 // A broker that reports none, a slot that it can't read and a connection that it no longer has change nothing: what is known goes
-// on holding.
+// on holding. Sign-in availability is a separate complete snapshot, including an explicit unknown when absent.
 func consents(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, run int64, rep *brokerv1.StateReport) error {
 	r := rep.GetConsents()
 	n := int64(r.GetNumber()) //nolint:gosec // a count of reports
 	if r == nil || n <= 0 {
 		return nil
 	}
-	if later, err := q.ConsentsReported(ctx, string(wsp), string(brk), run, n); err != nil || len(later) == 0 {
+	var offers []byte
+	if r.SignIns != nil {
+		var err error
+		offers, err = protojson.Marshal(r.SignIns)
+		if err != nil {
+			return err
+		}
+	}
+	if later, err := q.ConsentsReported(ctx, store.ConsentsReportedParams{WorkspaceID: string(wsp), BrokerID: string(brk), Run: run, Number: n, SignIns: offers}); err != nil || len(later) == 0 {
 		return err
 	}
 	named := make([]string, 0, len(r.GetSlots()))

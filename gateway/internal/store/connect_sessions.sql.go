@@ -11,6 +11,68 @@ import (
 	"time"
 )
 
+const connectConnectionActivated = `-- name: ConnectConnectionActivated :execrows
+UPDATE connections SET account_id = $1::text, account_label = $2::text,
+ account_id_steady = $3::boolean, steady_account_id = $1::text, status = CASE WHEN status = 'pending' THEN 'active' ELSE status END,
+ health = 'ok', health_code = '', health_checked_at = $4, updated_at = $4
+WHERE workspace_id = $5 AND id = $6 AND owner_user_id = $7::text AND broker_id = $8::text
+ AND scope = 'personal' AND status IN ('pending', 'active') AND end_stop IS NULL
+`
+
+type ConnectConnectionActivatedParams struct {
+	AccountID    string
+	AccountLabel string
+	Steady       *bool
+	Now          *time.Time
+	WorkspaceID  string
+	ID           string
+	Owner        string
+	Broker       string
+}
+
+// The session and its accepted account become visible in the same transaction. The caller holds its connection lock.
+func (q *Queries) ConnectConnectionActivated(ctx context.Context, arg ConnectConnectionActivatedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, connectConnectionActivated,
+		arg.AccountID,
+		arg.AccountLabel,
+		arg.Steady,
+		arg.Now,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.Owner,
+		arg.Broker,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const connectSessionByBinding = `-- name: ConnectSessionByBinding :many
+SELECT id FROM connect_sessions WHERE workspace_id = $1
+ AND binding ->> 'broker' = $2::text AND binding ->> 'connection' = $3::text
+`
+
+func (q *Queries) ConnectSessionByBinding(ctx context.Context, workspaceID string, brokerID string, connectionID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, connectSessionByBinding, workspaceID, brokerID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const connectSessionDue = `-- name: ConnectSessionDue :many
 SELECT id FROM connect_sessions WHERE workspace_id = $1 AND action <> ''
  AND retry_at <= $2 AND lease_until <= $2 ORDER BY retry_at, id
@@ -181,6 +243,37 @@ func (q *Queries) ConnectSessionLock(ctx context.Context, workspaceID string, iD
 	return i, err
 }
 
+const connectSessionNext = `-- name: ConnectSessionNext :many
+SELECT min(at)::timestamptz AS at FROM (
+ SELECT c.deadline AS at FROM connect_sessions c WHERE c.workspace_id = $1 AND c.ended_at IS NULL
+ UNION ALL
+ SELECT greatest(c.retry_at, c.lease_until) FROM connect_sessions c WHERE c.workspace_id = $1 AND c.action <> ''
+ UNION ALL
+ SELECT greatest(c.ended_at + interval '7 days', c.lease_until) FROM connect_sessions c
+ WHERE c.workspace_id = $1 AND c.ended_at IS NOT NULL AND c.action = ''
+) due HAVING min(at) IS NOT NULL
+`
+
+func (q *Queries) ConnectSessionNext(ctx context.Context, workspaceID string) ([]time.Time, error) {
+	rows, err := q.db.Query(ctx, connectSessionNext, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []time.Time{}
+	for rows.Next() {
+		var at time.Time
+		if err := rows.Scan(&at); err != nil {
+			return nil, err
+		}
+		items = append(items, at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const connectSessionPage = `-- name: ConnectSessionPage :many
 SELECT workspace_id, id, app_id, user_id, external_user, connector, binding, state, reason, deadline, created_at, ended_at, epoch, narrowings, generation, link_hash, cookie_hash, code_hash, accepted_user, canonical, account_hash, action, lease_until, attempt, retry_at, failures, private_enc, private_wdek, private_kref, transient_enc, transient_wdek, transient_kref FROM connect_sessions WHERE workspace_id = $1 AND id > $2
  AND (ended_at IS NULL OR action <> '') ORDER BY id LIMIT $3
@@ -327,7 +420,7 @@ func (q *Queries) ConnectSessionSetBinding(ctx context.Context, binding json.Raw
 
 const connectSessionsEnd = `-- name: ConnectSessionsEnd :execrows
 UPDATE connect_sessions SET state = 'cancelled', reason = 'access_ended', ended_at = $1,
- action = CASE WHEN generation <> '0' THEN 'drop' ELSE action END, retry_at = $1,
+ action = CASE WHEN generation <> '0' OR action = 'begin' THEN 'drop' ELSE action END, retry_at = $1,
  transient_enc = NULL, transient_wdek = NULL, transient_kref = NULL, account_hash = NULL, canonical = ''
 WHERE workspace_id = $2 AND ended_at IS NULL
  AND ($3::text = '' OR user_id = $3)

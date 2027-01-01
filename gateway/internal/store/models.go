@@ -379,6 +379,7 @@ type BrokerConsent struct {
 	BrokerID    string
 	Run         int64
 	Number      int64
+	SignIns     json.RawMessage
 }
 
 type BrokerGroup struct {

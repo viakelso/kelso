@@ -241,6 +241,8 @@ type Querier interface {
 	// was dropped counts as a new run if it ever connects again.
 	BrokerRunsPrune(ctx context.Context, workspaceID string, brokerID string, keep int64, silentSecs float64) error
 	BrokerSeen(ctx context.Context, now time.Time, workspaceID string, iD string) error
+	// A new broker run must report before its old availability can be used.
+	BrokerSignInOffers(ctx context.Context, workspaceID string, brokerID string) ([]json.RawMessage, error)
 	BrokerStateDigest(ctx context.Context, stateDigest []byte, now time.Time, workspaceID string, iD string) error
 	// The browser host of any connection, null for one of a broker.
 	BrowserConnectionHost(ctx context.Context, workspaceID string, iD string) ([]*string, error)
@@ -521,11 +523,15 @@ type Querier interface {
 	ConfirmSpendUnconfirmed(ctx context.Context, arg ConfirmSpendUnconfirmedParams) (ConfirmChallenge, error)
 	// Forgets consumed tokens past their exp plus the skew (@before): such a token is refused as expired anyway.
 	ConfirmSweepTokens(ctx context.Context, workspaceID string, before time.Time) (int64, error)
+	// The session and its accepted account become visible in the same transaction. The caller holds its connection lock.
+	ConnectConnectionActivated(ctx context.Context, arg ConnectConnectionActivatedParams) (int64, error)
+	ConnectSessionByBinding(ctx context.Context, workspaceID string, brokerID string, connectionID string) ([]string, error)
 	ConnectSessionDue(ctx context.Context, workspaceID string, now time.Time) ([]string, error)
 	ConnectSessionFailing(ctx context.Context, workspaceID string) (bool, error)
 	ConnectSessionGet(ctx context.Context, workspaceID string, iD string) (ConnectSession, error)
 	ConnectSessionInsert(ctx context.Context, arg ConnectSessionInsertParams) error
 	ConnectSessionLock(ctx context.Context, workspaceID string, iD string) (ConnectSession, error)
+	ConnectSessionNext(ctx context.Context, workspaceID string) ([]time.Time, error)
 	ConnectSessionPage(ctx context.Context, workspaceID string, after string, lim int32) ([]ConnectSession, error)
 	ConnectSessionPrune(ctx context.Context, workspaceID string, before *time.Time, now time.Time) (int64, error)
 	ConnectSessionSave(ctx context.Context, arg ConnectSessionSaveParams) error
@@ -721,7 +727,7 @@ type Querier interface {
 	// The consents of the connections' credentials, as their brokers last reported them (40 Where it is decided). Every query runs
 	// inside store.WithWorkspace and also filters by @workspace_id.
 	// Takes the place of a broker's report, if it is later than the last one's. The caller holds the broker's row.
-	ConsentsReported(ctx context.Context, workspaceID string, brokerID string, run int64, number int64) ([]string, error)
+	ConsentsReported(ctx context.Context, arg ConsentsReportedParams) ([]string, error)
 	// approved → consumed, once, recording the family issued for it.
 	ConsumeDeviceAuthorization(ctx context.Context, arg ConsumeDeviceAuthorizationParams) (DeviceAuthorization, error)
 	ConsumeEnrolCode(ctx context.Context, now time.Time, workspaceID string, secretHash []byte) (EnrolCode, error)

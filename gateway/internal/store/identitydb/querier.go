@@ -264,6 +264,8 @@ type Querier interface {
 	PoolStoreSettle(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreState(ctx context.Context, state string, now time.Time, workspaceID string) error
 	PoolStoreWant(ctx context.Context, workspaceID string, poolID string, appID string, now time.Time) error
+	// broker_id is unique. The public OAuth state uses this as a locator, not as proof of a flow.
+	PoolStoreWorkspace(ctx context.Context, brokerID *string) (string, error)
 	// What the pool is still to be asked for.
 	PoolStoresOpen(ctx context.Context, poolID string) ([]PoolStore, error)
 	// The stores that their pool still has to make or remove.

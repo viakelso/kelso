@@ -1784,7 +1784,7 @@ func (q *Queries) ConnectionsStopLost(ctx context.Context, workspaceID string, b
 const managedConnections = `-- name: ManagedConnections :many
 SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, c.browsers_unknown, u.external_id::text AS external_id
 FROM connections c JOIN users u ON u.workspace_id = c.workspace_id AND u.id = c.owner_user_id
-WHERE c.workspace_id = $1 AND c.scope = 'personal' AND c.account_id IS NOT NULL AND u.external_id IS NOT NULL
+WHERE c.workspace_id = $1 AND c.scope = 'personal' AND c.status <> 'pending' AND c.account_id IS NOT NULL AND u.external_id IS NOT NULL
   AND ($2::text = '' OR u.external_id = $2) AND ($3::text = '' OR c.id = $3)
   AND c.id > $4::text
 ORDER BY c.id LIMIT $5

@@ -98,7 +98,7 @@ func (p *connectPool) Action(ctx context.Context, _ core.WorkspaceID, a managed.
 	}
 	f := p.sessions[a.Binding.Session]
 	if f == nil {
-		if a.Op != "staging.begin" {
+		if a.Op != "staging.begin" && (a.Op != "staging.drop" || a.Generation != 0) {
 			return managed.StagingResult{}, errors.New("no reservation")
 		}
 		p.next++

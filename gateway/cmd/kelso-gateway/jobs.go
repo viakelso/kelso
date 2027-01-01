@@ -37,6 +37,7 @@ const (
 	// managedJob finishes the managed workspaces whose creation or change of policy broke off, or that wait for their store.
 	managedJob  = "managed workspaces"
 	browsersJob = "browser sessions"
+	connectJob  = "connect sessions"
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -81,6 +82,13 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	var ensured sync.Map // the workspaces whose keys were completed since the start
 	var pruned sync.Map  // by workspace, the cut-off its log was last pruned to: searching it again would find nothing
 	all := []jobs.Job{
+		{Name: connectJob, Active: true, Delay: time.Second, Limit: 2, Timeout: time.Minute, MaxPause: 15 * time.Second,
+			Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+				if err := g.connect.Round(ctx, wsp); err != nil {
+					return 0, err
+				}
+				return g.connect.Next(ctx, wsp)
+			}},
 		logRounds(l),
 		{Name: watchJob, Active: true, Delay: events.EnforceInterval, MaxPause: events.EnforceInterval, Limit: 2, Timeout: slow,
 			Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {

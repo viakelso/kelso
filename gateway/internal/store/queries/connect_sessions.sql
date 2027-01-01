@@ -29,7 +29,7 @@ DELETE FROM connect_sessions WHERE workspace_id = @workspace_id AND ended_at < @
 -- name: ConnectSessionsEnd :execrows
 -- Durable cleanup belongs to the transaction that ends access. No network is needed.
 UPDATE connect_sessions SET state = 'cancelled', reason = 'access_ended', ended_at = @now,
- action = CASE WHEN generation <> '0' THEN 'drop' ELSE action END, retry_at = @now,
+ action = CASE WHEN generation <> '0' OR action = 'begin' THEN 'drop' ELSE action END, retry_at = @now,
  transient_enc = NULL, transient_wdek = NULL, transient_kref = NULL, account_hash = NULL, canonical = ''
 WHERE workspace_id = @workspace_id AND ended_at IS NULL
  AND (@user_id::text = '' OR user_id = @user_id)
@@ -68,3 +68,25 @@ WHERE workspace_id = @workspace_id AND id = @id AND transient_wdek = @old_wdek A
 
 -- name: RewrapConnectTransientLeft :one
 SELECT count(*) FROM connect_sessions WHERE workspace_id = @workspace_id AND transient_kref <> @keep;
+
+-- name: ConnectSessionByBinding :many
+SELECT id FROM connect_sessions WHERE workspace_id = @workspace_id
+ AND binding ->> 'broker' = @broker_id::text AND binding ->> 'connection' = @connection_id::text;
+
+-- name: ConnectConnectionActivated :execrows
+-- The session and its accepted account become visible in the same transaction. The caller holds its connection lock.
+UPDATE connections SET account_id = @account_id::text, account_label = @account_label::text,
+ account_id_steady = sqlc.narg(steady)::boolean, steady_account_id = @account_id::text, status = CASE WHEN status = 'pending' THEN 'active' ELSE status END,
+ health = 'ok', health_code = '', health_checked_at = @now, updated_at = @now
+WHERE workspace_id = @workspace_id AND id = @id AND owner_user_id = @owner::text AND broker_id = @broker::text
+ AND scope = 'personal' AND status IN ('pending', 'active') AND end_stop IS NULL;
+
+-- name: ConnectSessionNext :many
+SELECT min(at)::timestamptz AS at FROM (
+ SELECT c.deadline AS at FROM connect_sessions c WHERE c.workspace_id = @workspace_id AND c.ended_at IS NULL
+ UNION ALL
+ SELECT greatest(c.retry_at, c.lease_until) FROM connect_sessions c WHERE c.workspace_id = @workspace_id AND c.action <> ''
+ UNION ALL
+ SELECT greatest(c.ended_at + interval '7 days', c.lease_until) FROM connect_sessions c
+ WHERE c.workspace_id = @workspace_id AND c.ended_at IS NOT NULL AND c.action = ''
+) due HAVING min(at) IS NOT NULL;

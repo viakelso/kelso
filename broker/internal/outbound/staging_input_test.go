@@ -164,7 +164,7 @@ func TestSealedStagingAllowsFiveServiceTriesAndNoReplay(t *testing.T) {
 		if i < 4 {
 			changed := proto.Clone(submit).(*brokerv1.CredentialAction)
 			changed.StagingInput.Config = map[string]string{"host": "other.invalid"}
-			if _, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(changed), changed); grant.RefusalCode(err) != grant.RefusalBindingMismatch {
+			if _, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(changed), changed); grant.RefusalCode(err) != grant.RefusalBindingMismatch {
 				t.Fatalf("changed try configuration: %v", err)
 			}
 			submit.StagingInput.Sealed[0] ^= 1
@@ -210,17 +210,17 @@ func TestSealedStagingRestartResumesTheSameUnspentSession(t *testing.T) {
 	old := sealInput(t, w, key, a, begin, fakes.TelegramBotToken)
 	clock.Advance(12 * time.Minute)
 	m := reopenSealed(t, w, key, clock.Now)
-	_, err := m.ExecStaging(w.ctx, stagingUnsigned(old), old)
+	_, err := m.ExecStaging(w.ctx, w.stagingUnsigned(old), old)
 	if grant.RefusalCode(err) != brokerlocal.CodeEntryEnded {
 		t.Fatalf("old number: %v", err)
 	}
-	resume, err := m.ExecStaging(w.ctx, stagingUnsigned(a), a)
+	resume, err := m.ExecStaging(w.ctx, w.stagingUnsigned(a), a)
 	must(t, err)
 	if resume.Status != "begun" || resume.Generation != begin.Generation || resume.DeadlineMs != begin.DeadlineMs || resume.Input.TriesLeft != 5 || bytes.Equal(resume.Input.Number, begin.Input.Number) {
 		t.Fatalf("resumed attempt: %s", resume)
 	}
 	submit := sealInput(t, w, key, a, resume, fakes.TelegramBotToken)
-	result, err := m.ExecStaging(w.ctx, stagingUnsigned(submit), submit)
+	result, err := m.ExecStaging(w.ctx, w.stagingUnsigned(submit), submit)
 	must(t, err)
 	if result.Status != "staged" {
 		t.Fatalf("resumed submission: %s", result)

@@ -1130,12 +1130,20 @@ func splitState(s string) (string, string, bool) {
 // OAuthStateBegun reports whether state is one BeginConnectionOAuth handed out, on any instance, that still waits for
 // its callback. It spends nothing.
 func (a *Admin) OAuthStateBegun(ctx context.Context, state string) bool {
-	if _, _, ok := splitState(state); !ok {
+	brk, _, ok := splitState(state)
+	if !ok {
 		return false
+	}
+	scoped, err := a.oauthWorkspace(ctx, brk)
+	if err != nil {
+		return false
+	}
+	if scoped != a {
+		return scoped.OAuthStateBegun(ctx, state)
 	}
 	sh := sha256.Sum256([]byte(state))
 	begun := false
-	err := a.tx(ctx, func(q *store.Queries) (err error) {
+	err = a.tx(ctx, func(q *store.Queries) (err error) {
 		begun, err = q.OAuthFlowBegun(ctx, string(a.cfg.Workspace), sh[:], a.cfg.Clock.Now())
 		return err
 	})
@@ -1155,6 +1163,22 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	state := req.Params.State
 	brk, con, ok := splitState(state)
 	if !ok {
+		return nil, kelso.New(problem.OAuthStateUnknown, "")
+	}
+	scoped, err := a.oauthWorkspace(ctx, brk)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if scoped != a {
+		return scoped.OauthCallback(ctx, req)
+	}
+	// A staged flow belongs to the cookie-bound connect adapter, never ordinary oauth.complete.
+	var staged bool
+	if err = a.tx(ctx, func(q *store.Queries) error {
+		rows, e := q.ConnectSessionByBinding(ctx, string(a.cfg.Workspace), brk, con)
+		staged = len(rows) > 0
+		return e
+	}); err != nil || staged {
 		return nil, kelso.New(problem.OAuthStateUnknown, "")
 	}
 	code := ""
@@ -1504,4 +1528,21 @@ func (s *oauthStates) take(state string, now time.Time) (oauthFlow, bool) {
 	f, ok := s.m[state]
 	delete(s.m, state)
 	return f, ok && now.Before(f.exp)
+}
+
+// oauthWorkspace creates a fresh scoped adapter: its caches and locks never mix workspaces. Durable flow state is shared.
+func (a *Admin) oauthWorkspace(ctx context.Context, broker string) (*Admin, error) {
+	if a.cfg.OAuthWorkspace == nil {
+		return a, nil
+	}
+	wsp, err := a.cfg.OAuthWorkspace(ctx, core.BrokerID(broker))
+	if err != nil {
+		return nil, err
+	}
+	if wsp == "" || wsp == a.cfg.Workspace {
+		return a, nil
+	}
+	cfg := a.cfg
+	cfg.Workspace = wsp
+	return New(cfg)
 }

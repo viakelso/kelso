@@ -6,6 +6,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The managed Connect engine now uses the real pool staging protocol and schedules its retries and cleanup. Public OAuth
+  callbacks find the pool workspace, and accepted completion publishes the account transactionally. Connect API routes
+  remain unavailable while their browser adapter and managed-user integration are completed.
+
+- A managed sign-in can be cancelled even when its begin answer was lost, without reopening sign-in after access ends.
+  The broker accepts an unknown-number drop with the original binding and expires cancellations for never-begun attempts.
+
 - The managed-account session engine now keeps repeatable broker orders and transactional cleanup, with host-controlled
   return addresses and branding (`admin managing-apps connect-settings`). The public Connect routes remain unavailable
   until the browser and pool integration is complete. Ended attempts discard callback and unaccepted account data

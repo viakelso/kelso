@@ -340,3 +340,45 @@ func TestConnectRoundBoundAndFairRetry(t *testing.T) {
 		}
 	}
 }
+
+// The runtime must wake for a lease before a user's later deadline, then keep the accepted result only for its retention.
+func TestConnectNextSchedulesActionLeaseAndRetention(t *testing.T) {
+	w := newConnectWorld(t)
+	s := w.create()
+	next := func() time.Duration {
+		t.Helper()
+		d, err := w.engine.Next(t.Context(), w.workspace.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := next(); d != 10*time.Minute {
+		t.Fatalf("new link next round = %s", d)
+	}
+	cookie, state := w.start(s)
+	if d := next(); d != 10*time.Minute {
+		t.Fatalf("started next round = %s", d)
+	}
+	code := w.stage(s, cookie, state)
+	if _, err := w.engine.Complete(t.Context(), w.by, w.workspace.ID, s.ID, code, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	lease := w.clock.Now().Add(25 * time.Second)
+	w.fix.Exec(`UPDATE connect_sessions SET lease_until = $1 WHERE workspace_id = $2 AND id = $3`, lease, string(w.workspace.ID), s.ID)
+	if d := next(); d != 25*time.Second {
+		t.Fatalf("leased activation next round = %s", d)
+	}
+	w.clock.Advance(26 * time.Second)
+	w.run(s.ID)
+	if d := next(); d != 7*24*time.Hour {
+		t.Fatalf("completed retention next round = %s", d)
+	}
+	w.clock.Advance(7*24*time.Hour + time.Second)
+	if err := w.engine.Round(t.Context(), w.workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	if d := next(); d != 0 {
+		t.Fatalf("pruned session still schedules work in %s", d)
+	}
+}
