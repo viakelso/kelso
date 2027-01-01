@@ -6,6 +6,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
+  settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
+  no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
+  release, update all gateways of an installation together; running older and newer gateways together is not supported.
+
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
 
 ### Services
@@ -599,6 +604,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - A connection that was opened for changes on the broker's host before it had an account can't take its first one in the
   browser. The refusal (`widening_requires_local`) now names the command that connects it on that host, and the guides say
   the order: connect the account first.
+- A connection waiting to be adopted needs attention on Home and Health. It does not complete the first run's
+  connection, credential or permission-choice steps; Home links to its review before agents can use it.
 - Stop all gateways, and let their running calls end, before the migrations of this release run. An older gateway doesn't
   know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
   rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway
@@ -617,8 +624,7 @@ This will be the first public release. **There is no upgrade path from an instal
 - An approval says by name who asks: the device or agent, the person and the app, with their ids beneath. `kelso approvals
   list` and `show` quote each name with its kind outside the quotes and keep each ID separately, also with `--plain`.
   Agents and apps don't get the names.
-- A connection waiting to be adopted needs attention on Home and Health. It does not complete the first run's
-  connection, credential or permission-choice steps; Home links to its review before agents can use it.
+- Approval lists at a terminal leave out columns that are empty in every row. `--plain` keeps its fixed columns.
 - The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
