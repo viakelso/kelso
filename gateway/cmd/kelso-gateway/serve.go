@@ -806,7 +806,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Permissions: &taint.PermissionCache{Inner: rt, TTL: f.trustPermissionTTL, Clock: clock, Log: log}}
 	// The withheld store and content release (kelso.content.release@1).
 	if g.content, err = content.New(content.Config{Tx: st.WithWorkspace, Keys: km, Audit: alog, Approvals: apr,
-		Policy: tg.Policy(engine), Connections: conns, Taints: g.taint, Raise: g.taint, Filter: filter.New(), Clock: clock,
+		Policy: tg.Policy(engine), Connections: conns, Manifest: reg.Manifest, Taints: g.taint, Raise: g.taint, Filter: filter.New(), Clock: clock,
 		Log: log, Filters: contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		MaxResponse: g.hub.MaxResponse()}); err != nil { // the largest kept value follows the response size
 		return err

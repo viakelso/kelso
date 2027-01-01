@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -120,7 +121,7 @@ func maxTaintOf(a, b core.Taint) core.Taint {
 // prepared; only then are the events returned, so nothing is read without its taint. epoch, when not 0, is the
 // stream's: a newer stream makes the call fail with core.ErrStreamReplaced.
 func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.SessionID, id core.SubscriptionID,
-	from readFrom, limit int, epoch int64) (items []item, more bool, err error) {
+	from readFrom, limit int, epoch int64) (items []item, more bool, back []core.HeldBack, err error) {
 	wsp := p.Workspace
 	raise := core.TaintNone
 	may := verdicts{}
@@ -135,18 +136,22 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 		}
 		for _, src := range ask.sources {
 			v, err := s.cfg.Delivery.Deliverable(ctx, p, id, src)
+			if ke, ok := errors.AsType[*kelso.Error](err); ok && ke.Code == problem.ProviderRule {
+				may[src] = verdict{is: Hold, why: ke}
+				continue
+			}
 			may[src] = verdict{is: v, err: err}
 		}
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if len(items) > 0 && sess != "" && s.cfg.Taints != nil && raise != core.TaintNone {
 		if err := s.cfg.Taints.RaiseTo(ctx, wsp, sess, raise); err != nil {
-			return nil, false, queueInternal("raise reader session", err)
+			return nil, false, nil, queueInternal("raise reader session", err)
 		}
 	}
-	return items, more, nil
+	return items, more, may.heldBack(), nil
 }
 
 // verdicts are the DeliveryPolicy's answers of one deliver call, by source.
@@ -154,7 +159,21 @@ type verdicts map[core.SourceID]verdict
 
 type verdict struct {
 	is  Verdict
-	err error // fails the read only when the scan reaches an event of the source
+	err error        // fails the read only when the scan reaches an event of the source
+	why *kelso.Error // why it is held, when the reader is to hear it
+}
+
+// heldBack are the sources held for a reason that the reader is to hear. The policy was asked about them because events of them
+// are queued.
+func (vs verdicts) heldBack() []core.HeldBack {
+	var back []core.HeldBack
+	for src, v := range vs {
+		if v.why != nil {
+			back = append(back, core.HeldBack{Source: src, Code: v.why.Code, Detail: v.why.Detail})
+		}
+	}
+	slices.SortFunc(back, func(a, b core.HeldBack) int { return strings.Compare(string(a.Source), string(b.Source)) })
+	return back
 }
 
 // undecided ends deliverTx when it reaches a source event with no verdict yet; it has written nothing by then. The
@@ -621,7 +640,7 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 		if rd != nil {
 			from.begun = time.Now()
 		}
-		items, more, err := s.deliver(ctx, p, sess, id, from, limit, 0)
+		items, more, back, err := s.deliver(ctx, p, sess, id, from, limit, 0)
 		old := errors.Is(err, errOutdated)
 		if err != nil && !old {
 			return core.EventPage{}, err
@@ -650,7 +669,7 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 			items, more = nil, true
 		}
 		if len(items) > 0 || left <= 0 {
-			page := core.EventPage{Events: make([]json.RawMessage, len(items)), More: more}
+			page := core.EventPage{Events: make([]json.RawMessage, len(items)), More: more, HeldBack: back}
 			for i, it := range items {
 				page.Events[i] = it.body
 			}

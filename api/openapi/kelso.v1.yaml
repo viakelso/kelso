@@ -11239,6 +11239,19 @@ components:
         events: { type: array, items: { $ref: "#/components/schemas/Event" } }
         cursor: { type: string, pattern: "^cur_", description: Cursor after the last event; absent when there are none. }
         more: { type: boolean }
+        held_back:
+          type: array
+          items: { $ref: "#/components/schemas/EventsHeldBack" }
+          description: >-
+            Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The
+            events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+    EventsHeldBack:
+      type: object
+      required: [source, code, detail]
+      properties:
+        source: { type: string, pattern: "^src_" }
+        code: { type: string, description: "`provider_rule`: a rule of the service's provider keeps this reader off events read by its API." }
+        detail: { type: string, description: "The rule, whose it is, and what the person can do." }
     AckRequest:
       type: object
       required: [cursor]

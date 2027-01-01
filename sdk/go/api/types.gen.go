@@ -7468,7 +7468,20 @@ type EventPage struct {
 	// Cursor Cursor after the last event; absent when there are none.
 	Cursor *string `json:"cursor,omitempty"`
 	Events []Event `json:"events"`
-	More   bool    `json:"more"`
+
+	// HeldBack Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+	HeldBack *[]EventsHeldBack `json:"held_back,omitempty"`
+	More     bool              `json:"more"`
+}
+
+// EventsHeldBack defines model for EventsHeldBack.
+type EventsHeldBack struct {
+	// Code `provider_rule`: a rule of the service's provider keeps this reader off events read by its API.
+	Code string `json:"code"`
+
+	// Detail The rule, whose it is, and what the person can do.
+	Detail string `json:"detail"`
+	Source string `json:"source"`
 }
 
 // ExplainPrincipal Explain the call as if a caller with these attributes made it (a what-if): each one given replaces the caller's own in the descriptor the policy reads (principal.kind, .level, .app, .roles); the rest, and the call's description, stay the caller's. A consented app's calls are kind user with app set; an app's agents are kind agent with app set.

@@ -177,6 +177,9 @@ This will be the first public release. **There is no upgrade path from an instal
   until there is some. Such a rule also refuses a new watch of an agent, and says whose
   rule it is and what you can do. Without such a rule, which no connector has yet, nothing changes for the sources. A broker
   that has stored a source without an agent doesn't start any more with an older release.
+- A service's rule about AI agents also covers what kelso keeps for a while: events that wait in a queue, the answer of an approved
+  call, and withheld values. An agent doesn't get what came by the service's API once the rule holds, and hears whose rule it is and what
+  you can do. Events stay queued, and a page of events says so in `held_back`. Content from before the update counts as the API's.
 - Watches turn changes at a service into events, by polling and, where the service offers one, a stream. Apps read
   events from durable queues, by long-poll or server-sent events.
 - Watches on connections that share a service's rate limit share one budget in kelso: those of one GitHub user, and those

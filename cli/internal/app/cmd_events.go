@@ -90,6 +90,8 @@ type eventPage struct {
 	Events []json.RawMessage `json:"events"`
 	Cursor string            `json:"cursor,omitempty"`
 	More   bool              `json:"more"`
+	// HeldBack says of which sources events wait that this sign-in can't have, and why.
+	HeldBack []api.EventsHeldBack `json:"held_back,omitempty"`
 }
 
 func (inv *invocation) intFlag(name string) (int, bool) {
@@ -144,6 +146,9 @@ func runEventsList(ctx context.Context, inv *invocation) error {
 	}
 	if err := inv.print(page.Events, eventColumns); err != nil {
 		return err
+	}
+	for _, h := range page.HeldBack {
+		inv.note("events of %s are held back: %s", output.Clean(h.Source), output.Clean(h.Detail))
 	}
 	if page.Cursor != "" {
 		inv.note("cursor %s%s; acknowledge with `kelso events ack %s %s`", page.Cursor, moreNote(page.More), id, page.Cursor)

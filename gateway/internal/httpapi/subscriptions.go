@@ -244,6 +244,18 @@ func (r eventPageResponse) VisitListSubscriptionEventsResponse(w http.ResponseWr
 		buf.WriteString(`,"cursor":`)
 		buf.Write(c)
 	}
+	if len(r.page.HeldBack) > 0 {
+		back := make([]gen.EventsHeldBack, len(r.page.HeldBack))
+		for i, h := range r.page.HeldBack {
+			back[i] = gen.EventsHeldBack{Source: string(h.Source), Code: string(h.Code), Detail: h.Detail}
+		}
+		b, err := json.Marshal(back)
+		if err != nil {
+			return err
+		}
+		buf.WriteString(`,"held_back":`)
+		buf.Write(b)
+	}
 	buf.WriteByte('}')
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

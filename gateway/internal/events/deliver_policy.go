@@ -7,6 +7,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Deliverable implements DeliveryPolicy (23 Who sees what): an event of src goes to p only when p may run the
@@ -15,8 +16,9 @@ import (
 // connection. For a reader that can no longer see the connection, the kind or the op, or that the policy refuses, the event is
 // held: the watch may go on, or another access may read next. So it is where the policy has paused every watch of the
 // subscription on the source: the reader's own rights say nothing of those of the watch. One that is paused for anything else
-// holds nothing back. It is refused when the subscription has no watch on the source any more, or without the consent. Only
-// internal failures are errors.
+// holds nothing back. It is refused when the subscription has no watch on the source any more, or without the consent. So it is
+// under a rule of the service's provider that keeps the reader off what the API gave, with provider_rule as the error. Any other error
+// is an internal failure.
 func (s *Watches) Deliverable(ctx context.Context, p core.Principal, sub core.SubscriptionID, src core.SourceID) (Verdict, error) {
 	var rows []store.WatchArgsOfSourceRow
 	if err := s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) (err error) {
@@ -45,6 +47,10 @@ func (s *Watches) Deliverable(ctx context.Context, p core.Principal, sub core.Su
 			return Refuse, nil
 		}
 		return Hold, err
+	}
+	// The events were read by the API: what the service's provider says about who gets that holds for the reader too.
+	if rule := k.Manifest.Forbids(string(p.Use()), manifest.WayAPI, s.cfg.Clock.Now()); rule != nil {
+		return Hold, &kelso.Error{Code: problem.ProviderRule, Detail: core.SaysTo(rule, p)}
 	}
 	d, err := s.evaluate(ctx, p, con, k, r.Args, nil)
 	if err != nil {

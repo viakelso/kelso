@@ -555,7 +555,7 @@ func TestPausedByARule(t *testing.T) {
 }
 
 // Once a rule of the service holds, an agent's watch isn't created, and the refusal says whose rule it is and what the person can do.
-// One from before stays, and its source says why nothing comes; a watch without an agent isn't touched.
+// One from before stays, and its source says why nothing comes; what it read before waits, and a watch without an agent isn't touched.
 func TestAWatchUnderAProvidersRule(t *testing.T) {
 	w := newWorld(t)
 	w.activate(1)
@@ -563,7 +563,19 @@ func TestAWatchUnderAProvidersRule(t *testing.T) {
 	p, stated := w.device(false), w.device(true)
 	sub := w.subscription(p, "full")
 	before := w.mustCreate(p, sub, project42, "issue.updated")
+	may := func(r core.Principal) (Verdict, error) { return w.watches.Deliverable(w.ctx, r, sub, before.Source) }
+	if v, err := may(p); v != Allow || err != nil {
+		t.Fatalf("before the rule: %v %v", v, err)
+	}
 	w.clock.Advance(time.Hour)
+	if v, err := may(p); v != Hold || codeOf(err) != problem.ProviderRule || !strings.Contains(detailOf(err), "https://demo.example/terms") {
+		t.Errorf("what was read before, for an agent: %v %v", v, err)
+	}
+	asStated := p
+	asStated.WithoutAgent = true
+	if v, err := may(asStated); v != Allow || err != nil {
+		t.Errorf("without an agent: %v %v", v, err)
+	}
 	_, err := w.create(p, sub, map[string]any{"project": 43}, "issue.updated")
 	if codeOf(err) != problem.ProviderRule {
 		t.Fatalf("an agent's watch: %v", err)

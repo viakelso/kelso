@@ -1,6 +1,7 @@
 package content
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Released is the result of kelso.content.release@1, as the requester's wait returns it (ApprovalWait.internal).
@@ -126,8 +128,10 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 	var row store.WithheldGetRow
 	err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		var err error
-		row, err = s.lookup(ctx, q, wsp, string(id), a)
-		return err
+		if row, err = s.lookup(ctx, q, wsp, string(id), a); err != nil {
+			return err
+		}
+		return s.byRule(ctx, q, wsp, row.WithheldItem, p) // before anyone is asked to approve it
 	})
 	if err != nil {
 		return core.Approval{}, err
@@ -273,6 +277,9 @@ func (s *Service) Execute(ctx context.Context, q *store.Queries, a core.Approval
 	if w.ShreddedAt != nil || !now.Before(w.ExpiresAt) {
 		return nil, expired()
 	}
+	if err := s.byRule(ctx, q, wsp, w, core.Principal{Chain: a.Requester, WithoutAgent: a.Use == core.UseWithoutAgent}); err != nil {
+		return nil, err
+	}
 	var sp screenProfile
 	if err := errors.Join(json.Unmarshal(link.Requester, &sp.op), json.Unmarshal(link.Screen, &sp.conn)); err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "release profile")
@@ -323,6 +330,9 @@ func (s *Service) Release(ctx context.Context, q *store.Queries, wsp core.Worksp
 	if w.ShreddedAt != nil || !s.cfg.Clock.Now().Before(w.ExpiresAt) {
 		return nil, expired()
 	}
+	if err := s.byRule(ctx, q, wsp, w, core.Principal{}); err != nil { // nothing says for what use the owner is
+		return nil, err
+	}
 	// No request recorded who asks or the connection's rules: the connection's current rules screen the value, for
 	// an agent, and rules that can't be read refuse it (as at Execute, a short read of their own).
 	ref := core.ConnectionRef{ID: core.ConnectionID(w.ConnectionID)}
@@ -343,6 +353,29 @@ func (s *Service) Release(ctx context.Context, q *store.Queries, wsp core.Worksp
 		return nil, err
 	}
 	return json.RawMessage(out), nil
+}
+
+// byRule refuses p the value w if a rule of the service's provider keeps p off what came by the value's way. The value stays:
+// somebody else may ask for it, or p once its use is stated.
+func (s *Service) byRule(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, w store.WithheldItem, p core.Principal) error {
+	if s.cfg.Manifest == nil {
+		return kelso.Wrap(problem.Internal, errors.New("content: no manifests"), "")
+	}
+	cons, err := q.ConnectionGet(ctx, string(wsp), w.ConnectionID)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "the value's connection")
+	}
+	if len(cons) != 1 {
+		return notFound()
+	}
+	m, ok := s.cfg.Manifest(cons[0].Connector, int(cons[0].ConnectorMajor))
+	if !ok {
+		return kelso.Wrap(problem.Internal, errors.New("content: no manifest of "+cons[0].Connector), "")
+	}
+	if rule := m.Forbids(string(p.Use()), cmp.Or(deref(w.Way), manifest.WayAPI), s.cfg.Clock.Now()); rule != nil {
+		return &kelso.Error{Code: problem.ProviderRule, Detail: "the value was not released: " + core.SaysTo(rule, p)}
+	}
+	return nil
 }
 
 // release opens, screens, raises, deletes and audits, all in q's transaction; the caller has checked the owner

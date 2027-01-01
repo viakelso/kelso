@@ -1,0 +1,85 @@
+package content_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+// A withheld value keeps the way it was read. Under a provider's rule an agent can't ask for what the API gave, nor get what it
+// asked for before the rule began; the value stays. What a tool gave is released, and so is either to a program of which somebody
+// stated that no agent is behind it. A value from before kelso kept the way counts as the API's.
+func TestAReleaseFollowsAProvidersRule(t *testing.T) {
+	w := newWorld(t)
+	w.manifest.ProviderRules = []manifest.ProviderRule{{Use: grant.UseAgent, Way: manifest.WayTool, Provider: "Demo",
+		From: w.clock.Now().Add(time.Minute).Format(time.RFC3339), URL: "https://demo.example/terms"}}
+	put := func(way string) core.WithheldID {
+		t.Helper()
+		vals := w.filtered("the launch plans")
+		w.tx(func(q *store.Queries) error {
+			return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
+				Connection: w.con.Ref.ID, Way: way}, vals)
+		})
+		return core.WithheldID(vals[0].ID)
+	}
+	api, unknown, tool, asked := put(manifest.WayAPI), put(""), put(manifest.WayTool), put(manifest.WayAPI)
+	before, err := w.svc.Request(w.ctx, w.agent, asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.approve(before.ID)
+	w.clock.Advance(time.Minute)
+
+	says := func(what string, err error) {
+		t.Helper()
+		if code(err) != problem.ProviderRule {
+			t.Fatalf("%s: %v", what, err)
+		}
+		for _, s := range []string{"not released", "Demo's rule", "https://demo.example/terms"} {
+			if !strings.Contains(err.Error(), s) {
+				t.Errorf("%s: %q doesn't say %q", what, err, s)
+			}
+		}
+	}
+	_, err = w.p.ExecuteApproved(w.ctx, w.wsp, before.ID)
+	says("approved before the rule", err)
+	_, err = w.svc.Request(w.ctx, w.agent, api)
+	says("by the API", err)
+	_, err = w.svc.Request(w.ctx, w.agent, unknown)
+	says("the way isn't known", err)
+	if err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+		_, err := w.svc.Release(w.ctx, q, w.wsp, core.WithheldOwner{Session: w.agent.Session}, api)
+		return err
+	}); code(err) != problem.ProviderRule {
+		t.Errorf("to its owner: %v", err)
+	}
+	for _, id := range []core.WithheldID{api, unknown, asked} {
+		if !w.stored(id) {
+			t.Error("a refused value is gone")
+		}
+	}
+
+	stated := w.agent
+	stated.WithoutAgent = true
+	for name, c := range map[string]struct {
+		p  core.Principal
+		id core.WithheldID
+	}{"by a tool": {w.agent, tool}, "without an agent": {stated, api}} {
+		a, err := w.svc.Request(w.ctx, c.p, c.id)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		w.tokens.Stated = c.p.WithoutAgent
+		w.approve(a.ID)
+		if _, err := w.p.ExecuteApproved(w.ctx, w.wsp, a.ID); err != nil || w.stored(c.id) {
+			t.Errorf("%s: %v, still stored %v", name, err, w.stored(c.id))
+		}
+	}
+}
