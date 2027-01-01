@@ -357,3 +357,43 @@ func TestAssertionDisabledUserDoesNotCount(t *testing.T) {
 	fix.Exec(`UPDATE users SET status = 'active' WHERE workspace_id = $1 AND id = $2`, wsp, user)
 	p.asserted(wsp, "u1")
 }
+
+// A stop refuses a managed user's token temporarily; starting the app must admit that exact token again.
+func TestAssertionTokenWorksAgainAfterStop(t *testing.T) {
+	p, wsp, _ := assertingProduct(t)
+	token := p.asserted(wsp, "u1")
+	get := func() answer {
+		nonce, err := p.tokens.DPoPNonce(t.Context(), core.WorkspaceID(wsp))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := p.signed(token.Access, http.MethodGet, "/v1/catalog", "")
+		req.Header.Set("DPoP", p.dpop.proof(t, http.MethodGet, gwOrigin+"/v1/catalog", nonce, token.Access))
+		return p.serve(req)
+	}
+	get().is(t, "before stop", http.StatusOK, "")
+	if _, err := p.reg.Stop(t.Context(), p.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	get().is(t, "stopped", http.StatusForbidden, "app_stopped")
+	if _, err := p.reg.Start(t.Context(), p.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	get().is(t, "started", http.StatusOK, "")
+}
+
+// A malformed assertion must tell a product that repeating the same request cannot help.
+func TestAssertionRefusalsCannotPassUnchanged(t *testing.T) {
+	p, wsp, _ := assertingProduct(t)
+	a := p.form(p.dpop, "/oauth2/token", p.assertionForm(p.auth("a1", nil), p.assertion(wsp, "u1", "a1", map[string]any{"aud": "https://wrong.example"})))
+	a.is(t, "wrong audience", http.StatusBadRequest, "assertion_invalid")
+	var body struct {
+		CanPass *bool `json:"can_pass"`
+	}
+	if err := json.Unmarshal(a.body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.CanPass == nil || *body.CanPass {
+		t.Fatal("malformed assertion needs explicit can_pass:false")
+	}
+}

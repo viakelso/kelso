@@ -1,0 +1,72 @@
+{
+  "args": {
+    "channel": "D0KELSODM1",
+    "since": "2026-01-01T00:00:00Z",
+    "until": "2026-01-16T00:00:00Z"
+  },
+  "input": {
+    "channel": "D0KELSODM1",
+    "since": "2026-01-01T00:00:00Z",
+    "until": "2026-01-16T00:00:00Z"
+  },
+  "op": "slack.channel.activity.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "covered_until": "2026-01-15T09:28:00Z",
+      "items": [],
+      "not_covered": [
+        {
+          "what": "deletions"
+        },
+        {
+          "what": "edits"
+        },
+        {
+          "what": "retention"
+        },
+        {
+          "kinds": [
+            "files",
+            "canvases",
+            "reactions",
+            "attachments",
+            "blocks"
+          ],
+          "what": "other_content"
+        }
+      ],
+      "place": {
+        "id": "D0KELSODM1",
+        "type": "slack.channel"
+      },
+      "resume": "kv1.eyJ1IjoiMjAyNi0wMS0xNVQwOToyODowMFoifSM9Ys-rG2bl_YGeDMukbFAp4B5tHg7jG6JmM_CRNEZI",
+      "since": "2026-01-01T00:00:00Z",
+      "threads_from": "2025-10-03T00:00:00Z",
+      "until": "2026-01-15T09:28:00Z"
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.history?channel=D0KELSODM1&latest=1759449600.000000&limit=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.history?channel=D0KELSODM1&latest=1767225600.000000&limit=100&oldest=1759449599.999999"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://slack.com/api/conversations.history?channel=D0KELSODM1&latest=1768469280.000000&limit=100&oldest=1767225599.999999"
+    }
+  ],
+  "summary": "Read the activity of Slack channel D0KELSODM1",
+  "targets": {
+    "channel": [
+      "D0KELSODM1"
+    ]
+  }
+}
