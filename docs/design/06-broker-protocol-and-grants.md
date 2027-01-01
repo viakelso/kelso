@@ -200,6 +200,13 @@ sequenceDiagram
   the join command the admin copies names both: `kelso-broker join --gateway … --gateway-identity kelso-gw:… --trust-bundle-hash
   … --token …`. `RegisterResult.group_config` is the dCBOR `group-config` of `api/cddl/broker-local.cddl`:
   `{v: 1, group: "bgr_…"}`.
+- **Who lets a broker in is read when it counts.** When a join token is made through the API and when a broker is
+  approved, the gateway reads in that same transaction whether the person behind the request is still an active member
+  with the right to manage brokers. What their session or token was given when the request arrived doesn't count. The
+  host's own commands (`kelso-gateway admin join-token`, `approve-broker`) act for the gateway's operator and are not
+  read this way. A group that lets brokers in by themselves does so only while whoever made the token may still manage
+  brokers when the broker registers; otherwise the broker waits for an approval, as in any other group. That holds for a token from the host's command too,
+  whose maker is the configured owner.
 - **A broker pool's token is of its own kind** ([37](37-managed-workspaces.md#pool-and-gateway)). A pool says in `Register`
   that it is one (`pool`). It will hold the accounts of many workspaces, so only the gateway's operator makes such a token and
   approves the pool, both on the gateway's host (`kelso-gateway admin broker-pools`). A token for a broker never lets a pool in, nor the other way round, and the refusal doesn't use it up. A pool

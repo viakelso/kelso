@@ -155,7 +155,7 @@ func TestJoinTokenOfAnotherWorkspace(t *testing.T) {
 	w := newWorld(t)
 	o := w.second()
 	b := newBroker(t)
-	jt, err := w.hub.NewJoinToken(w.ctx, o.wsp, "default", o.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, o.wsp, "default", o.owner, time.Hour, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +644,7 @@ func (b *together) Locate(ctx context.Context, kind store.LocatorKind, id string
 // Two gateways that start at once on an installation with join tokens from before locators both start.
 func TestTwoStartsAtOnce(t *testing.T) {
 	w := newWorld(t)
-	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +674,7 @@ func TestUpdateInTheMiddleOfAJoin(t *testing.T) {
 	w := newWorld(t)
 	token := func() tunnelhub.IssuedJoinToken {
 		t.Helper()
-		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

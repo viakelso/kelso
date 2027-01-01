@@ -35,7 +35,7 @@ func TestApproversAtJoinWelcomeAndState(t *testing.T) {
 	}
 
 	b := newBroker(t)
-	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

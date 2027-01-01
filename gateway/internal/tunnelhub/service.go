@@ -956,11 +956,27 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 	var row store.Broker
 	var group string
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		// The order of the locks is the maker's row, for a group that lets brokers in (store.HoldMember), the broker, then
+		// the token, as for a browser host.
+		maker, err := q.JoinTokenMaker(ctx, string(wsp), tok.ID)
+		if err != nil {
+			return err
+		}
+		if len(maker) != 1 {
+			return denied
+		}
+		if _, err := store.HoldMember(ctx, q, string(wsp), maker[0]); err != nil {
+			return err
+		}
+		bs, err := q.BrokerGetForUpdate(ctx, string(wsp), string(brk))
+		if err != nil {
+			return err
+		}
 		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
 		if err != nil {
 			return err
 		}
-		if len(toks) != 1 || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 {
+		if len(toks) != 1 || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 || toks[0].CreatedBy != maker[0] {
 			return denied
 		}
 		t := toks[0]
@@ -976,10 +992,6 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		}
 		if subtle.ConstantTimeCompare(t.TrustBundleHash, bundleHash) != 1 {
 			return connect.NewError(connect.CodeFailedPrecondition, errors.New("the gateway keys changed since the token was created; create a new join token"))
-		}
-		bs, err := q.BrokerGet(ctx, string(wsp), string(brk))
-		if err != nil {
-			return err
 		}
 		if len(bs) == 1 {
 			row = bs[0]
@@ -1023,7 +1035,18 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		}
 		status := "pending"
 		if gs[0].AutoApprove && gs[0].RequiredAssurance == "none" {
-			status = "active"
+			// Such a group lets a broker in on the word of whoever made its token, who must still be a member who may
+			// manage brokers. Otherwise it waits for an approval, as in any other group.
+			ok, err := store.HoldsNow(ctx, q, string(wsp), t.CreatedBy, store.PermBrokersManage)
+			if err != nil {
+				return err
+			}
+			if ok {
+				status = "active"
+			} else {
+				h.cfg.Log.InfoContext(ctx, "a broker waits for an approval: whoever made its join token may no longer manage brokers",
+					"workspace", string(wsp), "broker", string(brk), "join_token", tok.ID)
+			}
 		}
 		claims, _ := json.Marshal(hostClaims(m.GetHostClaims()))
 		row, err = q.BrokerInsert(ctx, store.BrokerInsertParams{WorkspaceID: string(wsp), ID: string(brk), GroupID: group,
@@ -1145,7 +1168,9 @@ type IssuedJoinToken struct {
 }
 
 // NewJoinToken creates a single-use join token for a broker group of the workspace, committing to its current trust bundle.
-func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group string, by core.PrincipalID, ttl time.Duration) (IssuedJoinToken, error) {
+// may, when not nil, runs first in the same transaction: an error from it refuses the token.
+func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group string, by core.PrincipalID, ttl time.Duration,
+	may func(*store.Queries) error) (IssuedJoinToken, error) {
 	if ttl <= 0 || ttl > MaxJoinTokenTTL {
 		ttl = MaxJoinTokenTTL
 	}
@@ -1157,6 +1182,11 @@ func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group stri
 	out, secretHash := newJoinToken(now.Add(ttl), bundleHash)
 	id := out.ID
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		if may != nil {
+			if err := may(q); err != nil {
+				return err
+			}
+		}
 		gs, err := q.BrokerGroupGet(ctx, string(wsp), group)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")

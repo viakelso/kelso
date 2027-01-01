@@ -282,7 +282,7 @@ func TestAKeyIsABrokersOrAHosts(t *testing.T) {
 	if _, err := w.registerHost(broker, w.hostToken(tunnelhub.HostToken{Name: "other"})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Errorf("a broker's key as a host: %v", err)
 	}
-	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

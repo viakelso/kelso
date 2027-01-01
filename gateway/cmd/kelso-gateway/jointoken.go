@@ -81,7 +81,7 @@ func mintJoinToken(ctx context.Context, db *store.Store, idn *store.Identity, km
 	if err != nil {
 		return hostJoinToken{}, fmt.Errorf("broker group: %w", err)
 	}
-	tok, err := hub.NewJoinToken(ctx, cfg.Workspace, defaultBrokerGroup, by, ttl)
+	tok, err := hub.NewJoinToken(ctx, cfg.Workspace, defaultBrokerGroup, by, ttl, nil)
 	if err != nil {
 		return hostJoinToken{}, err
 	}

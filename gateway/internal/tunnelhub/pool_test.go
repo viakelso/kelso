@@ -80,7 +80,7 @@ func (p *poolWorld) token(t testing.TB, pool bool) string {
 	if pool {
 		tok, err = p.hub.NewPoolToken(p.ctx, p.wsp, time.Hour)
 	} else {
-		tok, err = p.hub.NewJoinToken(p.ctx, p.wsp, "default", p.owner, time.Hour)
+		tok, err = p.hub.NewJoinToken(p.ctx, p.wsp, "default", p.owner, time.Hour, nil)
 	}
 	if err != nil {
 		t.Fatal(err)

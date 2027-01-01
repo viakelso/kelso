@@ -339,7 +339,9 @@ func (a *Admin) CreateJoinToken(ctx context.Context, req gen.CreateJoinTokenRequ
 			return nil, kelso.New(problem.InvalidInput, "ttl: a Go duration up to 1h")
 		}
 	}
-	tok, err := a.cfg.Hub.NewJoinToken(ctx, a.cfg.Workspace, req.Group, p.ID, ttl)
+	tok, err := a.cfg.Hub.NewJoinToken(ctx, a.cfg.Workspace, req.Group, p.ID, ttl, func(q *store.Queries) error {
+		return a.managesBrokersNow(ctx, q, p)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -504,6 +506,9 @@ func (a *Admin) ApproveBroker(ctx context.Context, req gen.ApproveBrokerRequestO
 	}
 	var b store.Broker
 	err = a.tx(ctx, func(q *store.Queries) error {
+		if err := a.managesBrokersNow(ctx, q, p); err != nil {
+			return err
+		}
 		if b, err = ApprovePending(ctx, q, a.cfg.Workspace, req.Broker, req.Body.Sas, "", p.ID, a.now()); err != nil {
 			return err
 		}
@@ -514,6 +519,23 @@ func (a *Admin) ApproveBroker(ctx context.Context, req gen.ApproveBrokerRequestO
 	}
 	a.changed(ctx, brokerStates(b.ID))
 	return gen.ApproveBroker200JSONResponse(a.brokerView(b, false)), nil
+}
+
+// errNoBrokersNow refuses a person who may no longer manage brokers, as the workspace records them now.
+var errNoBrokersNow = kelso.New(problem.LevelRequired, "whoever lets a broker in must still be an active member who may manage brokers")
+
+// managesBrokersNow refuses, in q's transaction, unless the person behind p is still an active member with
+// brokers.manage. What their session or token said when the request arrived doesn't count: a right taken away since
+// must not let a machine in.
+func (a *Admin) managesBrokersNow(ctx context.Context, q *store.Queries, p core.Principal) error {
+	ok, err := store.HoldsNow(ctx, q, string(a.cfg.Workspace), string(p.Root()), store.PermBrokersManage)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if !ok {
+		return errNoBrokersNow
+	}
+	return nil
 }
 
 // ApprovePending approves broker id of wsp in q's transaction, for by: the one check of a broker's approval, for the
