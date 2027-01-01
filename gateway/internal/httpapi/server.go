@@ -106,6 +106,10 @@ type Config struct {
 	Managing          ManagingTokens
 	ManagingApps      ManagingApps
 	ManagedWorkspaces ManagedWorkspaces
+	// Connect keeps the connect sessions, and ConnectSessionOf finds the one an OAuth state was made for (empty for any other
+	// state). Optional: without them connecting answers internal and the page shows nothing.
+	Connect          ConnectSessions
+	ConnectSessionOf func(ctx context.Context, state string) (core.WorkspaceID, string, error)
 	// BackupDays is how long the operator keeps backups of the stores, of their keys or of the database; nil: they say nothing.
 	BackupDays *int
 	// Refusals appends an audit entry for a request refused before the pipeline (EventRequestRefused), in its own
@@ -298,10 +302,8 @@ func (s *Server) register(set *routes.Set, classes map[string]openapi.WorkspaceC
 				s.writeError(w, r, err)
 			},
 		})
-	router := documented{set, classes}
-	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseRouter: router,
+	gen.HandlerWithOptions(strict, gen.StdHTTPServerOptions{BaseRouter: documented{set, classes},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) { s.requestError(w, r, err) }})
-	s.refuseNotBuilt(router)
 }
 
 // Handler returns the API as an http.Handler: the generated routes with authentication, the CSRF check for browser
@@ -513,7 +515,7 @@ var authOf = map[string]opAuth{
 var scopeOf = sync.OnceValues(func() (map[string][]string, error) { return scopesOf(openapi.Spec) })
 
 // scopesOf reads the x-kelso-scopes of spec, by handler name, the non-empty lists only. Every operation that needs
-// a principal (not in authOf) must have one, and no other may. An operation that isn't built has no handler to guard.
+// a principal (not in authOf) must have one, and no other may.
 func scopesOf(spec []byte) (map[string][]string, error) {
 	ops, err := openapi.Operations(spec)
 	if err != nil {
@@ -521,9 +523,6 @@ func scopesOf(spec []byte) (map[string][]string, error) {
 	}
 	out := map[string][]string{}
 	for _, o := range ops {
-		if o.NotBuilt {
-			continue
-		}
 		_, open := authOf[handlerName(o.ID)]
 		switch {
 		case !open && !o.HasScopes:

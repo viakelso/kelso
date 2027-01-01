@@ -1,0 +1,332 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base64"
+	"html/template"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+	"viakelso.com/kelso/gateway/internal/managed"
+)
+
+// The page of a connect session (37 Connect): a managing app sends its customer's browser here, and gets it back. The
+// workspace in the address only says where to look; the link, and after Start the browser's cookie, decide. A GET changes
+// nothing, except the service's own redirect to /oauth/callback, which needs the cookie and the broker's state.
+const (
+	ConnectPagePath = "/connect/{ws}/{session}"
+	ConnectLinkPath = ConnectPagePath + "/{link}"
+	connectPrefix   = "/connect/"
+
+	// ConnectCookie names one browser to this page. Nothing is stored for it, and no session keeps it: see connectBrowser.
+	ConnectCookie = "__Host-kelso-connect"
+)
+
+// connectWait is how soon a page that waits for kelso looks again.
+const connectWait = 2 * time.Second
+
+var (
+	//go:embed connect_page.html
+	connectHTML string
+	//go:embed connect_page.css
+	connectCSS string
+
+	connectTemplate  = template.Must(template.New("connect").Parse(connectHTML))
+	connectBrowserID = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+)
+
+// ProtectConnectPage sets the page's headers before anything else can answer a request for it, such as the guard of the
+// request bodies.
+func ProtectConnectPage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, connectPrefix) {
+			connectHeaders(w.Header(), "'none'")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// form-action has to allow every https address: browsers apply it to where the answer to a form leads as well, and Start
+// leads to the service, Back to the product.
+func connectHeaders(h http.Header, style string) {
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src "+style+"; img-src data:; form-action 'self' https:; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+}
+
+// connectTry is one request's session, and the browser as that session knows it; cookie is empty for a browser without one.
+type connectTry struct {
+	wsp      core.WorkspaceID
+	id, link string
+	cookie   string
+}
+
+func (t connectTry) path() string { return connectPrefix + string(t.wsp) + "/" + t.id }
+
+// connectBrowser is what a session learns of the browser's cookie: enough to know it again, never that another session has
+// the same browser.
+func connectBrowser(r *http.Request, wsp core.WorkspaceID, id string) string {
+	c, err := r.Cookie(ConnectCookie)
+	if err != nil || !connectBrowserID.MatchString(c.Value) {
+		return ""
+	}
+	h := sha256.Sum256([]byte("kelso connect browser\n" + c.Value + "\n" + string(wsp) + "\n" + id))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+// sameOrigin reports a form sent from this origin. Under no-referrer a browser sends Origin: null with it, so
+// Sec-Fetch-Site decides where there is one.
+func (s *Server) sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "same-origin" && (origin == "" || origin == "null" || origin == s.cfg.PublicOrigin)
+	}
+	return origin == s.cfg.PublicOrigin
+}
+
+// ConnectPage serves ConnectPagePath and ConnectLinkPath.
+func (s *Server) ConnectPage() http.Handler {
+	return s.capture(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t := connectTry{wsp: core.WorkspaceID(r.PathValue("ws")), id: r.PathValue("session"), link: r.PathValue("link")}
+		if s.cfg.Connect == nil || ids.Check(ids.PrefixWorkspace, string(t.wsp)) != nil || ids.Check(ids.PrefixConnectSession, t.id) != nil {
+			connectGone.write(w)
+			return
+		}
+		t.cookie = connectBrowser(r, t.wsp, t.id)
+		switch r.Method {
+		case http.MethodGet, http.MethodHead:
+			s.connectGet(r, t).write(w)
+		case http.MethodPost:
+			s.connectPost(r, t).write(w)
+		default:
+			w.Header().Set("Allow", "GET, HEAD, POST")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	}))
+}
+
+func (s *Server) connectGet(r *http.Request, t connectTry) connectShown {
+	ctx := r.Context()
+	p, err := s.cfg.Connect.View(ctx, t.wsp, t.id, t.cookie)
+	switch {
+	case err == nil && t.link != "": // the same browser with the used link: a reload, or the back button
+		return connectTo(t.path())
+	case err == nil:
+		return connectStatus(p)
+	case kelso.CodeOf(err) != problem.NotFound:
+		return s.connectFailed(ctx, r, err)
+	case t.link == "":
+		return connectStranger
+	}
+	return s.connectStart(r, t, "")
+}
+
+// connectStart is the page of a link nobody used yet.
+func (s *Server) connectStart(r *http.Request, t connectTry, note string) connectShown {
+	p, err := s.cfg.Connect.Page(r.Context(), t.wsp, t.id, t.link)
+	if kelso.CodeOf(err) == problem.NotFound {
+		return connectGone
+	}
+	if err != nil {
+		return s.connectFailed(r.Context(), r, err)
+	}
+	return connectShown{status: http.StatusOK, newCookie: t.cookie == "", page: connectFirst(p, note)}
+}
+
+func (s *Server) connectPost(r *http.Request, t connectTry) connectShown {
+	ctx := r.Context()
+	if !s.sameOrigin(r) {
+		return connectShown{status: http.StatusForbidden, page: connectPage{Title: "Nothing was changed",
+			Text: []string{"This request didn't come from this page. Go back to the product you came from and start again there."}}}
+	}
+	do := r.PostFormValue("do")
+	if t.cookie == "" {
+		if t.link == "" {
+			return connectStranger
+		}
+		return s.connectStart(r, t, "Your browser didn't keep this page's cookie, so nothing was started. Please press the button again. If you see this again, allow cookies for this page first.")
+	}
+	var p managed.ConnectPage
+	var err error
+	switch do {
+	case "start":
+		if t.link == "" {
+			return connectTo(t.path())
+		}
+		if err = s.cfg.Connect.Start(ctx, t.wsp, t.id, t.link, t.cookie); err != nil {
+			break
+		}
+		s.cfg.Connect.Settle(ctx, t.wsp, t.id)
+		if p, err = s.cfg.Connect.View(ctx, t.wsp, t.id, t.cookie); err == nil && p.AuthorizeURL != "" {
+			return connectTo(p.AuthorizeURL)
+		}
+	case "back":
+		p, err = s.cfg.Connect.Back(ctx, t.wsp, t.id, t.link, t.cookie)
+	case "return":
+		p, err = s.cfg.Connect.RetryReturn(ctx, t.wsp, t.id, t.cookie)
+		if kelso.CodeOf(err) == problem.ConnectCodeInvalid { // ended, or the product has the code already
+			p, err = s.cfg.Connect.Browser(ctx, t.wsp, t.id, t.cookie)
+		}
+	}
+	switch {
+	case err == nil && p.ReturnURL != "":
+		return connectTo(p.ReturnURL)
+	case err == nil:
+		return connectTo(t.path())
+	case kelso.CodeOf(err) == problem.WorkspaceCreating: // the link's page waits for it
+		return connectTo(t.path() + "/" + url.PathEscape(t.link))
+	case kelso.CodeOf(err) != problem.NotFound:
+		return s.connectFailed(ctx, r, err)
+	case t.link == "":
+		return connectStranger
+	}
+	return connectGone
+}
+
+// connectReturned takes the service's redirect for a connect session: on to the product, or to the session's page when the
+// person has to read something first.
+func (s *Server) connectReturned(ctx context.Context, wsp core.WorkspaceID, id string, in gen.OauthCallbackParams) connectShown {
+	ri := info(ctx)
+	t := connectTry{wsp: wsp, id: id, cookie: connectBrowser(ri.r, wsp, id)}
+	c := s.cfg.Connect
+	_, err := c.View(ctx, t.wsp, t.id, t.cookie)
+	if kelso.CodeOf(err) == problem.NotFound {
+		// Broker and connection ids are no secret: a made-up state is limited like any other.
+		if ok, wait := s.callbacksAll.allow(netip.Addr{}, s.now()); !ok {
+			return connectBusy(wait)
+		}
+		return connectStranger
+	}
+	if err != nil {
+		return s.connectFailed(ctx, ri.r, err)
+	}
+	refused := ""
+	if in.Error != nil {
+		refused = connectRefused(*in.Error)
+	}
+	// Not found: no answer to what the session waits for now, such as a reload of an earlier one. The page says where it stands.
+	if err = c.Callback(ctx, t.wsp, t.id, t.cookie, in.State, str(in.Code), str(in.Iss), refused); kelso.CodeOf(err) == problem.NotFound {
+		return connectTo(t.path())
+	}
+	if err != nil {
+		return s.connectFailed(ctx, ri.r, err)
+	}
+	c.Settle(ctx, t.wsp, t.id)
+	p, err := c.View(ctx, t.wsp, t.id, t.cookie)
+	if err == nil && p.Notice == "" {
+		p, err = c.Browser(ctx, t.wsp, t.id, t.cookie)
+	}
+	if err != nil {
+		return s.connectFailed(ctx, ri.r, err)
+	}
+	if p.ReturnURL != "" {
+		return connectTo(p.ReturnURL)
+	}
+	return connectTo(t.path())
+}
+
+// connectRefused is the session's reason for an error the service sent instead of a code.
+func connectRefused(code string) string {
+	switch ProviderErrorReason(code) {
+	case ReasonAccessDenied:
+		return "declined"
+	case ReasonAppBlocked:
+		return "service_refused"
+	case ReasonRedirectMismatch, ReasonInvalidScope, ReasonClientUnknown:
+		return "setup_error"
+	}
+	return "service_unavailable"
+}
+
+// connectShown is what the page answers: a redirect, or a page.
+type connectShown struct {
+	status    int
+	to        string
+	page      connectPage
+	newCookie bool
+}
+
+func connectTo(to string) connectShown { return connectShown{status: http.StatusSeeOther, to: to} }
+
+// VisitOauthCallbackResponse lets the OAuth callback answer with the page.
+func (a connectShown) VisitOauthCallbackResponse(w http.ResponseWriter) error {
+	a.write(w)
+	return nil
+}
+
+func (a connectShown) write(w http.ResponseWriter) {
+	h := w.Header()
+	style := connectStyle(a.page.Brand.Accent)
+	sum := sha256.Sum256([]byte(style))
+	connectHeaders(h, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+	if a.to != "" {
+		h.Set("Location", a.to)
+		w.WriteHeader(a.status)
+		return
+	}
+	a.page.Style = template.CSS(style) //nolint:gosec // our own sheet and a checked colour
+	if len(a.page.Brand.Logo) > 0 {
+		a.page.Logo = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(a.page.Brand.Logo)) //nolint:gosec // our own PNG
+	}
+	var b bytes.Buffer
+	if err := connectTemplate.Execute(&b, a.page); err != nil {
+		http.Error(w, "page unavailable", http.StatusInternalServerError)
+		return
+	}
+	if a.newCookie {
+		var id [32]byte
+		if _, err := rand.Read(id[:]); err == nil {
+			http.SetCookie(w, &http.Cookie{Name: ConnectCookie, Value: base64.RawURLEncoding.EncodeToString(id[:]), Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		}
+	}
+	if a.page.Wait {
+		h.Set("Refresh", strconv.Itoa(int(connectWait/time.Second)))
+	}
+	if a.page.retryAfter > 0 {
+		h.Set("Retry-After", strconv.Itoa(*seconds(a.page.retryAfter)))
+	}
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(a.status)
+	_, _ = b.WriteTo(w)
+}
+
+var accentValue = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// connectStyle is the page's sheet with the product's colour, under white or dark text, whichever is easier to read on it.
+func connectStyle(accent string) string {
+	if !accentValue.MatchString(accent) {
+		accent = "#1f4e8c"
+	}
+	rgb, _ := strconv.ParseUint(accent[1:], 16, 32)
+	on := "#ffffff"
+	if 299*(rgb>>16)+587*(rgb>>8&0xff)+114*(rgb&0xff) > 140*1000 {
+		on = "#000000"
+	}
+	return ":root { color-scheme: light dark; --accent: " + accent + "; --on-accent: " + on + "; }\n" + connectCSS
+}
+
+// connectFailed is the page for a moment in which kelso can't say; nothing was used up.
+func (s *Server) connectFailed(ctx context.Context, r *http.Request, err error) connectShown {
+	if kelso.CodeOf(err) != problem.CheckUnavailable {
+		s.cfg.Log.ErrorContext(ctx, "internal error", "method", r.Method, "path", connectPrefix+"…", "err", err)
+	}
+	return connectShown{status: http.StatusServiceUnavailable, page: connectPage{Title: "This page can't answer right now",
+		Text: []string{"Please reload this page in a moment. If it stays like this, go back to the product you came from and start again there."}}}
+}

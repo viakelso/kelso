@@ -88,7 +88,7 @@ var Routes = kinds(map[Kind][]string{
 		// A wait hands out the result of a call or nothing, and a list or a key may have nothing either; a stream counts when it opens and at each check; a file, once its
 		// bytes are on their way.
 		`WaitApproval GetIdempotencyKey ListApprovals StreamSubscription FetchFile`,
-		// Not built yet (37). Some of them change nothing when repeated, so each has to say.
+		// The management routes (37): a managing app is no principal, so nobody's access is used.
 		`
 		CreateManagedWorkspace UpdateManagedWorkspace DeleteManagedWorkspace SuspendManagedWorkspace
 		ResumeManagedWorkspace RestoreManagedWorkspace PutManagedUser DeleteManagedUser CreateConnectSession

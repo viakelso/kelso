@@ -65,7 +65,7 @@ type Ceiling struct {
 	WithoutGrace bool              `json:"without_grace"`
 }
 
-// SignIn is one sign-in at the service. Result is ok, declined, service_refused, service_unavailable, setup_error, or
+// SignIn is one sign-in at the service. Result is ok, declined, service_refused, service_unavailable, refresh_required, setup_error, or
 // kelso_error when kelso itself fails.
 type SignIn struct {
 	Result  string `json:"result"`

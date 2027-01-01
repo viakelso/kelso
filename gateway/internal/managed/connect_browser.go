@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"slices"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -12,17 +14,27 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
-// ConnectPage is private browser state. The HTTP adapter must enforce same-origin POSTs, a Secure HttpOnly
-// SameSite=Lax session cookie, no-store, no-referrer, frame-ancestors 'none' and locally served assets.
-// None of these methods is a product API route; those routes continue to answer 501 until the adapter exists.
+// ConnectPage is what the browser page shows of one session. It never names the account: who is signed in at the
+// service may not be the product's user (37 Connect).
 type ConnectPage struct {
-	Brand        ConnectSettings
-	Connector    string
-	Waiting      bool
+	Brand     ConnectSettings
+	Connector string
+	Service   string // the connector's name for people
+	State     string
+	Reason    string
+	// Notice is something only the page can say: NoticeWiderRights, NoticeRefreshRequired or NoticeBotTaken. The person reads it before going back.
+	Notice       string
+	Waiting      bool // kelso is at work; look again in a moment
 	AuthorizeURL string
 	ReturnURL    string
-	Cookie       string // only Start returns a new secret; the adapter owns Set-Cookie
 }
+
+// What the page says beyond a session's state and public reason.
+const (
+	NoticeRefreshRequired = "refresh_required" // the service gave access that can't be renewed
+	NoticeWiderRights     = "wider_rights"     // a read-only choice, and the service granted more
+	NoticeBotTaken        = "bot_taken"        // the app's one bot belongs to another user's connection in this workspace
+)
 
 func connectLinkInvalid() error { return kelso.New(problem.NotFound, "") }
 
@@ -35,42 +47,114 @@ func (s *ConnectSessions) Page(ctx context.Context, wsp core.WorkspaceID, id, li
 	var app core.AppID
 	err = s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		r, e := q.ConnectSessionGet(ctx, string(wsp), id)
-		if e != nil {
+		if e != nil && !store.IsNotFound(e) {
+			return e
+		}
+		if e != nil || !connectMatches(r.LinkHash, link) {
 			return connectLinkInvalid()
 		}
-		if !connectMatches(r.LinkHash, link) || r.State != "created" || !s.now().Before(r.Deadline) || st.App != core.AppID(r.AppID) || r.Epoch != st.Epoch || r.Narrowings != st.Narrowings {
+		if e = s.enforce(ctx, q, st, &r); e != nil {
+			return e
+		}
+		if r.State != "created" {
 			return connectLinkInvalid()
 		}
 		app = core.AppID(r.AppID)
-		out.Connector = r.Connector
+		out.Connector, out.State = r.Connector, r.State
 		out.Waiting = st.Refusal != nil
 		return nil
 	})
-	if err == nil {
-		out.Brand, err = s.cfg.Workspaces.r.ConnectSettings(ctx, app)
+	if err != nil {
+		return out, err
 	}
-	return
+	out.Service = s.cfg.Port.Service(out.Connector)
+	out.Brand, err = s.cfg.Workspaces.r.ConnectSettings(ctx, app)
+	return out, err
 }
 
-// Start consumes the link once. A lost answer requires a new session; neither GET nor a repeat can take over its cookie.
-func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, link string) (out ConnectPage, err error) {
+// View shows a session to the browser that started it. It writes nothing, and says already what a passed deadline or a
+// stopped workspace will make of the session.
+func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (out ConnectPage, err error) {
 	st := s.cfg.Standings.Standing(ctx, wsp)
-	if st.Refusal != nil {
+	if st.Refusal != nil && st.Refusal.Code == problem.CheckUnavailable {
 		return out, st.Refusal
+	}
+	var app core.AppID
+	err = s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		r, e := q.ConnectSessionGet(ctx, string(wsp), id)
+		if store.IsNotFound(e) || e == nil && (!connectMatches(r.CookieHash, cookie) ||
+			r.EndedAt != nil && s.now().After(r.EndedAt.Add(connectRetention))) {
+			return connectLinkInvalid()
+		}
+		if e != nil {
+			return e
+		}
+		p, e := s.open(ctx, q, r)
+		if e != nil {
+			return e
+		}
+		if e = s.enforce(ctx, q, st, &r); e != nil {
+			return e
+		}
+		b, e := connectBinding(r)
+		if e != nil {
+			return e
+		}
+		app = core.AppID(r.AppID)
+		out.Connector, out.State, out.Reason, out.Notice = r.Connector, r.State, r.Reason, p.Notice
+		// Of Slack's variants only oauth_app, which is also the default, connects the app's bot: one per Slack workspace.
+		if r.Reason == "already_connected" && r.Connector == "slack" && (b.Authorization == "" || b.Authorization == "oauth_app") {
+			out.Notice = NoticeBotTaken
+		}
+		if r.Reason == NoticeRefreshRequired {
+			out.Notice = NoticeRefreshRequired
+		}
+		out.Waiting = r.State == "started" && r.Action != ""
+		if r.State == "started" && !out.Waiting {
+			out.AuthorizeURL = p.AuthorizeURL
+		}
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	out.Service = s.cfg.Port.Service(out.Connector)
+	out.Brand, err = s.cfg.Workspaces.r.ConnectSettings(ctx, app)
+	return out, err
+}
+
+var connectBrowserCookie = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+// Start consumes the link and binds the session to cookie, which the browser had before this request. With that cookie
+// it can be repeated, also after a lost answer; the used link alone never takes the session to another browser.
+func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, link, cookie string) error {
+	if !connectBrowserCookie.MatchString(cookie) {
+		return connectLinkInvalid()
+	}
+	if _, err := s.View(ctx, wsp, id, cookie); err == nil || kelso.CodeOf(err) != problem.NotFound {
+		return err
+	}
+	st := s.cfg.Standings.Standing(ctx, wsp)
+	switch {
+	case st.Refusal == nil:
+	case st.Refusal.Code == problem.WorkspaceCreating || st.Refusal.Code == problem.CheckUnavailable:
+		return st.Refusal
+	default:
+		return connectLinkInvalid()
 	}
 	settings, err := s.cfg.Workspaces.r.ConnectSettings(ctx, st.App)
 	if err != nil {
-		return out, err
+		return err
 	}
 	offers, known, err := s.cfg.Port.Offers(ctx, wsp)
 	if err != nil {
-		return out, err
+		return err
 	}
-	cookie, err := connectSecret()
-	if err != nil {
-		return out, err
-	}
-	err = s.edit(ctx, wsp, id, func(q *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+	return s.edit(ctx, wsp, id, func(q *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+		// Two POSTs from the same browser may both have read the unconsumed link.
+		if r.State != "created" && connectMatches(r.CookieHash, cookie) {
+			return nil
+		}
 		if !connectMatches(r.LinkHash, link) || r.State != "created" || connectFinal(r) {
 			return connectLinkInvalid()
 		}
@@ -111,15 +195,10 @@ func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, l
 		r.State, r.Action, r.RetryAt, r.Deadline = "started", "begin", s.now(), s.now().Add(connectSignInTime)
 		return nil
 	})
-	if err == nil {
-		out.Cookie = cookie
-		out.Waiting = true
-	}
-	return
 }
 
-// Browser reads a started session only for its cookie. A code is made on this browser's first successful return,
-// stored as a hash only and never recoverable through a product's reads or a background retry.
+// Browser is where the browser goes next, after the provider's callback or a press of the button. The code is made once,
+// on the first return after a success, and kept as a hash only; afterwards ReturnURL is empty until RetryReturn.
 func (s *ConnectSessions) Browser(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (out ConnectPage, err error) {
 	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
 		if !connectMatches(r.CookieHash, cookie) {
@@ -134,7 +213,6 @@ func (s *ConnectSessions) Browser(ctx context.Context, wsp core.WorkspaceID, id,
 			}
 		case "awaiting_completion":
 			if len(r.CodeHash) != 0 {
-				out.ReturnURL = connectReturn(*r, *p, "")
 				return nil
 			}
 			code, err := connectSecret()
@@ -153,8 +231,8 @@ func (s *ConnectSessions) Browser(ctx context.Context, wsp core.WorkspaceID, id,
 	return
 }
 
-// RetryReturn deliberately replaces an unaccepted code for this browser. A normal load never issues a second code.
-// The HTTP adapter admits this only as a same-origin POST; the staged credential and deadline do not change.
+// RetryReturn replaces a code the product hasn't accepted yet, when the person presses the button after a lost return.
+// The staged credential and the deadline stay.
 func (s *ConnectSessions) RetryReturn(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (out ConnectPage, err error) {
 	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
 		if !connectMatches(r.CookieHash, cookie) {
@@ -175,8 +253,8 @@ func (s *ConnectSessions) RetryReturn(ctx context.Context, wsp core.WorkspaceID,
 }
 
 // Callback records the one-use exchange inputs only after both browser cookie and the broker's exact OAuth state match.
-// A background retry may then finish staging without any browser secret in its public result.
-func (s *ConnectSessions) Callback(ctx context.Context, wsp core.WorkspaceID, id, cookie, state, code, issuer, providerError string) error {
+// refused is the session's reason when the service sent an error instead of a code. A background retry may finish staging.
+func (s *ConnectSessions) Callback(ctx context.Context, wsp core.WorkspaceID, id, cookie, state, code, issuer, refused string) error {
 	return s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
 		if !connectMatches(r.CookieHash, cookie) || p.OAuthState == "" || !connectMatches(connectHash(p.OAuthState), state) {
 			return connectLinkInvalid()
@@ -184,12 +262,8 @@ func (s *ConnectSessions) Callback(ctx context.Context, wsp core.WorkspaceID, id
 		if r.State != "started" || r.Action != "" {
 			return nil
 		}
-		if providerError != "" {
-			reason := "service_unavailable"
-			if providerError == "access_denied" {
-				reason = "declined"
-			}
-			connectEnd(r, "failed", reason, s.now())
+		if refused != "" {
+			connectEnd(r, "failed", refused, s.now())
 			return nil
 		}
 		if code == "" || len(code) > 8192 || len(issuer) > 2048 {
@@ -201,9 +275,15 @@ func (s *ConnectSessions) Callback(ctx context.Context, wsp core.WorkspaceID, id
 	})
 }
 
-// Back is the person's cancellation; only a session cookie can send them back to the product.
-func (s *ConnectSessions) Back(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (out ConnectPage, err error) {
+// Back is the person's cancellation. Before Start the link decides, and is used up by it; afterwards only the cookie does.
+func (s *ConnectSessions) Back(ctx context.Context, wsp core.WorkspaceID, id, link, cookie string) (out ConnectPage, err error) {
+	if !connectBrowserCookie.MatchString(cookie) {
+		return out, connectLinkInvalid()
+	}
 	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+		if r.State == "created" && connectMatches(r.LinkHash, link) {
+			r.CookieHash = connectHash(cookie)
+		}
 		if !connectMatches(r.CookieHash, cookie) {
 			return connectLinkInvalid()
 		}
@@ -212,6 +292,34 @@ func (s *ConnectSessions) Back(ctx context.Context, wsp core.WorkspaceID, id, co
 		return nil
 	})
 	return
+}
+
+// Settle carries out what the session waits for now, so that a person or a product seldom has to ask again. It ends with
+// the order's answer, its first failure or connectTryTime; the background round goes on from there. A caller that goes
+// away doesn't stop an order on its way to the broker.
+func (s *ConnectSessions) Settle(ctx context.Context, wsp core.WorkspaceID, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), connectTryTime)
+	defer cancel()
+	for {
+		if s.Run(ctx, wsp, id) != nil { // kept with the session, and reported by the round
+			return
+		}
+		var action string
+		err := s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			r, e := q.ConnectSessionGet(ctx, string(wsp), id)
+			action = r.Action
+			return e
+		})
+		if err != nil || action == "" {
+			return
+		}
+		// The round or another request has the order.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func connectReturn(r store.ConnectSession, p connectPrivate, code string) string {

@@ -87,7 +87,7 @@ func TestConnectUnsentProposalIsAbandonedImmediately(t *testing.T) {
 				t.Fatal(err)
 			}
 			link := u.Path[strings.LastIndex(u.Path, "/")+1:]
-			if _, err = w.engine.Start(t.Context(), w.workspace.ID, s.ID, link); err != nil {
+			if err = w.engine.Start(t.Context(), w.workspace.ID, s.ID, link, browserCookie()); err != nil {
 				t.Fatal(err)
 			}
 			switch ending {

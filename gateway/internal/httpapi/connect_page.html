@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{.Title}}</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<main>
+{{- if .Brand.Name}}
+<header>{{if .Logo}}<img src="{{.Logo}}" alt="">{{end}}<span>{{.Brand.Name}}</span></header>
+{{- end}}
+<h1>{{.Title}}</h1>
+{{- if .Note}}
+<p class="note" role="alert">{{.Note}}</p>
+{{- end}}
+<div{{if .Wait}} role="status"{{end}}>
+{{- range .Text}}
+<p>{{.}}</p>
+{{- end}}
+</div>
+{{- if .Link}}
+<a class="button primary" href="{{.Link}}">{{.LinkLabel}}</a>
+{{- end}}
+{{- if .Buttons}}
+<form method="post">
+{{- range .Buttons}}
+<button name="do" value="{{.Do}}"{{if .Primary}} class="primary"{{end}}>{{.Label}}</button>
+{{- end}}
+</form>
+{{- end}}
+</main>
+<footer>Secured by kelso
+{{- if .Brand.Privacy}}<a href="{{.Brand.Privacy}}">Privacy</a>{{end}}
+{{- if .Brand.Support}}<a href="{{.Brand.Support}}">Support</a>{{end}}
+</footer>
+</body>
+</html>

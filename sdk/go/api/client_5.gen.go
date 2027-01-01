@@ -754,6 +754,24 @@ func (c *Client) InviteRegister(ctx context.Context, body InviteRegisterJSONRequ
 	return c.Client.Do(req)
 }
 
+// CancelConnectSession Cancel a connect session.
+//
+// A final state stays as it is. A session that is completing may still end completed: the broker decides which came
+// first, and the answer is 202 until it has.
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws}/connect-sessions/{session} (the `CancelConnectSession` operationId).
+func (c *Client) CancelConnectSession(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelConnectSessionRequest(c.Server, ws, session)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // RestoreManagedWorkspace Take back the app's own deletion within its grace period.
 //
 // The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
@@ -2296,6 +2314,42 @@ func NewCreateManagedWorkspaceRequest(server string, body CreateManagedWorkspace
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewCreateManagedWorkspaceRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateConnectSessionRequestWithBody constructs an http.Request for the CreateConnectSession method, with any body, and a specified content type
+func NewCreateConnectSessionRequestWithBody(server string, ws ManagedWorkspacePath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/connect-sessions"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
 }
 
 // NewListManagedConnectionsRequest constructs an http.Request for the ListManagedConnections method
@@ -3989,6 +4043,29 @@ func (r GetManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem
 // GetBody returns the raw response body bytes
 func (r GetManagedWorkspaceResponse) GetBody() []byte {
 	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateConnectSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CancelConnectSessionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CancelConnectSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetConnectSessionResponse) GetJSON200() *ConnectSession {
+	return r.JSON200
 }
 
 type ListManagedConnectionsResponse struct {

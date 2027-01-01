@@ -2974,6 +2974,15 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
 	CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListManagedConnectors The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+	//
+	// Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
+	// the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
+	// unless the ceiling or the operator's settings already leave the connector out.
+	//
+	// Corresponds with GET /v1/managed-workspaces/connectors (the `ListManagedConnectors` operationId).
+	ListManagedConnectors(ctx context.Context, params *ListManagedConnectorsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.
 	//
 	// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
@@ -3020,6 +3029,93 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateConnectSessionWithBody Start connecting, or reconnecting, one account of a user.
+	//
+	// In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
+	// at once (37 What each side must do).
+	//
+	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+	// is given once, so a lost answer means a new session.
+	//
+	// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
+	// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
+	// why it ended, nor the account, the service or the user: those are read from the session, with the app's token. A
+	// browser without the session's cookie isn't sent back at all: a used or expired link, and a callback in another
+	// browser, end on a page of kelso's own and change nothing. The three prove nothing about who is there: compare
+	// `state` with the one kept in this browser's own session before anything else, and complete for the user signed in.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions (the `CreateConnectSession` operationId).
+	CreateConnectSessionWithBody(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateConnectSession Start connecting, or reconnecting, one account of a user.
+	//
+	// In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
+	// at once (37 What each side must do).
+	//
+	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+	// is given once, so a lost answer means a new session.
+	//
+	// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
+	// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
+	// why it ended, nor the account, the service or the user: those are read from the session, with the app's token. A
+	// browser without the session's cookie isn't sent back at all: a used or expired link, and a callback in another
+	// browser, end on a page of kelso's own and change nothing. The three prove nothing about who is there: compare
+	// `state` with the one kept in this browser's own session before anything else, and complete for the user signed in.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions (the `CreateConnectSession` operationId).
+	CreateConnectSession(ctx context.Context, ws ManagedWorkspacePath, body CreateConnectSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CancelConnectSession Cancel a connect session.
+	//
+	// A final state stays as it is. A session that is completing may still end completed: the broker decides which came
+	// first, and the answer is 202 until it has.
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws}/connect-sessions/{session} (the `CancelConnectSession` operationId).
+	CancelConnectSession(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetConnectSession A connect session; it never gives the code.
+	//
+	// A final state is readable for 7 days, or until the workspace's rows are removed; then not_found.
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/connect-sessions/{session} (the `GetConnectSession` operationId).
+	GetConnectSession(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CompleteConnectSessionWithBody Finish a connect session for the user signed in to the product.
+	//
+	// Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+	// a form or this session: this check is what stops an account from being connected for a stranger.
+	//
+	// The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+	// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+	// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+	// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
+	CompleteConnectSessionWithBody(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CompleteConnectSession Finish a connect session for the user signed in to the product.
+	//
+	// Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+	// a form or this session: this check is what stops an account from being connected for a stranger.
+	//
+	// The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+	// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+	// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+	// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
+	CompleteConnectSession(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, body CompleteConnectSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
 	//
@@ -4308,6 +4404,25 @@ func (c *Client) AcceptInviteWithBody(ctx context.Context, contentType string, b
 	return c.Client.Do(req)
 }
 
+// ListManagedConnectors The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+//
+// Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
+// the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
+// unless the ceiling or the operator's settings already leave the connector out.
+//
+// Corresponds with GET /v1/managed-workspaces/connectors (the `ListManagedConnectors` operationId).
+func (c *Client) ListManagedConnectors(ctx context.Context, params *ListManagedConnectorsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagedConnectorsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.
 //
 // In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
@@ -4330,6 +4445,31 @@ func (c *Client) AcceptInviteWithBody(ctx context.Context, contentType string, b
 // Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
 func (c *Client) DeleteManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteManagedWorkspaceRequest(c.Server, ws, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompleteConnectSession Finish a connect session for the user signed in to the product.
+//
+// Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+// a form or this session: this check is what stops an account from being connected for a stranger.
+//
+// The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
+func (c *Client) CompleteConnectSession(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, body CompleteConnectSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteConnectSessionRequest(c.Server, ws, session, body)
 	if err != nil {
 		return nil, err
 	}
@@ -5630,6 +5770,49 @@ func NewListManagedWorkspacesRequest(server string, params *ListManagedWorkspace
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewCompleteConnectSessionRequestWithBody constructs an http.Request for the CompleteConnectSession method, with any body, and a specified content type
+func NewCompleteConnectSessionRequestWithBody(server string, ws ManagedWorkspacePath, session ConnectSessionPath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "session", session, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/connect-sessions/" + pathParam1 + "/complete"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -7490,6 +7673,17 @@ func (r CreateManagedWorkspaceResponse) StatusCode() int {
 	return 0
 }
 
+type ListManagedConnectorsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Items []ManagedConnector `json:"items"`
+	}
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
 // GetJSON202 returns the response for an HTTP 202 `application/json` response
 func (r DeleteManagedWorkspaceResponse) GetJSON202() *ManagedWorkspaceAnswer {
 	return r.JSON202
@@ -7503,6 +7697,19 @@ func (r UpdateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r UpdateManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetConnectSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CompleteConnectSessionResponse) GetJSON202() *ConnectSessionCompleting {
+	return r.JSON202
 }
 
 // StatusCode returns HTTPResponse.StatusCode
@@ -9826,6 +10033,72 @@ func ParseGetManagedWorkspaceResponse(rsp *http.Response) (*GetManagedWorkspaceR
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateConnectSessionResponse parses an HTTP response from a CreateConnectSessionWithResponse call
+func ParseCreateConnectSessionResponse(rsp *http.Response) (*CreateConnectSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateConnectSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ConnectSessionNew
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetConnectSessionResponse parses an HTTP response from a GetConnectSessionWithResponse call
+func ParseGetConnectSessionResponse(rsp *http.Response) (*GetConnectSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetConnectSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ConnectSession
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

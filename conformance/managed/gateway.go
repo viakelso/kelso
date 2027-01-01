@@ -694,7 +694,7 @@ func caseCodeDeadline(r *run) {
 
 func caseSignInFails(r *run) {
 	ws := r.workspace()
-	for _, reason := range []string{"declined", "service_refused", "service_unavailable", "setup_error", "kelso_error"} {
+	for _, reason := range []string{"declined", "service_refused", "service_unavailable", "refresh_required", "setup_error", "kelso_error"} {
 		id, back := r.browser().connect(ws, "u1", SignIn{Result: reason})
 		r.check(!back.Has("code"), "a sign-in that failed brings a code")
 		r.ended(r.read(ws, id), "failed", reason)

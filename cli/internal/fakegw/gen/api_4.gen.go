@@ -1500,6 +1500,9 @@ type CreateConfirmationJSONRequestBody = ConfirmRequest
 // AcceptInviteJSONRequestBody defines body for AcceptInvite for application/json ContentType.
 type AcceptInviteJSONRequestBody = InviteAccept
 
+// CompleteConnectSessionJSONRequestBody defines body for CompleteConnectSession for application/json ContentType.
+type CompleteConnectSessionJSONRequestBody CompleteConnectSessionJSONBody
+
 // AddPasskeyJSONRequestBody defines body for AddPasskey for application/json ContentType.
 type AddPasskeyJSONRequestBody = WebAuthnAttestation
 
@@ -3280,7 +3283,23 @@ type CreateManagedWorkspaceResponseObject interface {
 	VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error
 }
 
+type ListManagedConnectorsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
 type DeleteManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+type CreateConnectSessionRequestObject struct {
+	Ws   ManagedWorkspacePath `json:"ws"`
+	Body *CreateConnectSessionJSONRequestBody
+}
+
+func (t *CancelConnectSession200JSONResponse) UnmarshalJSON(b []byte) error {
+	return (*ConnectSessionFinal)(t).UnmarshalJSON(b)
+}
+
+type CompleteConnectSession200JSONResponse ConnectSessionFinal
 
 type ListManagedConnectionsResponseObject interface {
 	VisitListManagedConnectionsResponse(w http.ResponseWriter) error

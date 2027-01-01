@@ -9,7 +9,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/routes"
 )
 
-// A route the generated code registers, one that is contract only, and one written by hand beside it, each stop the start without a class: New
+// A route the generated code registers, one of the managed workspaces, and one written by hand beside it, each stop the start without a class: New
 // gives no server when the set gives no handler.
 func TestUnclassifiedAPIRouteYieldsNoHandler(t *testing.T) {
 	classes, err := routeClasses()
@@ -21,7 +21,7 @@ func TestUnclassifiedAPIRouteYieldsNoHandler(t *testing.T) {
 	if _, err := set.Handler(); err != nil {
 		t.Fatalf("the API as it is: %v", err)
 	}
-	for name, route := range map[string]string{"generated": "GET /v1/me", "not built": "GET /v1/managed-workspaces"} {
+	for name, route := range map[string]string{"generated": "GET /v1/me", "managed": "GET /v1/managed-workspaces"} {
 		missing := maps.Clone(classes)
 		delete(missing, route)
 		set = routes.New()

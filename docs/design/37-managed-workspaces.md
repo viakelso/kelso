@@ -799,6 +799,7 @@ read names it: no session, list of connections, event, log entry or error.
 | `failed` | `other_person` | the product completed the session for another user than the one it was made for |
 | `failed` | `service_refused` | an administrator must approve first, or the service blocks the app |
 | `failed` | `service_unavailable` | the service failed or gave another error |
+| `failed` | `refresh_required` | the service gave only access that ends soon and can't be renewed, so nothing was kept; the person has to agree to lasting access |
 | `failed` | `setup_error` | the OAuth app is set up wrongly; for the operator, not the person |
 | `failed` | `kelso_error` | an error of kelso |
 | `cancelled` | `by_person` | "Back" on kelso's page |

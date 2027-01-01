@@ -1174,13 +1174,8 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	if scoped != a {
 		return scoped.OauthCallback(ctx, req)
 	}
-	// A staged flow belongs to the cookie-bound connect adapter, never ordinary oauth.complete.
-	var staged bool
-	if err = a.tx(ctx, func(q *store.Queries) error {
-		rows, e := q.ConnectSessionByBinding(ctx, string(a.cfg.Workspace), brk, con)
-		staged = len(rows) > 0
-		return e
-	}); err != nil || staged {
+	// A staged flow belongs to the connect page, which asks for its cookie (httpapi), never to an ordinary oauth.complete.
+	if staged, e := a.connectSession(ctx, brk, con); e != nil || staged != "" {
 		return nil, kelso.New(problem.OAuthStateUnknown, "")
 	}
 	code := ""

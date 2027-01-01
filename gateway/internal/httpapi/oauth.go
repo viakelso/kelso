@@ -486,7 +486,7 @@ func OAuthDone(con, result, reason string) gen.OauthCallback303Response {
 // limited per client address and, for a state the gateway didn't hand out, overall (the route is public; see
 // DefaultCallbackLimit and DefaultCallbackGlobalLimit). It is a navigation, so
 // every answer, a refusal included, is a redirect to the web admin's result page (OAuthDone) with the problem code
-// only; an internal cause goes to the log.
+// only; an internal cause goes to the log. A connect session's state goes to connectReturned instead.
 func (s *Server) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestObject) (gen.OauthCallbackResponseObject, error) {
 	ri := info(ctx)
 	fail := func(err error) (gen.OauthCallbackResponseObject, error) {
@@ -501,6 +501,20 @@ func (s *Server) OauthCallback(ctx context.Context, req gen.OauthCallbackRequest
 	}
 	now := s.now()
 	ok, wait := s.callbacks.allow(ri.clientAddr, now)
+	if !ok && s.cfg.Connect != nil {
+		if _, err := ri.r.Cookie(ConnectCookie); err == nil { // a managed product's customer has no use for the admin's page
+			return connectBusy(wait), nil
+		}
+	}
+	if ok && s.cfg.Connect != nil {
+		wsp, id, err := s.cfg.ConnectSessionOf(ctx, req.Params.State)
+		if err != nil {
+			return s.connectFailed(ctx, ri.r, err), nil
+		}
+		if id != "" {
+			return s.connectReturned(ctx, wsp, id, req.Params), nil
+		}
+	}
 	if ok && !s.cfg.Admin.OAuthStateBegun(ctx, req.Params.State) {
 		ok, wait = s.callbacksAll.allow(netip.Addr{}, now)
 	}

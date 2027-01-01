@@ -456,7 +456,7 @@ func (g *Gateway) service(w http.ResponseWriter, r *http.Request, form url.Value
 	page(w, http.StatusOK, "Fake service", "Who are you here, and what happens?",
 		choice("ok", "Sign in as octocat", "583231", "octocat"), choice("ok", "Sign in as hubot", "480938", "hubot"),
 		choice("declined", "Decline", "", ""), choice("service_refused", "An administrator must approve first", "", ""),
-		choice("service_unavailable", "The service fails", "", ""), choice("setup_error", "The OAuth app is set up wrongly", "", ""))
+		choice("service_unavailable", "The service fails", "", ""), choice("refresh_required", "Give access that ends soon", "", ""), choice("setup_error", "The OAuth app is set up wrongly", "", ""))
 }
 
 // callback takes the service's answer, from the browser that clicked and only once.
@@ -472,7 +472,7 @@ func (g *Gateway) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if result := q.Get("result"); result != "ok" {
-		if !slices.Contains([]string{"declined", "service_refused", "service_unavailable", "setup_error"}, result) {
+		if !slices.Contains([]string{"declined", "service_refused", "service_unavailable", "refresh_required", "setup_error"}, result) {
 			result = "kelso_error"
 		}
 		g.end(s, "failed", result)

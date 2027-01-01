@@ -575,6 +575,31 @@ func (c *Client) AcceptInvite(ctx context.Context, body AcceptInviteJSONRequestB
 	return c.Client.Do(req)
 }
 
+// CompleteConnectSessionWithBody Finish a connect session for the user signed in to the product.
+//
+// Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+// a form or this session: this check is what stops an account from being connected for a stranger.
+//
+// The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
+func (c *Client) CompleteConnectSessionWithBody(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteConnectSessionRequestWithBody(c.Server, ws, session, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DeleteAccessBundle Delete an access bundle.
 //
 // The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
@@ -1862,6 +1887,17 @@ func NewDeleteManagedWorkspaceRequest(server string, ws ManagedWorkspacePath, pa
 	}
 
 	return req, nil
+}
+
+// NewCompleteConnectSessionRequest calls the generic CompleteConnectSession builder with application/json body
+func NewCompleteConnectSessionRequest(server string, ws ManagedWorkspacePath, session ConnectSessionPath, body CompleteConnectSessionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCompleteConnectSessionRequestWithBody(server, ws, session, "application/json", bodyReader)
 }
 
 // NewResumeManagedWorkspaceRequest constructs an http.Request for the ResumeManagedWorkspace method
@@ -5651,6 +5687,17 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
 	CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
 
+	// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+	//
+	// Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
+	// the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
+	// unless the ceiling or the operator's settings already leave the connector out.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/connectors (the `ListManagedConnectors` operationId).
+	ListManagedConnectorsWithResponse(ctx context.Context, params *ListManagedConnectorsParams, reqEditors ...RequestEditorFn) (*ListManagedConnectorsResponse, error)
+
 	// DeleteManagedWorkspaceWithResponse Delete a workspace, and its credentials after the grace period.
 	//
 	// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
@@ -5701,6 +5748,97 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
+
+	// CreateConnectSessionWithBodyWithResponse Start connecting, or reconnecting, one account of a user.
+	//
+	// In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
+	// at once (37 What each side must do).
+	//
+	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+	// is given once, so a lost answer means a new session.
+	//
+	// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
+	// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
+	// why it ended, nor the account, the service or the user: those are read from the session, with the app's token. A
+	// browser without the session's cookie isn't sent back at all: a used or expired link, and a callback in another
+	// browser, end on a page of kelso's own and change nothing. The three prove nothing about who is there: compare
+	// `state` with the one kept in this browser's own session before anything else, and complete for the user signed in.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions (the `CreateConnectSession` operationId).
+	CreateConnectSessionWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateConnectSessionResponse, error)
+
+	// CreateConnectSessionWithResponse Start connecting, or reconnecting, one account of a user.
+	//
+	// In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
+	// at once (37 What each side must do).
+	//
+	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+	// is given once, so a lost answer means a new session.
+	//
+	// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
+	// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
+	// why it ended, nor the account, the service or the user: those are read from the session, with the app's token. A
+	// browser without the session's cookie isn't sent back at all: a used or expired link, and a callback in another
+	// browser, end on a page of kelso's own and change nothing. The three prove nothing about who is there: compare
+	// `state` with the one kept in this browser's own session before anything else, and complete for the user signed in.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions (the `CreateConnectSession` operationId).
+	CreateConnectSessionWithResponse(ctx context.Context, ws ManagedWorkspacePath, body CreateConnectSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateConnectSessionResponse, error)
+
+	// CancelConnectSessionWithResponse Cancel a connect session.
+	//
+	// A final state stays as it is. A session that is completing may still end completed: the broker decides which came
+	// first, and the answer is 202 until it has.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws}/connect-sessions/{session} (the `CancelConnectSession` operationId).
+	CancelConnectSessionWithResponse(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, reqEditors ...RequestEditorFn) (*CancelConnectSessionResponse, error)
+
+	// GetConnectSessionWithResponse A connect session; it never gives the code.
+	//
+	// A final state is readable for 7 days, or until the workspace's rows are removed; then not_found.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/connect-sessions/{session} (the `GetConnectSession` operationId).
+	GetConnectSessionWithResponse(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, reqEditors ...RequestEditorFn) (*GetConnectSessionResponse, error)
+
+	// CompleteConnectSessionWithBodyWithResponse Finish a connect session for the user signed in to the product.
+	//
+	// Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+	// a form or this session: this check is what stops an account from being connected for a stranger.
+	//
+	// The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+	// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+	// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+	// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
+	CompleteConnectSessionWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteConnectSessionResponse, error)
+
+	// CompleteConnectSessionWithResponse Finish a connect session for the user signed in to the product.
+	//
+	// Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+	// a form or this session: this check is what stops an account from being connected for a stranger.
+	//
+	// The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+	// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+	// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+	// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
+	CompleteConnectSessionWithResponse(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, body CompleteConnectSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteConnectSessionResponse, error)
 
 	// ListManagedConnectionsWithResponse The workspace's connections, the ones being destroyed and destroyed included.
 	//
@@ -7794,6 +7932,18 @@ func (r InviteRegisterOptionsResponse) ContentType() string {
 	return ""
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagedConnectorsResponse) GetJSON200() *struct {
+	Items []ManagedConnector `json:"items"`
+} {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListManagedConnectorsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
 // GetBody returns the raw response body bytes
 func (r DeleteManagedWorkspaceResponse) GetBody() []byte {
 	return r.Body
@@ -7822,6 +7972,40 @@ type UpdateManagedWorkspaceResponse struct {
 	JSON200 *ManagedWorkspaceAnswer
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateConnectSessionResponse) GetJSON201() *ConnectSessionNew {
+	return r.JSON201
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateConnectSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CancelConnectSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetBody returns the raw response body bytes
+func (r CompleteConnectSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CompleteConnectSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
 }
 
 // StatusCode returns HTTPResponse.StatusCode
@@ -8933,6 +9117,75 @@ func (c *ClientWithResponses) GetManagedWorkspaceWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseGetManagedWorkspaceResponse(rsp)
+}
+
+// CreateConnectSessionWithBodyWithResponse Start connecting, or reconnecting, one account of a user.
+//
+// In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
+// at once (37 What each side must do).
+//
+// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+// is given once, so a lost answer means a new session.
+//
+// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
+// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
+// why it ended, nor the account, the service or the user: those are read from the session, with the app's token. A
+// browser without the session's cookie isn't sent back at all: a used or expired link, and a callback in another
+// browser, end on a page of kelso's own and change nothing. The three prove nothing about who is there: compare
+// `state` with the one kept in this browser's own session before anything else, and complete for the user signed in.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions (the `CreateConnectSession` operationId).
+func (c *ClientWithResponses) CreateConnectSessionWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateConnectSessionResponse, error) {
+	rsp, err := c.CreateConnectSessionWithBody(ctx, ws, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateConnectSessionResponse(rsp)
+}
+
+// CreateConnectSessionWithResponse Start connecting, or reconnecting, one account of a user.
+//
+// In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
+// at once (37 What each side must do).
+//
+// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
+// is given once, so a lost answer means a new session.
+//
+// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
+// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
+// why it ended, nor the account, the service or the user: those are read from the session, with the app's token. A
+// browser without the session's cookie isn't sent back at all: a used or expired link, and a callback in another
+// browser, end on a page of kelso's own and change nothing. The three prove nothing about who is there: compare
+// `state` with the one kept in this browser's own session before anything else, and complete for the user signed in.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions (the `CreateConnectSession` operationId).
+func (c *ClientWithResponses) CreateConnectSessionWithResponse(ctx context.Context, ws ManagedWorkspacePath, body CreateConnectSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateConnectSessionResponse, error) {
+	rsp, err := c.CreateConnectSession(ctx, ws, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateConnectSessionResponse(rsp)
+}
+
+// GetConnectSessionWithResponse A connect session; it never gives the code.
+//
+// A final state is readable for 7 days, or until the workspace's rows are removed; then not_found.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/connect-sessions/{session} (the `GetConnectSession` operationId).
+func (c *ClientWithResponses) GetConnectSessionWithResponse(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, reqEditors ...RequestEditorFn) (*GetConnectSessionResponse, error) {
+	rsp, err := c.GetConnectSession(ctx, ws, session, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetConnectSessionResponse(rsp)
 }
 
 // SuspendManagedWorkspaceWithResponse Suspend an active workspace; its credentials stay.

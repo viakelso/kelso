@@ -290,6 +290,9 @@ func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core
 		}
 		p.CallbackCode, p.CallbackIssuer, p.AuthorizeURL = "", "", ""
 		p.Account = v.Account
+		if v.Wider {
+			p.Notice = NoticeWiderRights
+		}
 		r.State, r.Action = "awaiting_completion", ""
 		r.Canonical = string(v.Connection)
 		if v.Account != nil {
@@ -341,7 +344,7 @@ func connectFailure(v StagingResult) (state, reason string) {
 	switch v.Code {
 	case "superseded", "access_ended":
 		return "cancelled", v.Code
-	case "other_account", "already_connected", "account_busy", "account_limited":
+	case "other_account", "already_connected", "account_busy", "account_limited", "refresh_required":
 		return "failed", v.Code
 	case "oauth_failed", "probe_failed":
 		switch v.FailureClass {
