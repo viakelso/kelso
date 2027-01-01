@@ -51,12 +51,9 @@ func listenControl(ctx context.Context, dir string) (net.Listener, error) {
 	}
 	_ = os.Remove(path)
 	var lc net.ListenConfig
-	var ln net.Listener
-	err := withUmask(0o177, func() error {
-		var err error
-		ln, err = lc.Listen(ctx, "unix", path)
-		return err
-	})
+	// Until the mode is set, others are kept out by the folder (checkDir) and by samePeer. An umask would do it too, but it is the
+	// whole process's: what other stores of a pool make meanwhile would get the wrong mode.
+	ln, err := lc.Listen(ctx, "unix", path)
 	if err != nil {
 		return nil, err
 	}
