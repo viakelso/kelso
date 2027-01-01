@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +204,123 @@ func TestProviderRuleOfTheBroker(t *testing.T) {
 			}
 			if res.Way != c.way {
 				t.Errorf("way %q", res.Way)
+			}
+		})
+	}
+}
+
+type sensitive struct {
+	holds bool
+	err   error
+}
+
+func (s sensitive) HoldsSensitive(_ context.Context, _ core.WorkspaceID, con core.ConnectionRef, _ bool) (bool, error) {
+	if con.ID == "" {
+		return false, errors.New("no connection")
+	}
+	return s.holds, s.err
+}
+
+// Operation code learns whether the filter holds text back, for itself and for a read that another operation declares. When
+// nobody can say, it does.
+func TestHoldsBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		text opruntime.SensitiveText
+		want string
+	}{
+		"held back": {sensitive{holds: true}, "[true true]"}, "let through": {sensitive{}, "[false false]"},
+		"no answer": {sensitive{err: errors.New("down")}, "[true true]"}, "nobody to ask": {nil, "[true true]"},
+	} {
+		var got []bool
+		get := kit.Op[toolIn, toolOut]{ID: "demo.page.get", Version: 1, Title: "Get", Summary: "Get {title}",
+			Run: func(ctx kit.Ctx, in toolIn) (out toolOut, err error) {
+				got = append(got, kit.HoldsBack(ctx))
+				return out, ctx.Do(&kit.Request{Method: "GET", PathTemplate: "/pages/{title}", PathParams: map[string]string{"title": in.Title}}, &out)
+			}}
+		set := kit.Op[toolIn, toolOut]{ID: "demo.page.set", Version: 1, Title: "Set", Summary: "Set {title}",
+			Preview: func(_ kit.Ctx, in toolIn) (kit.Preview, error) { return kit.Preview{Text: in.Title}, nil },
+			Run: func(ctx kit.Ctx, in toolIn) (out toolOut, err error) {
+				got = append(got, kit.HoldsBack(ctx))
+				if err := kit.ReadOp(ctx, "demo.page.get", in, &out); err != nil {
+					return out, err
+				}
+				return out, ctx.Do(&kit.Request{Method: "PUT", PathTemplate: "/pages/{title}", PathParams: map[string]string{"title": in.Title}}, nil)
+			}}
+		m := ruleManifest()
+		m.Ops = []manifest.Op{
+			{ID: "demo.page.get", Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{}, Routes: []manifest.Route{{Method: "GET", Path: "/pages/{title}"}}},
+			{ID: "demo.page.set", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle, Reads: []string{"demo.page.get"},
+				Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Method: "PUT", Path: "/pages/{title}"}}},
+		}
+		e := newCapEnv(t, kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{get, set}}, m, func(string, string) string { return `{"id":"api"}` },
+			func(cfg *opruntime.Config) {
+				cfg.Clock, cfg.Audit, cfg.Sensitive = testkit.NewClock(ruleStart.Add(-1)), (&auditSink{}).append, c.text
+			})
+		if _, err := e.run(t, "demo.page.set", `{"title":"a"}`, core.OutcomeAllow); err != nil || fmt.Sprint(got) != c.want {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+}
+
+// What is kept of an answer counts as the API's as soon as one request went there, of the run's own or of a read it declares and
+// whichever came last. Else an agent would get what the API gave as if a tool had.
+func TestAnAnswerThatCameBothWaysCountsAsTheAPIs(t *testing.T) {
+	send := func(ctx kit.Ctx, method string, in toolIn) error {
+		return ctx.Do(&kit.Request{Method: method, PathTemplate: "/pages/{title}", PathParams: map[string]string{"title": in.Title}}, nil)
+	}
+	api := func(ctx kit.Ctx, in toolIn) error { return send(ctx, "PUT", in) }
+	tool := func(ctx kit.Ctx, in toolIn) error {
+		return kit.CallTool(ctx, "docs/get", map[string]any{"name": in.Title}, nil)
+	}
+	read := func(ctx kit.Ctx, in toolIn) error { return kit.ReadOp(ctx, "demo.page.get", in, nil) }
+	for name, c := range map[string]struct {
+		steps     []func(kit.Ctx, toolIn) error
+		readsTool bool
+		way, kept string
+	}{
+		"the API, then a tool":      {[]func(kit.Ctx, toolIn) error{api, tool}, false, manifest.WayTool, manifest.WayAPI},
+		"a tool, then the API":      {[]func(kit.Ctx, toolIn) error{tool, api}, false, manifest.WayAPI, manifest.WayAPI},
+		"tools":                     {[]func(kit.Ctx, toolIn) error{tool, tool}, false, manifest.WayTool, manifest.WayTool},
+		"a read by the API, a tool": {[]func(kit.Ctx, toolIn) error{read, tool}, false, manifest.WayTool, manifest.WayAPI},
+		"a read by a tool, a tool":  {[]func(kit.Ctx, toolIn) error{read, tool}, true, manifest.WayTool, manifest.WayTool},
+		"a read by a tool alone":    {[]func(kit.Ctx, toolIn) error{read}, true, "", manifest.WayTool},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn := kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{
+				kit.Op[toolIn, toolOut]{ID: "demo.page.get", Version: 1, Title: "Get", Summary: "Get {title}",
+					Run: func(ctx kit.Ctx, in toolIn) (toolOut, error) {
+						if c.readsTool {
+							return toolOut{}, tool(ctx, in)
+						}
+						return toolOut{}, send(ctx, "GET", in)
+					}},
+				kit.Op[toolIn, toolOut]{ID: "demo.page.sum", Version: 1, Title: "Sum", Summary: "Sum {title}",
+					Run: func(ctx kit.Ctx, in toolIn) (toolOut, error) {
+						for _, step := range c.steps {
+							if err := step(ctx, in); err != nil {
+								return toolOut{}, err
+							}
+						}
+						return toolOut{ID: "a"}, nil
+					},
+					Preview: func(_ kit.Ctx, in toolIn) (kit.Preview, error) { return kit.Preview{Text: in.Title}, nil }},
+			}}
+			m := ruleManifest()
+			by := func(method string) []manifest.Route {
+				return []manifest.Route{{Method: method, Path: "/pages/{title}"}, {Tool: &manifest.ToolRoute{Name: "docs/get", Hints: map[string]bool{"readOnlyHint": true}}}}
+			}
+			m.Ops = []manifest.Op{
+				{ID: "demo.page.get", Version: 1, Kind: manifest.KindRead, Risk: 1, Effects: []string{}, Routes: by("GET")},
+				{ID: "demo.page.sum", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Routes: by("PUT"), Reads: []string{"demo.page.get"},
+					Wire: manifest.WireMulti, Idempotency: manifest.IdempotencyAtMostOnce},
+			}
+			e := newCapEnv(t, conn, m, func(string, string) string { return `{"id":"api"}` }, func(cfg *opruntime.Config) {
+				cfg.Clock, cfg.Audit = testkit.NewClock(ruleStart.Add(-time.Hour)), (&auditSink{}).append
+			})
+			e.byTool(`{"result":{"structuredContent":{"id":"tool"}}}`)
+			res, err := e.run(t, "demo.page.sum", `{"title":"a"}`, core.OutcomeAllow)
+			if err != nil || res.Way != c.way || res.KeptWay != c.kept {
+				t.Errorf("way %q, kept as %q, %v; want %q and %q", res.Way, res.KeptWay, err, c.way, c.kept)
 			}
 		})
 	}

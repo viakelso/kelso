@@ -3,6 +3,7 @@ package google_test
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/conformance/fakes"
@@ -10,12 +11,13 @@ import (
 	"viakelso.com/kelso/connectors/kit"
 )
 
-// byTool runs op as for a caller whom a provider's rule keeps off the API, and returns the tools it called.
-func (e *env) byTool(op kit.AnyOp, input string) (any, []string, error) {
+// byTool runs op as for a caller whom a provider's rule keeps off the API, and returns the calls it made: the tool and what is
+// asked of a message.
+func (e *env) byTool(op kit.AnyOp, input string, unfiltered bool) (any, []string, error) {
 	e.t.Helper()
 	e.b.Tools = fakes.GoogleTools{Env: e.fakes}
 	c := e.ctx(op)
-	c.Tools = true
+	c.Tools, c.Unfiltered = true, unfiltered
 	out, err := op.Invoke(c, json.RawMessage(input))
 	var calls []string
 	for _, s := range c.Sent {
@@ -25,10 +27,14 @@ func (e *env) byTool(op kit.AnyOp, input string) (any, []string, error) {
 		}
 		b, _ := json.Marshal(s.Body)
 		var call struct {
-			Tool string `json:"tool"`
+			Tool      string `json:"tool"`
+			Arguments struct {
+				MessageFormat, Query string
+				IncludeTrash         bool
+			} `json:"arguments"`
 		}
 		_ = json.Unmarshal(b, &call)
-		calls = append(calls, call.Tool)
+		calls = append(calls, strings.TrimSpace(call.Tool+" "+call.Arguments.MessageFormat+call.Arguments.Query))
 	}
 	if len(c.Violations) > 0 {
 		e.t.Errorf("%s: %q", op.Definition().ID, c.Violations)

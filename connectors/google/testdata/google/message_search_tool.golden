@@ -1,0 +1,96 @@
+{
+  "args": {
+    "limit": 1,
+    "q": "from:bob"
+  },
+  "input": {
+    "limit": 1,
+    "q": "from:bob"
+  },
+  "op": "google.message.search@1",
+  "outputs": [
+    {
+      "by_conversation": true,
+      "complete": false,
+      "items": [
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "bob@example.com",
+            "name": "Bob Colleague"
+          },
+          "headers": [],
+          "headers_missing": true,
+          "id": "m07plain",
+          "labels": [
+            "INBOX"
+          ],
+          "snippet": "Meeting room 4021 is free at 12:30. Lunch after? Call me at +1 202 555 0143.",
+          "subject": "Lunch on Friday?",
+          "thread_id": "tm07plain",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        }
+      ],
+      "next": "kc1.ATE7WkA99bzOV1m-V-yCcIXaoIXH2bOxYBkUaC0h8dbKdg"
+    },
+    {
+      "by_conversation": true,
+      "complete": true,
+      "items": [
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "from": {
+            "address": "bob@example.com",
+            "name": "Bob Colleague"
+          },
+          "headers": [],
+          "headers_missing": true,
+          "id": "m06forwarded",
+          "labels": [
+            "INBOX"
+          ],
+          "snippet": "Hey, the code is 551204, can you check the dashboard? Thanks, Bob",
+          "subject": "Fwd: can you log in for me?",
+          "thread_id": "tm06forwarded",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "arguments": {
+          "pageSize": 1,
+          "query": "from:bob",
+          "view": "THREAD_VIEW_MINIMAL"
+        },
+        "tool": "search_threads"
+      },
+      "method": "TOOL",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1"
+    },
+    {
+      "body": {
+        "arguments": {
+          "pageSize": 1,
+          "pageToken": "1",
+          "query": "from:bob",
+          "view": "THREAD_VIEW_MINIMAL"
+        },
+        "tool": "search_threads"
+      },
+      "method": "TOOL",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1"
+    }
+  ],
+  "summary": "Search mail in work for \"from:bob\""
+}

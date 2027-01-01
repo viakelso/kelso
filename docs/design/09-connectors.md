@@ -590,13 +590,17 @@ is handed out:
 
 | Kept | What a caller whom the rule keeps off gets |
 |---|---|
-| Events that wait in a queue (always read by the API) | nothing: they stay queued until their normal end, and the page says why in `held_back` ([23](23-events-and-watches.md#who-sees-what)) |
+| Events that wait in a queue (always read by the API) | nothing: they stay queued until their normal end, and the page that reaches the end of the queue says why in `held_back` ([23](23-events-and-watches.md#who-sees-what)) |
 | The answer of an approved call, for the approval's wait | of a read `provider_rule`, which says that the call ran; of a write how it ended, without what the service answered |
 | A withheld value ([08](08-approvals.md#withheld-content-release-and-detokenisation)) | `provider_rule`, when it is asked for and again when the approved release runs; the value stays until its normal end |
 
 kelso fetches a file at the service anew for each link, so that is a call like any other. Of content from before kelso kept the way,
-and wherever the way isn't known, it takes the API. A caller whose use isn't known counts as an agent. Each refusal names the rule,
+and wherever the way isn't known, it takes the API. So it does for an answer as soon as one of the call's requests, or one of the reads
+it declares, went by the API. A caller whose use isn't known counts as an agent. Each refusal names the rule,
 whose it is and what the person can do.
+
+Not covered is the log: an entry holds no body, but it names targets, labels and hosts, and whoever may read the log sees them,
+however they came.
 
 What an app does with data it has received, kelso can't follow.
 
@@ -638,8 +642,7 @@ mcp:
   warning `daily_limit_near`.
 - **kelso refuses nothing because of its own count.** The service decides, and its refusal is shown as any other.
 
-Lint: `mcp_daily`. **Not built yet:** no connector has such a limit, and whoever runs a gateway with several workspaces on one app
-can't see their sum.
+Lint: `mcp_daily`. **Not built yet:** whoever runs a gateway with several workspaces on one app can't see their sum.
 
 ## Catalog conventions
 
@@ -837,19 +840,41 @@ first. A name and a text are free text of whoever may edit the file.
 
 #### Google: reading by its MCP servers
 
-Since manifest 1.22.0 the three operations that read Drive have a second way: the tools of Google's Drive MCP server
+The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
+`google.label.list` (1.23.0) have a second way: the tools of Google's MCP servers for Drive and Gmail
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
-Google lets only an OAuth app that is marked for AI agents in there, so it has an app (slot `mcp_app`) and a sign-in (slot `mcp`)
-of its own. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the connection's own
-sign-in never goes to these servers. Input and output are the same both ways, with these differences:
+Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
+`mcp`) of their own, one for both. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
+connection's own sign-in never goes to these servers. Input and output are the same both ways. Google's tools give less than its API in
+places, and the answer says so.
+
+Drive:
 
 - **The text is the one Google makes of a file for AI agents** (`text_from: converted`), also of a PDF and other types whose text the
   API doesn't give. It can differ from the file a little, and of a spreadsheet it is a description. A text of 300,000 characters came
   whole; Google says that a very large one may not be, without a sign, so a longer one is named in `truncated` with `null`. A picture
   without text gives `text_from: none`.
 - **A page of a search can be short or empty** and still have a next one: only a page without `next` is the last.
-- **Limits:** 5,000 calls a day ([a daily limit](#a-daily-limit)), and a limit for each minute that Google doesn't state. kelso sends at
-  most 30 a minute (rate group `drive_tools`).
+
+Mail:
+
+- **Search finds conversations, not messages.** Google shows the five newest messages of each, whether they match or not. The page
+  has `by_conversation: true`, lists the newest message of each conversation first and then others while there is room, and
+  names in `conversations` each one that has more, with the number. So the message that matched may not be on the page:
+  `google.thread.get` lists them all. `google.message.list` is such a search for the labels; only messages that carry them are
+  listed. Drafts and spam can't be found this way: asked for by label they are `invalid_input`, and with `include_spam_trash` the
+  page isn't `complete`.
+- **`headers_missing: true`** says that a message was read without its headers: `reply_to`, `headers`, `message_id`, `in_reply_to` and
+  `references` are then unknown, not empty. The content filter goes by it too
+  ([10](10-content-pipeline.md#sensitive-text)).
+- **One message is read in its raw form first while the filter holds sensitive text back,** since only that has the headers. Google
+  refuses it for a message with an attachment or a very long text; kelso then reads it without the headers, as a second call.
+  An answer to one of the two calls that is a limit or a failure ends the read. With the filter off there is one call.
+- **An attachment has no `size`**, and a text of about 1 MB no body: `truncated` names it.
+- **The server's own tools** are closed while the filter holds sensitive text back (`tools: filtered`).
+
+**Limits:** each server allows 5,000 calls a day, and a search of mail takes ten of them ([a daily limit](#a-daily-limit)). Google
+doesn't state its limit for each minute; kelso sends at most 30 a minute to each (rate groups `drive_tools` and `gmail_tools`).
 
 #### GitHub, GitLab, Jira, Linear, Mattermost, Notion and Slack: settings and fixed bounds
 

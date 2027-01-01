@@ -819,7 +819,8 @@
                         "type": "string"
                       },
                       "no_headers": {
-                        "type": "string"
+                        "type": "string",
+                        "pattern": "^[a-z_]+([.][a-z_]+)*$"
                       },
                       "keep": {
                         "type": "array",
@@ -2135,7 +2136,8 @@
                     "type": "string"
                   },
                   "no_headers": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "^[a-z_]+([.][a-z_]+)*$"
                   },
                   "keep": {
                     "type": "array",

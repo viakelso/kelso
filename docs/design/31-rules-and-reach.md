@@ -406,7 +406,7 @@ accepts, a `header` when the credential goes there in another form, and, for a s
   slot. The MCP servers get this sign-in and nothing else does, and they never get the connection's own: without it a call is
   refused before anything is sent (`credential_missing`), also one for an operation that a tool carries out, and the refusal says
   which sign-in is missing and how to add it. If it goes during a session, the next request fails; failing to end the session
-  doesn't change a finished action. All servers of the connector share it. Google's server for Drive is such a one
+  doesn't change a finished action. All servers of the connector share it. Google's servers are such
   ([09](09-connectors.md#google-reading-by-its-mcp-servers)).
 - `scopes`: what the sign-in asks for when the owner names none. Without it, it asks for every scope the server lists.
 - `identity`: pointers into the token answer that name who signed in, in the order of `account.id`. The broker refuses
@@ -443,7 +443,8 @@ routes:
 - **The class is the operation's**, never the server's marks. The grant names the operation (`op` in the mcp action), and the
   broker finds the operation in its own manifest: the tool has to be one of its routes, and the grant's class no weaker than
   the operation's. The connection's `ops` and `access` bound the call; its `mcp` tier doesn't, since that is for the server's
-  tools as such. The receipt names the operation, and the call draws from its rate group. Whether the credential may be used is
+  tools as such. The receipt names the operation, and the call draws from its rate group,
+  or from the `rate_group` and `rate_cost` that the route names. Whether the credential may be used is
   asked with the operation's scopes for each request of the session, its first included.
 - **What the operation needs is checked before each call**, against the definition the server lists at that moment: the tool
   is there once, it declares every argument kelso is about to send with that type, nested ones too, it requires no other, its

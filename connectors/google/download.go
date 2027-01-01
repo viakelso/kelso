@@ -48,7 +48,7 @@ type Attachment struct {
 	PartID       string       `json:"part_id" doc:"MIME part id; pass it to google.mail.attachment.download."`
 	Name         string       `json:"name" doc:"File name as the sender wrote it (screened free text)."`
 	Type         string       `json:"type,omitempty" doc:"Declared media type, lower case, without parameters."`
-	Size         int64        `json:"size" doc:"Decoded size in bytes."`
+	Size         int64        `json:"size,omitempty" doc:"Decoded size in bytes; absent when it is empty or Google doesn't say."`
 	AttachmentID string       `json:"attachment_id,omitempty" kelso:"view=full" doc:"Gmail's attachment id of this read; it may differ on the next read."`
 	Download     *kit.FileRef `json:"download,omitempty" doc:"The download op and arguments for this attachment."`
 }

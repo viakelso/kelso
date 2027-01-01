@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
@@ -370,7 +371,8 @@ func (s *Service) byRule(ctx context.Context, q *store.Queries, wsp core.Workspa
 	}
 	m, ok := s.cfg.Manifest(cons[0].Connector, int(cons[0].ConnectorMajor))
 	if !ok {
-		return kelso.Wrap(problem.Internal, errors.New("content: no manifest of "+cons[0].Connector), "")
+		return kelso.New(problem.Conflict, fmt.Sprintf("the value was not released: this version of kelso has no connector %s@%d any more, so it "+
+			"can't tell who may have the value. The value stays until it expires", cons[0].Connector, cons[0].ConnectorMajor))
 	}
 	if rule := m.Forbids(string(p.Use()), cmp.Or(deref(w.Way), manifest.WayAPI), s.cfg.Clock.Now()); rule != nil {
 		return &kelso.Error{Code: problem.ProviderRule, Detail: "the value was not released: " + core.SaysTo(rule, p)}

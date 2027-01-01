@@ -7,6 +7,10 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.23.0 Reading mail, conversations and labels by the tools of Google's Gmail MCP server too, with the OAuth app and the
+#          sign-in of the Drive server (slots mcp_app and mcp). Nothing takes that way yet. Message summaries and google.message.get say with
+#          headers_missing whether the mail's headers were read; a listed attachment has no size where Google doesn't say it.
+#          An existing connection gains the fence entry with a refresh.
 #   1.22.0 Drive: google.drive.file.search and get find files and give their details, and google.drive.file.text.get reads the text
 #          of a document, by the API or by the tools of Google's Drive MCP server, with an OAuth app and a sign-in of its own
 #          (slots mcp_app and mcp). Nothing takes the tools yet. Raw requests on their paths count as these operations. An existing
@@ -61,7 +65,7 @@
 # it. The account is Google's stable id from OIDC userinfo, which needs the openid and email scopes; its address,
 # lower-cased, is what rules and the ops name it by (06 Identity probe).
 id: google
-version: 1.22.0
+version: 1.23.0
 contract: 1
 title: "Google (Gmail, Calendar and Drive)"
 auth:
@@ -154,9 +158,12 @@ fence:
     - https://oauth2.googleapis.com/token
   mcp:
     - https://drivemcp.googleapis.com/mcp/v1
+    - https://gmailmcp.googleapis.com/mcp/v1
     - https://openidconnect.googleapis.com/v1/userinfo
 # Google's own MCP servers (31 Operations through a tool). They take a sign-in made with an OAuth app that is marked for AI
 # agents at Google, so it has a slot of its own. Without it a call there is refused: the connection's own sign-in never goes there.
+# Gmail's tools leave out the mail headers, which the content filter goes by: while it holds sensitive text back, only kelso's
+# operations call them.
 mcp:
   - id: drive
     url: https://drivemcp.googleapis.com/mcp/v1
@@ -164,6 +171,15 @@ mcp:
     daily:
       calls: 5000
       time_zone: America/Los_Angeles
+      url: https://developers.google.com/workspace/guides/quota-usage-tiers
+  - id: gmail
+    url: https://gmailmcp.googleapis.com/mcp/v1
+    client: own
+    tools: filtered
+    daily:
+      calls: 5000
+      time_zone: America/Los_Angeles
+      weights: { search_threads: 10, list_drafts: 10 }
       url: https://developers.google.com/workspace/guides/quota-usage-tiers
 # If-Match: the calendar writes' PATCH (1.2.0) and DELETE (1.6.0) apply only to the event version they checked.
 headers:
@@ -319,6 +335,13 @@ rate_groups:
     assumption: "Gmail API limit of 6,000 quota units a minute for each user and project (Google's quota page, 2026-12). One request of this group's measure is 2 units, what users.history.list costs, so that a poll counts 1; rate_cost is a method's units halved and rounded up"
     poll_share: 0.5
     sources_at_cap: 50
+  # Google's MCP server for Gmail has a limit of its own for each minute and user, and doesn't say what a call takes of it.
+  gmail_tools:
+    rps: 0.25
+    burst: 15
+    assumption: "about 35 calls of tools within a minute, 20 of them searches, reached the limit of one user (tried 2026-12); kelso sends 30 at most"
+    poll_share: 0.5
+    sources_at_cap: 1
   calendar:
     rps: 5
     assumption: "Google Calendar API default limit of 600 queries per minute per user for any registered app (10 per second); kelso assumes half of it"
@@ -353,6 +376,18 @@ ops:
     routes:
       - { method: GET, path: /users/me/messages }
       - { method: GET, path: "/users/me/messages/{id}", rate_cost: 10 }
+      - tool:
+          name: gmail/search_threads
+          returns: { "threads[*].messages[*].id": string, "threads[*].messages[*].sender": string, "threads[*].messages[*].toRecipients": array, "threads[*].messages[*].date": string, "threads[*].messages[*].labelIds": array, "threads[*].messages[*].subject": string, "threads[*].messages[*].snippet": string, "threads[*].id": string, "threads[*].messageCount": integer, nextPageToken: string }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
+      - tool:
+          name: gmail/list_labels
+          returns: { "labels[*].labelId": string, "labels[*].name": string, "labels[*].labelType": string }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
     identity: { type: google.mail.message, list: /items, id: /id }
     content: &list_content
       free_text:
@@ -388,6 +423,7 @@ ops:
         sender: from.address
         subject: subject
         headers: headers
+        no_headers: headers_missing
         keep: [from.address, date, labels]
         fields: { snippet: snippet, from_name: from.name }
   - id: google.message.search
@@ -404,6 +440,12 @@ ops:
     routes:
       - { method: GET, path: /users/me/messages }
       - { method: GET, path: "/users/me/messages/{id}", rate_cost: 10 }
+      - tool:
+          name: gmail/search_threads
+          returns: { "threads[*].messages[*].id": string, "threads[*].messages[*].sender": string, "threads[*].messages[*].toRecipients": array, "threads[*].messages[*].date": string, "threads[*].messages[*].labelIds": array, "threads[*].messages[*].subject": string, "threads[*].messages[*].snippet": string, "threads[*].id": string, "threads[*].messageCount": integer, nextPageToken: string }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
     identity: { type: google.mail.message, list: /items, id: /id }
     content: *list_content
   - id: google.message.get
@@ -415,9 +457,15 @@ ops:
     risk: 1
     effects: []
     flow: [untrusted_content, private_data]
-    wire: single
+    wire: multi # by the tool, the raw form may need a second call
     routes:
       - { method: GET, path: "/users/me/messages/{id}" }
+      - tool:
+          name: gmail/get_message
+          returns: { "id": string, "sender": string, "toRecipients": array, "date": string, "labelIds": array, "subject": string, "snippet": string, threadId: string, plaintextBody: string, htmlBody: string, raw: string, "attachments[*].filename": string, "attachments[*].partId": string }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
     identity: { type: google.mail.message, id: /id }
     content:
       free_text:
@@ -461,6 +509,7 @@ ops:
         sender: from.address
         subject: subject
         headers: headers
+        no_headers: headers_missing
         keep: [from.address, date, labels]
         fields: { snippet: snippet, body: body, hidden_text: hidden_text, links: links, from_name: from.name }
   # Downloads one attachment of a message (25 Per connector). Metadata step: google.message.get (fields full), a
@@ -524,6 +573,12 @@ ops:
     covers: [google.message.get]
     routes:
       - { method: GET, path: "/users/me/threads/{id}", raw_rate_cost: 60 }
+      - tool:
+          name: gmail/get_thread
+          returns: { "messages[*].id": string, "messages[*].sender": string, "messages[*].toRecipients": array, "messages[*].date": string, "messages[*].labelIds": array, "messages[*].subject": string, "messages[*].snippet": string, id: string }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
     identity: { type: google.mail.message, list: /items, id: /id }
     content:
       free_text:
@@ -559,6 +614,7 @@ ops:
         sender: from.address
         subject: subject
         headers: headers
+        no_headers: headers_missing
         keep: [from.address, date, labels]
         fields: { snippet: snippet, from_name: from.name }
   - id: google.label.list
@@ -572,6 +628,12 @@ ops:
     wire: single
     routes:
       - { method: GET, path: /users/me/labels }
+      - tool:
+          name: gmail/list_labels
+          returns: { "labels[*].labelId": string, "labels[*].name": string, "labels[*].labelType": string }
+          hints: { readOnlyHint: true }
+        rate_group: gmail_tools
+        rate_cost: 1
     identity: { type: google.mail.label, list: /items, id: /id }
     content:
       free_text: ["items[*].name"]

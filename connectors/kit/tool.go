@@ -29,6 +29,20 @@ func ByTool(ctx Ctx) bool {
 	return ok && c.ByTool()
 }
 
+// FilterAware is implemented by a Ctx that knows whether the connection holds sensitive text back. Connector code calls the
+// package function HoldsBack.
+type FilterAware interface {
+	HoldsBack() bool
+}
+
+// HoldsBack reports whether the content filter takes sensitive text out of what the call returns (10 Sensitive text). Op code
+// whose service gives the filter less to go by asks it before it reads something a second time to fill that gap. It is true
+// when that isn't known.
+func HoldsBack(ctx Ctx) bool {
+	c, ok := ctx.(FilterAware)
+	return !ok || c.HoldsBack()
+}
+
 // ToolRequest is one tool call an op wants to make.
 type ToolRequest struct {
 	Tool string          // the tool's address, as the op's route names it

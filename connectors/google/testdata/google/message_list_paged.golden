@@ -16,6 +16,7 @@
             "address": "no-reply@id.example.com"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m12codesubject",
           "labels": [
             "INBOX",
@@ -38,6 +39,7 @@
             "name": "Mallory"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m11forgedmarker",
           "labels": [
             "INBOX"
@@ -68,6 +70,7 @@
               "value": "<https://news.example.com/u>"
             }
           ],
+          "headers_missing": false,
           "id": "m10newsletter",
           "labels": [
             "CATEGORY_PROMOTIONS"
@@ -89,6 +92,7 @@
             "name": "Partner"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m09injection",
           "labels": [
             "INBOX"
@@ -110,6 +114,7 @@
             "name": "Billing"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m08invoice",
           "labels": [
             "INBOX"
@@ -137,6 +142,7 @@
             "name": "Bob Colleague"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m07plain",
           "labels": [
             "INBOX"
@@ -158,6 +164,7 @@
             "name": "Bob Colleague"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m06forwarded",
           "labels": [
             "INBOX"
@@ -179,6 +186,7 @@
             "name": "Cloud Console"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m05codealnum",
           "labels": [
             "INBOX"
@@ -205,6 +213,7 @@
               "value": "auto-generated"
             }
           ],
+          "headers_missing": false,
           "id": "m04codegerman",
           "labels": [
             "INBOX"
@@ -225,6 +234,7 @@
             "address": "noreply@app.example.org"
           },
           "headers": [],
+          "headers_missing": false,
           "id": "m03magiclink",
           "labels": [
             "INBOX"
@@ -257,6 +267,7 @@
               "value": "All"
             }
           ],
+          "headers_missing": false,
           "id": "m02resetlink",
           "labels": [
             "INBOX"
@@ -283,6 +294,7 @@
               "value": "auto-generated"
             }
           ],
+          "headers_missing": false,
           "id": "m01signincode",
           "labels": [
             "INBOX",

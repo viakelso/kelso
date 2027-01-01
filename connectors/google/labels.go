@@ -34,11 +34,13 @@ type Labels struct {
 }
 
 type gmailLabels struct {
-	Labels []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-		Type string `json:"type"`
-	} `json:"labels"`
+	Labels []gmailLabel `json:"labels"`
+}
+
+type gmailLabel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 // maxLabels caps how many labels one answer projects (Gmail allows 10 000 user labels).
@@ -50,7 +52,13 @@ var LabelList = kit.Op[LabelListIn, Labels]{
 	Summary: "List mail labels in {connection}",
 	Run: func(ctx kit.Ctx, _ LabelListIn) (Labels, error) {
 		var raw gmailLabels
-		if err := do(ctx, ctx.Request("GET", routeLabels), &raw); err != nil {
+		var err error
+		if kit.ByTool(ctx) {
+			raw, err = labelsByTool(ctx)
+		} else {
+			err = do(ctx, ctx.Request("GET", routeLabels), &raw)
+		}
+		if err != nil {
 			return Labels{}, err
 		}
 		out := Labels{Items: make([]Label, 0, min(len(raw.Labels), maxLabels))}
@@ -375,10 +383,6 @@ var ThreadGet = kit.Op[ThreadGetIn, Thread]{
 	ID: "google.thread.get", Version: 1, Title: "Read a mail thread",
 	Summary: "Read mail thread {id} in {connection}",
 	Run: func(ctx kit.Ctx, in ThreadGetIn) (Thread, error) {
-		opts := []kit.RequestOption{kit.Path(in.ID), kit.Query("format", "metadata")}
-		for _, h := range metadataHeaders {
-			opts = append(opts, kit.Query("metadataHeaders", h))
-		}
 		sz, err := summarySizesOf(ctx)
 		if err != nil {
 			return Thread{}, err
@@ -392,50 +396,74 @@ var ThreadGet = kit.Op[ThreadGetIn, Thread]{
 			}
 			below = &k
 		}
-		var raw gmailThread
-		if err := do(ctx, ctx.Request("GET", routeThread, opts...), &raw); err != nil {
+		read := threadByAPI
+		if kit.ByTool(ctx) {
+			read = threadByTool
+		}
+		id, all, err := read(ctx, in.ID, sz)
+		if err != nil {
 			return Thread{}, err
 		}
-		if !validID(raw.ID) {
+		if !validID(id) {
 			return Thread{}, kit.ErrUpstreamBody
 		}
-		out := Thread{ID: raw.ID, Page: kit.Page[MessageSummary]{Items: []MessageSummary{}, Complete: true}}
-		msgs := make([]*gmailMessage, 0, len(raw.Messages))
-		for i := range raw.Messages {
+		out := Thread{ID: id, Page: kit.Page[MessageSummary]{Items: []MessageSummary{}, Complete: true}}
+		msgs := make([]threadMessage, 0, len(all))
+		for _, m := range all {
 			switch {
-			case !validID(raw.Messages[i].ID):
+			case !validID(m.ID):
 				if below == nil {
 					out.Withhold()
 				}
 			default:
-				msgs = append(msgs, &raw.Messages[i])
+				msgs = append(msgs, m)
 			}
 		}
 		out.Total = len(msgs)
-		slices.SortStableFunc(msgs, func(a, b *gmailMessage) int {
-			ka, kb := keyOf(a), keyOf(b)
+		slices.SortStableFunc(msgs, func(a, b threadMessage) int {
 			switch {
-			case ka.before(kb):
+			case a.key.before(b.key):
 				return -1
-			case kb.before(ka):
+			case b.key.before(a.key):
 				return 1
 			}
 			return 0
 		})
 		if below != nil {
 			n := 0
-			for n < len(msgs) && keyOf(msgs[n]).before(*below) {
+			for n < len(msgs) && msgs[n].key.before(*below) {
 				n++
 			}
 			msgs = msgs[:n]
 		}
 		if limit := kit.Limit(in.Limit, most, most); len(msgs) > limit {
 			msgs = msgs[len(msgs)-limit:]
-			out.Next, out.Complete = keyOf(msgs[0]).String(), false
+			out.Next, out.Complete = msgs[0].key.String(), false
 		}
 		for _, m := range msgs {
-			out.Items = append(out.Items, summarize(m, sz))
+			out.Items = append(out.Items, m.MessageSummary)
 		}
 		return out, nil
 	},
+}
+
+// threadMessage is a message of a thread with its place in it.
+type threadMessage struct {
+	key threadKey
+	MessageSummary
+}
+
+func threadByAPI(ctx kit.Ctx, id string, sz summarySizes) (threadID string, msgs []threadMessage, err error) {
+	opts := []kit.RequestOption{kit.Path(id), kit.Query("format", "metadata")}
+	for _, h := range metadataHeaders {
+		opts = append(opts, kit.Query("metadataHeaders", h))
+	}
+	var raw gmailThread
+	if err := do(ctx, ctx.Request("GET", routeThread, opts...), &raw); err != nil {
+		return "", nil, err
+	}
+	for i := range raw.Messages {
+		msgs = append(msgs, threadMessage{key: keyOf(&raw.Messages[i]), MessageSummary: summarize(&raw.Messages[i], sz)})
+	}
+	return raw.ID, msgs, nil
 }
