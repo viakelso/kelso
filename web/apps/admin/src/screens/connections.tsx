@@ -7,7 +7,7 @@ import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, C
 import { ApiError, connstatement, hpke, type Schemas, webauthn } from "@kelso/sdk-ts";
 import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useState } from "react";
 
-import { showNames } from "../lib/connection-names";
+import { allConnections, showNames } from "../lib/connection-names";
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
 import { accessBelow, looksNarrowing, noChanges, notOpen, opened, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
 import { type ConfigField, configBody, fenceFields, fillFence, needed, valueValid, wellKnown } from "../lib/connconfig";
@@ -60,10 +60,10 @@ function useText(): { lang: Lang; t: ConnPageText } {
 
 export function Connections() {
   const { api, me } = useSession();
-  const list = useLoad(() => api.listConnections(), [api]);
+  const list = useLoad(() => allConnections(api), [api]);
   const lang = useMemo(() => pageLang(), []);
   const t = connText[lang];
-  const items = useMemo(() => sortConnections(list.data?.items ?? []), [list.data]);
+  const items = useMemo(() => sortConnections(list.data ?? []), [list.data]);
   const needYou = items.filter((c) => ["reconnect", "attention", "shared_person", "broker_offline", "needs_credential", "pending"].includes(connState(c))).length;
   return (
     <PageLang value={lang}>
@@ -202,7 +202,7 @@ export function NewConnection() {
   const catalog = useLoad(() => api.listConnectors(), [api]);
   const groups = catalog.data?.broker_groups ?? [];
   // Labels already in use: a taken one is said at the field, before the passkey, not refused after it.
-  const existing = useLoad(() => api.listConnections().catch(() => ({ items: [] as Connection[] })), [api]);
+  const existing = useLoad(() => allConnections(api).catch(() => [] as Connection[]), [api]);
   const [group, setGroup] = useState("");
   const [connector, setConnector] = useState("");
   const [label, setLabel] = useState("");
@@ -246,7 +246,7 @@ export function NewConnection() {
   // (confirmation_required) leads there too.
   const confirmOnly = groups.find((x) => x.id === g)?.confirmation_required ?? false;
   const confirmFirst = (takes && !provider) || confirmOnly;
-  const taken = label !== "" && (existing.data?.items ?? []).some((x) => x.label === label && x.status !== "removed");
+  const taken = label !== "" && (existing.data ?? []).some((x) => x.label === label && x.status !== "removed");
   const create = useAction(async () => {
     const major = connectors.find(([id]) => id === c)?.[1] ?? 1;
     const body: Schemas["ConnectionCreate"] = { connector: c, major, label, broker_group: g, scope, ...(preset ? { shortcut: preset } : {}), ...(fields.length ? { config: sent } : {}) };

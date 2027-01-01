@@ -5,6 +5,7 @@ import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitl
 import type { Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
+import { allConnections } from "../lib/connection-names";
 import { useSession } from "../lib/session";
 import { ErrorAlert, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
@@ -125,12 +126,12 @@ export function Bundles() {
 
 function Edit({ bundle, onClose, onDone }: { bundle: Bundle | undefined; onClose: () => void; onDone: () => void }) {
   const { api } = useSession();
-  const conns = useLoad(() => api.listConnections(), [api]);
+  const conns = useLoad(() => allConnections(api), [api]);
   const [name, setName] = useState(bundle?.name ?? "");
   const [description, setDescription] = useState(bundle?.description ?? "");
   const [picked, setPicked] = useState<string[]>(bundle?.entries.map((e) => e.connection) ?? []);
   const kept = (bundle?.entries ?? []).filter((e) => e.state !== "usable");
-  const usable = (conns.data?.items ?? []).filter((c) => !c.no_access && (c.status === "active" || c.status === "pending") && !kept.some((e) => e.connection === c.id));
+  const usable = (conns.data ?? []).filter((c) => !c.no_access && (c.status === "active" || c.status === "pending") && !kept.some((e) => e.connection === c.id));
   const save = useAction(async () => {
     const body = { name: name.trim(), ...(description.trim() ? { description: description.trim() } : {}), entries: picked.map((connection) => ({ connection })) };
     if (bundle) await api.updateAccessBundle(bundle.id, { ...body, version: bundle.version });

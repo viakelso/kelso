@@ -9,6 +9,7 @@ import { useMemo, useState } from "react";
 import { serviceName } from "../lib/actions";
 import { type AuditCheck, checkAudit, forgetAnchors } from "../lib/audit";
 import { auditText, type AuditText } from "../lib/audit-i18n";
+import { allConnections } from "../lib/connection-names";
 import { decided } from "../lib/decided";
 import { type AuditFilter, auditFilterOf, auditKinds, auditListQuery, auditQueryOf, auditRangeError, noAuditFilter } from "../lib/audit-filter";
 import { pageLang } from "../lib/connstate";
@@ -71,8 +72,8 @@ function Entries({ filter, size, t, lang }: { filter: AuditFilter; size: number;
   const { navigate } = useRouter();
   const active = JSON.stringify(filter) !== JSON.stringify(noAuditFilter);
   const [draft, setDraft] = useState<AuditFilter>(filter);
-  const conns = useLoad(() => api.listConnections().catch(() => ({ items: [] as Schemas["Connection"][], complete: true })), [api]);
-  const connOptions = [...(conns.data?.items ?? [])].sort((a, b) => serviceName(a.connector).localeCompare(serviceName(b.connector)) || a.label.localeCompare(b.label));
+  const conns = useLoad(() => allConnections(api).catch(() => [] as Schemas["Connection"][]), [api]);
+  const connOptions = [...(conns.data ?? [])].sort((a, b) => serviceName(a.connector).localeCompare(serviceName(b.connector)) || a.label.localeCompare(b.label));
   const [more, setMore] = useState<Schemas["AuditEntry"][]>([]);
   const [next, setNext] = useState<number | undefined>(undefined);
   const first = useLoad(async () => {
