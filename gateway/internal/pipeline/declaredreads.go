@@ -70,7 +70,8 @@ func (p *Pipeline) AuthorizeDownloadRead(ctx context.Context, pr core.Principal,
 // covers the read) and be a read, its Describe must accept the input, the outbound checks must pass, and policy must
 // not deny it (allow or ask permit it, as a download's pre-decision does). A deny is the error, with its rule. bound
 // reports whether the read's canonical targets are bound to the write's (writeTargets): a read that isn't is decided
-// again as the requester's own read by the runtime. ops:read is not required here. It implements
+// again as the requester's own read by the runtime. A renewal's bound read and an ending's reads don't ask the policy
+// (KeeperRule). ops:read is not required here. It implements
 // opruntime.WriteReadAuthorizer.
 func (p *Pipeline) AuthorizeWriteRead(ctx context.Context, pr core.Principal, con core.ConnectionID, opID string,
 	version int, input json.RawMessage, writeTargets map[string][]string) (bool, error) {
@@ -97,15 +98,16 @@ func (p *Pipeline) AuthorizeWriteRead(ctx context.Context, pr core.Principal, co
 	if err := p.checkOutbound(ctx, desc, input); err != nil {
 		return false, err
 	}
-	if core.IsEnding(ctx) {
-		// KeeperRule decided the ending as a whole: a rule for the person who has left, or a stricter one since, must
-		// not keep the item alive.
-		return opruntime.BoundToWrite(desc.Targets, writeTargets), nil
+	bound := opruntime.BoundToWrite(desc.Targets, writeTargets)
+	if core.IsEnding(ctx) || core.IsRenewal(ctx) && bound {
+		// KeeperRule decided the renewal or the ending as a whole. A rule for the person who has left, or a stricter one
+		// since, must neither keep an item alive nor let it act by itself. Nobody gets to see what the read answers.
+		return bound, nil
 	}
 	d := p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{Latest: true})
 	switch d.Outcome {
 	case core.OutcomeAllow, core.OutcomeAsk, core.OutcomeAskJudge:
-		return opruntime.BoundToWrite(desc.Targets, writeTargets), nil
+		return bound, nil
 	default:
 		return false, core.Denial(d)
 	}

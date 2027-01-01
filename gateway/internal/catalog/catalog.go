@@ -144,6 +144,9 @@ func (c *Catalog) visible(ctx context.Context, p core.Principal, conn Connection
 	if !tokens.ConnectionAllowed(p.Constraints, conn.Ref.ID) {
 		return false, nil
 	}
+	if core.IsRenewal(ctx) {
+		return true, nil // the gateway keeps its own item from acting by itself: taking somebody's access must not send their draft
+	}
 	if c.members != nil && core.BrowserRole(ctx) == "" { // who may open a browser goes by its profile, not by the provider
 		return c.members.Visible(ctx, p, conn.Ref.ID)
 	}

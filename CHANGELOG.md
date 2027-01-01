@@ -185,7 +185,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - Slack drafts no longer post by themselves after their connection is removed or the member who made them leaves: kelso
   deletes them at Slack first, and names those it couldn't delete with the time they post. Disabling a connection
   deletes nothing and says how many drafts wait and when the first one posts. A notice about a draft of a member who has
-  left goes to the owners and admins.
+  left goes to the owners and admins. Nor do they post when a stricter rule is saved later, or when whoever made one is
+  taken off the connection: kelso goes on moving it to a later time until somebody sends or deletes it, or the connection
+  is removed.
 - Removing a connection stops it at the gateway at once and at its broker once its drafts are deleted. The gateway goes on
   telling a broker that was away or didn't answer until it has confirmed; before, a connection removed while its broker was
   away stayed enabled there. `disabled_at_broker` on a connection says whether the broker has it disabled. To stop a

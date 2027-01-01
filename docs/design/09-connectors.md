@@ -1280,13 +1280,17 @@ the manifest, `pkg/manifest/keep.go`, `gateway/internal/keeper`):
    fingerprint (`draft_days` ahead less a jitter under 15 minutes, drawn from the conversation, the text and the
    moment), so a person's own message with the same text is never taken for it.
 3. **Renewed through the grant path.** Each minute the keeper runs the renew op on the items that are due, through the
-   pipeline: described, its reads authorized, executed under single-use grants, audited (`call.completed` with
-   `renewal.creator_chain`, rule `kelso.keeper`). Policy doesn't decide a renewal again: the item was made under it, and
-   an ask would let the draft post. The renew op is `typed_only`, never listed, and resolved for nothing but a renewal,
-   so its input is always the gateway's own record.
+   pipeline: described, executed under single-use grants, audited (`call.completed` with `renewal.creator_chain` and
+   `renewal.upkeep`, rule `kelso.keeper`). Policy doesn't decide a renewal again, nor the read that finds this one item
+   (`read.authorized_by` is `upkeep`; at Slack, the account's own scheduled messages in that conversation): the item was
+   made under it, and an ask, or a rule saved since, would let the draft post. Nobody gets what that read answers. Any
+   other read, and making an item, ask as ever. The renew op is `typed_only`, never listed, and resolved for nothing but
+   a renewal, so its input is always the gateway's own record.
 4. **Who renews:** the creator while their token's lineage holds and reaches the op, else the keeper principal, chained
    under the creator's root, so a personal connection stays its owner's. No token is ever issued to the keeper. An
-   expired token never stops a renewal.
+   expired token never stops a renewal, and neither does losing the connection: a creator who was ended or taken off the
+   connection's member list, or from whom it was taken, sees the connection no more, but their drafts stay kept. A
+   personal connection still has to be theirs, and a disabled or removed one renews nothing.
 5. **The new copy first, the old one after.** The renewal records the copy's fingerprint, makes the copy, then deletes
    the old one. Whatever fails in between, the next renewal finds the copy by its fingerprint and goes on, so no text is
    lost and none is posted twice. If the old one was gone already (sent or deleted in Slack), the copy is deleted too
@@ -1295,10 +1299,12 @@ the manifest, `pkg/manifest/keep.go`, `gateway/internal/keeper`):
    Somebody who can act is told at the first failure and then at most daily (`keep_failing`, ids and an error code only).
    `draft_renew_days` (7 by default) is how long before the post time renewing starts, and so how long an outage may
    last before Slack posts the message.
-7. **Ended** by an op that declares `unkeep` (delete, send), or when the service says the item is gone. Only the
-   service's own answer counts: a `not_found` from the gateway is a failed renewal. A draft the person moved in Slack to
-   post sooner is **released**: kelso leaves it as it is, stops keeping it and tells the owner once (`keep_released`).
-   When kelso itself has to stop renewing, it deletes the item at the service first (below).
+7. **What ends it:** people, with an op that declares `unkeep` (delete, send) or at the service itself, or the end of
+   the connection (below). There is no time limit, and no change of the policy, of a role or of who may use the
+   connection ends it. Only the service's own answer counts: a `not_found` from the gateway is a failed renewal. A draft
+   the person moved in Slack to post sooner is **released**: kelso leaves it as it is, stops keeping it and tells the
+   owner once (`keep_released`). When kelso itself has to stop renewing, it deletes the item at the service first
+   (below).
 8. **Several gateways:** a due item is claimed for five minutes by compare-and-set, and a renewal is cut off half way
    through, so two don't overlap.
 

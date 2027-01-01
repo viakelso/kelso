@@ -31,6 +31,9 @@ import (
 // AuthorizedByWrite is read.authorized_by on the audit entry of a write's declared read authorized as part of it.
 const AuthorizedByWrite = "write_pre_decision"
 
+// AuthorizedByUpkeep is the same when the write is the gateway's own renewal or ending of an item it keeps: the policy wasn't asked.
+const AuthorizedByUpkeep = "upkeep"
+
 // WriteReadAuthorizer decides a write's declared read by a pre-decision of the read op opID@version on connection con
 // by p with input. It returns an error when that decision denies (or the read op doesn't resolve or describe for
 // p's connection); otherwise bound reports whether the read's targets are bound to the write's (writeTargets, the

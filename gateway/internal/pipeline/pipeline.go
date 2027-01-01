@@ -1213,7 +1213,7 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 		f["read_approval"] = string(r.read)
 	}
 	if rn := r.renewal; rn != nil { // a renewal the keeper ran (keep.go): whose item it keeps
-		f["renewal"] = map[string]any{"creator_chain": rn.Chain}
+		f["renewal"] = map[string]any{"creator_chain": rn.Chain, "upkeep": true} // the gateway's own work, for nobody
 		if r.ending {
 			f["renewal"] = map[string]any{"creator_chain": rn.Chain, "ended": true}
 		}
