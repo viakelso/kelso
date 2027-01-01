@@ -1023,7 +1023,18 @@ func (s *service) Register(ctx context.Context, req *connect.Request[brokerv1.Re
 		}
 		status := "pending"
 		if gs[0].AutoApprove && gs[0].RequiredAssurance == "none" {
-			status = "active"
+			// Such a group lets a broker in on the word of whoever made its token, who must still be a member who may
+			// manage brokers. Otherwise it waits for an approval, as in any other group.
+			ok, err := store.HoldsNow(ctx, q, string(wsp), t.CreatedBy, store.PermBrokersManage)
+			if err != nil {
+				return err
+			}
+			if ok {
+				status = "active"
+			} else {
+				h.cfg.Log.InfoContext(ctx, "a broker waits for an approval: whoever made its join token may no longer manage brokers",
+					"workspace", string(wsp), "broker", string(brk), "join_token", tok.ID)
+			}
 		}
 		claims, _ := json.Marshal(hostClaims(m.GetHostClaims()))
 		row, err = q.BrokerInsert(ctx, store.BrokerInsertParams{WorkspaceID: string(wsp), ID: string(brk), GroupID: group,
