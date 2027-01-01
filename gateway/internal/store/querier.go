@@ -1534,6 +1534,9 @@ type Querier interface {
 	RewrapWithheldValuesLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
 	// What these connections left at their services: for each the first @most, the first to act first, and how many there are.
 	ScheduledLeft(ctx context.Context, workspaceID string, connectionIds []string, most int64) ([]ScheduledLeftRow, error)
+	// What the workspace's connections left at their services that goes out after @since, or nobody knows when: the first @most, the
+	// first to act first, and how many there are.
+	ScheduledLeftAfter(ctx context.Context, workspaceID string, since time.Time, most int32) ([]ScheduledLeftAfterRow, error)
 	// The user has seen that the accesses of this holder ended.
 	SeeEndedAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) error
 	SequenceAuditEntries(ctx context.Context, arg SequenceAuditEntriesParams) (int64, error)

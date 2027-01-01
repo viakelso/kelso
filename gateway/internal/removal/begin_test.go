@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -927,6 +928,41 @@ func TestProfilesAloneAreCredentialsToo(t *testing.T) {
 	}
 }
 
+// The record outlives the workspace, so the database itself takes nothing of a scheduled item but its connection and time, only for the
+// deletion that runs, and nothing once its step "drafts" is done.
+func TestTheRecordTakesOnlyConnectionAndTime(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.begin(a, 0)
+	record := func(gen, n int, items string) error {
+		return storetest.TryAdmin(t, w.db, fmt.Sprintf(`SELECT %s('%s', %d, %d, '%s')`, w.fix.Ident("kelso_removal_scheduled"), a, gen, n, items))
+	}
+	says := func() string {
+		s, _ := w.fix.Scalar(`SELECT concat_ws(' ', scheduled_left, scheduled_items) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1`, string(a)).(string)
+		return s
+	}
+	gen := w.fix.Count(`SELECT generation FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1`, string(a))
+	for _, items := range []string{`{}`, `null`, `["con_a"]`, `[{}]`, `[{"acts_at": null}]`, `[{"connection": "con_a", "item": "Q1"}]`, `[{"connection": {"text": "hello"}}]`, `[{"connection": null}]`,
+		`[{"connection": "con_a", "acts_at": "hello"}]`, `[{"connection": "con_a", "acts_at": 5}]`, `[{"connection": "con_a", "acts_at": "now"}]`,
+		`[{"connection": "con_a"}, {"connection": "con_a", "text": "hello"}]`} {
+		if err := record(gen, 1, items); err == nil || !strings.Contains(err.Error(), "bad arguments") {
+			t.Errorf("%s: %v", items, err)
+		}
+	}
+	if err := record(gen+1, 1, `[{"connection": "con_a"}]`); err != nil || says() != "" {
+		t.Errorf("for another deletion: %v, the record says %s", err, says())
+	}
+	const good = `[{"connection": "con_a", "acts_at": "2030-01-02T03:04:05.123456Z"}, {"connection": "con_a", "acts_at": null}, {"connection": "con_b"}]`
+	if err := record(gen, 3, good); err != nil || !strings.HasPrefix(says(), "3 ") {
+		t.Errorf("%v, the record says %s", err, says())
+	}
+	was := says()
+	w.fix.Exec(`UPDATE `+w.fix.Ident("workspace_removals")+` SET drafts_in = generation WHERE workspace_id = $1`, string(a))
+	if err := record(gen, 1, `[{"connection": "con_late"}]`); err != nil || says() != was {
+		t.Errorf("after the step: %v, the record says %s", err, says())
+	}
+}
+
 // A call that hangs and a draft that can't be ended hold a deletion up only for a time: then the call is named and the
 // connections are stopped, and the draft is given up a day after the grace period.
 func TestWhatNeverEndsIsNamed(t *testing.T) {
@@ -939,6 +975,9 @@ func TestWhatNeverEndsIsNamed(t *testing.T) {
 	w.fix.Exec(left+`VALUES ($1, 'con_active', 'o', 'Q_late', '{"channel": "C1", "text": "hello"}', now(), now(), 'call_a', '{usr_a}', now(), now(), 'broker_revoked', '2030-01-02T03:04:05Z'),
 		($1, 'con_active', 'o', $2, '{}', now(), now(), 'call_b', '{usr_a}', now(), now(), 'broker_revoked', NULL)`, string(a), pipeline.TentativeItem("call_b"))
 	w.fix.Exec(left+`SELECT $1, 'con_active', 'o', 'Q' || n, '{}', now(), now(), 'call_a', '{usr_a}', now(), now(), 'broker_revoked', now() FROM generate_series(1, 100) n`, string(a))
+	// For its app: a hundred and one that go out, one of an unknown time, and one that went out long before.
+	w.fix.Exec(`INSERT INTO scheduled_left (workspace_id, connection_id, acts_at) SELECT $1, 'con_ended', CASE WHEN n > 0 THEN now() + n * interval '1 day' END
+		FROM generate_series(0, 101) n UNION ALL SELECT $1, 'con_ended', now() - interval '30 days'`, string(a))
 	w.order(removal.Order{Workspace: a, By: "app_one", Kid: "k1", NoGrace: true})
 	w.over(a, 9*time.Minute)
 	w.round(time.Millisecond, time.Second)
@@ -973,6 +1012,15 @@ func TestWhatNeverEndsIsNamed(t *testing.T) {
 	} {
 		if n := w.fix.Count(`SELECT count(*) FROM (`+items+`) x WHERE `+c.where, string(w.home), removal.EventDraftsLeft, string(a)); n != c.want {
 			t.Errorf("%s: named %d times in the home workspace's log, want %d", what, n, c.want)
+		}
+	}
+	// The record that outlives the workspace has the soonest of them for its app, with connection and time alone.
+	record := `SELECT x.i, x.n FROM ` + w.fix.Ident("workspace_removals") + ` r, jsonb_array_elements(r.scheduled_items) WITH ORDINALITY x(i, n)
+		WHERE r.workspace_id = $1 AND r.scheduled_left = 102`
+	for where, want := range map[string]int{`true`: 100, `i - 'connection' - 'acts_at' <> '{}'`: 0,
+		`i ->> 'connection' = 'con_ended' AND (i ->> 'acts_at')::timestamptz > now()`: 100} {
+		if n := w.fix.Count(`SELECT count(*) FROM (`+record+`) x WHERE `+where, string(a)); n != want {
+			t.Errorf("the record has %d where %s, want %d", n, where, want)
 		}
 	}
 	if _, err := w.remover().Round(t.Context()); err == nil || strings.Count(w.events(a), removal.EventDraftsLeft) != 2 {

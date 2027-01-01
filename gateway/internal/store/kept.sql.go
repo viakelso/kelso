@@ -718,3 +718,37 @@ func (q *Queries) ScheduledLeft(ctx context.Context, workspaceID string, connect
 	}
 	return items, nil
 }
+
+const scheduledLeftAfter = `-- name: ScheduledLeftAfter :many
+SELECT connection_id, acts_at, count(*) OVER () AS total FROM scheduled_left
+WHERE workspace_id = $1 AND (acts_at IS NULL OR acts_at > $2::timestamptz)
+ORDER BY acts_at NULLS LAST, id LIMIT $3
+`
+
+type ScheduledLeftAfterRow struct {
+	ConnectionID string
+	ActsAt       *time.Time
+	Total        int64
+}
+
+// What the workspace's connections left at their services that goes out after @since, or nobody knows when: the first @most, the
+// first to act first, and how many there are.
+func (q *Queries) ScheduledLeftAfter(ctx context.Context, workspaceID string, since time.Time, most int32) ([]ScheduledLeftAfterRow, error) {
+	rows, err := q.db.Query(ctx, scheduledLeftAfter, workspaceID, since, most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ScheduledLeftAfterRow{}
+	for rows.Next() {
+		var i ScheduledLeftAfterRow
+		if err := rows.Scan(&i.ConnectionID, &i.ActsAt, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
