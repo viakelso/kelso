@@ -157,6 +157,7 @@ func TestAnswersKeepWhatWasThereFromALoginThatMayNotRead(t *testing.T) {
 		{"gitlab.issue.create", `{"project":42,"title":"Uploader stalls","assignee_ids":[7001]}`, "assignees", "iid,url"},
 		{"linear.issue.create", `{"team":"ENG","title":"Uploader stalls","labels":["` + cfakes.LinearLabelUrgent + `"],"assignee":"` + cfakes.LinearBob + `"}`,
 			"assignee,labels,state.name", "identifier,state.id"},
+		{"linear.comment.create", `{"issue":"ENG-1","body":"Fixed."}`, "url", "id,issue"}, // the link has the issue's title
 		{"telegram.message.send", `{` + supergroup + `,"text":"Deployed."}`, "chat.title", "message_id,chat.id"},
 		{"telegram.message.reply", `{` + supergroup + `,"message_id":10,"text":"On it."}`, "chat.title", "message_id,chat.id"},
 		{"telegram.message.update", `{` + supergroup + `,"message_id":11,"text":"The runner is back."}`, "chat.title", "message_id,chat.id"},
@@ -200,6 +201,9 @@ func TestAnswersKeepWhatWasThereFromALoginThatMayNotRead(t *testing.T) {
 				if at(reader, f) == nil || at(reader, f) == markers.ReadNotAllowed || at(writer, f) != markers.ReadNotAllowed {
 					t.Errorf("%s: %v for one that may read, %v for one that may not", f, at(reader, f), at(writer, f))
 				}
+			}
+			if u, _ := at(reader, "url").(string); c.op == "linear.comment.create" && !strings.Contains(u, "uploader-drops-the-last-chunk") {
+				t.Errorf("the link %q has no title in it, so leaving it out shows nothing", u)
 			}
 			for _, f := range strings.Split(c.stays, ",") {
 				if at(writer, f) == nil || at(writer, f) == markers.ReadNotAllowed {

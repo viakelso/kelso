@@ -278,9 +278,10 @@ This will be the first public release. **There is no upgrade path from an instal
     do the notifications in GitHub and Linear and the to-do list in GitLab, which show the titles of issues, pull
     requests and merge requests.
 - A change that answers with the item it changed, such as closing an issue, keeps the item's text to itself when your
-  rules don't allow reading it. The answer still has the id, the state and, where it holds no title, the link. Each
-  field left out has a marker, and the answer names the rule. This holds in GitHub, GitLab, Linear, Google
-  Calendar, Confluence, Notion and Mattermost. Of a raw request that changes something, and of such a call of a remote
+  rules don't allow reading it. So do its other labels and flags, the status it had before, and the name of the chat a
+  message went to. The answer still has the id, the state and, where it holds no title, the link. Each field left out has
+  a marker in its place, also where a list was, and the answer names the rule. This holds in GitHub, GitLab, Linear, Jira,
+  Confluence, Notion, Mattermost, Telegram, Gmail, Google Calendar and mail. Of a raw request that changes something, and of such a call of a remote
   server's tool, the answer then has only the outcome ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
   The same holds for a few raw requests, some of them reads, whose answer from GitLab, Jira, Slack or Telegram shows an
   item that kelso's own operation leaves out.

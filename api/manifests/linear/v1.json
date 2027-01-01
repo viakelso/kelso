@@ -749,6 +749,16 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "issue",
+          "team",
+          "created_at",
+          "updated_at"
+        ],
+        "op": "linear.issue.get"
+      },
       "bind": [
         "issue"
       ],
@@ -1124,6 +1134,20 @@
       "version": 1
     },
     {
+      "answers_with": {
+        "keep": [
+          "issue",
+          "asset_url",
+          "attachment.id",
+          "attachment.created_at",
+          "comment.id",
+          "comment.issue",
+          "comment.team",
+          "comment.created_at",
+          "comment.updated_at"
+        ],
+        "op": "linear.issue.get"
+      },
       "bind": [
         "issue"
       ],
