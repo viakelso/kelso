@@ -125,7 +125,7 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 	// The continuation never repeats Describe or its lookups: the stored canonical input and descriptor are what
 	// the person answered. Current catalog visibility, definition and per-order policy checks still apply.
 	rr := core.RunRequest{Call: r.call, Descriptor: r.desc, Decision: r.decision, Input: r.input, DH: r.dh, Approval: cl.OriginalApproval,
-		Raw: saved.Raw, MCP: saved.MCP, Read: saved.Read, NoWrite: saved.NoWrite, Until: saved.Until, Broker: cl.Broker}
+		Raw: saved.Raw, MCP: saved.MCP, ReadUntil: saved.ReadUntil, Read: saved.Read, NoWrite: saved.NoWrite, Until: saved.Until, Broker: cl.Broker}
 	switch {
 	case saved.MCP != nil:
 		rr, err = r.approvedMCP(ctx, cl.Claimed)
@@ -144,6 +144,7 @@ func (p *Pipeline) runService(ctx context.Context, wsp core.WorkspaceID, id core
 	if err != nil {
 		return fail(err)
 	}
+	rr.ReadUntil = saved.ReadUntil
 	rr.Approval, rr.Broker, rr.Read, rr.NoWrite, rr.Until = cl.OriginalApproval, cl.Broker, saved.Read, saved.NoWrite, saved.Until
 	r.raw, r.mcp = rr.Raw, rr.MCP
 	if err = p.cfg.Consents.Kept(ctx, wsp, cl.Origin); err != nil {

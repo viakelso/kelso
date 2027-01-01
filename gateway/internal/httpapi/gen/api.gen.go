@@ -866,6 +866,28 @@ type BrokerGroupUpdateRequiredAssurance string
 // BrokerManagementMode How much of the broker the gateway may manage, as the connected broker reports it (set only on its host: kelso-broker manage set; docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md). remote: the gateway creates connections and sets credentials; confirmed: every connection it creates needs an owner's passkey confirmation; local: it may only narrow, disable and re-authorise the account a connection already pins. A mode this gateway doesn't know is shown as local. Absent while the broker isn't connected.
 type BrokerManagementMode string
 
+// BrowserProfile defines model for BrowserProfile.
+type BrowserProfile struct {
+	CanManage           bool     `json:"can_manage"`
+	CanRelease          bool     `json:"can_release"`
+	DeletedAt           *Time    `json:"deleted_at,omitempty"`
+	DeletionFailed      bool     `json:"deletion_failed"`
+	DeletionRequestedAt *Time    `json:"deletion_requested_at,omitempty"`
+	DismissedAt         *Time    `json:"dismissed_at,omitempty"`
+	Hosts               []string `json:"hosts"`
+	Id                  string   `json:"id"`
+	Label               string   `json:"label"`
+
+	// Operator The other person who approved a shared worker, when known.
+	Operator   *string                   `json:"operator,omitempty"`
+	Owner      *string                   `json:"owner,omitempty"`
+	Scope      string                    `json:"scope"`
+	Status     string                    `json:"status"`
+	Uncertain  []BrowserProfileUncertain `json:"uncertain"`
+	Worker     string                    `json:"worker"`
+	WorkerName string                    `json:"worker_name"`
+}
+
 // CallAccount The account (connection) a call ran on and the rule that chose it.
 type CallAccount struct {
 	// ChosenBy explicit - the request named it (connection in the body); env, folder, profile - the view's default for the service, with the source the view's defaults_from names (24 rules 2-4); only - the only usable account (rule 5).
@@ -2401,6 +2423,56 @@ func (siw *ServerInterfaceWrapper) CompleteStepUpHandOff(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CompleteStepUpHandOff(w, r, challengeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBrowserProfile operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBrowserProfile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "profile" -------------
+	var profile string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "profile", r.PathValue("profile"), &profile, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteBrowserProfileParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBrowserProfile(w, r, profile, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4427,6 +4499,77 @@ func (response BeginUpstreamdefaultApplicationProblemPlusJSONResponse) VisitBegi
 	return err
 }
 
+type ListBrowserProfiles200JSONResponse BrowserProfilePage
+
+func (response ListBrowserProfilesdefaultApplicationProblemPlusJSONResponse) VisitListBrowserProfilesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response DeleteBrowserProfiledefaultApplicationProblemPlusJSONResponse) VisitDeleteBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBrowserProfileRequestObject struct {
+	Profile string `json:"profile"`
+}
+
+func (response GetBrowserProfiledefaultApplicationProblemPlusJSONResponse) VisitGetBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseBrowserProfiledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ReleaseBrowserProfiledefaultApplicationProblemPlusJSONResponse) VisitReleaseBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response GetBrowserProfileUncertaindefaultApplicationProblemPlusJSONResponse) VisitGetBrowserProfileUncertainResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type OpenBrowserSession200JSONResponse BrowserSession
 
 type GetBrowserSessiondefaultApplicationProblemPlusJSONResponse struct {
@@ -6046,6 +6189,33 @@ func (sh *strictHandler) CompleteStepUpHandOff(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CompleteStepUpHandOffResponseObject); ok {
 		if err := validResponse.VisitCompleteStepUpHandOffResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteBrowserProfile operation middleware
+func (sh *strictHandler) DeleteBrowserProfile(w http.ResponseWriter, r *http.Request, profile string, params DeleteBrowserProfileParams) {
+	var request DeleteBrowserProfileRequestObject
+
+	request.Profile = profile
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteBrowserProfile(ctx, request.(DeleteBrowserProfileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteBrowserProfile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteBrowserProfileResponseObject); ok {
+		if err := validResponse.VisitDeleteBrowserProfileResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

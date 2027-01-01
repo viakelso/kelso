@@ -37,6 +37,7 @@ type serviceCall struct {
 	Definition string           `json:"definition"`
 	Input      json.RawMessage  `json:"input"`
 	DH         [32]byte         `json:"dh"`
+	ReadUntil  time.Time        `json:"read_until"`
 	Until      time.Time        `json:"until"`
 	Parent     core.ApprovalID  `json:"parent,omitempty"`
 	Read       core.ApprovalID  `json:"read,omitempty"`
@@ -74,7 +75,7 @@ func (r *run) holdService(ctx context.Context, rr core.RunRequest, res core.RunR
 	defer clear(journal)
 	prefix := res
 	prefix.ServiceQuestion, prefix.Output, prefix.File = nil, nil, nil
-	saved := serviceCall{V: 1, Journal: journal, Definition: rr.Def.Hash, Input: rr.Input, DH: rr.DH, Until: rr.Until, Parent: rr.Approval,
+	saved := serviceCall{V: 1, Journal: journal, Definition: rr.Def.Hash, Input: rr.Input, DH: rr.DH, Until: rr.Until, ReadUntil: rr.ReadUntil, Parent: rr.Approval,
 		Read: rr.Read, NoWrite: rr.NoWrite, Raw: rr.Raw, MCP: rr.MCP, Summary: r.summary, Prefix: prefix}
 	if r.start != nil {
 		saved.Entry = r.start.EntryID()

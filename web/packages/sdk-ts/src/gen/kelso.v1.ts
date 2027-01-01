@@ -2841,6 +2841,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/browser-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a person's browser profiles and the workers available for a new one. Asks nobody for approval. */
+        get: operations["listBrowserProfiles"];
+        put?: never;
+        /** Make a browser profile (person, ordinary connection-management scope and step-up). */
+        post: operations["createBrowserProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-profiles/{profile}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A person's browser profile, including uncertain or unconfirmed deletion state. */
+        get: operations["getBrowserProfile"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove access and request deletion of the worker's profile data (person and step-up).
+         * @description Cookies and site storage are deleted only once deleted_at is present. Worker tombstones and audit records stay. Backups and copies are not erased. Retrying requests deletion again if it was not confirmed.
+         */
+        delete: operations["deleteBrowserProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-profiles/{profile}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not. */
+        post: operations["updateBrowserProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-profiles/{profile}/uncertain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review only the runs that a person may release, without a personal profile's settings. */
+        get: operations["getBrowserProfileUncertain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-profiles/{profile}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release an uncertain provider profile after acknowledging the risk (person and step-up). */
+        post: operations["releaseBrowserProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/browser-sessions": {
         parameters: {
             query?: never;
@@ -8062,6 +8152,59 @@ export interface components {
          * @enum {string}
          */
         BrowserHostStatus: "pending" | "active" | "paused" | "leaving" | "removed" | "gone";
+        BrowserProfileCreate: {
+            label: string;
+            /** @description An active worker id or name. Chosen automatically when only one is available. */
+            worker?: string;
+            /**
+             * @description An owner or admin may make a shared profile.
+             * @default false
+             */
+            shared: boolean;
+            /** @description Default ["*"]: all public sites on ports 80 and 443. Explicit hosts choose named sites; reaching private addresses also requires the worker operator to allow them. */
+            hosts?: string[];
+        };
+        BrowserProfileWorker: {
+            id: string;
+            name: string;
+            scope: string;
+            /** @description The other person who approved a shared worker, when known; not an attestation of its physical operator. */
+            operator?: string;
+        };
+        BrowserProfileUncertain: {
+            /** @description Empty for an own-worker profile: it waits for that worker and cannot be released to another. */
+            run: string;
+            released_by?: string;
+            since: components["schemas"]["Time"];
+            reason: string;
+            until?: components["schemas"]["Time"];
+        };
+        BrowserProfile: {
+            id: string;
+            label: string;
+            scope: string;
+            owner?: string;
+            worker: string;
+            worker_name: string;
+            /** @description The other person who approved a shared worker, when known. */
+            operator?: string;
+            status: string;
+            hosts: string[];
+            can_manage: boolean;
+            can_release: boolean;
+            uncertain: components["schemas"]["BrowserProfileUncertain"][];
+            deletion_requested_at?: components["schemas"]["Time"];
+            deleted_at?: components["schemas"]["Time"];
+            deletion_failed: boolean;
+            dismissed_at?: components["schemas"]["Time"];
+        };
+        BrowserProfileReleaseReview: {
+            uncertain: components["schemas"]["BrowserProfileUncertain"][];
+        };
+        BrowserProfilePage: {
+            items: components["schemas"]["BrowserProfile"][];
+            workers: components["schemas"]["BrowserProfileWorker"][];
+        };
         BrowserSession: {
             /** @description "brs_" and a random part. */
             id: string;
@@ -13422,6 +13565,200 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Broker"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBrowserProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Profile metadata and available workers, without browser content. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfilePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createBrowserProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserProfileCreate"];
+            };
+        };
+        responses: {
+            /** @description An empty profile; its sign-ins stay on the selected worker. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Profile metadata, never browser content or an address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteBrowserProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed, with deletion confirmation or the work still unconfirmed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateBrowserProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    label?: string;
+                    paused?: boolean;
+                    /** @description True puts an already removed profile away from the list without confirming data deletion. Cannot be combined with other settings. */
+                    dismiss?: boolean;
+                    hosts?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Updated; sites apply to the next session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserProfileUncertain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, since when, why, and any earlier release; no profile name or sites. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfileReleaseReview"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    releaseBrowserProfile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    run: string;
+                    /**
+                     * @description The old browser may still run; two browsers may overwrite or mix profile state.
+                     * @enum {boolean}
+                     */
+                    accept_risk: true;
+                };
+            };
+        };
+        responses: {
+            /** @description Released; the gateway continues asking the old browser to end. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfileReleaseReview"];
                 };
             };
             default: components["responses"]["Problem"];

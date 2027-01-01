@@ -21,6 +21,7 @@ var ErrItemTooLarge = errors.New("longread: an item is too large to read")
 type Turn[S any] struct {
 	ctx    kit.Ctx
 	window Window
+	fixed  bool
 	limit  int
 	began  time.Time
 
@@ -167,9 +168,12 @@ func (t *Turn[S]) Sign(g Gap) {
 // Short says that the service answered only in part (a kit.Incomplete reason), on this page and on every later one.
 func (t *Turn[S]) Short(reason string) { t.short = append(t.short, reason) }
 
-// Horizon is Tolerance before the clock now, but not before the read's since: the covered_until of a read that also
-// gives what changes while it runs, taken when it last looked at a list.
+// Horizon is the fixed end for a reader that selected one. Otherwise it is Tolerance before the clock now, but not
+// before since: the covered_until of a read that also gives what changes while it runs.
 func (t *Turn[S]) Horizon() time.Time {
+	if t.fixed {
+		return t.window.Until
+	}
 	now := time.Now()
 	if c, ok := t.ctx.(kit.Clock); ok {
 		now = c.Now()

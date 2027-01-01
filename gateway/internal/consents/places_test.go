@@ -13,7 +13,36 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"viakelso.com/kelso/api/manifests"
+	"viakelso.com/kelso/pkg/manifest"
 )
+
+// Every whole-history operation uses the decided pipeline and ordinary kept-answer checks, rather than a separate way out.
+func TestEveryLongReadHasItsPlace(t *testing.T) {
+	rows := map[string]string{
+		"github.repo.activity.list":   "pipeline.run.usable before approval; pipeline.mayHave for kept answers",
+		"slack.channel.activity.list": "pipeline.run.usable before approval; pipeline.mayHave for kept answers",
+	}
+	for _, mf := range manifests.All() {
+		m, err := manifest.Decode(mf.JSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range m.Ops {
+			if !op.LongRead {
+				continue
+			}
+			if rows[op.ID] == "" {
+				t.Errorf("%s has no decided place", op.ID)
+			}
+			delete(rows, op.ID)
+		}
+	}
+	for op := range rows {
+		t.Errorf("%s has a row and is not a long read", op)
+	}
+}
 
 // Every function of the gateway that opens something it keeps sealed, or shows an approval with its preview, is a place where
 // content of a service can be handed out (docs/design/40 Where it is decided). Each either asks whether whoever the content came
@@ -394,6 +423,7 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 		{"hashes and signatures", "getLatestCheckpoint getInclusionProof getConsistencyProof eraseAuditEntry"},
 		{"what a service can do, from its manifest", "getCatalog listConnectors listWatchKinds kelso_ops_search kelso_op_describe"},
 		{"the caller's session", "createSession getSession closeSession kelso_session_info"},
+		{"profile metadata and management without service content", "listBrowserProfiles getBrowserProfile getBrowserProfileUncertain createBrowserProfile updateBrowserProfile deleteBrowserProfile releaseBrowserProfile"},
 		{"the agent's own browser session, its state and its address, which the gateway doesn't keep",
 			"openBrowserSession getBrowserSession getBrowserSessionAddress closeBrowserSession"},
 		{"connections, their state, abilities and their sign-in", "listConnections getConnection createConnection prepareConnectionConfirmation " +

@@ -75,11 +75,12 @@ const otherSlots = ""
 
 // slotRow is what stays of a slot's sign-ins (dCBOR). It holds no secret, and nothing deletes it.
 type slotRow struct {
-	V       uint   `cbor:"v"`
-	Con     string `cbor:"con"`
-	Slot    string `cbor:"slot"`
-	Newest  uint64 `cbor:"newest"`  // the newest one ever stored: only a newer one may follow
-	Retired uint64 `cbor:"retired"` // all up to this one
+	V            uint   `cbor:"v"`
+	Con          string `cbor:"con"`
+	Slot         string `cbor:"slot"`
+	StagedNewest uint64 `cbor:"staged_newest,omitempty"`
+	Newest       uint64 `cbor:"newest"`  // the newest one ever stored: only a newer one may follow
+	Retired      uint64 `cbor:"retired"` // all up to this one
 	// Went is the order in CatchUp that took the credential away, until somebody wrote that down (Unwritten).
 	Went uint64 `cbor:"went,omitempty"`
 }
@@ -251,6 +252,9 @@ func (t *Tx) retireUpTo(con, slot string, upTo uint64) (orderSeen, error) {
 		}
 	}
 	if err := t.deleteMCPContinuationsThrough(con, slot, upTo); err != nil {
+		return orderNew, err
+	}
+	if err := t.retireStages(con, slot, upTo); err != nil {
 		return orderNew, err
 	}
 	stored := t.stored(con, slot)
@@ -482,6 +486,9 @@ func (t *Tx) rewrap(ctx context.Context, next keywrap.KeyRef, retired uint64) er
 		}
 	}
 	if err := t.rewrapMCPContinuations(ctx, next); err != nil {
+		return err
+	}
+	if err := t.rewrapStages(ctx, next); err != nil {
 		return err
 	}
 	if err := errors.Join(t.putNumber(keyReplaced, retired), t.tx.Bucket(bucketMeta).Delete(keyNextKey),

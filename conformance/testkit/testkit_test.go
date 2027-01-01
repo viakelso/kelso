@@ -82,7 +82,8 @@ DROP TABLE things;
 	}
 	db := testkit.NewDB(t, migrations)
 	ctx := context.Background()
-	if err := testkit.Seed(ctx, db.Admin, fstest.MapFS{"seed.sql": {Data: []byte(`INSERT INTO things VALUES ('wsp_a', 'x')`)}}); err != nil {
+	if err := testkit.Seed(ctx, db.Admin, fstest.MapFS{"seed.sql": {Data: []byte(`-- +goose Up
+INSERT INTO things VALUES ('wsp_a', 'x')`)}}); err != nil {
 		t.Fatal(err)
 	}
 	var user, schema string
@@ -131,7 +132,8 @@ INSERT INTO who SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE 
 	if role != testkit.OwnerRole || super || bypass || owner != testkit.OwnerRole {
 		t.Fatalf("migrated as %s (superuser %v, bypassrls %v), table owner %s", role, super, bypass, owner)
 	}
-	if err := testkit.Seed(ctx, db.Admin, fstest.MapFS{"seed.sql": {Data: []byte(`INSERT INTO things VALUES ('wsp_a', 'x')`)}}); err != nil {
+	if err := testkit.Seed(ctx, db.Admin, fstest.MapFS{"seed.sql": {Data: []byte(`-- +goose Up
+INSERT INTO things VALUES ('wsp_a', 'x')`)}}); err != nil {
 		t.Fatal(err)
 	}
 	upd := fstest.MapFS{"0002_t.sql": {Data: []byte("-- +goose Up\nCREATE TABLE n AS SELECT count(*) AS n FROM things;\n")}}

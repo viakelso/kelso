@@ -93,6 +93,7 @@ document: a design change that touches a boundary updates this file in the same 
 | D | a service stops reading its WebSocket stream | a write it doesn't take within the read timeout closes the stream, which reconnects |
 | E | a read op or a read-only connection used to write | ceiling and manifest routes: the broker refuses non-read methods/paths on `read` connections whatever the grant says |
 | E | a typed history is requested without the app permission it needs | the broker decides the manifest's tied use from the credential's app and consumer; hosted own use needs the operator's entry, and outside products stay closed through a customer's app. The gateway makes the same decision before approval ([40](40-oauth-app-use.md#permitted-use)) |
+| T | a Slack history page changes or cannot be read faithfully | timestamp positions rather than service offsets; bounded pages, safe errors for unreadable lists, fixed approved end, and `complete` beside the applicable `not_covered` warnings ([39](39-long-reads.md)) |
 
 ### Content (TB4 → TB1): what services return
 
@@ -306,6 +307,13 @@ workspaces for customers who have no kelso account.
 | Whoever restores an old backup, or profits from one | bring back what was destroyed since, if database, stores and store keys are all restored to the same old state | do it with a store alone: a pool opens none before it has [learned what was destroyed](37-managed-workspaces.md#after-a-restore); resume a stopped app |
 | A compromised gateway | what [it can today](#compromised-gateway), in every managed workspace; enrol workspaces for a known app; destroy credentials, or a workspace's whole store; connect an account that is limited in one workspace again in another, up to the app's cap | widen an account by destroying and reconnecting it in its workspace; exceed a limit set on the pool host; move a workspace to another app; choose or set the OAuth app that people sign in with; read a credential |
 
+The pool store separates staged ciphertext from live credentials. Calls, checks, refresh and ordinary reports read only
+the live bucket. Stage and activation check ownership and account limits in their committing transactions; cancellation,
+expiry and numbered destruction retire an attempt, and key cleanup covers staged ciphertext too. Durable retry outcomes
+hold no account metadata. A committed activation remains the decision after replacement or destruction, with current
+access reported separately. These are storage primitives: their staged OAuth/tunnel integration and the public Connect
+routes are not exposed yet.
+
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the
 gateway's host.
@@ -480,7 +488,7 @@ hold high-value credentials should run tier-2 servers on a separate broker group
 
 ### A signed-in browser
 
-Planned ([38](38-browser-sessions.md), [ADR-0062](../adr/0062-browser-sessions.md)). An agent that may open a browser
+([38](38-browser-sessions.md), [ADR-0062](../adr/0062-browser-sessions.md)). An agent that may open a browser
 profile can do everything the accounts signed in there can do, and the rules for single operations don't apply. kelso
 decides who opens it, for how long, and ends it. A page can steer the agent, and kelso doesn't see the page.
 With "Full access" nobody is asked before an agent opens one ([38](38-browser-sessions.md#settings)).
@@ -518,6 +526,17 @@ nor descendants of a command without a controlling terminal can keep cancellatio
 The terminal's foreground group keeps shell job control intact, including with piped input. Normal completion leaves
 intentional background work alone; on Windows descendants are not stopped, but their browser access ends with the
 session. Diagnostic masking treats only the address's scheme and host as public; private path/query prefixes stay masked.
+
+Profile management admits only people: the owner of a personal profile or an owner/admin for a shared one. Active
+membership and current roles are held before the profile lock for mutations, including activation after policy creation.
+Worker selection never borrows another person's personal worker. Removal never publishes personal settings to other
+admins: exceptional run review is a separate, minimal projection outside the ordinary list. Manual release holds current
+membership and roles before the profile and preserves only the existing orphaned/removed-run exception. Metadata lists ask nobody for approval. Create, delete,
+resume, wider sites and explicit uncertain-provider release require a touch; existing connection permissions still govern
+agents. Site settings are snapshots for each session, not a way to alter a browser already running. A numbered deletion
+state stops that browser first, deletes only its profile and retains a tombstone. The gateway records destruction only
+on an explicit successful answer at the current number, not on a stopped browser or a delayed older answer. A manager can dismiss the removed record without turning that into a destruction confirmation. Providers,
+backups and an unavailable worker can retain data; the page and CLI name what is unconfirmed.
 
 ### Upstream confirmations
 

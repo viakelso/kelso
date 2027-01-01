@@ -35,7 +35,8 @@ var workspaceAgentRoutes = rowsOf(map[forWorkspaceAgent]string{
 		listWatchKinds listWatches createWatch getWatch updateWatch deleteWatch pauseWatch resumeWatch listSubscriptions createSubscription
 		getSubscription updateSubscription deleteSubscription listSubscriptionEvents listDeadLetters ackSubscription streamSubscription
 		openBrowserSession getBrowserSession getBrowserSessionAddress closeBrowserSession`,
-	personal: `stepUpOptions createConfirmation listPasskeys addPasskey addPasskeyOptions removePasskey
+	personal: `listBrowserProfiles getBrowserProfile getBrowserProfileUncertain createBrowserProfile updateBrowserProfile deleteBrowserProfile releaseBrowserProfile
+		stepUpOptions createConfirmation listPasskeys addPasskey addPasskeyOptions removePasskey
 		listSignedInDevices revokeSignedInDevice stateDeviceWithoutAgent withdrawDeviceWithoutAgent listAccessBundles createAccessBundle
 		getAccessBundle updateAccessBundle deleteAccessBundle keepAccess seeEndedAccess keepAccessUntilEnded keepAccessWhileUsed
 		removeChosenEnd getNotificationSettings putNotificationSettings deleteNotificationSettings stageNotificationDestination
@@ -62,8 +63,11 @@ var noConnection, noGroup = ids.New(ids.PrefixConnection), ids.New(ids.PrefixBro
 
 // workspaceAgentBodies are for operations that look at the body before they look at the caller.
 var workspaceAgentBodies = map[string]string{
-	"openBrowserSession": `{"purpose":"order paper"}`,
-	"callHTTP":           `{"method":"GET","path":"/x"}`,
+	"createBrowserProfile":  `{"label":"shop"}`,
+	"updateBrowserProfile":  `{}`,
+	"releaseBrowserProfile": `{"run":"x","accept_risk":true}`,
+	"openBrowserSession":    `{"purpose":"order paper"}`,
+	"callHTTP":              `{"method":"GET","path":"/x"}`,
 	"decideAuthorization": `{"client_id":"kelso-cli","redirect_uri":"http://127.0.0.1/cb","response_type":"code","code_challenge":"` +
 		strings.Repeat("A", 43) + `","code_challenge_method":"S256","resource":"` + gwOrigin + `/v1","verdict":"allow"}`,
 	"signOut":                        `{"everywhere":true}`,
@@ -135,7 +139,7 @@ func TestEveryOperationForAnAgentOfTheWorkspace(t *testing.T) {
 		}
 		return client{pk, r.AccessToken}
 	}
-	send := func(op apitest.Op, c client) answer {
+	send := func(op apitest.Op, c client, body ...string) answer {
 		t.Helper()
 		nonce, err := home.tokens.DPoPNonce(t.Context(), home.cfg.Workspace)
 		if err != nil {
@@ -143,7 +147,11 @@ func TestEveryOperationForAnAgentOfTheWorkspace(t *testing.T) {
 		}
 		op.Route = strings.ReplaceAll(op.Route, "{connection}", noConnection)
 		r := op.Request(t, gwOrigin)
-		if b := workspaceAgentBodies[op.ID] + hashed[op.ID]; b != "" {
+		b := workspaceAgentBodies[op.ID] + hashed[op.ID]
+		if len(body) > 0 {
+			b = body[0]
+		}
+		if b != "" {
 			r.Body, r.ContentLength = io.NopCloser(strings.NewReader(b)), int64(len(b))
 		}
 		if op.ID == "putAgentLimits" {
@@ -188,5 +196,21 @@ func TestEveryOperationForAnAgentOfTheWorkspace(t *testing.T) {
 	}
 	if left != len(workspaceAgentRoutes) {
 		t.Errorf("%d rows, %d of them for operations of the API", len(workspaceAgentRoutes), left)
+	}
+	// Each whole-history operation is admitted through the same call route for an agent of the workspace.
+	for _, row := range []struct{ op, input string }{
+		{"github.repo.activity.list", `{"owner":"acme","name":"api","since":"2026-01-01T00:00:00Z"}`},
+		{"slack.channel.activity.list", `{"channel":"C0ACTIVITY","since":"2026-01-01T00:00:00Z","until":"2026-02-01T00:00:00Z"}`},
+	} {
+		for _, op := range apitest.Operations(t) {
+			if op.ID != "callOp" {
+				continue
+			}
+			op.Route = strings.ReplaceAll(op.Route, "{op}", row.op)
+			p, w := send(op, persons, row.input), send(op, theirs, row.input)
+			if p.code != http.StatusNotFound || w.code != p.code || w.problem() != p.problem() {
+				t.Errorf("%s: %d %s, for a person's agent %d %s", row.op, w.code, w.body, p.code, p.body)
+			}
+		}
 	}
 }

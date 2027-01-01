@@ -216,7 +216,7 @@ func (s *Store) init(ctx context.Context, create bool) error {
 			if err := s.enrol(meta, isNew); err != nil {
 				return err
 			}
-			for _, b := range [][]byte{bucketGenerations, bucketLimits} {
+			for _, b := range [][]byte{bucketGenerations, bucketLimits, bucketStaging, bucketStageOutcomes} {
 				if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 					return err
 				}
