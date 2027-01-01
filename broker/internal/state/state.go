@@ -202,6 +202,8 @@ type Config struct {
 	// OAuthApp says whether the pool's host has an OAuth app with that client id, and which managing app's own it is, "" for one of
 	// the host's. Only for a broker pool's store.
 	OAuthApp func(connector, client string) (owner string, known bool, err error)
+	// SignIns reads the host's available OAuth authorizations for this immutable pool-store enrolment, without secrets.
+	SignIns func() (*brokerv1.SignInOffers, error)
 	// HostListChanges returns the last changes of that list, the oldest first. Goes with HostList.
 	HostListChanges func() ([]store.ListChange, error)
 }
@@ -221,6 +223,7 @@ type State struct {
 	limits    *store.Limits                        // nil: an ordinary store
 	poolList  func() (brokerlocal.HostList, error) // Config.HostList
 	oauthApp  func(connector, client string) (owner string, known bool, err error)
+	signIns   func() (*brokerv1.SignInOffers, error)
 	poolLists func() ([]store.ListChange, error) // Config.HostListChanges
 
 	mu         sync.Mutex // serialises changes (but no network call) and guards the fields below
@@ -304,7 +307,7 @@ func New(_ context.Context, c Config) (*State, error) {
 		return nil, err
 	}
 	s := &State{st: c.Store, ms: c.Manifests, workspace: c.Workspace, broker: c.BrokerID, sealing: c.Sealing,
-		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, poolList: c.HostList, oauthApp: c.OAuthApp, poolLists: c.HostListChanges, run: rand.Text(), pending: map[string]pendingCredential{},
+		prober: c.Prober, now: c.Now, chain: chain, sources: c.Sources, limits: c.Limits, poolList: c.HostList, oauthApp: c.OAuthApp, signIns: c.SignIns, poolLists: c.HostListChanges, run: rand.Text(), pending: map[string]pendingCredential{},
 		numbers: map[string]entryNumber{}, numbersMax: numbersInAll,
 		uses:    map[string]store.Credential{},
 		refSeen: map[string]time.Time{}, refBucket: bucket{rate: RefusalLogRate, burst: RefusalLogBurst}}

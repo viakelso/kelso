@@ -1,4 +1,4 @@
-# Managed workspaces: a fake gateway and two suites
+# Managed workspaces: a fake gateway and conformance suites
 
 For whoever builds a product on managed workspaces, or the gateway's side of them. The rules are in
 [design 37](../../docs/design/37-managed-workspaces.md), the shapes in [the OpenAPI document](../../api/openapi/kelso.v1.yaml).
@@ -7,6 +7,7 @@ For whoever builds a product on managed workspaces, or the gateway's side of the
   contract: DPoP with a nonce each time, assertions, the refusals, both state machines, one event queue.
 - `Gateway`: the suite a gateway has to pass. The fake passes it, and fails it with any one of its checks removed.
 - `Management`: the management-only suite, using the same contract checks, client authentication and DPoP cases. It runs against both the fake and a real gateway with a broker pool (`conformance/e2e`, `TestRealManagedWorkspaces`). It does not require user assertions or connect sessions, and does not replace either full suite.
+- `Assertions`: the assertion grant, act/manage key separation and live stop checks. It runs against the fake and real pool stack, without connect sessions.
 - `Product`: the suite a product has to pass. A gateway's rules are only half of the protection; the other half is what
   the product does, such as whose session it completes and when it believes that something is gone.
 
@@ -117,6 +118,11 @@ small implementation the tests use; it loses its data on restart and is not a du
 methods describe the transactions your store must preserve. You also supply an HTTPS server for `return_url`, the
 handler that passes the returned address to `product.connected`, and the person's authenticated browser session.
 The factory below creates a client; it does not start that server.
+
+The real gateway currently ignores `kelso_work` and returns no work-state field. It keeps one logical reader session
+and one agents' session per user across assertions, until the user is removed. This is safe but asks more: accumulated
+taint does not clear when a new conversation begins. A product still states the starting taint of older material it
+hands to an agent, as design 37 requires. Work keys remain a later feature.
 
 ## From info.json to a product
 

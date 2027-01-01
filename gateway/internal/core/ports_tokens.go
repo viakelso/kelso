@@ -136,6 +136,7 @@ type DeviceAuthorizationGrant struct {
 // TokenRequest is a token endpoint request: the TokenForm fields of the OpenAPI spec, the DPoP header, and the
 // method and URL the proof must name.
 type TokenRequest struct {
+	Assertion           string
 	GrantType           string
 	DeviceCode          string
 	ClientID            string

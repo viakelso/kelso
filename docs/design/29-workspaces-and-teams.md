@@ -620,8 +620,9 @@ workspace = "home"
 ### Apps and MCP
 
 - A registered app (ADR-0031) is registered in one workspace; its consents, tokens, subscriptions and events stay
-  there. An app that serves a person in two workspaces is registered in both and consented in each. Planned: an app the
-  operator allows to run [managed workspaces](37-managed-workspaces.md) gets its record in each of them at creation.
+  there. An app that serves a person in two workspaces is registered in both and consented in each. An app the
+  operator allows to run [managed workspaces](37-managed-workspaces.md) gets its local record on the first assertion grant.
+  Its keys, stop and ceiling remain authoritative on the identity side, shared by every workspace it runs.
 - `kelso mcp` runs per profile, so per workspace. A remote MCP client authorises at the instance's issuer and picks
   the workspace on the consent page; its token then works only there. Stored views (planned) are per membership.
 

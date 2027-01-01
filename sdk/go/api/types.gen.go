@@ -5080,7 +5080,7 @@ type AckRequest struct {
 	Cursor string `json:"cursor"`
 }
 
-// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
 type ActingUser struct {
 	// ExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	ExternalId ManagedExternalId `json:"external_id"`
@@ -5445,7 +5445,7 @@ type Approval struct {
 	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
-		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
 		ActingUser *ActingUser              `json:"acting_user,omitempty"`
 		At         Time                     `json:"at"`
 		By         string                   `json:"by"`
@@ -5480,7 +5480,7 @@ type Approval struct {
 	} `json:"preview,omitempty"`
 	Quorum    *int `json:"quorum,omitempty"`
 	Requester struct {
-		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
 		ActingUser *ActingUser `json:"acting_user,omitempty"`
 
 		// App The registered app the request came through (its id), if any (ADR-0031).
@@ -6269,7 +6269,7 @@ type CallResult struct {
 	// Account The account (connection) a call ran on and the rule that chose it.
 	Account *CallAccount `json:"account,omitempty"`
 
-	// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+	// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
 	ActingUser *ActingUser `json:"acting_user,omitempty"`
 	Call       string      `json:"call"`
 
@@ -10651,7 +10651,7 @@ type TokenForm struct {
 	ActorToken     *string `json:"actor_token,omitempty"`
 	ActorTokenType *string `json:"actor_token_type,omitempty"`
 
-	// Assertion The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet.
+	// Assertion The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json).
 	Assertion           *string `json:"assertion,omitempty"`
 	ClientAssertion     *string `json:"client_assertion,omitempty"`
 	ClientAssertionType *string `json:"client_assertion_type,omitempty"`

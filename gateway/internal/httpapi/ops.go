@@ -46,7 +46,7 @@ func callResult(r pipeline.CallResponse) (gen.CallResult, error) {
 	if err != nil {
 		return gen.CallResult{}, err
 	}
-	out := gen.CallResult{Call: string(r.Call), Status: gen.CallResultStatus(r.Status), Decision: dec}
+	out := gen.CallResult{ActingUser: actingUser(r.ActingUser), Call: string(r.Call), Status: gen.CallResultStatus(r.Status), Decision: dec}
 	if len(r.Output) > 0 {
 		out.Data = json.RawMessage(r.Output)
 	}
@@ -239,4 +239,11 @@ func etagMatches(header, etag string) bool {
 		}
 	}
 	return false
+}
+
+func actingUser(u *core.ActingUser) *gen.ActingUser {
+	if u == nil {
+		return nil
+	}
+	return &gen.ActingUser{Id: string(u.ID), ExternalId: u.ExternalID, StatedBy: string(u.StatedBy)}
 }

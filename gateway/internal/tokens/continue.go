@@ -19,7 +19,7 @@ import (
 // would launder taint, so a person starts those.
 
 // outlivesSession reports whether the lineage is one whose sessions follow each other.
-func outlivesSession(l *lineage) bool { return appOwn(l) || agentOwn(l) }
+func outlivesSession(l *lineage) bool { return !l.asserted() && (appOwn(l) || agentOwn(l)) }
 
 // agentOwn reports whether the lineage is an agent's own access: a person authorized the agent itself, so the root family is
 // the agent's too. An agent lent by a device, an app or another agent hangs on theirs.
