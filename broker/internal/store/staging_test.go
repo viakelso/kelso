@@ -709,3 +709,69 @@ func TestStandaloneStoreDoesNotTakeStagingOrders(t *testing.T) {
 		t.Fatalf("standalone expiry: %v", err)
 	}
 }
+
+func TestStageSurvivesRestartAtEveryKeyReplacementBoundary(t *testing.T) {
+	for _, boundary := range []string{"rotate", "after_rotate", "wrap", "destroy", "after_destroy"} {
+		t.Run(boundary, func(t *testing.T) {
+			w := stagingWorld(t)
+			b, n, sc := w.begin(t, "cse_boundary", con1)
+			w.stage(t, b, n, sc)
+			other := generation(t, w.s)
+			if err := signIn(w.s, con2, other, canary.New("retire_other")); err != nil {
+				t.Fatal(err)
+			}
+			switch boundary {
+			case "rotate":
+				w.keys.rotate = true
+			case "after_rotate":
+				w.keys.afterRotate = true
+			case "wrap":
+				w.keys.wrap = true
+			case "destroy":
+				w.keys.destroy = true
+			case "after_destroy":
+				w.keys.afterDestroy = true
+			}
+			if err := destroy(w.s, con2, other); err == nil {
+				t.Fatal("injected key failure was ignored")
+			}
+			if err := w.s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			w.keys.rotate, w.keys.afterRotate, w.keys.wrap, w.keys.destroy, w.keys.afterDestroy = false, false, false, false, false
+			reopened, err := store.Open(context.Background(), store.Options{Path: filepath.Join(w.dir, "state.db"), KeyWrapper: w.keys, Workspace: workspace, BrokerGroup: group, Managed: true, Now: w.clock.Now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			got, err := reopened.StagedCredential(context.Background(), b.Session, n)
+			if err != nil || string(got.SecretUnsent()) != canary.New(b.Session) {
+				t.Fatalf("surviving stage: %v", err)
+			}
+			gone(t, reopened, con2)
+		})
+	}
+}
+func TestOldActivationReceiptReadsCurrentAccessAfterReplacement(t *testing.T) {
+	w := stagingWorld(t)
+	b, n, sc := w.begin(t, "cse_old_receipt", con1)
+	w.stage(t, b, n, sc)
+	if _, err := w.s.ActivateStage(context.Background(), b.Session, n, allowStage); err != nil {
+		t.Fatal(err)
+	}
+	next := generation(t, w.s)
+	if err := signIn(w.s, con1, next, canary.New("replacement")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := w.s.ActivateStage(context.Background(), b.Session, n, allowStage)
+	if err != nil || out.Status != "activated" || out.AccessEnded {
+		t.Fatalf("replacement lost activation receipt: %+v %v", out, err)
+	}
+	if err := destroy(w.s, con1, next); err != nil {
+		t.Fatal(err)
+	}
+	out, err = w.s.ActivateStage(context.Background(), b.Session, n, allowStage)
+	if err != nil || out.Status != "activated" || !out.AccessEnded {
+		t.Fatalf("ended access retained account: %+v %v", out, err)
+	}
+}
