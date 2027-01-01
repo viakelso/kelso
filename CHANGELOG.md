@@ -612,6 +612,7 @@ This will be the first public release. **There is no upgrade path from an instal
   asking for a passkey, and the new ones then give it to the logins that follow.
 - File links are bound to the access that made them. That holds for all links ten minutes after the last older gateway
   stopped.
+- Approval lists at a terminal leave out columns that are empty in every row. `--plain` keeps its fixed columns.
 - The installer asks whether connections added in the browser may also change things. Yes lets new connections write,
   upload files, send requests kelso doesn't recognise and use the services' own tools, within your permission settings.
   No, no answer and an unattended install keep them read-only, as before. `kelso-broker join --allow-changes` is the same
