@@ -1,0 +1,22 @@
+{
+  "args": {
+    "id": "1FolderProjects00000000000000000"
+  },
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.id: a folder has no text; google.drive.file.search lists what is in it"
+  },
+  "input": {
+    "id": "1FolderProjects00000000000000000"
+  },
+  "op": "google.drive.file.text.get@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/drive/v3/files/1FolderProjects00000000000000000?fields=id%2Cname%2CmimeType%2Cparents%2Cowners%28emailAddress%29%2CcreatedTime%2CmodifiedTime%2Csize%2Cstarred%2Ctrashed%2CwebViewLink%2CshortcutDetails%28targetId%2CtargetMimeType%29&supportsAllDrives=true"
+    }
+  ],
+  "summary": "Read the text of Google Drive file 1FolderProjects00000000000000000 in work"
+}

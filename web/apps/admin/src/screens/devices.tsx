@@ -189,6 +189,17 @@ export function Devices() {
 
 /** Reach names the connections a login is limited to. An empty list is a limit too: the login reaches none. */
 function Reach({ d }: { d: Item }) {
+  if (d.limits_unreadable)
+    return (
+      <>
+        {d.connections?.length === 0 ? null : (
+          <>
+            <Reach d={{ ...d, limits_unreadable: undefined }} />.{" "}
+          </>
+        )}
+        This gateway doesn't know the limits stored for {d.connections?.length === 0 ? "this login" : "one of its logins"} and refuses it until the gateway is updated.
+      </>
+    );
   if (!d.connections) return "all you can use, also ones added later";
   if (!d.connections.length)
     return (

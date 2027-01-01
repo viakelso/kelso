@@ -85,8 +85,8 @@ func (w *world) accessOf(con, slot string) string {
 	return string(tk.Access)
 }
 
-// TestMCPSignInWithItsOwnClient: the MCP server gets the sign-in made with the second client and nothing else does, each
-// sign-in is renewed with its own client, and without the second one the server gets the connection's own.
+// TestMCPSignInWithItsOwnClient: the MCP server gets the sign-in made with the second client and nothing else does, and each
+// sign-in is renewed with its own client.
 func TestMCPSignInWithItsOwnClient(t *testing.T) {
 	w, con := ownClientWorld(t)
 	last := func(host string) string {
@@ -98,10 +98,6 @@ func TestMCPSignInWithItsOwnClient(t *testing.T) {
 		expect(t, w.mcpExec(con, "github", manifest.ToolsList, "read", nil, `{}`), brokerv1.ExecResult_OK, "")
 	}
 	first := w.accessOf(con, brokerlocal.SlotDefault)
-	list()
-	if last(fakes.HostGitHubMCP) != first {
-		t.Fatal("the server didn't get the connection's sign-in while it had none of its own")
-	}
 	if _, err := w.oauth.Begin(w.ctx, con, brokerlocal.SlotMCP, nil, "", state.SourceTunnel); refusal(err) != grant.RefusalChangeRequired ||
 		!strings.Contains(err.Error(), brokerlocal.SlotMCPApp) {
 		t.Fatalf("a sign-in without the second client: %v", err)
@@ -139,6 +135,45 @@ func TestMCPSignInWithItsOwnClient(t *testing.T) {
 	}
 }
 
+// TestMCPWithoutItsOwnSignIn: the connection's sign-in belongs to a client that the service doesn't want at its MCP servers, so
+// without the second one nothing is sent there, whether the slot is empty or the connection is from before it existed.
+func TestMCPWithoutItsOwnSignIn(t *testing.T) {
+	for name, before := range map[string]func(w *world, con string){
+		"empty":            func(*world, string) {},
+		"the client alone": func(w *world, con string) { w.agents(con, fakes.GitHubLogin) },
+		"deleted": func(w *world, con string) {
+			w.agents(con, fakes.GitHubLogin)
+			_, err := w.signInTo(con, brokerlocal.SlotMCP)
+			must(w.t, err)
+			must(w.t, w.state.LocalDeleteCredential(w.ctx, con, brokerlocal.SlotMCP))
+		},
+		"no such slot": func(w *world, con string) {
+			rec, _, err := w.state.Record(con)
+			must(w.t, err)
+			rec.Slots = slices.DeleteFunc(slices.Clone(rec.Slots), func(s string) bool { return s == brokerlocal.SlotMCP || s == brokerlocal.SlotMCPApp })
+			delete(rec.Fence, brokerlocal.SlotMCP)
+			must(w.t, w.st.Update(func(tx *store.Tx) error { return tx.PutRecord(rec) }))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, con := ownClientWorld(t)
+			before(w, con)
+			for what, r := range map[string]verify.Result{
+				"the list":            w.mcpExec(con, "github", manifest.ToolsList, "read", nil, `{}`),
+				"an operation's tool": w.mcpExecOp(con, "github.ticket.get@1", "github", fakes.MCPToolRead, "read", nil, `{"owner":"kelso-test","repo":"widgets","issue_number":1}`),
+			} {
+				if r.Frame.GetStatus() != brokerv1.ExecResult_REFUSED || r.Frame.GetRefusal() != grant.RefusalCredentialMissing {
+					t.Errorf("%s: %v %s", what, r.Frame.GetStatus(), r.Frame.GetRefusal())
+				}
+			}
+			if n := len(w.env.Requests(fakes.HostGitHubMCP)); n != 0 {
+				t.Errorf("the server got %d requests", n)
+			}
+			expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+		})
+	}
+}
+
 // signInGone deletes the MCP servers' sign-in before the request number at of an action takes it.
 type signInGone struct {
 	outbound.Refresher
@@ -156,8 +191,8 @@ func (g *signInGone) Prepare(ctx context.Context, con, slot string) (store.Crede
 }
 
 // TestMCPSessionKeepsItsSignIn: a session that began with the MCP servers' own sign-in never goes on with the connection's,
-// not even to end itself. If the sign-in goes in between, the action fails without the tool having run, and the next one
-// starts afresh with the connection's.
+// not even to end itself. If the sign-in goes before or in between, the action is refused without the tool having run, and so is
+// the next one.
 func TestMCPSessionKeepsItsSignIn(t *testing.T) {
 	t.Run("a tool as such", func(t *testing.T) { sessionKeepsItsSignIn(t, "") })
 	t.Run("an operation's tool", func(t *testing.T) { sessionKeepsItsSignIn(t, "github.ticket.get@1") })
@@ -190,12 +225,6 @@ func sessionKeepsItsSignIn(t *testing.T, op string) {
 		rs := w.env.Requests(fakes.HostGitHubMCP)[sent:]
 		withFirst := slices.ContainsFunc(rs, func(q fakes.Recorded) bool { return q.Header.Get("Authorization") == first })
 		ran = w.env.GitHubMCP.CallCount(fakes.MCPToolRead) - ran
-		if at == 1 { // nothing was sent yet: the whole session is the connection's
-			if r.Frame.GetStatus() != brokerv1.ExecResult_OK || !withFirst || ran != 1 {
-				t.Errorf("gone before %s: %v %s, ran %d times", before, r.Frame.GetStatus(), r.Frame.GetRefusal(), ran)
-			}
-			continue
-		}
 		if withFirst || len(rs) != at-1 {
 			t.Errorf("gone before %s: %d requests, with the connection's sign-in: %v", before, len(rs), withFirst)
 		}
@@ -207,7 +236,11 @@ func sessionKeepsItsSignIn(t *testing.T, op string) {
 		if ran != 0 {
 			t.Errorf("gone before %s: the tool ran", before)
 		}
-		expect(t, call(), brokerv1.ExecResult_OK, "")
+		sent = len(w.env.Requests(fakes.HostGitHubMCP))
+		expect(t, call(), brokerv1.ExecResult_REFUSED, grant.RefusalCredentialMissing)
+		if len(w.env.Requests(fakes.HostGitHubMCP)) != sent {
+			t.Errorf("gone before %s: the next call reached the server", before)
+		}
 	}
 }
 

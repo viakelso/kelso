@@ -212,7 +212,7 @@ const en = {
     mcpSignInBody: (service: string, slot: string) =>
       `${service}'s MCP server has a sign-in of its own, which fills this connection's ${slot} slot, separate from the connection's credential. Sign in there: the broker finds the server's sign-in, registers kelso with it and keeps the token, like every credential. A token for the server, pasted in the credential card with slot ${slot}, works too.`,
     mcpOwnAppBody: (service: string) =>
-      `${service}'s MCP servers can have a sign-in of their own, with a second OAuth app. You need it only if ${service} wants another app for them than the one this connection uses. Store that app, then sign in with the same account. Only the MCP servers get this sign-in; until it is there, they get the connection's own.`,
+      `${service}'s MCP servers take a sign-in of their own, with a second OAuth app. You need it only if agents should use these servers. Store that app, then sign in with the same account. Only the MCP servers get this sign-in, and they never get the connection's own: without it, calls there are refused.`,
     mcpSlotEmpty: (slot: string) => `Not signed in: the ${slot} slot is empty.`,
     mcpSlotSignedIn: (stored: string) => `Signed in ${stored}.`,
     mcpSlotToken: (stored: string) => `A token for the server was put in ${stored}.`,

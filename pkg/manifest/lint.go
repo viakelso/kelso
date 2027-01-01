@@ -961,14 +961,23 @@ func (l *linter) opRawAnswersWith(p string, op Op) {
 }
 
 // lintRawReads checks raw_reads: every route of a long read has it, it names only reads the op covers, and the routes
-// together name or cover all of them. A missing one would let a raw request past a rule on what it returns.
+// together name or cover all of them. Another read has it on a route where a raw request can return more than the op does, and
+// names itself among them. A missing one would let a raw request past a rule on what it returns.
 func (l *linter) lintRawReads(p string, op Op) {
 	named := map[string]bool{}
 	for j, rt := range op.Routes {
 		rp := fmt.Sprintf("%s.routes[%d].raw_reads", p, j)
 		switch {
 		case !op.LongRead && len(rt.RawReads) > 0:
-			l.add(rp, "op_raw_reads", "only the routes of a long read have raw_reads")
+			if op.Kind != KindRead || !slices.Contains(rt.RawReads, op.ID) {
+				l.add(rp, "op_raw_reads", "raw_reads are of a read, and name it too")
+			}
+			for _, id := range rt.RawReads {
+				if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == id && o.Kind == KindRead }) {
+					l.add(rp, "op_raw_reads", "%q names no read of this connector", id)
+				}
+			}
+			continue
 		case op.LongRead && len(rt.RawReads) == 0:
 			l.add(rp, "op_raw_reads", "each route of a long read names the reads whose content it returns")
 		}

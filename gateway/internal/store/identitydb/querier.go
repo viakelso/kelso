@@ -15,6 +15,8 @@ type Querier interface {
 	ActiveMembershipsOfWorkspace(ctx context.Context, workspaceID string) ([]Membership, error)
 	// The workspaces of this install (29 The identity schema, workspace_directory).
 	AddDirectoryWorkspace(ctx context.Context, workspaceID string) error
+	// For the operator alone: whichever app runs it.
+	AnyManagedWorkspace(ctx context.Context, workspaceID string) (ManagedWorkspace, error)
 	// Marks a ceremony used, once: a second consume, an expired ceremony or another kind finds no row.
 	ConsumeCeremony(ctx context.Context, now time.Time, iD string, kind string) (WebauthnCeremony, error)
 	CountAccountPasskeys(ctx context.Context, accountID string) (int64, error)
@@ -258,6 +260,9 @@ type Querier interface {
 	// Holds the record as it is until the transaction ends. It comes first: the state of a managed workspace follows the record, and
 	// its table has no trigger that would do this.
 	RemovalHold(ctx context.Context, workspaceID string) error
+	// Two orders for one workspace, a deletion or a restore, come after each other. It is a lock of its own, always taken before the
+	// record's: that one must be the first thing its transaction does with the database's rows.
+	RemovalOrderAlone(ctx context.Context, workspaceID string) error
 	// Whether the workspace is sealed at the generation, which it then stays.
 	RemovalSealed(ctx context.Context, workspaceID string, generation int64) (bool, error)
 	// What beginning a deletion or restoring the workspace starts from. Always one row; generation is 0 without a record, and app_id
@@ -280,6 +285,7 @@ type Querier interface {
 	// Whether the deletion that a restore at this generation has just lifted was the operator's.
 	RestoredFromOperator(ctx context.Context, generation *int64, workspaceID string) (bool, error)
 	ResumeManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error)
+	ResumeManagedByOperator(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error)
 	RetireManagingAppKey(ctx context.Context, now time.Time, appID string, kid string) (int64, error)
 	// Ends one session and its grants; returns how many sessions ended (0 or 1).
 	RevokeAccountSession(ctx context.Context, now time.Time, iD string, reason string) (int64, error)
@@ -302,6 +308,8 @@ type Querier interface {
 	StopManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
 	// A higher number of stops ends for good what began before (37 The ceiling and the stop).
 	SuspendManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error)
+	// As SuspendManagedByApp.
+	SuspendManagedByOperator(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error)
 	SweepCeremonies(ctx context.Context, before time.Time) (int64, error)
 	// By the database's clock, which dates the chosen end of an access.
 	SweepCredentialLocators(ctx context.Context, spareS float64) (int64, error)

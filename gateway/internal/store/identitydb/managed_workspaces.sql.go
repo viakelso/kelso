@@ -10,6 +10,39 @@ import (
 	"time"
 )
 
+const anyManagedWorkspace = `-- name: AnyManagedWorkspace :one
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 FOR UPDATE
+`
+
+// For the operator alone: whichever app runs it.
+func (q *Queries) AnyManagedWorkspace(ctx context.Context, workspaceID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, anyManagedWorkspace, workspaceID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
 const getIdentityHistory = `-- name: GetIdentityHistory :one
 SELECT kelso_history()::text AS history
 `
@@ -494,6 +527,38 @@ func (q *Queries) ResumeManagedByApp(ctx context.Context, now time.Time, workspa
 	return i, err
 }
 
+const resumeManagedByOperator = `-- name: ResumeManagedByOperator :one
+UPDATE managed_workspaces SET suspended_by_operator = false, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+`
+
+func (q *Queries) ResumeManagedByOperator(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, resumeManagedByOperator, now, workspaceID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
 const rowsRemovedAt = `-- name: RowsRemovedAt :many
 SELECT workspace_id, rows_removed_at::timestamptz AS at FROM workspace_removals
 WHERE workspace_id = ANY($1::text[]) AND rows_removed_at IS NOT NULL
@@ -599,6 +664,39 @@ UPDATE managed_workspaces SET suspended_by_app = true, stops = stops + 1, change
 // A higher number of stops ends for good what began before (37 The ceiling and the stop).
 func (q *Queries) SuspendManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error) {
 	row := q.db.QueryRow(ctx, suspendManagedByApp, now, workspaceID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
+const suspendManagedByOperator = `-- name: SuspendManagedByOperator :one
+UPDATE managed_workspaces SET suspended_by_operator = true, stops = stops + 1, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+`
+
+// As SuspendManagedByApp.
+func (q *Queries) SuspendManagedByOperator(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, suspendManagedByOperator, now, workspaceID)
 	var i ManagedWorkspace
 	err := row.Scan(
 		&i.WorkspaceID,

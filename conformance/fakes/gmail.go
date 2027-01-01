@@ -32,7 +32,7 @@ type Gmail struct {
 
 func newGmail(t *Tokens) *Gmail {
 	t.Add(GoogleToken, Grant{Service: ServiceGoogle, Account: GmailAddress, Scopes: []string{ScopeGmailRead, ScopeGmailSend,
-		ScopeGmailModify, ScopeCalendarEvents, ScopeCalendarListRead, ScopeOpenID, ScopeEmail}, Expires: time.Now().Add(24 * time.Hour)})
+		ScopeGmailModify, ScopeCalendarEvents, ScopeCalendarListRead, ScopeDriveRead, ScopeDrive, ScopeOpenID, ScopeEmail}, Expires: time.Now().Add(24 * time.Hour)})
 	return &Gmail{tokens: t}
 }
 

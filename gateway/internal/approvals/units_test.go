@@ -54,11 +54,15 @@ func TestCanDecideTable(t *testing.T) {
 	limited.Constraints.Connections = []string{"con_otherconnection0000000000"}
 	limitedOps := phoneP
 	limitedOps.Constraints.Ops = []string{"github.pull.*"}
+	readsOnly := phoneP
+	readsOnly.Constraints = core.Constraints{Connections: []string{"con_github000000000000000000"}, May: map[string][]string{"con_github000000000000000000": {"read"}}}
 	labelled := phoneP
 	labelled.Constraints = core.Constraints{Connections: []string{"con_github000000000000000000"}, Ops: []string{"github.issue.*"}}
 
 	byAgent := approvals.Subject{Workspace: wsp, Requester: core.Chain{IDs: []core.PrincipalID{owner, mac, agent}},
 		Connection: "con_github000000000000000000", Op: "github.issue.comment.create@1"}
+	changes, reads := byAgent, byAgent
+	changes.Needs, reads.Needs = []string{"write"}, []string{"read"}
 	byOwner := byAgent
 	byOwner.Requester = core.Chain{IDs: []core.PrincipalID{owner}}
 	approverRole := byAgent
@@ -118,6 +122,8 @@ func TestCanDecideTable(t *testing.T) {
 		{"token limited to another connection", limited, byAgent, true, true, problem.NotFound},
 		{"token limited to other ops", limitedOps, byAgent, true, true, problem.NotFound},
 		{"token limited by label and op glob", labelled, byAgent, true, true, ""},
+		{"token that only reads there, a change", readsOnly, changes, true, true, problem.NotFound},
+		{"token that only reads there, a read", readsOnly, reads, true, true, ""},
 		{"another workspace", ownerWeb, otherWorkspace, true, true, problem.NotFound},
 	}
 	for _, tc := range tests {

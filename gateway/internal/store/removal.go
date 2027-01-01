@@ -229,22 +229,40 @@ func (o *AppOrder) stands(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+// orderAlone makes this the workspace's only order until tx ends, and returns how it stands before. The database takes the same
+// order twice without a complaint, so only this tells whether an order changed something and belongs in the log.
+func orderAlone(ctx context.Context, tx pgx.Tx, wsp ids.WorkspaceID) (RemovalStanding, error) {
+	q := identitydb.New(tx)
+	if err := q.RemovalOrderAlone(ctx, string(wsp)); err != nil {
+		return RemovalStanding{}, err
+	}
+	return q.RemovalStanding(ctx, string(wsp))
+}
+
 // BeginRemoval closes the workspace on the identity side and writes the record of its deletion, which stays for good. Called
 // again for the same gen it can only end the grace period sooner, and for the app that runs the workspace only while the
 // deletion is its own. as is the app that orders it, nil for everybody else.
 func (i *Identity) BeginRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, grace, logStays time.Duration, askedBy string, as *AppOrder, e HomeEntry) error {
 	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		before, err := orderAlone(ctx, tx, wsp)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT kelso_removal_begin($1, $2, $3, $4, $5)`, string(wsp), gen, grace, logStays, askedBy); err != nil {
 			return err
 		}
 		// Read under the lock, which every change of the record needs.
-		if r, err := identitydb.New(tx).RemovalStanding(ctx, string(wsp)); err != nil {
+		r, err := identitydb.New(tx).RemovalStanding(ctx, string(wsp))
+		if err != nil {
 			return err
 		} else if askedBy == r.AppID && r.ByOperator {
 			return ErrOperatorsDeletion
 		}
 		if err := as.stands(ctx, tx); err != nil {
 			return err
+		}
+		if r.Generation == before.Generation && r.State == before.State && r.Restorable == before.Restorable {
+			return nil
 		}
 		return e.write(ctx, tx) // a new row, so nobody waits for it while this has the lock alone
 	})
@@ -320,6 +338,10 @@ var ErrOperatorsDeletion = errors.New("the operator ordered the deletion")
 // this moment.
 func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64, as *AppOrder, e HomeEntry) error {
 	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		before, err := orderAlone(ctx, tx, wsp)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT kelso_removal_undo($1, $2)`, string(wsp), gen); err != nil {
 			return err
 		}
@@ -335,6 +357,9 @@ func (i *Identity) UndoRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int
 		}
 		if err := as.stands(ctx, tx); err != nil {
 			return err
+		}
+		if before.State == "open" {
+			return nil
 		}
 		return e.write(ctx, tx)
 	})

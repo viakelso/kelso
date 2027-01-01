@@ -270,8 +270,39 @@ func keeperMay(ctx context.Context, def core.OpDef) bool {
 	return !keeperOnly(def) || core.IsRenewal(ctx)
 }
 
+// mayDo reports whether c allows on con what op does, and what every call of it does as an op it covers: the policy
+// refuses the call for either (policy mayGate).
+func (e *regEntry) mayDo(c core.Constraints, con core.ConnectionID, op *regOp) bool {
+	if _, limited := c.May[string(con)]; !limited {
+		return true
+	}
+	seen, next := map[string]bool{op.mop.ID: true}, op.mop.Covers
+	if c.LeavesOut(con, op.def.Op.Categories()) != "" {
+		return false
+	}
+	for len(next) > 0 {
+		id := next[0]
+		next = next[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		for _, o := range e.ops {
+			if o.mop.ID != id {
+				continue
+			}
+			if c.LeavesOut(con, o.def.Op.Categories()) != "" {
+				return false
+			}
+			next = append(slices.Clone(next), o.mop.Covers...)
+		}
+	}
+	return true
+}
+
 // Ops implements core.Catalog: every op the principal can call on at least one visible active connection, sorted
-// by op id and connection label. An op the connection's brokers can't run yet is left out.
+// by op id and connection label. An op the connection's brokers can't run yet is left out, and so is one that does more
+// than the principal may do there.
 func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, error) {
 	all, err := c.conns.List(ctx, p.Workspace)
 	if err != nil {
@@ -294,7 +325,8 @@ func (c *Catalog) Ops(ctx context.Context, p core.Principal) ([]core.OpDef, erro
 			continue
 		}
 		for _, op := range entry.ops {
-			if keeperOnly(op.def) || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || !runs(op.mop, conn) {
+			if keeperOnly(op.def) || !tokens.OpAllowed(p.Constraints, op.def.Op.ID, op.def.Op.Version) || !runs(op.mop, conn) ||
+				!entry.mayDo(p.Constraints, conn.Ref.ID, op) {
 				continue
 			}
 			if c.support != nil && !c.support.Supports(ctx, p.Workspace, conn, op.mop) {

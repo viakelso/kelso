@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/oauthscope"
 )
 
@@ -53,18 +55,24 @@ const (
 var (
 	ErrConstraintsFormat = errors.New("tokens: malformed constraints")
 	errWiderConnections  = errors.New("tokens: connections outside the parent's")
+	errWiderMay          = errors.New("tokens: more on a connection than the parent may do there")
 	errWiderOps          = errors.New("tokens: ops outside the parent's")
 	errWiderIPs          = errors.New("tokens: ip_allow outside the parent's")
 	errWiderTTL          = errors.New("tokens: ttl beyond the parent's expiry")
+	errStoredConnection  = errors.New("tokens: a stored connection can't be read")
 )
 
-// connectionsError is what is wrong with a list of connections somebody asked for.
-type connectionsError string
+// limitError is what is wrong with the connections somebody asked for, or with what may be done there (may).
+type limitError struct{ field, why string }
 
-func (e connectionsError) Error() string { return "connections: " + string(e) }
+func (e limitError) Error() string { return e.field + ": " + e.why }
 
 // Unwrap makes it ErrConstraintsFormat for callers that only tell a good request from a bad one.
-func (connectionsError) Unwrap() error { return ErrConstraintsFormat }
+func (limitError) Unwrap() error { return ErrConstraintsFormat }
+
+func connectionsError(why string) error { return limitError{"connections", why} }
+
+func mayError(why string) error { return limitError{"may", why} }
 
 // checkConnections checks the size of a list of connections. An empty one is refused, not read as "no limit".
 func checkConnections(in []string) error {
@@ -80,19 +88,23 @@ func checkConnections(in []string) error {
 // connectionIDs turns the connections of a request, named by id or label, into ids: what is stored and compared is always
 // the id, which a rename keeps and which never names another connection. Each has to be one that user can use now and
 // that the parent's list (nil: no limit) holds. The two refusals are the same, so that a limited token doesn't learn which
-// other names exist.
-func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user core.UserID, parent, in []string) ([]string, error) {
+// other names exist. may, what the login may do on some of them (core.Constraints.May), is turned into ids with them.
+func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user core.UserID, parent, in []string,
+	may map[string][]string) ([]string, map[string][]string, error) {
 	if in == nil {
-		return nil, nil
+		if len(may) > 0 {
+			return nil, nil, mayError("name the connections in connections too")
+		}
+		return nil, nil, nil
 	}
 	if err := checkConnections(in); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := q.ListUsableConnections(ctx, string(wsp), false, in, string(user))
 	if err != nil {
-		return nil, kelso.Wrap(problem.Internal, err, "")
+		return nil, nil, kelso.Wrap(problem.Internal, err, "")
 	}
-	out := make([]string, 0, len(in))
+	out, idOf := make([]string, 0, len(in)), map[string]string{}
 	for i, ref := range in {
 		var found []string
 		for _, r := range rows {
@@ -101,34 +113,151 @@ func connectionIDs(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, 
 			}
 		}
 		if len(found) != 1 {
-			return nil, connectionsError(fmt.Sprintf("entry %d names no connection you can use", i+1))
+			return nil, nil, connectionsError(fmt.Sprintf("entry %d names no connection you can use", i+1))
 		}
 		out = append(out, found[0])
+		idOf[ref], idOf[found[0]] = found[0], found[0]
 	}
 	slices.Sort(out)
-	return slices.Compact(out), nil
+	limits, err := mayByID(may, idOf)
+	return slices.Compact(out), limits, err
+}
+
+// mayByID is may with each connection by its id (idOf, of the connections in the list) and its categories checked. An
+// error doesn't repeat what was sent.
+func mayByID(may map[string][]string, idOf map[string]string) (map[string][]string, error) {
+	if len(may) == 0 {
+		return nil, nil
+	}
+	out := make(map[string][]string, len(may))
+	for ref, cats := range may {
+		id, ok := idOf[ref]
+		if !ok {
+			return nil, mayError("it names a connection that connections doesn't")
+		}
+		if _, twice := out[id]; twice {
+			return nil, mayError("it names a connection twice")
+		}
+		if len(cats) == 0 {
+			return nil, mayError("name at least one category, or leave the connection out of connections")
+		}
+		if slices.ContainsFunc(cats, func(c string) bool { return !slices.Contains(manifest.Categories, c) }) {
+			return nil, mayError("the categories are " + strings.Join(manifest.Categories, ", "))
+		}
+		// A write finds its target with reads of the login's own, so without this it would fail with a reason nobody understands.
+		if !slices.Contains(cats, manifest.CategoryRead) {
+			return nil, mayError("changing things without reading isn't possible today, because most changes read their target first; add read")
+		}
+		out[id] = inOrder(cats)
+	}
+	return out, nil
+}
+
+// inOrder is the categories in cats once each, in the order of manifest.Categories.
+func inOrder(cats []string) []string {
+	return slices.DeleteFunc(slices.Clone(manifest.Categories), func(c string) bool { return !slices.Contains(cats, c) })
 }
 
 // constraintSet is a family's stored constraints (token_families.constraints). Unlike core.Constraints it keeps
-// nil (unrestricted) apart from present lists, and holds an absolute ceiling instead of a TTL.
+// nil (unrestricted) apart from present lists, and holds an absolute ceiling instead of a TTL. May is as in
+// core.Constraints, and only holds connections of the list.
 type constraintSet struct {
-	Connections []string `json:"connections"`
-	Ops         []string `json:"ops"`
-	IPAllow     []string `json:"ip_allow"`
+	Connections []string
+	May         map[string][]string
+	Ops         []string
+	IPAllow     []string
+}
+
+// storedConstraints is how a constraintSet is stored. What a login may do on a connection stands in the connection's entry:
+// a gateway that doesn't know it can't read the entry and refuses the login, where it would skip a field beside the list.
+type storedConstraints struct {
+	Connections []storedConnection `json:"connections"`
+	Ops         []string           `json:"ops"`
+	IPAllow     []string           `json:"ip_allow"`
+}
+
+// storedConnection is one entry of the list: "con_a", or {"id":"con_a","may":["read"]} for one with a limit.
+type storedConnection struct {
+	id      string
+	may     []string
+	limited bool
+}
+
+type limitedConnection struct {
+	ID  string   `json:"id"`
+	May []string `json:"may"`
+}
+
+func (c storedConnection) MarshalJSON() ([]byte, error) {
+	if !c.limited {
+		return json.Marshal(c.id)
+	}
+	return json.Marshal(limitedConnection{ID: c.id, May: append([]string{}, c.may...)})
+}
+
+func (c *storedConnection) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, &c.id); err == nil && c.id != "" {
+		return nil
+	}
+	var l limitedConnection
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields() // a limit this gateway doesn't know must not get lost
+	if err := dec.Decode(&l); err != nil || l.ID == "" || l.May == nil {
+		return errStoredConnection
+	}
+	*c = storedConnection{id: l.ID, may: l.May, limited: true}
+	return nil
+}
+
+func (c constraintSet) MarshalJSON() ([]byte, error) {
+	out := storedConstraints{Ops: c.Ops, IPAllow: c.IPAllow}
+	if c.Connections != nil {
+		out.Connections = make([]storedConnection, 0, len(c.Connections))
+	}
+	for _, id := range c.Connections {
+		may, limited := c.May[id]
+		out.Connections = append(out.Connections, storedConnection{id: id, may: may, limited: limited})
+	}
+	return json.Marshal(out)
+}
+
+func (c *constraintSet) UnmarshalJSON(b []byte) error {
+	var in storedConstraints
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*c = constraintSet{Ops: in.Ops, IPAllow: in.IPAllow}
+	if in.Connections != nil {
+		c.Connections = make([]string, 0, len(in.Connections))
+	}
+	for _, x := range in.Connections {
+		if slices.Contains(c.Connections, x.id) {
+			return errStoredConnection
+		}
+		c.Connections = append(c.Connections, x.id)
+		if x.limited {
+			if c.May == nil {
+				c.May = map[string][]string{}
+			}
+			c.May[x.id] = x.may
+		}
+	}
+	return nil
 }
 
 // ConstraintRequest is a parsed kelso_constraints form value. A nil list inherits the parent's list unchanged; a
-// present list must be inside it. Connections are as given, ids or labels, until connectionIDs. TTL zero inherits the
-// parent's expiry.
+// present list must be inside it. Connections and the keys of May are as given, ids or labels, until connectionIDs. TTL
+// zero inherits the parent's expiry.
 type ConstraintRequest struct {
 	Connections []string
+	May         map[string][]string // as in core.Constraints; a connection it leaves out keeps what the parent may do there
 	Ops         []string
 	IPAllow     []string
 	TTL         time.Duration
 }
 
-// ParseConstraintRequest parses kelso_constraints: {"connections":[…],"ops":[…],"ttl":"1h","ip_allow":[…]}. Unknown
-// members, duplicate members, malformed globs and prefixes, empty lists and oversized documents are refused.
+// ParseConstraintRequest parses kelso_constraints: {"connections":[…],"may":{"con_…":["read"]},"ops":[…],"ttl":"1h",
+// "ip_allow":[…]}. Unknown members, duplicate members, malformed globs and prefixes, empty lists and oversized documents are refused.
 func ParseConstraintRequest(s string) (ConstraintRequest, error) {
 	var out ConstraintRequest
 	if s == "" {
@@ -138,10 +267,11 @@ func ParseConstraintRequest(s string) (ConstraintRequest, error) {
 		return out, ErrConstraintsFormat
 	}
 	var raw struct {
-		Connections *[]string `json:"connections"`
-		Ops         *[]string `json:"ops"`
-		TTL         *string   `json:"ttl"`
-		IPAllow     *[]string `json:"ip_allow"`
+		Connections *[]string           `json:"connections"`
+		May         map[string][]string `json:"may"`
+		Ops         *[]string           `json:"ops"`
+		TTL         *string             `json:"ttl"`
+		IPAllow     *[]string           `json:"ip_allow"`
 	}
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.DisallowUnknownFields()
@@ -158,6 +288,7 @@ func ParseConstraintRequest(s string) (ConstraintRequest, error) {
 		}
 		out.Connections = *raw.Connections // in the order given, which an error names an entry by
 	}
+	out.May = raw.May // checked with the connections it names (connectionIDs)
 	if raw.Ops != nil {
 		if out.Ops, err = checkList(*raw.Ops, validGlob); err != nil {
 			return ConstraintRequest{}, err
@@ -230,7 +361,19 @@ func narrow(parent constraintSet, req ConstraintRequest) (constraintSet, error) 
 		if parent.Connections != nil && !subsetExact(req.Connections, parent.Connections) {
 			return constraintSet{}, errWiderConnections
 		}
-		child.Connections = req.Connections
+		child.Connections, child.May = req.Connections, nil
+		for _, id := range req.Connections {
+			may, limited := parent.May[id]
+			if asked, ok := req.May[id]; ok {
+				if limited && !subsetExact(asked, may) {
+					return constraintSet{}, errWiderMay
+				}
+				may, limited = asked, true
+			}
+			if limited {
+				child.May = withMay(child.May, id, may)
+			}
+		}
 	}
 	if req.Ops != nil {
 		if parent.Ops != nil && !globsCovered(req.Ops, parent.Ops) {
@@ -249,11 +392,32 @@ func narrow(parent constraintSet, req ConstraintRequest) (constraintSet, error) 
 
 // intersect is the effective set of a and b: every member is allowed by both.
 func intersect(a, b constraintSet) constraintSet {
-	return constraintSet{
+	out := constraintSet{
 		Connections: intersectLists(a.Connections, b.Connections, func(x string, list []string) bool { return slices.Contains(list, x) }),
 		Ops:         intersectLists(a.Ops, b.Ops, func(g string, list []string) bool { return globsCovered([]string{g}, list) }),
 		IPAllow:     intersectLists(a.IPAllow, b.IPAllow, func(p string, list []string) bool { return prefixesCovered([]string{p}, list) }),
 	}
+	for _, id := range out.Connections {
+		x, inA := a.May[id]
+		y, inB := b.May[id]
+		switch {
+		case inA && inB: // nothing in common stays as nothing: without its entry the connection would be open
+			out.May = withMay(out.May, id, slices.DeleteFunc(slices.Clone(x), func(c string) bool { return !slices.Contains(y, c) }))
+		case inA:
+			out.May = withMay(out.May, id, x)
+		case inB:
+			out.May = withMay(out.May, id, y)
+		}
+	}
+	return out
+}
+
+func withMay(m map[string][]string, id string, may []string) map[string][]string {
+	if m == nil {
+		m = map[string][]string{}
+	}
+	m[id] = append([]string{}, may...)
+	return m
 }
 
 // intersectLists keeps the members of a ∪ b that the other list allows (covered). Every kept member is inside both
@@ -361,6 +525,9 @@ func (c constraintSet) toCore(now time.Time, notAfter *time.Time) core.Constrain
 		Connections: slices.Clone(c.Connections),
 		Ops:         slices.Clone(c.Ops),
 		IPAllow:     slices.Clone(c.IPAllow),
+	}
+	for id, may := range c.May {
+		out.May = withMay(out.May, id, may)
 	}
 	if notAfter != nil {
 		// A zero TTL would read as "no ceiling": a ceiling already reached becomes the shortest positive one.

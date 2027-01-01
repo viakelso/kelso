@@ -43,7 +43,7 @@ const (
 	ScopeGmailModify      = "https://www.googleapis.com/auth/gmail.modify"
 	ScopeCalendarEvents   = "https://www.googleapis.com/auth/calendar.events"
 	ScopeCalendarListRead = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
-	// Drive (google manifest 1.7.0, raw requests only). No Drive fake serves them; the scopes may be granted.
+	// Drive (google manifest 1.7.0).
 	ScopeDriveRead = "https://www.googleapis.com/auth/drive.readonly"
 	ScopeDrive     = "https://www.googleapis.com/auth/drive"
 )

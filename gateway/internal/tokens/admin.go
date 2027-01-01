@@ -147,10 +147,13 @@ func pageOf(pg core.TokenPage) (string, int32, error) {
 // familyView is f, which ends at end (kelso_family_end; seconds since 1970, 0: never).
 func familyView(f store.TokenFamily, end int64) core.TokenFamily {
 	var cs constraintSet
-	_ = json.Unmarshal(f.Constraints, &cs)
+	err := json.Unmarshal(f.Constraints, &cs)
+	if err != nil { // every use of it is refused: an empty set would show it as a login without a limit
+		cs = constraintSet{Connections: []string{emptyMark}}
+	}
 	v := core.TokenFamily{
 		ID: core.FamilyID(f.ID), Principal: core.PrincipalID(f.PrincipalID), Parent: core.FamilyID(deref(f.ParentFamilyID)),
-		Level: core.Level(f.Level), Scopes: f.Scopes, Constraints: cs.toCore(f.CreatedAt, nil),
+		Level: core.Level(f.Level), Scopes: f.Scopes, Constraints: cs.toCore(f.CreatedAt, nil), LimitsUnreadable: err != nil,
 		Session: core.SessionID(deref(f.Wsid)), ClientID: deref(f.ClientID), DPoP: f.DpopJkt != nil,
 		CreatedAt: f.CreatedAt, ExpiresAt: endOf(end, nil), RevokedAt: f.RevokedAt,
 	}

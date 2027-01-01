@@ -38,7 +38,7 @@ func TestAResetKeepsTheAccessAndEndsTheKey(t *testing.T) {
 	mail := e.connection("mail", e.owner)
 	a, k := e.agent(e.web(e.owner), "worker")
 	l, err := e.svc.CreateAgentLogin(e.ctx, e.web(e.owner), a.ID, core.AgentLoginRequest{TTL: 48 * time.Hour,
-		Connections: []string{"mail"}, Scopes: []string{core.ScopeOpsRead}})
+		Connections: []string{"mail"}, May: map[string][]string{"mail": {"read"}}, Scopes: []string{core.ScopeOpsRead}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +87,7 @@ func TestAResetKeepsTheAccessAndEndsTheKey(t *testing.T) {
 	}
 	n := logins[0]
 	if n.Agent.JKT != next.JKT() || !slices.Equal(n.Scopes, l.Scopes) || !slices.Equal(n.Connections, []string{mail}) ||
+		!sameRights(n.May, map[string][]string{mail: {"read"}}) ||
 		n.ExpiresAt == nil || !n.ExpiresAt.Equal(*l.ExpiresAt) || len(n.RefreshTokens) != 2 {
 		t.Errorf("the login: %+v, before: %+v", n, l)
 	}
@@ -98,6 +99,9 @@ func TestAResetKeepsTheAccessAndEndsTheKey(t *testing.T) {
 	}
 	now := e.mustRefreshAt(next, n.RefreshTokens["/v1"])
 	np := e.mustVerify(now.AccessToken, next)
+	if !sameRights(np.Constraints.May, p.Constraints.May) {
+		t.Errorf("may do %v, before %v", np.Constraints.May, p.Constraints.May)
+	}
 	if np.ID != p.ID || np.Access == p.Access {
 		t.Errorf("acts as %s under %s", np.ID, np.Access)
 	}

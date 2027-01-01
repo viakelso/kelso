@@ -1,5 +1,5 @@
-// Package google is the Google connector's Go side: Gmail and Google Calendar ops on connectors/kit (09 Connectors)
-// and the watch kinds of both (23 Events and watches). Its manifest is api/manifests/google/v1.yaml, which the
+// Package google is the Google connector's Go side: Gmail, Google Calendar and Google Drive ops on connectors/kit (09 Connectors)
+// and the watch kinds of mail and calendar (23 Events and watches). Its manifest is api/manifests/google/v1.yaml, which the
 // broker enforces without trusting this code.
 //
 // A connection is one Google account. Every mail request names the mailbox as users/me, so a credential can only
@@ -26,7 +26,9 @@
 //     floor op), and google.draft.send (risk 3, outward, like google.message.send) sends one version of a draft to
 //     the recipients its input names (drafts.go);
 //   - google.calendar.event.delete (1.6.0): a floor op that mails a cancellation only when asked to (send_updates,
-//     default none), then to the attendees the input names.
+//     default none), then to the attendees the input names;
+//   - google.drive.file.search, google.drive.file.get, google.drive.file.text.get (1.22.0): files in Drive, one's details, and the
+//     text of a document (drive.go).
 //
 // Declared reads (09 Declared reads). The writes that change an existing item read it before they
 // write, never under their own grant: the manifest lists the read op each reads through (reads), and the gateway
@@ -83,7 +85,7 @@ func Connector() kit.Connector {
 		Ops: []kit.AnyOp{MessageList, MessageSearch, MessageGet, MessageSend, MessageAttachSend, ThreadGet, LabelList, MessageLabelsUpdate,
 			HistoryList, CalendarList, EventList, EventGet, EventCreate, EventUpdate, EventRespond,
 			AttachmentDownload, MessageTrash, MessageUntrash, DraftList, DraftGet, DraftRawGet, DraftCreate, DraftAttachCreate, DraftUpdate, DraftDelete,
-			DraftSend, EventDelete},
+			DraftSend, EventDelete, FileSearch, FileGet, FileTextGet},
 		Watches: []kit.WatchKind{MailReceived, CalendarChanged},
 	}
 }

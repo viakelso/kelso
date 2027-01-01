@@ -55,6 +55,7 @@ const HOST_COMMANDS = [
   "kelso-gateway admin join-token", // its join command joins a second broker
   "kelso-gateway admin apps", // add, list, show and disable a registered app from the host
   "kelso-gateway admin managing-apps", // add (its key file is root's), list, show, stop and start one from the host
+  "kelso-gateway admin managed-workspaces", // listed: the managing app has none
   "kelso-gateway admin broker-pools", // a token, listed and taken back; a pool that never joined isn't approved
   "kelso-gateway admin audit-outbox", // the runbook's listing: every identity-side entry so far is in its log
   "kelso-gateway admin unreachable-accounts", // none: the only account is the owner's
@@ -794,6 +795,8 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect(await asRoot(`kelso-gateway admin managing-apps stop --app ${managingID}`)).toMatch(/^status\s+stopped/m);
       expect(await asRoot(`kelso-gateway admin managing-apps start --app ${managingID}`)).toMatch(/^status\s+active$/m);
       expect(await asRoot(`kelso-gateway admin managing-apps show --app ${managingID}`)).toMatch(/^act key\s+/m);
+
+      expect(await asRoot(`kelso-gateway admin managed-workspaces list --app ${managingID}`)).toContain("No workspaces");
 
       // A broker pool is paired on the host alone. A token that no pool used is listed by its id, without its secret, and taken back.
       expect(await asRoot("kelso-gateway admin broker-pools list")).toContain("No broker pools");

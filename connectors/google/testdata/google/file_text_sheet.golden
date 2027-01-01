@@ -1,0 +1,33 @@
+{
+  "args": {
+    "id": "1SheetBudget00000000000000000000"
+  },
+  "input": {
+    "id": "1SheetBudget00000000000000000000"
+  },
+  "op": "google.drive.file.text.get@1",
+  "outputs": [
+    {
+      "id": "1SheetBudget00000000000000000000",
+      "name": "Budget",
+      "text": "Item,Cost\nRent,1200\n",
+      "text_from": "export",
+      "truncated": {
+        "text": null
+      }
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/drive/v3/files/1SheetBudget00000000000000000000?fields=id%2Cname%2CmimeType%2Cparents%2Cowners%28emailAddress%29%2CcreatedTime%2CmodifiedTime%2Csize%2Cstarred%2Ctrashed%2CwebViewLink%2CshortcutDetails%28targetId%2CtargetMimeType%29&supportsAllDrives=true"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://www.googleapis.com/drive/v3/files/1SheetBudget00000000000000000000/export?mimeType=text%2Fcsv"
+    }
+  ],
+  "summary": "Read the text of Google Drive file 1SheetBudget00000000000000000000 in work"
+}

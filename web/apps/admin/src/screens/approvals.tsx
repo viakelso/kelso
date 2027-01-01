@@ -895,6 +895,10 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
   const chosen = ids.filter((id) => !unticked.has(id) && open(id));
   const chosenItems = items.filter((a) => chosen.includes(a.id));
   const pending = chosenItems.length > 0 && chosenItems.length === chosen.length;
+  // Whoever asked and can't decide may take their request back: the gateway lets anyone in the requester's chain cancel it. One who
+  // can decide it denies it instead.
+  const first = multi ? undefined : items[0];
+  const own = first?.status === "pending" && first.can_decide !== true && !!me && first.requester.chain.includes(me.principal) ? first.id : undefined;
   // The statement in use is the one built for exactly the ticked requests; after a tick changes, none until rebuilt.
   const st = built && built.decoded.items.map((x) => x.aid).join(",") === chosen.join(",") ? built : null;
   const tick = (id: string, on: boolean) => setUnticked((u) => (on ? new Set([...u].filter((x) => x !== id)) : new Set([...u, id])));
@@ -909,7 +913,7 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
 
   // Live: while it waits, the page follows the approval, so a decision made elsewhere shows and ends this one.
   usePoll(() => {
-    if (pending && !decidedHere) approvals.reload({ background: true });
+    if ((pending || own) && !decidedHere) approvals.reload({ background: true });
   }, pollMs);
 
   // Only the newest build counts: after quick unticks an older build may answer last.
@@ -1005,6 +1009,15 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
     setDecidedHere(true);
     for (const id of chosen) await api.decideApproval(id, { verdict: "deny", preview_opened: true, preview_ms: Date.now() - opened, ...(comment.trim() ? { comment: comment.trim() } : {}) });
     approvals.reload();
+  });
+  const takeBack = useAction(async () => {
+    try {
+      await api.cancelApproval(ids[0]!);
+      setDecidedHere(true);
+    } finally {
+      // Also after a refusal: somebody may have decided it meanwhile.
+      approvals.reload();
+    }
   });
 
   if (approvals.loading && !approvals.data) return <Loading what="the approval" />;
@@ -1151,6 +1164,19 @@ export function ApprovalDetail({ ids, returnTo, of }: { ids: string[]; returnTo?
             </Button>
             <Button size="lg" variant="outline" className="grow sm:grow-0" disabled={deny.busy || approve.busy} onClick={() => void deny.run()}>
               {chosen.length > 1 ? `Deny ${chosen.length}` : "Deny"}
+            </Button>
+          </CardFooter>
+        </Card>
+      ) : null}
+      {own ? (
+        <Card data-testid="take-back">
+          <CardContent className="flex flex-col gap-3 pt-4 sm:pt-6">
+            <p className="text-sm text-muted-foreground">You asked for this, so somebody else decides it. Until then you can take it back, and nothing of it happens.</p>
+            <ErrorAlert error={takeBack.error} />
+          </CardContent>
+          <CardFooter>
+            <Button size="lg" variant="outline" className="grow sm:grow-0" disabled={takeBack.busy} onClick={() => void takeBack.run()}>
+              {takeBack.busy ? "Taking it back…" : "Take back"}
             </Button>
           </CardFooter>
         </Card>
