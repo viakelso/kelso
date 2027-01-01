@@ -19,6 +19,12 @@ import (
 // endpoint, so the owner learns it is the network, not the password. Each server gets its own sign_in_timeout (12 s by default), so with
 // the defaults the probe ends inside the control socket's minute.
 func (t *Transport) Probe(ctx context.Context, req state.ProbeRequest) (state.Account, error) {
+	if req.StagedInput && (req.Credential.Kind != store.KindToken || req.Credential.Secret.Empty()) {
+		return state.Account{}, &state.ProbeFailure{Code: "input_invalid", Class: "configuration"}
+	}
+	if req.StagedInput {
+		return t.probeInput(ctx, req)
+	}
 	m := req.Manifest
 	if req.Credential.Kind != store.KindToken || req.Credential.Secret.Empty() {
 		return state.Account{}, errProbe

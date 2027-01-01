@@ -20,6 +20,7 @@ import (
 // STARTTLS as a required upgrade, then AUTH PLAIN, or AUTH LOGIN when the server offers only that. The replies up to
 // here share one allowance of its size (submitter.answer).
 func (t *Transport) openSMTP(ctx context.Context, ep endpoint, login string, cred store.Credential) (*submitter, error) {
+	ctx = admissionContext(ctx, cred)
 	password, err := cred.SecretFor(ep.server())
 	if err != nil {
 		return nil, movedPassword(err)
@@ -89,6 +90,11 @@ func (t *Transport) signInSMTP(ctx context.Context, conn net.Conn, ep endpoint, 
 		_ = c.Close()
 		return nil, fail(RefusalAuthFailed, false, "no usable authentication")
 	}
+	if err := t.admitAuth(ctx, ep); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	markInputSent(ctx)
 	if err := c.Auth(a); err != nil {
 		_ = c.Close()
 		return nil, fail(RefusalAuthFailed, false, "authentication failed")
@@ -149,7 +155,7 @@ func (t *Transport) submitStream(ctx context.Context, c verify.MailCall, ep endp
 		}
 		return &verify.MailResponse{}, fail(code, false, "submission refused: "+rule)
 	}
-	login, cred, err := t.credential(ctx, m, c.Record, c.Slot, []string{c.Grant.Act.Consumer})
+	login, cred, err := t.credential(ctx, m, c.Record, c.Slot, ep, []string{c.Grant.Act.Consumer})
 	if err != nil {
 		return &verify.MailResponse{}, err
 	}

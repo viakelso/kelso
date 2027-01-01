@@ -13,14 +13,14 @@
       },
       "steps": [
         {
-          "text": "Fill in the connection's settings: imap_host (and imap_port and imap_tls when they are not 993 and implicit TLS), login, and smtp_host (with smtp_port and smtp_tls when not 465 and implicit TLS) if kelso should send mail. Your provider's help names them; kelso keeps no list of providers, and the owner confirms every mail host."
+          "text": "Fill in the connection's settings: imap_host (and imap_port and imap_tls when they are not 993 and implicit TLS), login, and smtp_host (with smtp_port and smtp_tls when not 465 and implicit TLS) if kelso should send mail. Your provider's help names them. A small sourced table supplies editable suggestions for common providers; review the actual servers. Reading and sending use the same login and password; separate SMTP credentials are not supported. Leave smtp_host empty for reading alone. A pool host must admit the servers first."
         },
         {
           "link": {
             "label": "Gmail app passwords",
             "url": "https://support.google.com/accounts/answer/185833"
           },
-          "text": "Use an app password where the provider offers one (Gmail and Fastmail need two-step verification first, iCloud calls it an app-specific password): it reaches mail only and can be revoked on its own. An account password works where the provider allows IMAP with it."
+          "text": "Use an app password where the provider offers one (Gmail needs two-step verification first; Fastmail uses a separate app password; iCloud calls it an app-specific password): it reaches mail only and can be revoked on its own. An account password works where the provider allows IMAP with it. Personal Outlook/Hotmail/Live addresses no longer accept password sign-in for IMAP. GMX and WEB.DE require IMAP enabled in their settings first."
         },
         {
           "link": {

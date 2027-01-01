@@ -308,7 +308,7 @@ func stagingError(err error) error {
 		return nil
 	}
 	switch code := state.Code(err); code {
-	case brokerlocal.CodeEntryEnded, brokerlocal.CodeSealMismatch, "input_invalid", "destination_not_admitted", "access_ended":
+	case brokerlocal.CodeEntryEnded, brokerlocal.CodeSealMismatch, brokerlocal.CodeEndpointUnreachable, grant.RefusalBindingMismatch, "input_invalid", "destination_not_admitted", "access_ended":
 		return refusal(code, "")
 	}
 	switch {

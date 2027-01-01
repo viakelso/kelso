@@ -4,10 +4,10 @@
 > [provider](38-browser-sessions.md#providers-and-what-they-can-do). The draft contract `kelso.browserhost.v1` follows this
 > text. The code in `browser/` and the cases in `conformance/browserhost` cover the control part (wanted state, leases,
 > events), the container, the worker's own process in its container, and the agent's CDP as a stream on the worker's side.
-> Pictures and input streams, worker setup, the agent socket and profile management exist. Person sign-in,
-> the live viewer and their integration into setup remain to be built. A worker enrols itself
-> (`kelso-browserd -enrol`), `kelso browser setup` sets one up as far as its enrolment and `kelso browser remove` takes it
-> away, and no image is published.
+> Pictures and input streams, worker setup, the agent socket, profile management, person sign-in and the live viewer
+> exist. Setup opens the Website account flow after enrolment. A worker enrols itself (`kelso-browserd -enrol`),
+> `kelso browser setup` sets it up and `kelso browser remove` takes it away. Images still build from a checkout;
+> no worker image is published.
 
 This annex describes a machine you run yourself with Docker and kelso's worker on it. What it says about leases, control,
 streams, files and the journal holds for this provider only. Who may open a profile, the queue and the approval are the same
@@ -87,7 +87,7 @@ worker, any member for a personal one ([Enrolment](#enrolment)):
 - **asks** for a name and the number of browsers at once. The profile and its sites are chosen on the page, with all public
   sites as the default; setup asks neither question again in the terminal;
 - **builds** the images on the machine, starts the worker's container with a restart policy, enrols it, and opens the
-  Browser profiles page to make the profile and sign in through its live view;
+  Website accounts page to make the profile and sign in through its live view;
 - **never** installs Docker, uses `sudo`, changes Docker's settings, adds anybody to a group, opens or publishes a port, or
   deletes a profile without asking.
 

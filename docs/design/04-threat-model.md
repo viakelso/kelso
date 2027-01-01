@@ -313,8 +313,12 @@ workspaces for customers who have no kelso account. Management, the user asserti
 work; connecting accounts is not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
 app-wide durable replay records and DPoP. Ownership precedes state, user and ceiling checks; an hourly user place is taken
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
-A copied database backup still forgets later replay records and state: the restore barrier is required before the first
-customer-connect release, as design 37 states.
+A copied database backup still forgets later replay records and state. Before serving outside products again, the
+operator runs the offline [`admin restored` command](37-managed-workspaces.md#after-a-restore): managed authority ends,
+apps stop and both histories change together. Starting an app requires operator review; its product repeats its own
+removals before customer work. Earlier managed signatures remain refused after the app starts. Home and ordinary
+workspace authority is unchanged. Matching old backups cannot reveal their own lost intentions; the command and the
+product's durable ledger supply that boundary. Independent audit-pin admission evidence remains a later addition.
 
 Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
 only a request to recheck readiness: activation still verifies the committed pool store and every background job.
@@ -789,6 +793,17 @@ and identity. Telegram's probe proves a bot identity, not human ownership, and s
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
 guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
 
+Mail's staged form is bound per try, including its resolved destination, and its private candidate cannot change a
+live connection before activation. A reconnect keeps the canonical server/login/TLS pin and other local settings.
+The host admits public destinations once and may add exact trusted private origins; no missing rule is permission.
+Preparation, probing, activation and use recheck that admission, including DNS and cached IMAP sessions. Live
+connections retain the permission they opened under, rechecked before authentication, reuse and IDLE renewal/checks. TLS and
+always-forbidden ranges remain authoritative. Mail probes authenticate for reading and optional sending only;
+no test message is sent. Provider defaults/help are shipped public data, matched locally without disclosing an
+address to a lookup service; they authorize no destination. Refused-password hints do not assert which account
+settings a person has. The normal gateway handler still receives ciphertext only, with the served-page limitation
+above unchanged.
+
 ### Shared app limits in a broker pool
 
 Stores whose app can be learned and which use one app in one service workspace contend for the provider's method-group budget. The pool counts
@@ -802,6 +817,7 @@ Socket Mode content delivery is disabled in pools until its routing can keep cus
 available with its stated coverage. Ending one store's access destroys its credential without uninstalling the
 shared app. Signed lifecycle events and erasure of kept answers after a service-side uninstall remain later work
 ([40](40-oauth-app-use.md#the-steps)).
+
 ## Service revocation after workspace deletion
 
 Only the release manifest supplies manual revocation guidance: neither a workspace's config nor a broker report can

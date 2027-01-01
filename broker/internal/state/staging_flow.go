@@ -101,6 +101,10 @@ func (s *State) DropStaging(ctx context.Context, binding store.StageBinding, gen
 
 // StageCredential probes once, then commits only unusable ciphertext. The old live credential is not changed.
 func (s *State) StageCredential(ctx context.Context, binding store.StageBinding, generation uint64, c Commit, injected []string) (store.StageOutcome, error) {
+	return s.stageCredential(ctx, binding, generation, c, injected, nil)
+}
+
+func (s *State) stageCredential(ctx context.Context, binding store.StageBinding, generation uint64, c Commit, injected []string, admission func() error) (store.StageOutcome, error) {
 	details, err := s.StagingDetails(binding, generation)
 	if err != nil {
 		return store.StageOutcome{}, err
@@ -108,12 +112,13 @@ func (s *State) StageCredential(ctx context.Context, binding store.StageBinding,
 	if details.Outcome.Status != "begun" {
 		return details.Outcome, nil
 	}
-	rec, ok, err := s.Record(binding.Connection)
+	var rec brokerlocal.ConnectionRecord
+	err = s.st.View(func(tx *store.Tx) error { var err error; rec, err = tx.StageRecord(binding, generation); return err })
+	if errors.Is(err, store.ErrRetired) {
+		return s.EndStaging(ctx, binding, generation, "access_ended")
+	}
 	if err != nil {
 		return store.StageOutcome{}, err
-	}
-	if !ok {
-		return s.EndStaging(ctx, binding, generation, "access_ended")
 	}
 	if c.Kind != store.KindOAuth2 && c.Kind != store.KindToken || c.Connection != binding.Connection || c.Slot != binding.Slot || !slices.Equal(c.Destination, s.Destination(rec)) {
 		return store.StageOutcome{}, destinationChanged()
@@ -175,18 +180,19 @@ func (s *State) StageCredential(ctx context.Context, binding store.StageBinding,
 			return out, sealErr
 		}
 		err = s.st.Update(func(tx *store.Tx) error {
-			now, ok, err := tx.Record(rec.ID)
-			if err != nil {
+			now, err := tx.StageRecord(binding, generation)
+			if errors.Is(err, store.ErrRetired) {
+				out, err = tx.EndStage(binding.Session, generation, "access_ended")
 				return err
 			}
-			if !ok {
-				out, err = tx.EndStage(binding.Session, generation, "access_ended")
+			if err != nil {
 				return err
 			}
 			if !SameDestination(rec, now) {
 				return destinationChanged()
 			}
-			out, err = tx.PutStaged(binding, generation, sealed, s.now().Add(5*time.Minute).UnixMilli(), store.StageAccount{Connector: rec.Connector, Instance: instance, ID: acct.ID}, s.StagingPolicy)
+			policy := s.inputStagePolicy(rec, mf.Manifest, admission)
+			out, err = tx.PutStaged(binding, generation, sealed, s.now().Add(5*time.Minute).UnixMilli(), store.StageAccount{Connector: rec.Connector, Instance: instance, ID: acct.ID}, policy)
 			return err
 		})
 		if !errors.Is(err, store.ErrKeyReplaced) {
@@ -203,6 +209,37 @@ func (s *State) StageCredential(ctx context.Context, binding store.StageBinding,
 // ActivateStaging uses the same account/consent policy as ordinary sign-in, inside the atomic activation.
 func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding, generation uint64, checkApp func(brokerlocal.ConnectionRecord, store.Credential) error) (store.StageOutcome, error) {
 	if err := s.st.ExpireStaged(ctx); err != nil {
+		return store.StageOutcome{}, err
+	}
+	var expected brokerlocal.ConnectionRecord
+	var admission func() error
+	detailsBefore, err := s.StagingDetails(binding, generation)
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	if detailsBefore.Outcome.Status != "staged" {
+		return detailsBefore.Outcome, nil
+	}
+	err = s.st.View(func(tx *store.Tx) error {
+		var err error
+		expected, err = tx.StageRecord(binding, generation)
+		return err
+	})
+	if errors.Is(err, store.ErrRetired) {
+		return s.EndStaging(ctx, binding, generation, "access_ended")
+	}
+	if err != nil {
+		return store.StageOutcome{}, err
+	}
+	admission, err = s.checkMailInput(ctx, expected)
+	current, readErr := s.StagingDetails(binding, generation)
+	if readErr != nil {
+		return store.StageOutcome{}, readErr
+	}
+	if current.Outcome.Status != "staged" {
+		return current.Outcome, nil
+	}
+	if err != nil {
 		return store.StageOutcome{}, err
 	}
 	s.mu.Lock()
@@ -243,7 +280,11 @@ func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding,
 		held[id] = h
 	}
 	policy := func(tx *store.Tx, rec brokerlocal.ConnectionRecord, activate bool) (brokerlocal.ConnectionRecord, error) {
-		next, err := s.StagingPolicy(tx, rec, activate)
+		mf, ok := s.ms.Get(rec.Connector, rec.Major)
+		if !ok {
+			return rec, refuse(brokerlocal.CodeManifestUnknown, "")
+		}
+		next, err := s.inputStagePolicy(expected, mf.Manifest, admission)(tx, rec, activate)
 		if err != nil {
 			return rec, err
 		}
@@ -254,10 +295,6 @@ func (s *State) ActivateStaging(ctx context.Context, binding store.StageBinding,
 			if err := checkApp(rec, c); err != nil {
 				return rec, err
 			}
-		}
-		mf, ok := s.ms.Get(rec.Connector, rec.Major)
-		if !ok {
-			return rec, refuse(brokerlocal.CodeManifestUnknown, "")
 		}
 		if err := CheckServers(mf.Manifest, rec, c.Meta()); err != nil {
 			return rec, err

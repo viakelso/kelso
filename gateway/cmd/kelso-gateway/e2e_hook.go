@@ -3,12 +3,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
@@ -61,5 +64,40 @@ func e2eHubOptions(c *tunnelhub.Config, log *slog.Logger) error {
 	log.Warn("end-to-end test build: broker certificates live "+d.String()+" ("+e2eCertLifeEnv+
 		"); never run this binary in production", "cert_life", d.String())
 	c.CertLife = d
+	return nil
+}
+
+const e2eDeletionEnv = "KELSO_E2E_DELETION_INTERVAL"
+
+// Only the test build shortens scheduling. Removal still checks the real deadlines and pool confirmations in every round.
+func e2eJobOptions(all []jobs.Job, log *slog.Logger) error {
+	raw := os.Getenv(e2eDeletionEnv)
+	if raw == "" {
+		return nil
+	}
+	interval, err := time.ParseDuration(raw)
+	if err != nil || interval < time.Second || interval > time.Minute {
+		return fmt.Errorf("%s: want a duration from 1s to 1m", e2eDeletionEnv)
+	}
+	for i := range all {
+		j := &all[i]
+		if j.Name == deletionJob {
+			if j.Delay > interval {
+				j.Delay = interval
+			}
+			if j.FindEvery > interval {
+				j.FindEvery = interval
+			}
+			run := j.Run
+			j.Run = func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+				next, err := run(ctx, wsp)
+				if err == nil && (next < 0 || next > interval) {
+					next = interval
+				}
+				return next, err
+			}
+		}
+	}
+	log.Warn("end-to-end test build: shorter job scheduling; never run this binary in production", "interval", interval)
 	return nil
 }

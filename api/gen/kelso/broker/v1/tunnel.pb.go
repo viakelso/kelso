@@ -3098,6 +3098,7 @@ type StagingInputResult struct {
 	TriesLeft             uint32                 `protobuf:"varint,7,opt,name=tries_left,json=triesLeft,proto3" json:"tries_left,omitempty"`
 	Authorization         string                 `protobuf:"bytes,8,opt,name=authorization,proto3" json:"authorization,omitempty"`
 	SameAccountUnverified bool                   `protobuf:"varint,9,opt,name=same_account_unverified,json=sameAccountUnverified,proto3" json:"same_account_unverified,omitempty"`
+	MailProvider          string                 `protobuf:"bytes,10,opt,name=mail_provider,json=mailProvider,proto3" json:"mail_provider,omitempty"` // a reported local-default row, only when this try's actual servers match it
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -3193,6 +3194,13 @@ func (x *StagingInputResult) GetSameAccountUnverified() bool {
 		return x.SameAccountUnverified
 	}
 	return false
+}
+
+func (x *StagingInputResult) GetMailProvider() string {
+	if x != nil {
+		return x.MailProvider
+	}
+	return ""
 }
 
 // StagingReference and StagingBegin are jointly bound by the grant's staging_hash.
@@ -4910,13 +4918,14 @@ func (x *SignInOffers) GetOffers() []*SignInOffer {
 }
 
 type SignInOffer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Connector     string                 `protobuf:"bytes,1,opt,name=connector,proto3" json:"connector,omitempty"`
-	Major         uint32                 `protobuf:"varint,2,opt,name=major,proto3" json:"major,omitempty"`
-	Authorization string                 `protobuf:"bytes,3,opt,name=authorization,proto3" json:"authorization,omitempty"` // manifest OAuth authorization variant id
-	App           string                 `protobuf:"bytes,4,opt,name=app,proto3" json:"app,omitempty"`                     // "product" or "shared" when offered; no client id or product name
-	Reason        string                 `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`               // empty when offered; no_oauth_app, app_needs_servers, staging_unsupported
-	Method        string                 `protobuf:"bytes,6,opt,name=method,proto3" json:"method,omitempty"`               // oauth2 or sealed; empty on older brokers means oauth2
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Connector     string                  `protobuf:"bytes,1,opt,name=connector,proto3" json:"connector,omitempty"`
+	Major         uint32                  `protobuf:"varint,2,opt,name=major,proto3" json:"major,omitempty"`
+	Authorization string                  `protobuf:"bytes,3,opt,name=authorization,proto3" json:"authorization,omitempty"`                      // manifest authorization variant id
+	App           string                  `protobuf:"bytes,4,opt,name=app,proto3" json:"app,omitempty"`                                          // "product" or "shared" when offered; no client id or product name
+	Reason        string                  `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`                                    // empty when offered; no_oauth_app, app_needs_servers, staging_unsupported, destination_not_admitted
+	Method        string                  `protobuf:"bytes,6,opt,name=method,proto3" json:"method,omitempty"`                                    // oauth2 or sealed; empty on older brokers means oauth2
+	MailProviders []*MailProviderDefaults `protobuf:"bytes,7,rep,name=mail_providers,json=mailProviders,proto3" json:"mail_providers,omitempty"` // mail only; editable local hints, never server admission
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4993,6 +5002,121 @@ func (x *SignInOffer) GetMethod() string {
 	return ""
 }
 
+func (x *SignInOffer) GetMailProviders() []*MailProviderDefaults {
+	if x != nil {
+		return x.MailProviders
+	}
+	return nil
+}
+
+type MailProviderDefaults struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Id                  string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Domains             []string               `protobuf:"bytes,2,rep,name=domains,proto3" json:"domains,omitempty"`                                                                         // exact email domains, matched locally without an external lookup
+	Config              map[string]string      `protobuf:"bytes,3,rep,name=config,proto3" json:"config,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"` // servers, ports and TLS modes only; empty when password sign-in is unavailable
+	Source              string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	PasswordHelpUrl     string                 `protobuf:"bytes,5,opt,name=password_help_url,json=passwordHelpUrl,proto3" json:"password_help_url,omitempty"`
+	AppPassword         bool                   `protobuf:"varint,6,opt,name=app_password,json=appPassword,proto3" json:"app_password,omitempty"`
+	PasswordUnavailable bool                   `protobuf:"varint,7,opt,name=password_unavailable,json=passwordUnavailable,proto3" json:"password_unavailable,omitempty"` // warn before secret entry; manual server entry remains possible
+	SetupHelpUrl        string                 `protobuf:"bytes,8,opt,name=setup_help_url,json=setupHelpUrl,proto3" json:"setup_help_url,omitempty"`
+	ImapMustBeEnabled   bool                   `protobuf:"varint,9,opt,name=imap_must_be_enabled,json=imapMustBeEnabled,proto3" json:"imap_must_be_enabled,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *MailProviderDefaults) Reset() {
+	*x = MailProviderDefaults{}
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailProviderDefaults) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailProviderDefaults) ProtoMessage() {}
+
+func (x *MailProviderDefaults) ProtoReflect() protoreflect.Message {
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailProviderDefaults.ProtoReflect.Descriptor instead.
+func (*MailProviderDefaults) Descriptor() ([]byte, []int) {
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *MailProviderDefaults) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *MailProviderDefaults) GetDomains() []string {
+	if x != nil {
+		return x.Domains
+	}
+	return nil
+}
+
+func (x *MailProviderDefaults) GetConfig() map[string]string {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+func (x *MailProviderDefaults) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *MailProviderDefaults) GetPasswordHelpUrl() string {
+	if x != nil {
+		return x.PasswordHelpUrl
+	}
+	return ""
+}
+
+func (x *MailProviderDefaults) GetAppPassword() bool {
+	if x != nil {
+		return x.AppPassword
+	}
+	return false
+}
+
+func (x *MailProviderDefaults) GetPasswordUnavailable() bool {
+	if x != nil {
+		return x.PasswordUnavailable
+	}
+	return false
+}
+
+func (x *MailProviderDefaults) GetSetupHelpUrl() string {
+	if x != nil {
+		return x.SetupHelpUrl
+	}
+	return ""
+}
+
+func (x *MailProviderDefaults) GetImapMustBeEnabled() bool {
+	if x != nil {
+		return x.ImapMustBeEnabled
+	}
+	return false
+}
+
 type SlotConsents struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	ConnectionId string                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
@@ -5018,7 +5142,7 @@ type SlotConsents struct {
 
 func (x *SlotConsents) Reset() {
 	*x = SlotConsents{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[50]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5030,7 +5154,7 @@ func (x *SlotConsents) String() string {
 func (*SlotConsents) ProtoMessage() {}
 
 func (x *SlotConsents) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[50]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5043,7 +5167,7 @@ func (x *SlotConsents) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SlotConsents.ProtoReflect.Descriptor instead.
 func (*SlotConsents) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{50}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SlotConsents) GetConnectionId() string {
@@ -5145,7 +5269,7 @@ type SlotConsent struct {
 
 func (x *SlotConsent) Reset() {
 	*x = SlotConsent{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[51]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5157,7 +5281,7 @@ func (x *SlotConsent) String() string {
 func (*SlotConsent) ProtoMessage() {}
 
 func (x *SlotConsent) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[51]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5170,7 +5294,7 @@ func (x *SlotConsent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SlotConsent.ProtoReflect.Descriptor instead.
 func (*SlotConsent) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{51}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *SlotConsent) GetWorkspace() bool {
@@ -5249,7 +5373,7 @@ type CredentialSlotState struct {
 
 func (x *CredentialSlotState) Reset() {
 	*x = CredentialSlotState{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[52]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5261,7 +5385,7 @@ func (x *CredentialSlotState) String() string {
 func (*CredentialSlotState) ProtoMessage() {}
 
 func (x *CredentialSlotState) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[52]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5274,7 +5398,7 @@ func (x *CredentialSlotState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CredentialSlotState.ProtoReflect.Descriptor instead.
 func (*CredentialSlotState) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{52}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CredentialSlotState) GetConnectionId() string {
@@ -5366,7 +5490,7 @@ type ConnectionLock struct {
 
 func (x *ConnectionLock) Reset() {
 	*x = ConnectionLock{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[53]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5378,7 +5502,7 @@ func (x *ConnectionLock) String() string {
 func (*ConnectionLock) ProtoMessage() {}
 
 func (x *ConnectionLock) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[53]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5391,7 +5515,7 @@ func (x *ConnectionLock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionLock.ProtoReflect.Descriptor instead.
 func (*ConnectionLock) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{53}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ConnectionLock) GetConnectionId() string {
@@ -5425,7 +5549,7 @@ type StoreGet struct {
 
 func (x *StoreGet) Reset() {
 	*x = StoreGet{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[54]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5437,7 +5561,7 @@ func (x *StoreGet) String() string {
 func (*StoreGet) ProtoMessage() {}
 
 func (x *StoreGet) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[54]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5450,7 +5574,7 @@ func (x *StoreGet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreGet.ProtoReflect.Descriptor instead.
 func (*StoreGet) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{54}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *StoreGet) GetRequestId() string {
@@ -5483,7 +5607,7 @@ type StoreBlob struct {
 
 func (x *StoreBlob) Reset() {
 	*x = StoreBlob{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[55]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5495,7 +5619,7 @@ func (x *StoreBlob) String() string {
 func (*StoreBlob) ProtoMessage() {}
 
 func (x *StoreBlob) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[55]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5508,7 +5632,7 @@ func (x *StoreBlob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreBlob.ProtoReflect.Descriptor instead.
 func (*StoreBlob) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{55}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *StoreBlob) GetRequestId() string {
@@ -5599,7 +5723,7 @@ type WatchBatch struct {
 
 func (x *WatchBatch) Reset() {
 	*x = WatchBatch{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[56]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5611,7 +5735,7 @@ func (x *WatchBatch) String() string {
 func (*WatchBatch) ProtoMessage() {}
 
 func (x *WatchBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[56]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5624,7 +5748,7 @@ func (x *WatchBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchBatch.ProtoReflect.Descriptor instead.
 func (*WatchBatch) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{56}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *WatchBatch) GetSourceId() string {
@@ -5711,7 +5835,7 @@ type WatchBatchChunk struct {
 
 func (x *WatchBatchChunk) Reset() {
 	*x = WatchBatchChunk{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[57]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5723,7 +5847,7 @@ func (x *WatchBatchChunk) String() string {
 func (*WatchBatchChunk) ProtoMessage() {}
 
 func (x *WatchBatchChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[57]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5736,7 +5860,7 @@ func (x *WatchBatchChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchBatchChunk.ProtoReflect.Descriptor instead.
 func (*WatchBatchChunk) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{57}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *WatchBatchChunk) GetSourceId() string {
@@ -5793,7 +5917,7 @@ type PollSummary struct {
 
 func (x *PollSummary) Reset() {
 	*x = PollSummary{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[58]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5805,7 +5929,7 @@ func (x *PollSummary) String() string {
 func (*PollSummary) ProtoMessage() {}
 
 func (x *PollSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[58]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5818,7 +5942,7 @@ func (x *PollSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollSummary.ProtoReflect.Descriptor instead.
 func (*PollSummary) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{58}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *PollSummary) GetSourceId() string {
@@ -5882,7 +6006,7 @@ type WatchAck struct {
 
 func (x *WatchAck) Reset() {
 	*x = WatchAck{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[59]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5894,7 +6018,7 @@ func (x *WatchAck) String() string {
 func (*WatchAck) ProtoMessage() {}
 
 func (x *WatchAck) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[59]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5907,7 +6031,7 @@ func (x *WatchAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchAck.ProtoReflect.Descriptor instead.
 func (*WatchAck) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{59}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *WatchAck) GetSourceId() string {
@@ -5974,7 +6098,7 @@ type SourceStatus struct {
 
 func (x *SourceStatus) Reset() {
 	*x = SourceStatus{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[60]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5986,7 +6110,7 @@ func (x *SourceStatus) String() string {
 func (*SourceStatus) ProtoMessage() {}
 
 func (x *SourceStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[60]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5999,7 +6123,7 @@ func (x *SourceStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceStatus.ProtoReflect.Descriptor instead.
 func (*SourceStatus) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{60}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *SourceStatus) GetSourceId() string {
@@ -6054,7 +6178,7 @@ type BudgetShare struct {
 
 func (x *BudgetShare) Reset() {
 	*x = BudgetShare{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[61]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6066,7 +6190,7 @@ func (x *BudgetShare) String() string {
 func (*BudgetShare) ProtoMessage() {}
 
 func (x *BudgetShare) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[61]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6079,7 +6203,7 @@ func (x *BudgetShare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BudgetShare.ProtoReflect.Descriptor instead.
 func (*BudgetShare) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{61}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *BudgetShare) GetConnectionId() string {
@@ -6112,7 +6236,7 @@ type SourceRenew struct {
 
 func (x *SourceRenew) Reset() {
 	*x = SourceRenew{}
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[62]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6124,7 +6248,7 @@ func (x *SourceRenew) String() string {
 func (*SourceRenew) ProtoMessage() {}
 
 func (x *SourceRenew) ProtoReflect() protoreflect.Message {
-	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[62]
+	mi := &file_kelso_broker_v1_tunnel_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6137,7 +6261,7 @@ func (x *SourceRenew) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceRenew.ProtoReflect.Descriptor instead.
 func (*SourceRenew) Descriptor() ([]byte, []int) {
-	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{62}
+	return file_kelso_broker_v1_tunnel_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *SourceRenew) GetSourceId() string {
@@ -6394,7 +6518,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x06sealed\x18\x04 \x01(\fR\x06sealed\x1a9\n" +
 	"\vConfigEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xac\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd1\x03\n" +
 	"\x12StagingInputResult\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x15\n" +
 	"\x06try_id\x18\x02 \x01(\tR\x05tryId\x12G\n" +
@@ -6405,7 +6529,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\n" +
 	"tries_left\x18\a \x01(\rR\ttriesLeft\x12$\n" +
 	"\rauthorization\x18\b \x01(\tR\rauthorization\x126\n" +
-	"\x17same_account_unverified\x18\t \x01(\bR\x15sameAccountUnverified\x1a9\n" +
+	"\x17same_account_unverified\x18\t \x01(\bR\x15sameAccountUnverified\x12#\n" +
+	"\rmail_provider\x18\n" +
+	" \x01(\tR\fmailProvider\x1a9\n" +
 	"\vConfigEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x80\x01\n" +
@@ -6595,14 +6721,28 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x05slots\x18\x02 \x03(\v2\x1d.kelso.broker.v1.SlotConsentsR\x05slots\x128\n" +
 	"\bsign_ins\x18\x03 \x01(\v2\x1d.kelso.broker.v1.SignInOffersR\asignIns\"D\n" +
 	"\fSignInOffers\x124\n" +
-	"\x06offers\x18\x01 \x03(\v2\x1c.kelso.broker.v1.SignInOfferR\x06offers\"\xa9\x01\n" +
+	"\x06offers\x18\x01 \x03(\v2\x1c.kelso.broker.v1.SignInOfferR\x06offers\"\xf7\x01\n" +
 	"\vSignInOffer\x12\x1c\n" +
 	"\tconnector\x18\x01 \x01(\tR\tconnector\x12\x14\n" +
 	"\x05major\x18\x02 \x01(\rR\x05major\x12$\n" +
 	"\rauthorization\x18\x03 \x01(\tR\rauthorization\x12\x10\n" +
 	"\x03app\x18\x04 \x01(\tR\x03app\x12\x16\n" +
 	"\x06reason\x18\x05 \x01(\tR\x06reason\x12\x16\n" +
-	"\x06method\x18\x06 \x01(\tR\x06method\"\xf9\x02\n" +
+	"\x06method\x18\x06 \x01(\tR\x06method\x12L\n" +
+	"\x0email_providers\x18\a \x03(\v2%.kelso.broker.v1.MailProviderDefaultsR\rmailProviders\"\xb7\x03\n" +
+	"\x14MailProviderDefaults\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\adomains\x18\x02 \x03(\tR\adomains\x12I\n" +
+	"\x06config\x18\x03 \x03(\v21.kelso.broker.v1.MailProviderDefaults.ConfigEntryR\x06config\x12\x16\n" +
+	"\x06source\x18\x04 \x01(\tR\x06source\x12*\n" +
+	"\x11password_help_url\x18\x05 \x01(\tR\x0fpasswordHelpUrl\x12!\n" +
+	"\fapp_password\x18\x06 \x01(\bR\vappPassword\x121\n" +
+	"\x14password_unavailable\x18\a \x01(\bR\x13passwordUnavailable\x12$\n" +
+	"\x0esetup_help_url\x18\b \x01(\tR\fsetupHelpUrl\x12/\n" +
+	"\x14imap_must_be_enabled\x18\t \x01(\bR\x11imapMustBeEnabled\x1a9\n" +
+	"\vConfigEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf9\x02\n" +
 	"\fSlotConsents\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x1e\n" +
@@ -6729,7 +6869,7 @@ func file_kelso_broker_v1_tunnel_proto_rawDescGZIP() []byte {
 }
 
 var file_kelso_broker_v1_tunnel_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_kelso_broker_v1_tunnel_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
+var file_kelso_broker_v1_tunnel_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
 var file_kelso_broker_v1_tunnel_proto_goTypes = []any{
 	(RegisterResult_Status)(0),      // 0: kelso.broker.v1.RegisterResult.Status
 	(ExecResult_Status)(0),          // 1: kelso.broker.v1.ExecResult.Status
@@ -6784,25 +6924,27 @@ var file_kelso_broker_v1_tunnel_proto_goTypes = []any{
 	(*ConsentReport)(nil),           // 50: kelso.broker.v1.ConsentReport
 	(*SignInOffers)(nil),            // 51: kelso.broker.v1.SignInOffers
 	(*SignInOffer)(nil),             // 52: kelso.broker.v1.SignInOffer
-	(*SlotConsents)(nil),            // 53: kelso.broker.v1.SlotConsents
-	(*SlotConsent)(nil),             // 54: kelso.broker.v1.SlotConsent
-	(*CredentialSlotState)(nil),     // 55: kelso.broker.v1.CredentialSlotState
-	(*ConnectionLock)(nil),          // 56: kelso.broker.v1.ConnectionLock
-	(*StoreGet)(nil),                // 57: kelso.broker.v1.StoreGet
-	(*StoreBlob)(nil),               // 58: kelso.broker.v1.StoreBlob
-	(*WatchBatch)(nil),              // 59: kelso.broker.v1.WatchBatch
-	(*WatchBatchChunk)(nil),         // 60: kelso.broker.v1.WatchBatchChunk
-	(*PollSummary)(nil),             // 61: kelso.broker.v1.PollSummary
-	(*WatchAck)(nil),                // 62: kelso.broker.v1.WatchAck
-	(*SourceStatus)(nil),            // 63: kelso.broker.v1.SourceStatus
-	(*BudgetShare)(nil),             // 64: kelso.broker.v1.BudgetShare
-	(*SourceRenew)(nil),             // 65: kelso.broker.v1.SourceRenew
-	nil,                             // 66: kelso.broker.v1.RegisterRequest.HostClaimsEntry
-	nil,                             // 67: kelso.broker.v1.StagingInput.ConfigEntry
-	nil,                             // 68: kelso.broker.v1.StagingInputResult.ConfigEntry
+	(*MailProviderDefaults)(nil),    // 53: kelso.broker.v1.MailProviderDefaults
+	(*SlotConsents)(nil),            // 54: kelso.broker.v1.SlotConsents
+	(*SlotConsent)(nil),             // 55: kelso.broker.v1.SlotConsent
+	(*CredentialSlotState)(nil),     // 56: kelso.broker.v1.CredentialSlotState
+	(*ConnectionLock)(nil),          // 57: kelso.broker.v1.ConnectionLock
+	(*StoreGet)(nil),                // 58: kelso.broker.v1.StoreGet
+	(*StoreBlob)(nil),               // 59: kelso.broker.v1.StoreBlob
+	(*WatchBatch)(nil),              // 60: kelso.broker.v1.WatchBatch
+	(*WatchBatchChunk)(nil),         // 61: kelso.broker.v1.WatchBatchChunk
+	(*PollSummary)(nil),             // 62: kelso.broker.v1.PollSummary
+	(*WatchAck)(nil),                // 63: kelso.broker.v1.WatchAck
+	(*SourceStatus)(nil),            // 64: kelso.broker.v1.SourceStatus
+	(*BudgetShare)(nil),             // 65: kelso.broker.v1.BudgetShare
+	(*SourceRenew)(nil),             // 66: kelso.broker.v1.SourceRenew
+	nil,                             // 67: kelso.broker.v1.RegisterRequest.HostClaimsEntry
+	nil,                             // 68: kelso.broker.v1.StagingInput.ConfigEntry
+	nil,                             // 69: kelso.broker.v1.StagingInputResult.ConfigEntry
+	nil,                             // 70: kelso.broker.v1.MailProviderDefaults.ConfigEntry
 }
 var file_kelso_broker_v1_tunnel_proto_depIdxs = []int32{
-	66, // 0: kelso.broker.v1.RegisterRequest.host_claims:type_name -> kelso.broker.v1.RegisterRequest.HostClaimsEntry
+	67, // 0: kelso.broker.v1.RegisterRequest.host_claims:type_name -> kelso.broker.v1.RegisterRequest.HostClaimsEntry
 	0,  // 1: kelso.broker.v1.RegisterResult.status:type_name -> kelso.broker.v1.RegisterResult.Status
 	9,  // 2: kelso.broker.v1.BrokerFrame.hello:type_name -> kelso.broker.v1.Hello
 	40, // 3: kelso.broker.v1.BrokerFrame.result:type_name -> kelso.broker.v1.ExecResult
@@ -6811,14 +6953,14 @@ var file_kelso_broker_v1_tunnel_proto_depIdxs = []int32{
 	18, // 6: kelso.broker.v1.BrokerFrame.health:type_name -> kelso.broker.v1.Health
 	19, // 7: kelso.broker.v1.BrokerFrame.keyset_request:type_name -> kelso.broker.v1.KeysetRequest
 	49, // 8: kelso.broker.v1.BrokerFrame.state:type_name -> kelso.broker.v1.StateReport
-	57, // 9: kelso.broker.v1.BrokerFrame.store_get:type_name -> kelso.broker.v1.StoreGet
-	59, // 10: kelso.broker.v1.BrokerFrame.watch_batch:type_name -> kelso.broker.v1.WatchBatch
-	61, // 11: kelso.broker.v1.BrokerFrame.poll_summary:type_name -> kelso.broker.v1.PollSummary
-	60, // 12: kelso.broker.v1.BrokerFrame.watch_batch_chunk:type_name -> kelso.broker.v1.WatchBatchChunk
-	63, // 13: kelso.broker.v1.BrokerFrame.source_status:type_name -> kelso.broker.v1.SourceStatus
+	58, // 9: kelso.broker.v1.BrokerFrame.store_get:type_name -> kelso.broker.v1.StoreGet
+	60, // 10: kelso.broker.v1.BrokerFrame.watch_batch:type_name -> kelso.broker.v1.WatchBatch
+	62, // 11: kelso.broker.v1.BrokerFrame.poll_summary:type_name -> kelso.broker.v1.PollSummary
+	61, // 12: kelso.broker.v1.BrokerFrame.watch_batch_chunk:type_name -> kelso.broker.v1.WatchBatchChunk
+	64, // 13: kelso.broker.v1.BrokerFrame.source_status:type_name -> kelso.broker.v1.SourceStatus
 	42, // 14: kelso.broker.v1.BrokerFrame.trailer:type_name -> kelso.broker.v1.ExecTrailer
 	12, // 15: kelso.broker.v1.BrokerFrame.approvers_request:type_name -> kelso.broker.v1.ApproversRequest
-	64, // 16: kelso.broker.v1.BrokerFrame.budget_share:type_name -> kelso.broker.v1.BudgetShare
+	65, // 16: kelso.broker.v1.BrokerFrame.budget_share:type_name -> kelso.broker.v1.BudgetShare
 	43, // 17: kelso.broker.v1.BrokerFrame.upload_credit:type_name -> kelso.broker.v1.BodyCredit
 	15, // 18: kelso.broker.v1.BrokerFrame.record_answer:type_name -> kelso.broker.v1.RecordAnswer
 	17, // 19: kelso.broker.v1.BrokerFrame.entry_number:type_name -> kelso.broker.v1.EntryNumber
@@ -6829,9 +6971,9 @@ var file_kelso_broker_v1_tunnel_proto_depIdxs = []int32{
 	20, // 24: kelso.broker.v1.GatewayFrame.keyset:type_name -> kelso.broker.v1.Keyset
 	46, // 25: kelso.broker.v1.GatewayFrame.change:type_name -> kelso.broker.v1.ChangeProposal
 	21, // 26: kelso.broker.v1.GatewayFrame.drain:type_name -> kelso.broker.v1.Drain
-	58, // 27: kelso.broker.v1.GatewayFrame.store:type_name -> kelso.broker.v1.StoreBlob
-	62, // 28: kelso.broker.v1.GatewayFrame.watch_ack:type_name -> kelso.broker.v1.WatchAck
-	65, // 29: kelso.broker.v1.GatewayFrame.source_renew:type_name -> kelso.broker.v1.SourceRenew
+	59, // 27: kelso.broker.v1.GatewayFrame.store:type_name -> kelso.broker.v1.StoreBlob
+	63, // 28: kelso.broker.v1.GatewayFrame.watch_ack:type_name -> kelso.broker.v1.WatchAck
+	66, // 29: kelso.broker.v1.GatewayFrame.source_renew:type_name -> kelso.broker.v1.SourceRenew
 	43, // 30: kelso.broker.v1.GatewayFrame.body_credit:type_name -> kelso.broker.v1.BodyCredit
 	13, // 31: kelso.broker.v1.GatewayFrame.approver_offer:type_name -> kelso.broker.v1.ApproverOffer
 	14, // 32: kelso.broker.v1.GatewayFrame.record_request:type_name -> kelso.broker.v1.RecordRequest
@@ -6847,8 +6989,8 @@ var file_kelso_broker_v1_tunnel_proto_depIdxs = []int32{
 	35, // 42: kelso.broker.v1.CredentialAction.staging:type_name -> kelso.broker.v1.StagingReference
 	36, // 43: kelso.broker.v1.CredentialAction.staging_begin:type_name -> kelso.broker.v1.StagingBegin
 	33, // 44: kelso.broker.v1.CredentialAction.staging_input:type_name -> kelso.broker.v1.StagingInput
-	67, // 45: kelso.broker.v1.StagingInput.config:type_name -> kelso.broker.v1.StagingInput.ConfigEntry
-	68, // 46: kelso.broker.v1.StagingInputResult.config:type_name -> kelso.broker.v1.StagingInputResult.ConfigEntry
+	68, // 45: kelso.broker.v1.StagingInput.config:type_name -> kelso.broker.v1.StagingInput.ConfigEntry
+	69, // 46: kelso.broker.v1.StagingInputResult.config:type_name -> kelso.broker.v1.StagingInputResult.ConfigEntry
 	37, // 47: kelso.broker.v1.StagingResult.account:type_name -> kelso.broker.v1.StagingAccount
 	39, // 48: kelso.broker.v1.StagingResult.oauth:type_name -> kelso.broker.v1.CredentialResult
 	34, // 49: kelso.broker.v1.StagingResult.input:type_name -> kelso.broker.v1.StagingInputResult
@@ -6865,24 +7007,26 @@ var file_kelso_broker_v1_tunnel_proto_depIdxs = []int32{
 	2,  // 60: kelso.broker.v1.ChangeOutcome.kind:type_name -> kelso.broker.v1.ChangeProposal.Kind
 	47, // 61: kelso.broker.v1.StateReport.objects:type_name -> kelso.broker.v1.ObjectDigest
 	48, // 62: kelso.broker.v1.StateReport.changes:type_name -> kelso.broker.v1.ChangeOutcome
-	56, // 63: kelso.broker.v1.StateReport.locks:type_name -> kelso.broker.v1.ConnectionLock
-	55, // 64: kelso.broker.v1.StateReport.credentials:type_name -> kelso.broker.v1.CredentialSlotState
+	57, // 63: kelso.broker.v1.StateReport.locks:type_name -> kelso.broker.v1.ConnectionLock
+	56, // 64: kelso.broker.v1.StateReport.credentials:type_name -> kelso.broker.v1.CredentialSlotState
 	50, // 65: kelso.broker.v1.StateReport.consents:type_name -> kelso.broker.v1.ConsentReport
-	53, // 66: kelso.broker.v1.ConsentReport.slots:type_name -> kelso.broker.v1.SlotConsents
+	54, // 66: kelso.broker.v1.ConsentReport.slots:type_name -> kelso.broker.v1.SlotConsents
 	51, // 67: kelso.broker.v1.ConsentReport.sign_ins:type_name -> kelso.broker.v1.SignInOffers
 	52, // 68: kelso.broker.v1.SignInOffers.offers:type_name -> kelso.broker.v1.SignInOffer
-	54, // 69: kelso.broker.v1.SlotConsents.consents:type_name -> kelso.broker.v1.SlotConsent
-	3,  // 70: kelso.broker.v1.Tunnel.Register:input_type -> kelso.broker.v1.RegisterRequest
-	7,  // 71: kelso.broker.v1.Tunnel.Connect:input_type -> kelso.broker.v1.BrokerFrame
-	5,  // 72: kelso.broker.v1.Tunnel.RenewCertificate:input_type -> kelso.broker.v1.RenewCertificateRequest
-	4,  // 73: kelso.broker.v1.Tunnel.Register:output_type -> kelso.broker.v1.RegisterResult
-	8,  // 74: kelso.broker.v1.Tunnel.Connect:output_type -> kelso.broker.v1.GatewayFrame
-	6,  // 75: kelso.broker.v1.Tunnel.RenewCertificate:output_type -> kelso.broker.v1.RenewCertificateResult
-	73, // [73:76] is the sub-list for method output_type
-	70, // [70:73] is the sub-list for method input_type
-	70, // [70:70] is the sub-list for extension type_name
-	70, // [70:70] is the sub-list for extension extendee
-	0,  // [0:70] is the sub-list for field type_name
+	53, // 69: kelso.broker.v1.SignInOffer.mail_providers:type_name -> kelso.broker.v1.MailProviderDefaults
+	70, // 70: kelso.broker.v1.MailProviderDefaults.config:type_name -> kelso.broker.v1.MailProviderDefaults.ConfigEntry
+	55, // 71: kelso.broker.v1.SlotConsents.consents:type_name -> kelso.broker.v1.SlotConsent
+	3,  // 72: kelso.broker.v1.Tunnel.Register:input_type -> kelso.broker.v1.RegisterRequest
+	7,  // 73: kelso.broker.v1.Tunnel.Connect:input_type -> kelso.broker.v1.BrokerFrame
+	5,  // 74: kelso.broker.v1.Tunnel.RenewCertificate:input_type -> kelso.broker.v1.RenewCertificateRequest
+	4,  // 75: kelso.broker.v1.Tunnel.Register:output_type -> kelso.broker.v1.RegisterResult
+	8,  // 76: kelso.broker.v1.Tunnel.Connect:output_type -> kelso.broker.v1.GatewayFrame
+	6,  // 77: kelso.broker.v1.Tunnel.RenewCertificate:output_type -> kelso.broker.v1.RenewCertificateResult
+	75, // [75:78] is the sub-list for method output_type
+	72, // [72:75] is the sub-list for method input_type
+	72, // [72:72] is the sub-list for extension type_name
+	72, // [72:72] is the sub-list for extension extendee
+	0,  // [0:72] is the sub-list for field type_name
 }
 
 func init() { file_kelso_broker_v1_tunnel_proto_init() }
@@ -6936,15 +7080,15 @@ func file_kelso_broker_v1_tunnel_proto_init() {
 	file_kelso_broker_v1_tunnel_proto_msgTypes[34].OneofWrappers = []any{}
 	file_kelso_broker_v1_tunnel_proto_msgTypes[36].OneofWrappers = []any{}
 	file_kelso_broker_v1_tunnel_proto_msgTypes[37].OneofWrappers = []any{}
-	file_kelso_broker_v1_tunnel_proto_msgTypes[52].OneofWrappers = []any{}
-	file_kelso_broker_v1_tunnel_proto_msgTypes[60].OneofWrappers = []any{}
+	file_kelso_broker_v1_tunnel_proto_msgTypes[53].OneofWrappers = []any{}
+	file_kelso_broker_v1_tunnel_proto_msgTypes[61].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kelso_broker_v1_tunnel_proto_rawDesc), len(file_kelso_broker_v1_tunnel_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   66,
+			NumMessages:   68,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

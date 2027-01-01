@@ -3,7 +3,7 @@
 // serves, with their checksums; and a login for an agent, made here and shown once.
 
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Field, Input, Select, useStepUp } from "@kelso/ui";
-import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
+import type { Schemas } from "@kelso/sdk-ts";
 import { useEffect, useRef, useState } from "react";
 
 import { accessEndText, endText, spanText } from "../lib/access-end-i18n";
@@ -12,7 +12,7 @@ import { type Choice, keeps, limitOf, limitText, withLimit } from "../lib/agent-
 import { agentKey, loginFile, slug } from "../lib/agent-login";
 import { allConnections } from "../lib/connection-names";
 import { describe } from "../lib/errors";
-import { loginCommand } from "../lib/install";
+import { identityOf, loginCommand } from "../lib/install";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useInstall, useSession } from "../lib/session";
@@ -21,14 +21,6 @@ import { useAction, useLoad } from "../lib/use-async";
 import { ConnectionLimit } from "./agent-limits";
 import { usableIds } from "./bundles";
 import { isManager } from "./users";
-
-/** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
-export async function identityOf(d: Schemas["Discovery"]): Promise<string | undefined> {
-  if (!d.gateway_identity_pub) return undefined;
-  const pub = b64url.decode(d.gateway_identity_pub);
-  if (pub.length !== 32) return undefined;
-  return gatewayid.fingerprint(new Uint8Array(await crypto.subtle.digest("SHA-256", pub)));
-}
 
 export function Connect() {
   const { api } = useSession();

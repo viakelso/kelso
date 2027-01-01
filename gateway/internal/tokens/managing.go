@@ -30,7 +30,7 @@ type ManagingApps interface {
 	// Every refusal is invalid_client without a cause.
 	VerifyManaging(ctx context.Context, issuer, assertionType, assertion string) (ManagingClient, error)
 	// MayManage is the live check for the management routes: unauthenticated when the key doesn't work any more, app_stopped.
-	MayManage(ctx context.Context, app core.AppID, kid string) error
+	MayManage(ctx context.Context, app core.AppID, kid string, issued time.Time) error
 }
 
 // ManagingClient is a managing app that authenticated.
@@ -150,7 +150,7 @@ func (s *Service) VerifyManaging(ctx context.Context, home core.WorkspaceID, req
 		return none, refused
 	}
 	by := core.ManagingCaller{App: core.AppID(c.Sub), Kid: c.Kid}
-	return by, s.managing.MayManage(ctx, by.App, by.Kid)
+	return by, s.managing.MayManage(ctx, by.App, by.Kid, time.Unix(c.Iat, 0))
 }
 
 // ActingClient authenticated with an act key. Its closures keep app-wide replay and limits on the identity side.

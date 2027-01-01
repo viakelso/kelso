@@ -66,9 +66,10 @@ type StagePolicy func(*Tx, brokerlocal.ConnectionRecord, bool) (brokerlocal.Conn
 const UnknownStageRetention = time.Duration(grant.MaxLifetimeSeconds+2*grant.ClockSkewSeconds+1) * time.Second
 
 type stagePending struct {
-	Cancellation bool         `cbor:"cancellation,omitempty"`
-	Account      StageAccount `cbor:"account"`
-	Input        *stageInput  `cbor:"input,omitempty"`
+	Cancellation bool            `cbor:"cancellation,omitempty"`
+	Account      StageAccount    `cbor:"account"`
+	Input        *stageInput     `cbor:"input,omitempty"`
+	Candidate    *stageCandidate `cbor:"candidate,omitempty"`
 
 	Binding       StageBinding `cbor:"binding"`
 	BeginDeadline int64        `cbor:"begin_deadline"`
@@ -587,6 +588,10 @@ func (t *Tx) stageTarget(p stagePending, policy StagePolicy, activate bool) (bro
 	if !ok || rec.Scope != brokerlocal.ScopePersonal || rec.Owner != p.Binding.Owner || rec.Status != brokerlocal.StatusActive {
 		return rec, "access_ended", nil
 	}
+	rec, err = candidateRecord(p, rec)
+	if err != nil {
+		return rec, "", err
+	}
 	if rec.Connector != p.Account.Connector || rec.Account != "" && rec.Account != p.Account.ID {
 		return rec, "other_account", nil
 	}
@@ -627,6 +632,16 @@ func (t *Tx) stageTarget(p stagePending, policy StagePolicy, activate bool) (bro
 	if p.Binding.Reconnect != "" && (rec.ID != p.Binding.Reconnect || len(t.Credentials(rec.ID)) == 0) {
 		return rec, "access_ended", nil
 	}
+	// Check a canonical connection's current pin before the form patch could hide a concurrent local change.
+	if p.Candidate != nil && rec.ID != p.Binding.Connection {
+		if _, err := policy(t, rec, false); err != nil {
+			if errors.Is(err, ErrStageAccountLimited) {
+				return rec, "account_limited", nil
+			}
+			return rec, "", err
+		}
+	}
+	rec = applyCandidate(p, rec)
 	rec.Account = p.Account.ID
 	out, _, err := t.StageOutcome(p.Binding.Session)
 	if err != nil {

@@ -10,7 +10,9 @@ export class BrowserProfilesWorld {
   items = new Map<string, Profile>();
   signIns = new Map<string, Schemas["BrowserPersonSession"]>();
   workers: Schemas["BrowserProfileWorker"][] = [];
+  hosts: Schemas["BrowserHost"][] = [];
   seed() {
+    this.hosts = [];
     this.items.clear();
     this.signIns.clear();
     this.workers = [{ id: "brh_homehomehomehomehomehomeho", name: "home", scope: "personal" }];
@@ -41,6 +43,14 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
     if (!s) throw new MockError(404, "not_found");
     s.state = "ended"; s.saved = true;
     return s;
+  });
+  route("GET", "/v1/admin/browser-hosts", {}, () => ({ items: w.hosts, complete: true }));
+  route("POST", "/v1/admin/browser-hosts/{host}/resume", { stepUp: true }, (c) => {
+    const h = w.hosts.find((h) => h.id === c.params.host);
+    if (!h) throw new MockError(404, "not_found", "worker");
+    h.status = "active";
+    w.workers.push({ id: h.id, name: h.name, scope: h.scope });
+    return h;
   });
   route("GET", "/v1/browser-profiles", {}, () => ({ items: [...w.items.values()].filter((v) => !v.deleted_at && !v.dismissed_at), workers: w.workers }));
   route("GET", "/v1/browser-profiles/{profile}", {}, (c) => get(c.params.profile!));

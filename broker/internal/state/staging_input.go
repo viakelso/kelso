@@ -47,41 +47,57 @@ func (s *State) SealedStagingSupported() bool {
 
 // StagedInputAuthorization is shared with offers so no method is promised before its probe and binding are implemented.
 func StagedInputAuthorization(m manifest.Manifest, authorization string) bool {
+	if m.Account == nil {
+		return false
+	}
+	if m.ID == "mail" && m.IsMail() && m.Account.Probe.Mail {
+		if authorization == "" {
+			authorization = "password"
+		}
+		return authorization == "password" && slices.ContainsFunc(m.Auth.Variants, func(v manifest.AuthVariant) bool { return v.ID == authorization && v.Kind == manifest.AuthPassword })
+	}
 	if authorization == "" {
 		authorization = "bot_token"
 	}
-	return m.ID == "telegram" && m.Account != nil && len(m.Config) == 0 && authorization == "bot_token" && slices.ContainsFunc(m.Auth.Variants, func(v manifest.AuthVariant) bool { return v.ID == authorization && v.Kind == manifest.AuthPath })
+	return m.ID == "telegram" && len(m.Config) == 0 && authorization == "bot_token" && slices.ContainsFunc(m.Auth.Variants, func(v manifest.AuthVariant) bool { return v.ID == authorization && v.Kind == manifest.AuthPath })
 }
 
-// inputRecord admits only the fixed-host method implemented here. A config is never an instruction to expand a fence.
-func (s *State) inputRecord(binding store.StageBinding, in *brokerv1.StagingInput) (brokerlocal.ConnectionRecord, error) {
-	rec, ok, err := s.Record(binding.Connection)
+func (s *State) inputRecords(binding store.StageBinding, in *brokerv1.StagingInput) (brokerlocal.ConnectionRecord, brokerlocal.ConnectionRecord, error) {
+	before, ok, err := s.Record(binding.Connection)
 	if err != nil {
-		return rec, err
+		return before, before, err
 	}
-	if !ok || rec.Scope != brokerlocal.ScopePersonal || rec.Owner != binding.Owner || rec.Status != brokerlocal.StatusActive {
-		return rec, refuse("access_ended", "")
+	if !ok || before.Scope != brokerlocal.ScopePersonal || before.Owner != binding.Owner || before.Status != brokerlocal.StatusActive {
+		return before, before, refuse("access_ended", "")
 	}
-	m, ok := s.ms.Get(rec.Connector, rec.Major)
+	m, ok := s.ms.Get(before.Connector, before.Major)
 	if !ok || !StagedInputAuthorization(m.Manifest, binding.Authorization) || binding.Slot != brokerlocal.SlotDefault || len(binding.Scopes) != 0 {
-		return rec, refuse(grant.RefusalStagingUnsupported, "")
+		return before, before, refuse(grant.RefusalStagingUnsupported, "")
 	}
-	if len(in.Config) != 0 || len(rec.Config) != 0 {
-		return rec, refuse("input_invalid", "")
-	}
-	if binding.Reconnect != "" {
-		target, exists, err := s.Record(binding.Reconnect)
+	candidate := before
+	if before.Connector == "mail" {
+		candidate, err = s.mailInputRecord(before, m.Manifest, binding.Reconnect, in)
 		if err != nil {
-			return rec, err
+			return before, candidate, err
 		}
-		if !exists || target.Owner != binding.Owner || target.Scope != brokerlocal.ScopePersonal || target.Status != brokerlocal.StatusActive || !SameDestination(rec, target) {
-			return rec, refuse("access_ended", "")
+	} else {
+		if len(in.Config) != 0 || len(before.Config) != 0 {
+			return before, before, refuse("input_invalid", "")
+		}
+		if binding.Reconnect != "" {
+			target, exists, err := s.Record(binding.Reconnect)
+			if err != nil {
+				return before, before, err
+			}
+			if !exists || target.Owner != binding.Owner || target.Scope != brokerlocal.ScopePersonal || target.Status != brokerlocal.StatusActive || !SameDestination(before, target) {
+				return before, before, refuse("access_ended", "")
+			}
 		}
 	}
-	if err := s.RemoteCredentialAllowed(rec.ID, binding.Slot); err != nil {
-		return rec, err
+	if err := s.RemoteCredentialAllowed(before.ID, binding.Slot); err != nil {
+		return before, candidate, err
 	}
-	return rec, nil
+	return before, candidate, nil
 }
 
 // PrepareStagedInput may replace an unspent try, but never changes its session generation or deadline.
@@ -96,7 +112,11 @@ func (s *State) PrepareStagedInput(ctx context.Context, binding store.StageBindi
 	if out.Status != "begun" {
 		return s.StagingResult(ctx, binding, out.Generation, grant.OpStagingBegin)
 	}
-	rec, err := s.inputRecord(binding, in)
+	before, rec, err := s.inputRecords(binding, in)
+	if err != nil {
+		return nil, err
+	}
+	admission, err := s.checkMailInput(ctx, rec)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +127,16 @@ func (s *State) PrepareStagedInput(ctx context.Context, binding store.StageBindi
 	var receipt store.InputReceipt
 	var left uint32
 	err = s.st.Update(func(tx *store.Tx) error {
-		out, receipt, left, err = tx.PrepareStageInput(binding, out.Generation, in.TryId)
+		if admission != nil {
+			if err := admission(); err != nil {
+				return err
+			}
+		}
+		if rec.Connector == "mail" {
+			out, receipt, left, err = tx.PrepareStageInputConfig(binding, out.Generation, in.TryId, store.StageInputPreparation{Config: in.Config, Before: before, Candidate: rec, Keys: mailInputKeys})
+		} else {
+			out, receipt, left, err = tx.PrepareStageInput(binding, out.Generation, in.TryId)
+		}
 		return err
 	})
 	if err != nil || out.Status != "begun" || receipt.Code != "" {
@@ -135,7 +164,7 @@ func (s *State) PrepareStagedInput(ctx context.Context, binding store.StageBindi
 	if err != nil || result.Status != "begun" {
 		return result, err
 	}
-	result.Input = inputTarget(binding, in, left)
+	result.Input = s.inputTarget(binding, in, left)
 	result.Input.Number, result.Input.Destination, result.Input.NumberDeadlineMs = slices.Clone(n.number), slices.Clone(n.destination), n.expires.UnixMilli()
 	return result, nil
 }
@@ -161,7 +190,11 @@ func (s *State) SubmitStagedInput(ctx context.Context, binding store.StageBindin
 	if err != nil || found {
 		return s.inputResult(ctx, binding, generation, in, out, receipt, left, grant.OpStagingStage, err)
 	}
-	rec, err := s.inputRecord(binding, in)
+	_, rec, err := s.inputRecords(binding, in)
+	if err != nil {
+		return nil, err
+	}
+	proof, err := s.checkMailInput(ctx, rec)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +210,7 @@ func (s *State) SubmitStagedInput(ctx context.Context, binding store.StageBindin
 		return nil, refuse(brokerlocal.CodeSealMismatch, "")
 	}
 	defer clear(plain)
-	if !manifest.PathSecretOK(plain) {
+	if rec.Connector == "mail" && (len(plain) == 0 || bytes.ContainsAny(plain, "\x00\r\n")) || rec.Connector != "mail" && !manifest.PathSecretOK(plain) {
 		return nil, refuse("input_invalid", "")
 	}
 	consumer, err := s.SignInConsumer(SourceTunnel, "")
@@ -186,7 +219,11 @@ func (s *State) SubmitStagedInput(ctx context.Context, binding store.StageBindin
 	}
 	var claimed bool
 	err = s.st.Update(func(tx *store.Tx) error {
-		out, receipt, claimed, err = tx.ClaimStageInput(binding, generation, in.TryId, hash)
+		if rec.Connector == "mail" {
+			out, receipt, claimed, err = tx.ClaimStageInputConfig(binding, generation, in.TryId, hash, in.Config)
+		} else {
+			out, receipt, claimed, err = tx.ClaimStageInput(binding, generation, in.TryId, hash)
+		}
 		return err
 	})
 	if err != nil || !claimed {
@@ -194,7 +231,7 @@ func (s *State) SubmitStagedInput(ctx context.Context, binding store.StageBindin
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	_, err = s.StageCredential(probeCtx, binding, generation, Commit{Connection: rec.ID, Slot: binding.Slot, Kind: store.KindToken, Secret: plain, Variant: "bot_token", Consumer: consumer, Consent: &store.Consent{Consumer: consumer, Generation: generation}, Destination: n.destination}, []string{string(plain)})
+	_, err = s.stageCredential(probeCtx, binding, generation, Commit{Connection: rec.ID, Slot: binding.Slot, Kind: store.KindToken, Secret: plain, Variant: s.inputAuthorization(binding), Consumer: consumer, Consent: &store.Consent{Consumer: consumer, Generation: generation}, Destination: n.destination}, []string{string(plain)}, proof)
 	if err == nil {
 		return s.StagingResult(ctx, binding, generation, grant.OpStagingStage)
 	}
@@ -209,19 +246,37 @@ func (s *State) SubmitStagedInput(ctx context.Context, binding store.StageBindin
 	if !ok && Code(err) == brokerlocal.CodeAccountProbeFailed {
 		failure, ok = &ProbeFailure{Code: "probe_failed", Class: "rejected", Sent: true}, true
 	}
+	if !ok && (Code(err) == "destination_not_admitted" || Code(err) == grant.RefusalBindingMismatch) {
+		failure, ok = &ProbeFailure{Code: Code(err), Class: "configuration", Sent: true}, true
+	}
 	if !ok {
 		return nil, err
 	}
 	err = s.st.Update(func(tx *store.Tx) error {
-		out, left, err = tx.FinishStageInput(binding, generation, in.TryId, failure.Code, failure.Class, failure.Sent)
+		out, left, err = tx.FinishStageInputPart(binding, generation, in.TryId, failure.Code, failure.Class, failure.Part, failure.Sent)
 		return err
 	})
-	receipt.Code, receipt.Class = failure.Code, failure.Class
+	receipt.Code, receipt.Class, receipt.Part = failure.Code, failure.Class, failure.Part
 	return s.inputResult(ctx, binding, generation, in, out, receipt, left, grant.OpStagingStage, err)
 }
 
-func inputTarget(binding store.StageBinding, in *brokerv1.StagingInput, left uint32) *brokerv1.StagingInputResult {
-	return &brokerv1.StagingInputResult{Method: "sealed", TryId: in.TryId, Config: maps.Clone(in.Config), TriesLeft: left, Authorization: "bot_token"}
+func (s *State) inputAuthorization(binding store.StageBinding) string {
+	if rec, ok, _ := s.Record(binding.Connection); ok && rec.Connector == "mail" {
+		return "password"
+	}
+	return "bot_token"
+}
+
+func (s *State) inputTarget(binding store.StageBinding, in *brokerv1.StagingInput, left uint32) *brokerv1.StagingInputResult {
+	out := &brokerv1.StagingInputResult{Method: "sealed", TryId: in.TryId, Config: maps.Clone(in.Config), TriesLeft: left, Authorization: s.inputAuthorization(binding)}
+	rec, ok, _ := s.Record(binding.Connection)
+	if ok && rec.Connector == "mail" {
+		if m, ok := s.ms.Get(rec.Connector, rec.Major); ok {
+			out.MailProvider = mailProvider(m.Manifest, in.Config)
+		}
+		out.SameAccountUnverified = binding.Reconnect != "" || rec.Account != ""
+	}
+	return out
 }
 
 func (s *State) inputResult(ctx context.Context, binding store.StageBinding, generation uint64, in *brokerv1.StagingInput, out store.StageOutcome, receipt store.InputReceipt, left uint32, op string, err error) (*brokerv1.StagingResult, error) {
@@ -232,7 +287,7 @@ func (s *State) inputResult(ctx context.Context, binding store.StageBinding, gen
 	if err != nil || result.Status != "begun" || out.Status != "begun" {
 		return result, err
 	}
-	result.Status, result.Code, result.FailureClass = "retry", receipt.Code, receipt.Class
-	result.Input = inputTarget(binding, in, left)
+	result.Status, result.Code, result.FailureClass, result.FailurePart = "retry", receipt.Code, receipt.Class, receipt.Part
+	result.Input = s.inputTarget(binding, in, left)
 	return result, nil
 }

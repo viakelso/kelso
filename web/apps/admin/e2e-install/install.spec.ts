@@ -54,6 +54,7 @@ const HOST_COMMANDS = [
   "kelso-gateway admin approve-broker", // run by the installer for the broker it started; a wrong SAS is refused
   "kelso-gateway admin join-token", // its join command joins a second broker
   "kelso-gateway admin apps", // add, list, show and disable a registered app from the host
+  "kelso-gateway admin restored", // offline owner reset; ordinary tokens and approvals survive
   "kelso-gateway admin managing-apps", // add (its key file is root's), list, show, stop and start one from the host
   "kelso-gateway admin managed-workspaces", // listed: the managing app has none
   "kelso-gateway admin broker-pools", // a token, listed and taken back; a pool that never joined isn't approved
@@ -1135,6 +1136,20 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect((await host.root("kelso-gateway version")).trim()).toBe(next);
       expect((await host.root(`awk '$1 == "version" { print $2 }' ${DIR}/installed`)).trim()).toBe(next);
       await expectServicesUp();
+    });
+
+    await step("finish a declared managed restore offline as root", async () => {
+      await host.root("systemctl stop kelso-broker kelso-gateway");
+      try {
+        note("kelso-gateway admin restored");
+        expect(await host.root(`set -a; . ${DB_ENV}; set +a; kelso-gateway admin restored`)).toContain("Managed restore complete:");
+      } finally {
+        await host.root("systemctl start kelso-gateway kelso-broker");
+      }
+      await expectServicesUp();
+      // The CLI's ordinary family and the owner's session remain usable.
+      const call = await host.sh(`${cliEnv}kelso call github.issue.comment.create --account work-github --input ${shq(JSON.stringify({ owner: "acme", name: "api", number: 10, body: "after the managed restore command" }))}`);
+      expect(call.out).toMatch(/apr_[a-z2-7]{26}/);
     });
 
     await step("identity rotate as root: the broker and the CLI follow", async () => {

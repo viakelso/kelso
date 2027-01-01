@@ -72,6 +72,7 @@ commands:
   recovery-key new  make a recovery key and print it, only to a terminal (--replace to replace one); the web
                     admin's Account page is the usual way
   admin apps        register, list, show or disable third-party app clients (add --automation …; see admin apps -h)
+  admin restored    finish a database restore for outside products, offline; stop all managing apps and reset managed authority
   admin managing-apps  the apps that may run workspaces of their own: add, list, show, change, stop, start, add-key,
                     retire-key, connect-settings
   admin managed-workspaces  the workspaces those apps run: list, show, suspend, resume, delete, restore
@@ -131,6 +132,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return cmdIdentityRotate(ctx, args[2:], stdout, stderr)
 		}
 	case "admin":
+		if len(args) > 1 && args[1] == "restored" {
+			return cmdRestored(ctx, args[2:], time.Now, stdout, stderr)
+		}
 		if len(args) > 1 && args[1] == "enrol-code" {
 			return cmdEnrolCode(ctx, args[2:], os.Stdin, stdout, stderr)
 		}
@@ -279,13 +283,13 @@ func becomeStateOwner(args []string, stderr io.Writer) error {
 
 // opensFilesFirst lists the commands that take files the operator names (tls bind --cert, keys export --out, keys
 // restore --from and KELSO_RECOVERY_KEY_FILE, admin apps add --jwks-file, admin managing-apps add and
-// add-key/connect-settings): they open those as the caller, then call dropToOwner themselves. Root keeps reaching what root can
-// (certbot's 0700 live/, a file in /root) and the service user never opens them.
+// add-key/connect-settings, admin restored with its owner credential): they open those as the caller, then call dropToOwner
+// themselves. Root keeps reaching what root can (certbot's 0700 live/, a file in /root) and the service user never opens them.
 func opensFilesFirst(args []string) bool {
 	if len(args) < 2 {
 		return false
 	}
-	return (args[0] == "tls" && args[1] == "bind") || (args[0] == "keys" && (args[1] == "export" || args[1] == "restore")) ||
+	return (args[0] == "admin" && args[1] == "restored") || (args[0] == "tls" && args[1] == "bind") || (args[0] == "keys" && (args[1] == "export" || args[1] == "restore")) ||
 		(args[0] == "admin" && args[1] == "apps" && len(args) > 2 && args[2] == "add") ||
 		(args[0] == "admin" && args[1] == "managing-apps" && len(args) > 2 && takesKeyFiles(args[2]))
 }

@@ -563,7 +563,7 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		inv.note("The worker %s runs. Chromium's own sandbox doesn't work on this machine, so each browser runs without it, "+
 			"in its container only.", o.names.name)
 	}
-	res.Next = s.cfg.Gateway + "/browser-profiles?worker=" + url.QueryEscape(res.Host)
+	res.Next = s.cfg.Gateway + "/connections/website?worker=" + url.QueryEscape(res.Host)
 	inv.note("Next: connect a website account and sign in: %s", res.Next)
 	if !inv.flag("no_browser") && inv.env.StdoutTTY && inv.env.OpenURL != nil {
 		if err := inv.env.OpenURL(res.Next); err != nil {
