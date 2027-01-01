@@ -603,7 +603,8 @@ type Querier interface {
 	// A refresh (admin.RefreshConnection) moved the connection to its connector's current version's fence and slots.
 	ConnectionSetConnectorVersion(ctx context.Context, connectorVersion string, now time.Time, workspaceID string, iD string) error
 	// The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
-	// broker could not be reached).
+	// broker could not be reached). seen is health_checked_at from before the probe: an outcome that was stored since is of a newer
+	// credential or probe, and stays.
 	ConnectionSetHealth(ctx context.Context, arg ConnectionSetHealthParams) error
 	// The scopes of the default slot's credential, as the broker returned them: NULL when they aren't known (a pasted
 	// token), empty when the service granted none. An answer can be stored after the report of a newer credential: only

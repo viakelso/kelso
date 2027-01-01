@@ -510,8 +510,10 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	r, run, err := a.askCheck(ctx, p, who, c, slot)
 	var ke *kelso.Error
 	if !record {
-		// The outcome is shown, never stored.
-		a.markProbed(c.ID)
+		// The outcome is shown, never stored. A check that a change overtook has none, and its answer says to check again.
+		if kelso.CodeOf(err) != problem.Conflict {
+			a.markProbed(c.ID)
+		}
 		now := a.now()
 		c.HealthCheckedAt, c.HealthCode = &now, ""
 		switch {
@@ -531,11 +533,11 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, run, r)
 		a.recordCredential(ctx, c.ID, slot, "", "", run, r)
 	case err == nil:
-		a.recordHealth(ctx, c.ID, "ok", "")
+		a.recordHealth(ctx, c, "ok", "")
 	case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
-		a.recordHealth(ctx, c.ID, "failing", ke.Refusal)
+		a.recordHealth(ctx, c, "failing", ke.Refusal)
 	case errors.As(err, &ke) && ke.Code == problem.BrokerUnavailable:
-		a.recordHealth(ctx, c.ID, "offline", string(ke.Code))
+		a.recordHealth(ctx, c, "offline", string(ke.Code))
 	default:
 		return nil, err
 	}
@@ -566,7 +568,17 @@ func (a *Admin) askCheck(ctx context.Context, p core.Principal, who actor, c sto
 		err = kelso.Wrap(problem.BrokerUnavailable, err, "the broker didn't answer the check in time")
 	}
 	a.auditCredential(ctx, p.ID, c, "connection.checked", slot, ex, err)
+	if ex.refusal == grant.RefusalRequestMismatch && recordHasSlot(c, slot) {
+		err = kelso.New(problem.Conflict, "the connection or its credential changed while it was checked, so the check says nothing of it: check it again")
+	}
 	return r, ex.run, err
+}
+
+// recordHasSlot reports whether slot is one of those in c's record. Then a check's request_mismatch doesn't mean that the
+// broker's record lacks it, unless that changed too.
+func recordHasSlot(c store.Connection, slot string) bool {
+	rec, err := brokerlocal.DecodeRecord(c.Record)
+	return err == nil && slices.Contains(rec.Slots, slot)
 }
 
 // slotCheck is the outcome of a check of a slot apart, and when it ran.
@@ -741,17 +753,17 @@ func (a *Admin) recordAppClient(ctx context.Context, con, clientID string) {
 }
 
 // recordHealth stores a probe outcome that returned no account. A failure here is logged, not returned.
-func (a *Admin) recordHealth(ctx context.Context, con, health, code string) {
+func (a *Admin) recordHealth(ctx context.Context, c store.Connection, health, code string) {
 	wctx, cancel := audit.Outlive(ctx) // the probe ran
 	defer cancel()
 	if err := a.tx(wctx, func(q *store.Queries) error {
 		return q.ConnectionSetHealth(wctx, store.ConnectionSetHealthParams{Health: health, Now: a.now(), Code: code,
-			WorkspaceID: string(a.cfg.Workspace), ID: con})
+			WorkspaceID: string(a.cfg.Workspace), ID: c.ID, Seen: c.HealthCheckedAt})
 	}); err != nil {
-		a.cfg.Log.Error("record the connection's health", "connection", con, "code", string(kelso.CodeOf(err)))
+		a.cfg.Log.Error("record the connection's health", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 		return
 	}
-	a.refreshStates(ctx, connStates(con))
+	a.refreshStates(ctx, connStates(c.ID))
 }
 
 // explainPinned adds to an account_pinned_elsewhere refusal which connection holds the account and how to free it.
@@ -886,7 +898,7 @@ func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con stri
 				return err
 			}
 			return q.ConnectionSetHealth(ctx, store.ConnectionSetHealthParams{Health: "ok", Now: a.now(),
-				WorkspaceID: string(a.cfg.Workspace), ID: con})
+				WorkspaceID: string(a.cfg.Workspace), ID: con, Seen: c.HealthCheckedAt})
 		}
 		if err := q.ConnectionSetSteady(ctx, store.ConnectionSetSteadyParams{Steady: r.AccountIdSteady, AccountID: acct, Run: run,
 			Revision: r.GetRevision(), WorkspaceID: string(a.cfg.Workspace), ID: con}); err != nil {

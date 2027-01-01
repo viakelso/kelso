@@ -750,8 +750,11 @@ both per connection and **unique per broker**:
   is pinned, naming both servers, unless the operator adds `--account ''`, which removes the pin, or `--account <id>`, the
   account's id there. Without a pin the connection reports no account until its next credential pins one, or a check of
   the credential it has names it. Over the tunnel nothing moves a pin: a narrowing that would is refused, and a connector
-  update keeps the config, and within a major a manifest keeps that server (lint `compat_account`). A check that such a
-  change overtakes ends in `request_mismatch`, and the gateway stores an account only while the connection's record is the
+  update keeps the config, and within a major a manifest keeps that server (lint `compat_account`). With another server the
+  gateway drops the account's label, kind and context, also when the id stays. A check that such a change or a new
+  credential overtakes ends in `request_mismatch`: it says nothing of what is there now, so the gateway leaves the
+  connection's health as it was. A slot that the record lacks gets the same code, which the gateway tells by the record it
+  has. The gateway stores an account only while the connection's record is the
   one it asked about, or already names that account, and it holds the record whose digest the broker reported last. A
   change made while the broker was stopped is first known by its digest alone; until the record follows, a check shows
   that the credential works and leaves the account as it was.

@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/hpke"
 )
 
@@ -343,6 +344,23 @@ func TestCheckConnectionByRole(t *testing.T) {
 	if _, err := check(memberCtx); err != nil || len(w.broker.grants) != grants+1 {
 		t.Fatalf("a second probe within the interval: %v, %d grants", err, len(w.broker.grants)-grants)
 	}
+
+	// A check that a change overtook says to check again, and the next one asks the broker.
+	w.clock.Advance(admin.CheckInterval)
+	refuse := func(code string) {
+		w.broker.mu.Lock()
+		defer w.broker.mu.Unlock()
+		w.broker.checkRefusal = code
+	}
+	refuse(grant.RefusalRequestMismatch)
+	if _, err := check(memberCtx); kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("an overtaken probe: %v", err)
+	}
+	refuse(grant.RefusalAccountProbeFailed)
+	if got, err := check(memberCtx); err != nil || got.HealthCode == nil || *got.HealthCode != grant.RefusalAccountProbeFailed {
+		t.Fatalf("the probe after an overtaken one: %+v %v", got, err)
+	}
+	refuse("")
 
 	// An admin's check is the connection's health.
 	adm := core.WithPrincipal(w.ctx, core.Principal{Workspace: w.wsp, ID: w.owner, Kind: ids.KindUser, Roles: []string{"admin"},

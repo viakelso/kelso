@@ -292,6 +292,65 @@ func TestCheckOvertakenByAChange(t *testing.T) {
 	}
 }
 
+// A check that fails says so only of what the connection still has. The operator gives the account its new id, or enters another
+// credential, while the service looks at the old one: that one's refusal would show a connection that works as failing.
+func TestAFailedCheckOvertakenByAChange(t *testing.T) {
+	ctx := context.Background()
+	old, next := canary.New("overtaken-old"), canary.New("overtaken-new")
+	for _, tc := range []struct {
+		name    string
+		account string // whose the old credential turns out to be, "" when the service refuses it
+		change  func(e *env, con string) error
+		want    string
+	}{
+		{"nothing changed, another account", "7", nil, brokerlocal.CodeAccountMismatch},
+		{"nothing changed, a refused credential", "", nil, brokerlocal.CodeAccountProbeFailed},
+		{"the account is pinned to what the probe finds", "7", func(e *env, con string) error {
+			_, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Account: ptr("7")})
+			return err
+		}, grant.RefusalRequestMismatch},
+		{"another credential", "", func(e *env, con string) error {
+			_, err := e.st.LocalSetCredential(ctx, state.Commit{Connection: con, Slot: "default", Kind: store.KindToken, Secret: []byte(next)})
+			return err
+		}, grant.RefusalRequestMismatch},
+		{"the credential deleted", "", func(e *env, con string) error { return e.st.LocalDeleteCredential(ctx, con, "default") }, grant.RefusalRequestMismatch},
+		{"a change that touches neither", "", func(e *env, con string) error {
+			_, err := e.st.LocalEditConnection(ctx, con, state.LocalEdit{Status: ptr(brokerlocal.StatusDisabled)})
+			return err
+		}, brokerlocal.CodeAccountProbeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			rec, err := e.st.LocalAddConnection(ctx, state.LocalConnection{Connector: "ghes", Major: 1,
+				Config: map[string]string{"host": "a.example.org"}, Ceiling: ptr(wide())})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.prober.set(old, "1")
+			e.prober.set(next, "1")
+			if _, err := e.st.LocalSetCredential(ctx, state.Commit{Connection: rec.ID, Slot: "default", Kind: store.KindToken, Secret: []byte(old)}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.account != "" {
+				e.prober.set(old, tc.account)
+			} else {
+				delete(e.prober.accounts, old)
+			}
+			e.prober.during = func() {
+				if tc.change == nil {
+					return
+				}
+				if err := tc.change(e, rec.ID); err != nil {
+					t.Error(err)
+				}
+			}
+			if _, err := e.st.Check(ctx, rec.ID, "default"); state.Code(err) != tc.want {
+				t.Errorf("%v; want %s", err, tc.want)
+			}
+		})
+	}
+}
+
 // A NARROW may drop fence entries by a config value. It can't put another server first under a pinned account: the
 // gateway chooses it, and nobody has said which account that is.
 func TestNarrowKeepsTheAccountsServer(t *testing.T) {
