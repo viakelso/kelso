@@ -53,7 +53,7 @@ export function Home() {
   const recovery = useLoad(() => (owner ? api.getRecoveryKey() : Promise.resolve(undefined)), [api, owner]);
   const clients = useLoad(async ({ background }) => {
     const [devices, apps] = await Promise.all([a(background).listSignedInDevices(), may("apps") ? a(background).listApps({ limit: 1 }) : Promise.resolve(undefined)]);
-    return devices.items.length + (apps?.items.length ?? 0);
+    return { own: devices.items.length, total: devices.items.length + (apps?.items.length ?? 0) };
   }, [api, may("apps")]);
   const [hidden, setHidden] = useSetupHidden();
   // Only before the first active connection does it matter whether somebody chose what agents may do.
@@ -73,7 +73,7 @@ export function Home() {
   const loaded = all.every((l) => l.data !== undefined || l.error !== undefined);
   // First run: until its steps are done, or the owner hides them, the home leads with them; the verdict joins once a
   // connection works.
-  const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...(recovery.data ? { recoveryKey: recovery.data.set } : {}), ...(clients.data !== undefined ? { clients: clients.data } : {}) }) : undefined;
+  const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...(recovery.data ? { recoveryKey: recovery.data.set } : {}), ...(clients.data !== undefined ? { clients: clients.data.total } : {}) }) : undefined;
   const steps = setup && !setup.done && !hidden ? setup : undefined;
   // The shortcut in force is named only on its own step, when that step is next.
   const nameShortcut = steps?.steps.find((x) => x.state !== "done")?.id === "permissions";
@@ -98,6 +98,18 @@ export function Home() {
         </div>
       }
     >
+      {!owner && clients.data?.own === 0 ? (
+        <Card data-testid="home-connect">
+          <CardHeader>
+            <CardTitle>Connect your computer or an agent</CardTitle>
+            <CardDescription>Connect a CLI or agent to use the connections open to you. Team shows the people in your workspace.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            <Button asChild><Link to="/connect">Connect a CLI or agent</Link></Button>
+            <Button asChild variant="outline"><Link to="/team">Team</Link></Button>
+          </CardContent>
+        </Card>
+      ) : null}
       {steps?.steps.some((x) => x.id === "recovery") ? null : <RecoveryKeyPrompt lang={lang} />}
       <EndingSoon lang={lang} />
       <Ended lang={lang} />

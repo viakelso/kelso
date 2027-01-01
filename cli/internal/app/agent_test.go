@@ -478,7 +478,7 @@ func TestHeldWithheldDryRunAndOutputModes(t *testing.T) {
 		return ar
 	}
 	r := run("github@work", "issue", "get", "repo=a/b", "number=1")
-	if r.code != 5 || !strings.Contains(r.err, `held for approval `+apr+` "Merge PR acme/api#412" on github@work (octo-work). Your user decides in kelso. Wait: kelso approvals wait `+apr) {
+	if r.code != 5 || !strings.Contains(r.err, `held for approval `+apr+` "Merge PR acme/api#412" on github@work (octo-work). A person allowed to approve this request decides in kelso. Wait: kelso approvals wait `+apr) {
 		t.Fatalf("held: %d %s", r.code, r.err)
 	}
 	if m := r.json(t); m["status"] != "approval_required" || m["account"] == nil {

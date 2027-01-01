@@ -275,6 +275,8 @@ This will be the first public release. **There is no upgrade path from an instal
   **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
   confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
   `--unknown` too.
+- Permission confirmations explain categories, reviewer choices and removed action overrides in plain English.
+  Connection, action, pattern and tool identifiers stay quoted; every reason stays present, including unknown details.
 - Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
   reaches at once.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
@@ -392,6 +394,10 @@ This will be the first public release. **There is no upgrade path from an instal
   agent.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
+- A new member's Home points to Connect and Team until they connect a CLI or agent. Approval lists say View request when the person cannot decide it;
+  held CLI calls say an eligible person decides. The Approver role and permission settings explain that a policy rule
+  must name approvers, while the person in the settings is the owner. Device requests describe an address as what
+  reached the gateway, which may be a container or proxy, rather than identifying a computer or person.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where
   somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
   held before keeps it: after the update, a workspace that already has two owners or admins shows the rule as turned on,

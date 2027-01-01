@@ -128,6 +128,10 @@ download.
 | Tier-2 MCP servers | import, classify, accept tools by `tool@hash`, stop | tool descriptions shown as plain text |
 | Settings and health | instance info, build digest, release verification status, plugin endpoints, backups status | read-mostly |
 
+Until they connect their first device or agent, a new member's Home links directly to Connect a CLI or agent and to Team. An approval list offers **View request**
+when the person cannot decide it, and **Review and approve** when they can. A device's address is labelled as what
+reached the gateway; it may belong to a container or proxy and does not identify a computer or person.
+
 ### Agent permissions
 
 Built in the web admin ([30](30-agent-permissions.md#permission-settings),
@@ -421,8 +425,9 @@ These are tested and release-blocking:
 - **Agent launch commands:** after issuing a login that can use MCP, Connect gives the Claude Code and codex
   registration commands with the imported agent's own `KELSO_CONFIG_DIR`. The CLI gives the same commands after
   `kelso agent token`, with its actual saved directory quoted for the shell. API-only logins get no MCP commands.
-- **Step-up dialog:** the admin shows its own dialog with the summary of the exact change before the OS passkey
-  prompt. The gateway logs that summary with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
+- **Step-up dialog:** permission-setting reasons use plain English instead of configuration paths. Connection, action,
+  pattern and tool identifiers stay quoted; every reason stays present, and an unknown reason stays whole. The admin
+  shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
   so the dialog is what tells the user which action they are confirming. For a loosening of what agents may do (the
   permission settings, activating a policy version) the gateway's step-up options also carry every reason it
   loosens, in the page's language; the dialog lists them in full under its own account of the change, as what the
