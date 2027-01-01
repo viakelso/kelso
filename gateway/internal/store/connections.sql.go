@@ -61,11 +61,13 @@ const connectionAbandonedPolicyExists = `-- name: ConnectionAbandonedPolicyExist
 SELECT EXISTS (
   SELECT 1 FROM policy_active a
   JOIN policy_versions v ON v.workspace_id = a.workspace_id AND v.id = a.version_id
-  JOIN connections c ON c.workspace_id = a.workspace_id AND jsonb_exists(v.document->'connections', c.id)
+  CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(v.document->'connections') = 'object' THEN v.document->'connections' END) AS k(id)
+  JOIN connections c ON c.workspace_id = a.workspace_id AND c.id = k.id
   WHERE a.workspace_id = $1 AND c.status = 'removed' AND c.label = c.id AND c.account_id IS NULL)::boolean
 `
 
-// Whether the active policy still has an entry of such a proposal: a plain read, without any lock.
+// Whether the active policy still has an entry of such a proposal: a plain read, without any lock. From the document's
+// entries to their rows: the rows of proposals given up long ago stay, and every round asks.
 func (q *Queries) ConnectionAbandonedPolicyExists(ctx context.Context, workspaceID string) (bool, error) {
 	row := q.db.QueryRow(ctx, connectionAbandonedPolicyExists, workspaceID)
 	var column_1 bool
@@ -158,7 +160,7 @@ func (q *Queries) ConnectionAccountHolders(ctx context.Context, workspaceID stri
 	return items, nil
 }
 
-const connectionAdopt = `-- name: ConnectionAdopt :exec
+const connectionAdopt = `-- name: ConnectionAdopt :execrows
 UPDATE connections SET status = 'active', label = $1, scope = $2, owner_user_id = $3,
                        adopted_by = $4::text, adopted_at = $5::timestamptz, updated_at = $5
 WHERE workspace_id = $6 AND id = $7 AND status = 'pending'
@@ -175,8 +177,8 @@ type ConnectionAdoptParams struct {
 }
 
 // An applied_locally connection becomes active under the label, scope and owner the admin chose.
-func (q *Queries) ConnectionAdopt(ctx context.Context, arg ConnectionAdoptParams) error {
-	_, err := q.db.Exec(ctx, connectionAdopt,
+func (q *Queries) ConnectionAdopt(ctx context.Context, arg ConnectionAdoptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, connectionAdopt,
 		arg.Label,
 		arg.Scope,
 		arg.OwnerUserID,
@@ -185,7 +187,10 @@ func (q *Queries) ConnectionAdopt(ctx context.Context, arg ConnectionAdoptParams
 		arg.WorkspaceID,
 		arg.ID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const connectionDeletedAtBroker = `-- name: ConnectionDeletedAtBroker :exec

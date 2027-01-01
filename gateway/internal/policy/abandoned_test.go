@@ -418,7 +418,7 @@ func TestIdleReconcileLeavesThePolicyAlone(t *testing.T) {
 		t.Fatalf("an idle round dropped the cached policy: %v", err)
 	}
 	// An active version that no longer loads.
-	team.New(t, e.db).Exec(`UPDATE policy_versions SET document = '{"version": 99}', format = 1, hash = sha256('x')
+	team.New(t, e.db).Exec(`UPDATE policy_versions SET document = '{"version": 99, "connections": null}', format = 1, hash = sha256('x')
 		WHERE workspace_id = $1 AND id = (SELECT version_id FROM policy_active WHERE workspace_id = $1)`, string(e.ta))
 	e.s.Invalidate(e.ta)
 	if _, err := NewStore(StoreConfig{WithWorkspace: e.tx, Clock: e.clock}).ActivePolicy(ctx, e.ta); err == nil {
