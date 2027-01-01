@@ -385,7 +385,7 @@ func TestNamesOfAnAppsUsersAreInNoLog(t *testing.T) {
 		return fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2
 			AND convert_from(content, 'UTF8')::jsonb->>'path' = $3`, string(home.cfg.Workspace), httpapi.EventRequestRefused, logged)
 	}
-	user, query := path+"/users/"+name, path+"/outcome?user="+name+"&external_id="+name
+	user, query := path+"/users/"+name, "/v1/managed-workspaces?external_id="+name
 
 	home.serve(httptest.NewRequest(http.MethodPut, gwOrigin+user, nil)).is(t, "no token", http.StatusUnauthorized, "unauthenticated")
 	home.serve(httptest.NewRequest(http.MethodGet, gwOrigin+query, nil)).is(t, "no token, in the query", http.StatusUnauthorized, "unauthenticated")
@@ -410,7 +410,7 @@ func TestNamesOfAnAppsUsersAreInNoLog(t *testing.T) {
 	if n := entries(path + "/users/{external_id}"); n < 3 {
 		t.Errorf("%d refusals in the log under the route's pattern", n)
 	}
-	if n := entries(path + "/outcome"); n != 1 {
+	if n := entries("/v1/managed-workspaces"); n != 1 {
 		t.Errorf("%d refusals in the log for the one with a query", n)
 	}
 	if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE position($1 in entry::text || convert_from(content, 'UTF8')) > 0`, name); n != 0 {

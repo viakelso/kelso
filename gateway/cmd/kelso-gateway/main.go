@@ -78,8 +78,8 @@ commands:
   admin broker-pools  the processes that hold the stores of many workspaces: token, list, approve, revoke,
                     stores, settle
   admin access-limits  when an access ends by itself: show the limits, or apply stricter ones that wait (show|apply)
-  admin browser-gone  list the browsers at providers that a workspace's deletion waits for, or say that one is gone
-                    (--workspace W; --run RUN)
+  admin browser-gone  list the browsers and browser workers that a workspace's deletion waits for, or say that one is
+                    gone for good (--workspace W; --run RUN or --worker WORKER)
   admin audit-outbox  list the audit entries not yet in their workspace's log (--deliver; --drop ID --yes)
   admin unreachable-accounts  list the accounts that seem to belong to no workspace and that nobody can sign in to,
                     and when each may be removed (--json)

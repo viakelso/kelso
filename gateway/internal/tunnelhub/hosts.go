@@ -115,7 +115,7 @@ const (
 	EventHostApproved   = "browser.host_approved"   // host
 	EventHostPaused     = "browser.host_paused"     // host, paused
 	EventHostWithdrawn  = "browser.host_withdrawn"  // host
-	EventHostGone       = "browser.host_gone"       // host
+	EventHostGone       = "browser.host_gone"       // host, via when the operator said so
 )
 
 // errNameTaken is a new host with the name of one the workspace has. A host that comes back from its own state keeps its
@@ -473,6 +473,27 @@ func (h *Hub) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, b
 		return q.BrowserHostGiveUp(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
 	})
 }
+
+// OperatorGivesUpHost is GiveUpHost by whoever runs the gateway's host, for a workspace that is being deleted: nobody of it may be
+// left to say so, and the deletion waits for the host's word. In any other workspace its own people decide.
+func OperatorGivesUpHost(ctx context.Context, wsp core.WorkspaceID, id string, tx func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error,
+	log core.AuditLog, clock core.Clock) error {
+	h := &Hub{cfg: Config{Tx: tx, Audit: log, Clock: clock}}
+	_, err := h.changeHost(ctx, wsp, id, "operator", EventHostGone, map[string]any{"via": "host"}, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
+		closed, err := q.FenceClosed(ctx, string(wsp))
+		if err != nil {
+			return nil, err
+		}
+		if !closed {
+			return nil, errNotDeleted
+		}
+		return q.BrowserHostGiveUp(ctx, "operator", clock.Now(), string(wsp), id)
+	})
+	return err
+}
+
+// errNotDeleted is invalid input, which changeHost passes on.
+var errNotDeleted = kelso.New(problem.InvalidInput, "the workspace isn't being deleted")
 
 // changeHost applies change and writes event, in one transaction. A host the change doesn't apply to is a conflict.
 func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID, event string, fields map[string]any,
