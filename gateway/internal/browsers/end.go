@@ -17,7 +17,8 @@ import (
 // waits up to 2 minutes for its browsers to end before it answers.
 const endWait = 3 * time.Minute
 
-// ErrNoAnswer says that no gateway process got the host's answer: it may not be connected, or its connection ended.
+// ErrNoAnswer says that no gateway process got the host's answer: it may not be connected, or its connection ended,
+// or the caller's context ended, also while the order was being given.
 var ErrNoAnswer = errors.New("browsers: the browser host hasn't answered; it may not be connected")
 
 // DeleteProfiles orders a host to delete everything it has of the workspace, in the final step of the workspace's deletion
@@ -39,6 +40,10 @@ func (s *Service) DeleteProfiles(ctx context.Context, host string, deletion int6
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		return q.BrowserHostCutNotify(ctx, "delete", string(s.cfg.Workspace), host+" "+req+" "+strconv.FormatInt(deletion, 10))
 	}); err != nil {
+		if ctx.Err() != nil {
+			// The order may have gone out all the same, with the commit: nobody knows what the host did.
+			return 0, ErrNoAnswer
+		}
 		return 0, err
 	}
 	select {

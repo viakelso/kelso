@@ -423,7 +423,9 @@ all. The provider's connection and its key are removed after the browsers, not b
 
 A profile on kelso's own worker counts as well, from the moment a session gets it until the worker has said that no browser is
 left. So a worker that is away holds up the deletion, unless it is given up as one that [doesn't come
-back](38-browser-host.md#setting-up). `browser-gone` is only about browsers at a provider.
+back](38-browser-host.md#setting-up). Nobody of the workspace may be left to say that either, so `browser-gone` lists these
+workers too, with the profiles that hold up the deletion, and `--worker <worker>` gives one up as the operator's word. That is
+as final as the statement on the page. The command takes either word only while the workspace is being deleted.
 
 ### The grants that end and find sessions
 

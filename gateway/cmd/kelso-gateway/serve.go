@@ -535,7 +535,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		// No deletion ends before all of these are there. The pull request that brings the last one takes this out, with a test
 		// of a whole deletion from the request to the removed rows (#138):
 		//   - the order to a browser host to delete the workspace's profiles;
-		//   - saying that a browser worker is gone for good, in the API and by the operator for a workspace in deletion;
+		//   - saying in the API that a browser worker is gone for good, as the operator can (admin browser-gone);
 		//   - the notice about drafts that nobody could delete;
 		//   - the operator's commands for the pin of the audit log.
 		Hold: true,
