@@ -539,6 +539,14 @@ const userActive = "active"
 func (s *Service) approvalsHold(ctx context.Context, rec record, dec core.Decision) error {
 	spec := dec.Approvers
 	need := max(1, spec.Min)
+	clients := s.cfg.Clients
+	if snapshots, ok := clients.(core.ClientDecisionSnapshotter); ok {
+		var err error
+		clients, err = snapshots.Snapshot(ctx, rec.workspace())
+		if err != nil {
+			return err
+		}
+	}
 	count := 0
 	err := s.tx(ctx, rec.workspace(), func(q *store.Queries) error {
 		decs, err := q.ApprovalDecisions(ctx, rec.row.WorkspaceID, rec.row.ID)
@@ -566,7 +574,7 @@ func (s *Service) approvalsHold(ctx context.Context, rec record, dec core.Decisi
 			if x.Verdict != VerdictApprove || seen[x.ByPrincipal] {
 				continue
 			}
-			if ok, err := s.clientDecisionCounts(ctx, q, rec.workspace(), x, spec, dec.Floor); err != nil {
+			if ok, err := s.clientDecisionCounts(ctx, clients, q, rec.workspace(), x, spec, dec.Floor); err != nil {
 				return err
 			} else if !ok {
 				continue

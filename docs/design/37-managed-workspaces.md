@@ -13,7 +13,7 @@
 > A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too.
 > While the grace period of a deletion runs, it can be taken back as described. Afterwards the gateway
 > [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding), except that it doesn't end the
-> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals and work keys are not built yet.
+> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals are built; work keys are not built yet.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -1637,8 +1637,9 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
 ## Approvals in the product
 
 [Client approvals](35-client-approvals.md) work without a kelso account. A token from an assertion is the app's own
-token for a person, which is what they require. The first assertion grant creates the app's local record. Client-signed
-approvals are not implemented yet; they will use the approval scopes that the operator allows for the app.
+token for a person, which is what they require. The first assertion grant creates the app's local record. The operator
+allows signed decisions through `approvals:decide` in the app's ceiling, without a separate workspace setting. The
+ordinary statement and decision routes use the caller's workspace. `approvals:read_all` is not offered here.
 
 - Each approval is a request of its own: the app fetches kelso's statement with the user's token and sends the signed
   decision. The log names the user as the decider and the app it came through
@@ -1651,6 +1652,14 @@ approvals are not implemented yet; they will use the approval scopes that the op
   ([35](35-client-approvals.md#what-may-end-an-approval)).
 - The rules of 35 stay: fresh statement, one use, no self-approval, a reported step-up for floor actions. The step-up a
   product reports is its own word. It never proves who someone is and never gives powers the app doesn't have.
+
+**Replay across workspaces** is the managed exception in [35](35-client-approvals.md#in-a-managed-workspace). After
+signature and eligibility checks kelso spends the `jti` on the identity side, then keeps the workspace's replay check
+and consumes the statement with the decision in the workspace transaction. This preserves the separation of database
+roles: neither transaction opens the other. A failed last step leaves the global signature spent and approves
+nothing. After a lost answer or failed last step, the product reads the approval and, if it is still pending, signs
+anew with a fresh `jti` (and obtains a new statement if needed). A repeated spent signature is
+`client_decision_invalid` / `replayed`; it never records another decision.
 
 ## A later take-over
 

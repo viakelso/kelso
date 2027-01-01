@@ -46,6 +46,7 @@ var waysOut = map[string]wayOut{
 	"callOp": service, "callHTTP": service, "callGraphQL": service, "listMCPTools": service, "callMCPTool": service, "callOpAny": service,
 	"getIdempotencyKey": once, "requestContentRelease": once,
 	"listApprovals": once, "getApproval": once, "waitApproval": waits, "cancelApproval": once,
+	"buildClientApprovalStatement": once, "decideApprovalByClient": once,
 	"listWatchKinds": once, "listWatches": once, "createWatch": once, "getWatch": once, "updateWatch": once, "deleteWatch": once,
 	"pauseWatch": once, "resumeWatch": once,
 	"listSubscriptions": once, "createSubscription": once, "getSubscription": once, "updateSubscription": once, "deleteSubscription": once,
