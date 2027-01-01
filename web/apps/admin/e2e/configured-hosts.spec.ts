@@ -86,3 +86,20 @@ test("a connector's settings are asked with their defaults and need no confirmat
   expect(Object.keys(JSON.parse(creates.at(-1)!.requestBody).config)).toEqual(["max_items"]);
   expect(creates.at(-1)!.requestBody).not.toContain("confirmation");
 });
+
+test("that one app serves agents too is stated by a box that starts unticked", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connections/new");
+  await page.getByLabel("Service").selectOption("google");
+  const box = page.getByRole("checkbox", { name: "one_app" });
+  await expect(box).not.toBeChecked();
+  await expect(box).toHaveAccessibleDescription(/marked at Google for use by an AI agent/);
+  await page.getByLabel("Label").fill("mail-one");
+  await box.check();
+  await box.uncheck();
+  await box.check();
+  await axe(page, "new connection with a statement");
+  await page.getByRole("button", { name: "Create connection" }).click();
+  await confirmStepUp(page, "Create a connection");
+  const creates = (await mockLog()).log.filter((x) => x.method === "POST" && x.path === "/v1/admin/connections");
+  expect(JSON.parse(creates.at(-1)!.requestBody).config).toEqual({ one_app: "yes" });
+});

@@ -99,7 +99,7 @@ func because(err error) (reason, detail string) {
 }
 
 func (e *regEntry) slotUse(op *regOp, conn Connection, consumer string) core.SlotUse {
-	return core.SlotUse{Connection: conn.Ref.ID, Consumer: consumer, Slots: e.manifest.ToolSlots(op.mop), Scopes: op.mop.Scopes,
+	return core.SlotUse{Connection: conn.Ref.ID, Consumer: consumer, Slots: e.manifest.ToolSlots(op.mop, conn.Config), Scopes: op.mop.Scopes,
 		History: op.def.TiedHistory}
 }
 

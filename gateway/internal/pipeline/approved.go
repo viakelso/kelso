@@ -633,7 +633,7 @@ func (p *Pipeline) mayHave(ctx context.Context, by core.Principal, made bool, e 
 		return nil
 	}
 	// What the service's provider says about who gets what came this way, for who reads it and as it is now.
-	m, err := p.cfg.MCPServers.MCPManifest(ctx, by.Workspace, conn.ID)
+	m, _, err := p.cfg.MCPServers.MCPManifest(ctx, by.Workspace, conn.ID)
 	if err != nil {
 		return err
 	}

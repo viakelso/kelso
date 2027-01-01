@@ -408,11 +408,17 @@ func TestListConnectorsCarriesConfig(t *testing.T) {
 			names := []string{}
 			for _, f := range ptrValue(it.Config) {
 				names = append(names, f.Name)
+				if f.Name == "one_app" { // a statement: nothing counts as it but the person's own
+					if f.Default != nil || f.Optional == nil || !*f.Optional {
+						t.Errorf("google %+v", f)
+					}
+					continue
+				}
 				if f.Default == nil || f.Pattern == nil || f.WellKnown != nil {
 					t.Errorf("google %+v", f)
 				}
 			}
-			if !slices.Equal(names, []string{"max_items", "max_body_chars", "max_recipients", "max_attendees"}) || it.Fence == nil ||
+			if !slices.Equal(names, []string{"max_items", "max_body_chars", "max_recipients", "max_attendees", "one_app"}) || it.Fence == nil ||
 				slices.ContainsFunc(*it.Fence, func(s string) bool { return strings.Contains(s, "{config.") }) {
 				t.Errorf("google config %v fence %v", names, it.Fence)
 			}
