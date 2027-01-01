@@ -47,7 +47,8 @@ function opsLoosen(before: Service["ops"] = {}, after: Service["ops"] = {}): boo
   });
 }
 
-const changes: readonly Category[] = categories.filter((c) => c !== "read");
+/** Every kind of call but a read: for a change that lets writes run more freely and doesn't say which. */
+export const changes: readonly Category[] = categories.filter((c) => c !== "read");
 
 function loosens(before: Settings, after: Settings, id: string): Loosens {
   const [b, a] = [fourOf(before, id), fourOf(after, id)];
