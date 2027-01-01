@@ -84,16 +84,19 @@ func (r *Runtime) runMCP(ctx context.Context, call core.RunRequest) (core.RunRes
 	return res, nil
 }
 
-// serverSlots are the credential slots that a session with the server can use, as the broker knows it.
-func serverSlots(m *manifest.Manifest, server string) []string {
+// serverSlots are the credential slots that the gateway predicts a session with the server can use.
+func serverSlots(m *manifest.Manifest, server string, config map[string]string) []string {
 	if srv, ok := m.MCPServerNamed(server); ok {
-		return m.SlotsOf(srv)
+		return m.SlotsOf(srv, config)
 	}
 	return nil
 }
 
-// slotToFill is the slot a person fills for server srv: its own sign-in, where it has one.
-func slotToFill(m *manifest.Manifest, srv *manifest.MCP) string {
+// slotToFill is the slot a person fills for server srv on a connection with config: its own sign-in, where it has one.
+func slotToFill(m *manifest.Manifest, srv *manifest.MCP, config map[string]string) string {
+	if srv.OneClientFor(config) {
+		return srv.SlotFor(config)
+	}
 	if slot := m.SignInSlot(srv); slot != "" {
 		return slot
 	}
@@ -103,11 +106,16 @@ func slotToFill(m *manifest.Manifest, srv *manifest.MCP) string {
 // mcpRefused is err, a refusal of a request to server srv, as people are told it. A sign-in of the server's own has no app of a
 // broker pool's host (hostsApp).
 func (r *Runtime) mcpRefused(ctx context.Context, wsp core.WorkspaceID, conn catalog.Connection, m *manifest.Manifest, srv *manifest.MCP, err error) error {
-	slot := slotToFill(m, srv)
+	slot := slotToFill(m, srv, conn.Config)
 	if slot == brokerlocal.SlotDefault {
 		err = r.hostsApp(ctx, wsp, conn.Ref.ID, err)
 	}
-	return emptySlot(err, conn.Ref.Label, slot, srv.Client == manifest.MCPClientOwn)
+	return emptySlot(err, conn.Ref.Label, slot, ownApp(srv, conn.Config))
+}
+
+// ownApp reports whether the sign-in at srv needs an OAuth app beside the connection's.
+func ownApp(srv *manifest.MCP, config map[string]string) bool {
+	return srv.Client == manifest.MCPClientOwn && !srv.OneClientFor(config)
 }
 
 // emptySlot names what to do about a refusal for an empty credential slot (credential_missing): the connection's MCP
@@ -192,7 +200,8 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 	if err := c.start(gid); err != nil {
 		return nil, false, err
 	}
-	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex, Slots: serverSlots(c.m, a.GetServer())})
+	res, err := c.rt.cfg.Router.Execute(ctx, core.ExecRequest{Workspace: wsp, Broker: c.broker, Exec: ex,
+		Slots: serverSlots(c.m, a.GetServer(), c.conn.Config), ConnectionSlots: manifest.Slots(*c.m)})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			c.addGrant(gid)
@@ -248,8 +257,8 @@ func mcpRefusal(r *brokerv1.ExecResult) error {
 	return err
 }
 
-// MCPManifest returns the manifest of a connection's connector, for its MCP server and tool patterns.
-func (r *Runtime) MCPManifest(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (*manifest.Manifest, error) {
-	_, m, _, err := r.rawEntry(ctx, wsp, con)
-	return m, err
+// MCPManifest returns the connector manifest and connection config, for its MCP server, tool patterns and credential slots.
+func (r *Runtime) MCPManifest(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (*manifest.Manifest, map[string]string, error) {
+	conn, m, _, err := r.rawEntry(ctx, wsp, con)
+	return m, conn.Config, err
 }

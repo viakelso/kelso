@@ -9,6 +9,9 @@ import (
 	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/connectors/conformance"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/manifest"
+	"viakelso.com/kelso/pkg/netguard"
 )
 
 // byTool runs op as for a caller whom a provider's rule keeps off the API, and returns the calls it made: the tool and what is
@@ -54,7 +57,7 @@ func (e *env) byAPI(op kit.AnyOp, input string) any {
 }
 
 // The connection's own sign-in belongs to an app that Google doesn't want at its MCP servers: they take the other one, and the first
-// one's fence doesn't reach them.
+// one's fence doesn't reach them, unless somebody states that the app is marked for agents.
 func TestMCPServersTakeTheirOwnSignIn(t *testing.T) {
 	m := loadManifest(t)
 	for _, s := range m.MCP {
@@ -63,6 +66,27 @@ func TestMCPServersTakeTheirOwnSignIn(t *testing.T) {
 		}
 		if slices.Contains(m.Fence["default"], s.URL) {
 			t.Errorf("the connection's own sign-in may go to %s", s.URL)
+		}
+	}
+	for _, cfg := range []map[string]string{nil, {"max_items": "5"}, {"one_app": "yes"}} {
+		fence, err := manifest.ResolveFence(m, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stated := cfg["one_app"] == "yes"
+		for _, s := range m.MCP {
+			u, err := netguard.ParseURL(s.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := brokerlocal.InFence(fence["default"], u); got != stated || (s.SlotFor(cfg) == "default") != stated {
+				t.Errorf("config %v: %s: slot %s, in the fence of the connection's sign-in: %v", cfg, s.ID, s.SlotFor(cfg), got)
+			}
+		}
+	}
+	for _, bad := range []string{"", "no", "true", "YES", "yes "} {
+		if manifest.CheckConfig(m, map[string]string{"one_app": bad}) == nil {
+			t.Errorf("one_app=%q was accepted", bad)
 		}
 	}
 }

@@ -54,7 +54,7 @@ func (e *Executor) matchTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked
 	}
 	bad := refusedCode(8, grant.RefusalRouteMismatch)
 	g, m := ck.g, &ck.m.Manifest
-	slot := srv.CredentialSlot()
+	slot := srv.SlotFor(ck.rec.Config)
 	if !slices.Contains(ck.rec.Slots, slot) {
 		if srv.Client == manifest.MCPClientOwn { // a connection from before the connector had this sign-in
 			return refusedCode(8, grant.RefusalCredentialMissing)
@@ -62,7 +62,7 @@ func (e *Executor) matchTool(c *brokerv1.McpCall, srv *manifest.MCP, ck *checked
 		return bad
 	}
 	ck.slot = slot
-	if own := m.SignInSlot(srv); own != "" && own != slot && slices.Contains(ck.rec.Slots, own) {
+	if own := m.SignInSlot(srv); own != "" && own != slot && srv.Client != manifest.MCPClientOwn && slices.Contains(ck.rec.Slots, own) {
 		// The server takes the connection's credential and has a sign-in of its own: that slot first, while filled.
 		ck.signIn = own
 	}

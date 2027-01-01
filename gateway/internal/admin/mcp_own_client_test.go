@@ -3,6 +3,7 @@ package admin_test
 import (
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,7 +31,8 @@ func TestAnMCPClientOfItsOwnLeavesTheConnectionAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.MCP[0].Client = manifest.MCPClientOwn
+	m.MCP[0].Client, m.MCP[0].OneClient = manifest.MCPClientOwn, "one_app"
+	m.Config = append(m.Config, manifest.ConfigField{Name: "one_app", Description: "One app for all.", Pattern: "yes", Optional: true})
 	m.Account.Probe, m.Account.Alt = manifest.Probe{Method: "GET", URL: probe}, nil
 	m.Fence["mcp"] = []string{m.MCP[0].URL, probe}
 	reg, err := catalog.NewRegistry(catalog.Source{Connector: c, Manifest: m, Digest: mf.Digest})
@@ -97,5 +99,23 @@ func TestAnMCPClientOfItsOwnLeavesTheConnectionAlone(t *testing.T) {
 	if !errors.As(err, &ke) || !strings.Contains(ke.Detail, "--slot mcp_app --client-id CLIENT_ID, then") ||
 		!strings.Contains(ke.Detail, " --slot mcp.") {
 		t.Errorf("on the host: %v", err)
+	}
+
+	// A connection that states that its one client serves the servers too has no place for a second one and shows none.
+	res, err := w.admin.CreateConnection(w.as(), gen.CreateConnectionRequestObject{Body: &gen.ConnectionCreate{BrokerGroup: "default",
+		Connector: "github", Label: "one", Config: &map[string]string{"one_app": manifest.OneClientStated}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := gen.Connection(res.(gen.CreateConnection201JSONResponse))
+	if one.McpSignInSlot != nil || one.CredentialSlots == nil || slices.Contains(*one.CredentialSlots, "mcp") ||
+		slices.Contains(*one.CredentialSlots, "mcp_app") || !slices.Contains(*one.CredentialSlots, "default") {
+		t.Errorf("one client for everything: sign-in slot %v, slots %v", one.McpSignInSlot, one.CredentialSlots)
+	}
+	if one.Fence == nil || !slices.Contains(*one.Fence, m.MCP[0].URL) {
+		t.Errorf("the places the sign-in goes to don't name the server: %v", one.Fence)
+	}
+	if got := w.get("work"); got.McpSignInSlot == nil || *got.McpSignInSlot != "mcp" || !slices.Contains(*got.CredentialSlots, "mcp_app") {
+		t.Errorf("a connection without the statement: %v, %v", got.McpSignInSlot, got.CredentialSlots)
 	}
 }

@@ -137,7 +137,8 @@ func CheckConfig(m Manifest, config map[string]string) error {
 
 // ResolveFence fills the manifest's fence templates with a connection's config (06 Derived fields): the fence of
 // the connection record, per slot. Duplicate entries are dropped. A placeholder without a config value, an
-// undeclared config key or a value that doesn't match its pattern is an error.
+// undeclared config key or a value that doesn't match its pattern is an error. Where the connection states that its one
+// client serves the MCP servers too (MCP.OneClient), the default slot reaches them as well, each at its exact URL.
 func ResolveFence(m Manifest, config map[string]string) (map[string][]brokerlocal.FenceEntry, error) {
 	if err := CheckConfig(m, config); err != nil {
 		return nil, err
@@ -178,6 +179,18 @@ func ResolveFence(m Manifest, config map[string]string) (map[string][]brokerloca
 			}) {
 				out[slot] = append(out[slot], e)
 			}
+		}
+	}
+	for i := range m.MCP {
+		if !m.MCP[i].OneClientFor(config) {
+			continue
+		}
+		t, err := netguard.ParseURL(m.MCP[i].URL)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrFence, err)
+		}
+		if !brokerlocal.InFence(out[brokerlocal.SlotDefault], t) {
+			out[brokerlocal.SlotDefault] = append(out[brokerlocal.SlotDefault], brokerlocal.FenceEntryOf(t))
 		}
 	}
 	return out, nil
@@ -368,6 +381,16 @@ func Slots(m Manifest) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// UsedSlots is Slots without those that a connection with config has no use for: with one client for everything
+// (MCP.OneClient), the MCP servers' own sign-in and its client.
+func UsedSlots(m Manifest, config map[string]string) []string {
+	slots := Slots(m)
+	if s := m.MCPSignInServer(); s != nil && s.OneClientFor(config) {
+		slots = slices.DeleteFunc(slots, func(x string) bool { return x == MCPSignIn || x == brokerlocal.SlotMCPApp })
+	}
+	return slots
 }
 
 // SocketSlot returns the socket-mode stream whose own credential slot (not the default one) is slot (23 Near real
