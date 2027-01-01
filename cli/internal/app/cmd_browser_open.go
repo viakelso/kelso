@@ -280,28 +280,34 @@ func (inv *invocation) runWithBrowser(ctx context.Context, command []string, url
 	}
 	stop := browserProcess(cmd, browserHasTerminal())
 	cmd.WaitDelay = browserStop
-	started := time.Now()
-	var lastRead atomic.Int64
 
-	type diagnosticsResult struct {
-		data []byte
-		err  error
+	out := inv.env.Stderr
+	if _, ok := out.(browserDiagnostics); !ok {
+		out = browserDiagnostics{ctx: ctx, out: out, mu: new(sync.Mutex)}
 	}
-	copied := make(chan diagnosticsResult, 1)
+	log := browserLog{out: out, secret: []byte(url)}
+	started := time.Now()
+	var reading atomic.Int64
+	var pipeClosed atomic.Bool
+	copied := make(chan error, 1)
 	go func() {
-		var data bytes.Buffer
+		defer diagnostics.Close()
 		buf := make([]byte, 32<<10)
 		for {
+			reading.Store(int64(time.Since(started)) + 1)
 			n, err := diagnostics.Read(buf)
+			reading.Store(0)
 			if n > 0 {
-				lastRead.Store(int64(time.Since(started)))
-				data.Write(buf[:n])
+				if _, e := log.Write(buf[:n]); e != nil {
+					copied <- e
+					return
+				}
 			}
 			if err != nil {
-				if errors.Is(err, io.EOF) {
-					err = nil
+				if errors.Is(err, io.EOF) || pipeClosed.Load() && errors.Is(err, os.ErrClosed) {
+					err = log.flush()
 				}
-				copied <- diagnosticsResult{data: data.Bytes(), err: err}
+				copied <- err
 				return
 			}
 		}
@@ -319,36 +325,27 @@ func (inv *invocation) runWithBrowser(ctx context.Context, command []string, url
 		stop()
 	}
 
-	var result diagnosticsResult
+	var outputErr error
 	idle := time.NewTicker(browserDrain)
 	defer idle.Stop()
 drain:
 	for {
 		select {
-		case result = <-copied:
+		case outputErr = <-copied:
 			break drain
 		case <-idle.C:
-			if ctx.Err() != nil || time.Since(started)-time.Duration(lastRead.Load()) >= browserDrain {
+			since := reading.Load()
+			// A slow destination is never a silent pipe: its write has no idle deadline.
+			if ctx.Err() != nil || since > 0 && time.Since(started)-time.Duration(since-1) >= browserDrain {
+				pipeClosed.Store(true)
 				_ = diagnostics.Close()
-				result = <-copied
+				outputErr = <-copied
 				break drain
 			}
 		}
 	}
-	out := inv.env.Stderr
-	if _, ok := out.(browserDiagnostics); !ok {
-		out = browserDiagnostics{ctx: ctx, out: out, mu: new(sync.Mutex)}
-	}
-	log := browserLog{out: out, secret: []byte(url)}
-	_, outputErr := log.Write(result.data)
-	if outputErr == nil {
-		outputErr = log.flush()
-	}
-	if outputErr == nil {
-		outputErr = result.err
-	}
 	if outputErr != nil {
-		_, _ = io.WriteString(out, "command diagnostics may be incomplete: their pipe stayed open or the output could not be written\n")
+		_, _ = io.WriteString(out, "command diagnostics may be incomplete: the output could not be written\n")
 	}
 	var ex *exec.ExitError
 	switch {

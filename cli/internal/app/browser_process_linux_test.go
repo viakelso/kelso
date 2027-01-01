@@ -1,11 +1,9 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"io"
 	"os"
 	"os/exec"
@@ -16,6 +14,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
+
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
 )
 
@@ -104,8 +105,8 @@ func TestBrowserInheritedOutputDoesNotHoldSessionOpen(t *testing.T) {
 	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
 	select {
 	case r := <-done:
-		if r.code == 0 || !strings.Contains(r.err, "diagnostics may be incomplete") {
-			t.Errorf("inherited diagnostic pipe needs an explicit incomplete-output failure: exit %d: %s", r.code, r.err)
+		if r.code != 0 || strings.Contains(r.err, "diagnostics may be incomplete") {
+			t.Errorf("silent inherited pipe changed the command result: exit %d: %s", r.code, r.err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("inherited output held up the wrapper")
@@ -146,7 +147,7 @@ func TestBrowserProcessPreservesForegroundInput(t *testing.T) {
 	}
 }
 
-// Closing the browser must not wait for a slow diagnostic reader, and normal output must arrive in full.
+// A slow pipe reader receives every byte; the final diagnostic write waits for cleanup, never the other way round.
 func TestBrowserSlowOutputStaysWholeAfterSessionCloses(t *testing.T) {
 	const size = 3 << 20
 	for _, stream := range []string{"stdout", "stderr"} {
@@ -157,45 +158,38 @@ func TestBrowserSlowOutputStaysWholeAfterSessionCloses(t *testing.T) {
 			}
 			defer pipe.Close()
 			defer out.Close()
-			var got bytes.Buffer
-			entered, read := make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			slow := writer(func(p []byte) (int, error) { once.Do(func() { close(entered) }); <-read; return got.Write(p) })
+			closed := make(chan struct{})
+			var received int
+			slow := writer(func(p []byte) (int, error) {
+				for _, b := range p {
+					if b != 0 {
+						return 0, fmt.Errorf("changed binary output")
+					}
+				}
+				received += len(p)
+				if stream == "stderr" && received == size {
+					select {
+					case <-closed:
+					case <-time.After(5 * time.Second):
+						return 0, fmt.Errorf("final diagnostics held up browser close")
+					}
+				}
+				time.Sleep(time.Millisecond)
+				return len(p), nil
+			})
 			inv := &invocation{env: Env{Stdin: strings.NewReader(""), Stdout: out, Stderr: io.Discard, Environ: os.Environ}}
-			// stdout is an actual descriptor, so its pipe reader must run while the child writes more than the kernel buffer.
 			drained := make(chan error, 1)
 			if stream == "stdout" {
-				go func() { _, err := io.Copy(&got, pipe); drained <- err }()
+				go func() { _, err := io.Copy(slow, pipe); drained <- err }()
 			} else {
 				inv.env.Stdout = io.Discard
 				inv.env.Stderr = slow
 			}
-			closed := make(chan struct{})
-			done := make(chan error, 1)
 			script := fmt.Sprintf("head -c %d /dev/zero", size)
 			if stream == "stderr" {
 				script += " >&2"
 			}
-			go func() {
-				done <- inv.runWithBrowser(t.Context(), []string{"sh", "-c", script}, "wss://kelso.example/private", func() { close(closed) })
-			}()
-			if stream == "stderr" {
-				select {
-				case <-closed:
-				case <-time.After(5 * time.Second):
-					close(read)
-					t.Fatal("slow diagnostics held the browser open")
-				}
-				<-entered
-				time.Sleep(time.Second)
-				close(read)
-			}
-			select {
-			case <-closed:
-			case <-time.After(5 * time.Second):
-				t.Fatal("command or browser cleanup did not end")
-			}
-			if err := <-done; err != nil {
+			if err := inv.runWithBrowser(t.Context(), []string{"sh", "-c", script}, "wss://kelso.example/private", func() { close(closed) }); err != nil {
 				t.Fatal(err)
 			}
 			if stream == "stdout" {
@@ -204,10 +198,53 @@ func TestBrowserSlowOutputStaysWholeAfterSessionCloses(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got.Len() != size {
-				t.Fatalf("delivered %d bytes, want %d", got.Len(), size)
+			if received != size {
+				t.Fatalf("received %d bytes, want %d", received, size)
 			}
 		})
+	}
+}
+
+// Diagnostics must arrive during execution, and a blocked destination must backpressure the child instead of buffering it.
+func TestBrowserDiagnosticsStreamWithPipeBackpressure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wrote")
+	first, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var received int
+	sink := writer(func(p []byte) (int, error) {
+		once.Do(func() {
+			if !strings.HasPrefix(string(p), "progress\n") {
+				t.Error("the live progress line was not delivered")
+			}
+			close(first)
+		})
+		<-release
+		received += len(p)
+		return len(p), nil
+	})
+	inv := &invocation{env: Env{Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: sink, Environ: os.Environ}}
+	done := make(chan error, 1)
+	go func() {
+		done <- inv.runWithBrowser(t.Context(), []string{"sh", "-c", `printf 'progress\n' >&2; head -c 16777216 /dev/zero >&2; printf done > "$1"`, "sh", path}, "wss://kelso.example/private")
+	}()
+	select {
+	case <-first:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("no diagnostics while the command ran")
+	}
+	_, err := os.Stat(path)
+	close(release)
+	if err == nil {
+		t.Error("the child wrote all diagnostics before its reader accepted any")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Error(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if received != 16777225 {
+		t.Fatalf("received %d bytes", received)
 	}
 }
 
@@ -290,5 +327,17 @@ func TestBrowserPipeInputKeepsControllingTerminalGroup(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A failed diagnostic sink must break the child's pipe, so it cannot fill an unread pipe and hold cleanup forever.
+func TestBrowserDiagnosticFailureBreaksChildPipe(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	inv := &invocation{env: Env{Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: writer(func([]byte) (int, error) { return 0, errors.New("output closed") }), Environ: os.Environ}}
+	closed := false
+	err := inv.runWithBrowser(ctx, []string{"sh", "-c", `head -c 16777216 /dev/zero >&2`}, "wss://kelso.example/private", func() { closed = true })
+	if err == nil || ctx.Err() != nil || !closed {
+		t.Fatalf("diagnostic failure: %v, timeout %v, closed %v", err, ctx.Err(), closed)
 	}
 }

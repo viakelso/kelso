@@ -279,11 +279,13 @@ its direct command, not the command's descendants. A normal command exit leaves 
 processes that the command started are not stopped; their access to the browser ends with the session. Automatic cleanup
 asks the gateway to close only without person control, checked under the profile lock; a person's manual close remains unconditional.
 
-Stdout is the command's own descriptor, so terminal detection and normal pipe backpressure still work. Diagnostics
-are collected in memory while it runs, then masked and delivered after the browser session closes; no address is
-written to a spool file. A slow diagnostic reader can take as long as it needs on normal completion. Only an inherited
-pipe that has stopped producing data is closed after a short idle wait. Cancellation bounds diagnostic delivery too.
-Incomplete diagnostics always give a notice where it can be written and a nonzero result.
+Stdout is the command's own descriptor, so terminal detection and normal pipe backpressure still work. One goroutine
+copies diagnostics through the endpoint mask while the command runs, with the pipe's normal backpressure and no
+collection or spool file. Browser cleanup precedes the final diagnostic drain. A slow reader can take as long as it
+needs on normal completion; an idle timeout counts only while reading from a silent pipe inherited by a descendant,
+never during a write to the reader. Closing that silent pipe loses no read output and preserves the command's exit code.
+Cancellation bounds the drain too. Only read diagnostics that could not be delivered give an incomplete-output notice
+where it can be written and a nonzero result.
 
 Reading the state of a session, fetching its address, a sign of life and closing it are plain requests of the one that
 opened it. "The one" is its token family and work session, not only its agent: two tokens of one agent can have different
