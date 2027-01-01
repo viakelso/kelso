@@ -13,6 +13,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -380,7 +381,8 @@ func (o AppsOf) tell(connector, client string, err error) {
 	if err == nil {
 		return
 	}
-	s, now, key := o.s, time.Now(), strings.Join([]string{connector, client, o.managingApp}, "\x00")
+	s, now, missing := o.s, time.Now(), errors.Is(err, ErrNoApp)
+	key := strings.Join([]string{connector, client, o.managingApp, strconv.FormatBool(missing)}, "\x00")
 	s.toldMu.Lock()
 	maps.DeleteFunc(s.told, func(_ string, at time.Time) bool { return now.Sub(at) >= tellAgain })
 	_, told := s.told[key]
@@ -392,7 +394,7 @@ func (o AppsOf) tell(connector, client string, err error) {
 		return
 	}
 	log := s.Log.With("connector", connector, "client_id", client, "managing_app", o.managingApp)
-	if errors.Is(err, ErrNoApp) {
+	if missing {
 		log.Warn("a workspace needs an OAuth app that this pool doesn't have or that its managing app may not use (see pool oauth-app list)")
 		return
 	}

@@ -321,6 +321,31 @@ func TestAnAppChangesWhileItIsUsed(t *testing.T) {
 	}
 }
 
+// The secrets that open are those of the very app whose use was allowed, also when another product's app has its client id a moment later.
+func TestAnAppChangesAfterItsUseWasAllowed(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := newApps(t)
+	enter(t, s, "client", "", "first")
+	if err := s.Allow("github", "client", app1, true); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	cs, err := s.openFor(ctx, "github", "client", func(a OAuthApp) error {
+		asked++
+		if !a.MayUse(app1) {
+			return ErrNoApp
+		}
+		if err := s.Remove(ctx, "github", "client"); err != nil {
+			t.Fatal(err)
+		}
+		enter(t, s, "client", app2, "theirs")
+		return nil
+	})
+	if len(cs) != 0 || !errors.Is(err, ErrNoApp) || asked != 2 {
+		t.Errorf("%d secrets, %v, asked %d times; want ErrNoApp at the second time", len(cs), err, asked)
+	}
+}
+
 // A host that enters the same secret again, say because the command failed after it was stored, keeps the one that the service may
 // still go by.
 func TestTheSameSecretAgain(t *testing.T) {
@@ -340,10 +365,10 @@ func TestTheSameSecretAgain(t *testing.T) {
 	}
 }
 
-// The host's log says which app is missing for whom, and not at every call.
+// The host's log says which app is missing for whom or can't be opened, and not at every call. One trouble doesn't hide the next.
 func TestTheLogNamesAMissingApp(t *testing.T) {
 	ctx := context.Background()
-	s, _, _ := newApps(t)
+	s, kr, _ := newApps(t)
 	var said bytes.Buffer
 	s.Log = slog.New(slog.NewTextHandler(&said, nil))
 	enter(t, s, "client", "", "first")
@@ -359,11 +384,27 @@ func TestTheLogNamesAMissingApp(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	if err := s.Allow("github", "client", app1, true); err != nil {
+		t.Fatal(err)
+	}
+	row, _, err := s.row("github", "client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kr.ScheduleDestroy(ctx, keywrap.WorkspaceID(row.Secret.Space), 0); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := of.Use(ctx, "github", "client"); !keyGone(err) {
+			t.Error(err)
+		}
+	}
 	lines := strings.Split(strings.TrimSpace(said.String()), "\n")
-	if len(lines) != 3 {
+	if len(lines) != 4 {
 		t.Fatalf("%d lines:\n%s", len(lines), &said)
 	}
-	for i, want := range [][]string{{"connector=gitlab"}, {"connector=github", "client_id=client"}, {"connector=github", "client_id=gone"}} {
+	for i, want := range [][]string{{"connector=gitlab"}, {"connector=github", "client_id=client"}, {"connector=github", "client_id=gone"},
+		{"can't be opened", "connector=github", "client_id=client"}} {
 		for _, w := range append(want, "managing_app="+app1) {
 			if !strings.Contains(lines[i], w) {
 				t.Errorf("line %d lacks %s: %s", i, w, lines[i])

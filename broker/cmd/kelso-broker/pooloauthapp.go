@@ -42,13 +42,17 @@ func (h *poolHost) needOAuthApps() error {
 }
 
 // unknownApp is a note for a managing app that has no place in this pool, which may be a typing error. An app can be entered before
-// the managing app is allowed, so it is no more than a note.
-func (h *poolHost) unknownApp(app string) (string, error) {
+// the managing app is allowed, so it is no more than a note. toUse says that the managing app is meant to use something.
+func (h *poolHost) unknownApp(app string, toUse bool) (string, error) {
 	set, err := h.reg.Settings()
 	if err != nil || app == "" || slices.Contains(set.Apps, app) {
 		return "", err
 	}
-	return ". Note: this pool doesn't know " + app + " (see pool status). If the name is right, allow it with pool managing-app allow", nil
+	note := ". Note: this pool doesn't know " + app + " (see pool status)"
+	if toUse {
+		note += ". If the name is right, allow it with pool managing-app allow"
+	}
+	return note, nil
 }
 
 type oauthAppArgs struct {
@@ -120,7 +124,7 @@ func poolOAuthAppSet(ctx context.Context, h *poolHost, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
-	note, err := h.unknownApp(in.Owner)
+	note, err := h.unknownApp(in.Owner, true)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +148,7 @@ func poolOAuthAppAllow(_ context.Context, h *poolHost, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
-	note, err := h.unknownApp(in.ManagingApp)
+	note, err := h.unknownApp(in.ManagingApp, in.Allow)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +216,7 @@ func poolOAuthAppList(ctx context.Context, h *poolHost, raw json.RawMessage) (an
 			continue
 		}
 		if err != nil {
-			x.Problem = "its secret can't be opened, so nobody can sign in with it: enter it again with pool oauth-app set (" + err.Error() + ")"
+			x.Problem = "its secret can't be opened, so nobody can sign in with it: enter it again with pool oauth-app set, or remove the app (" + err.Error() + ")"
 		}
 		x.Previous = len(secrets) > 1
 		for _, c := range secrets {

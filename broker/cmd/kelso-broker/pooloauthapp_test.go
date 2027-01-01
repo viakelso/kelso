@@ -58,6 +58,8 @@ func TestPoolOAuthApps(t *testing.T) {
 		{"set", "gitlab", "--client-id", "typo", "--owner", unknown}} {
 		if out := ok(secret, args...); !strings.Contains(out, "doesn't know "+unknown) {
 			t.Errorf("%v: nobody is told that this pool doesn't know the app: %s", args, out)
+		} else if advice := strings.Contains(out, "pool managing-app allow"); advice != (args[0] != "refuse") {
+			t.Errorf("%v: advice to allow it: %v: %s", args, advice, out)
 		}
 	}
 	h.start(t)
@@ -135,8 +137,8 @@ func TestPoolOAuthApps(t *testing.T) {
 	if err := os.WriteFile(path, backup, 0o600); err != nil { //nolint:gosec // the test's own folder
 		t.Fatal(err)
 	}
-	if out := ok("", "list"); !strings.Contains(out, `"problem": "its secret can't be opened`) {
-		t.Errorf("the list doesn't say that the secret is gone: %s", out)
+	if out := ok("", "list"); !strings.Contains(out, `"problem": "its secret can't be opened`) || !strings.Contains(out, "or remove the app") {
+		t.Errorf("the list doesn't say that the secret is gone and what to do: %s", out)
 	}
 	ok(secret, with("set")...)
 	if out := ok("", "list"); strings.Contains(out, "problem") || strings.Contains(out, `"previous_secret_kept": true`) {
