@@ -73,6 +73,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
   release, update all gateways of an installation together; running older and newer gateways together is not supported.
 
+- After restoring a gateway database that serves outside products, keep every gateway stopped and run
+  `kelso-gateway admin restored` before starting services. It changes both histories, revokes managed token families,
+  ends pending managed work and stops every managing app for review. It refuses to lower the recorded cutoff unless
+  the operator explicitly corrects a wrongly recorded time. Ordinary-workspace authority is unchanged.
+  Products must repeat their removals before serving customers under the new history; the operator and product guides
+  describe the sequence. Restoring only a pool store still catches up automatically.
+
 - Broker pools now try to end an independently issued GitHub token before destroying a deleted workspace's store.
   The pool host sets `service_ending_for` in `broker.json`: seven days by default, a positive duration such as `24h`, or
   `none` for one attempt of at most ten seconds. Other services, pasted or older tokens and refresh pairs name their

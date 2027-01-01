@@ -11,6 +11,17 @@ import (
 	"time"
 )
 
+const getManagedRestoreCutoff = `-- name: GetManagedRestoreCutoff :one
+SELECT kelso_restored_at()::timestamptz AS restored_at
+`
+
+func (q *Queries) GetManagedRestoreCutoff(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getManagedRestoreCutoff)
+	var restored_at time.Time
+	err := row.Scan(&restored_at)
+	return restored_at, err
+}
+
 const getManagingApp = `-- name: GetManagingApp :one
 SELECT id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations, raw_http, raw_graphql, mcp_tools, loosest_read, loosest_write, loosest_outward, loosest_high_risk, users_per_hour, destructions_per_hour, without_grace, stops, narrowings, created_at, changed_at, users_alerted_at, destructions_alerted_at FROM managing_apps WHERE id = $1
 `

@@ -56,10 +56,17 @@ func standing(ctx context.Context, q *identitydb.Queries, app core.AppID, kid st
 }
 
 // MayManage implements tokens.ManagingApps.
-func (r *Registry) MayManage(ctx context.Context, app core.AppID, kid string) error {
+func (r *Registry) MayManage(ctx context.Context, app core.AppID, kid string, issued time.Time) error {
 	var refused error
 	if err := r.cfg.Identity.WithManagingApp(ctx, string(app), func(q *identitydb.Queries) (err error) {
 		_, refused, err = standing(ctx, q, app, kid)
+		if err != nil || refused != nil {
+			return err
+		}
+		cutoff, err := q.GetManagedRestoreCutoff(ctx)
+		if err == nil && !tokens.IssuedAfterRestore(issued, cutoff) {
+			refused = kelso.New(problem.Unauthenticated, "")
+		}
 		return err
 	}); err != nil {
 		return core.CheckUnavailable(err)
