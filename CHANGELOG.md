@@ -68,6 +68,11 @@ This will be the first public release. **There is no upgrade path from an instal
   missing. A rule against one of the reads whose content it returns holds for it too, and where reading asks, one
   approval covers the whole read. It takes at most half of GitHub's limit. Update the brokers before the gateway: an older
   broker runs it without that bound.
+- `slack.channel.activity.list` reads a conversation's messages and thread replies between dates, page by page, with a
+  position to continue after an interruption. Every page names its fixed end and thread lookback; the last page gives
+  a resume position and says what was covered alongside what such a read cannot show. The existing permission for
+  whole histories applies, and ordinary reads stay as they are. A real Slack trial passed message-by-message comparisons
+  with interruption and changing content.
 - A connection says in `abilities.history` whether such a read is possible and permitted for whoever asks, and if not, why
   and who can change it: in the API, on its page and in `kelso connections show`. Where it isn't, it isn't offered. For a
   service that ties these reads to the OAuth app, as Slack does, your own app or a pasted token needs nothing more on an

@@ -581,6 +581,40 @@ func TestDMGetPagesThroughTheIMs(t *testing.T) {
 	}
 }
 
+// Ordinary thread lists keep fixed request bounds and use Slack's cursor, including its repeated parent.
+func TestThreadListsPageRepeatedParent(t *testing.T) {
+	for _, op := range []string{"slack.thread.get", "slack.message.list"} {
+		t.Run(op, func(t *testing.T) {
+			w := newWorld(t, fakes.SlackUserToken)
+			activity := w.env.Slack.Activity(general)
+			root := activity.Write("", time.Unix(1768469000, 0), 10)
+			earlier := activity.Write(root, time.Unix(1768469100, 0), 10)
+			later := activity.Write(root, time.Unix(1768469200, 0), 10)
+			args := map[string]any{"channel": general, "limit": 1}
+			if op == "slack.thread.get" {
+				args["ts"] = root
+			} else {
+				args["thread_ts"] = root
+			}
+			for i, want := range []string{later, earlier} {
+				raw, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, _, err := w.invoke(op, string(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				items, _ := out["items"].([]any)
+				if len(items) != 2 || items[0].(map[string]any)["ts"] != root || items[1].(map[string]any)["ts"] != want || (out["next"] == nil) != (i == 1) {
+					t.Fatalf("page %d: unexpected identities, item count %d or completion", i, len(items))
+				}
+				args["cursor"] = out["next"]
+			}
+		})
+	}
+}
+
 // A beginning-of-history read must not send Slack's invalid fractional-zero oldest.
 func TestHistoryBeginningOmitsOldest(t *testing.T) {
 	for _, op := range []string{"slack.message.list", "slack.dm.message.list"} {

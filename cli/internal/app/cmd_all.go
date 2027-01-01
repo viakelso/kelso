@@ -197,7 +197,10 @@ func (inv *invocation) readAll(ctx context.Context, r *allRead) error {
 			_ = r.store.RemoveRead(r.ID)
 			return nil
 		}
-		delete(r.Input, "since")
+		// Resume supplies the next start and retained options; a completed window must not keep its old end.
+		for _, key := range []string{"since", "until", "threads_from"} {
+			delete(r.Input, key)
+		}
 		r.Input["resume"], r.Said = resume, config.Said{} // what comes later is a read of its own
 		r.save(inv)
 		return nil
@@ -482,6 +485,13 @@ func (inv *invocation) reportRead(r *allRead, last map[string]any) error {
 		until = ", up to " + s
 	}
 	inv.note("%d %s in %d %s%s", said.Items, plural(said.Items, "item", "items"), said.Pages, plural(said.Pages, "page", "pages"), until)
+	if end, _ := last["until"].(string); end != "" && until == "" {
+		inv.note("read ends before %s", end)
+	}
+	if from, _ := last["threads_from"].(string); from != "" {
+		inv.note("threads looked at from %s", from)
+	}
+
 	if !complete {
 		inv.note("not complete: %s", strings.Join(said.Incomplete, ", "))
 	}
