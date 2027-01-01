@@ -337,7 +337,7 @@ func TestAMemberTheIndexLacksStays(t *testing.T) {
 	w.Exec(`ALTER TABLE users RENAME TO users_away`)
 	_, err := w.acc.Round(t.Context())
 	w.Exec(`ALTER TABLE users_away RENAME TO users`)
-	if err == nil || !strings.Contains(err.Error(), "nothing removed") || !w.there(none) {
+	if err == nil || !strings.Contains(err.Error(), "so they stay; removed before in this round: 0") || !w.there(none) {
 		t.Fatalf("no workspace answered: %v, the account is there: %v", err, w.there(none))
 	}
 
@@ -426,5 +426,28 @@ func TestAccountsThatFailDontKeepTheOthers(t *testing.T) {
 	w.round()
 	if w.there(one) {
 		t.Error("it stays although nothing keeps it any more")
+	}
+}
+
+// When a workspace can't be asked about the second batch, the error says that the accounts of this batch stay, and how many the
+// round had removed before.
+func TestAWorkspaceThatCantBeAskedForALaterBatch(t *testing.T) {
+	w := newWorld(t)
+	w.Exec(`INSERT INTO ` + w.Ident("accounts") + ` (id, display_name)
+		SELECT 'acc_' || rpad(translate(n::text, '0123456789', 'abcdefghij'), 26, 'a'), 'Somebody' FROM generate_series(1000, 1099) n`)
+	const last = "acc_zzzzzzzzzzzzzzzzzzzzzzzzzz"
+	w.Exec(`INSERT INTO `+w.Ident("accounts")+` (id, display_name) VALUES ($1, 'Somebody')`, last)
+	w.round()
+	w.pass(accounts.Wait, accounts.Wait)
+	// What the workspace says about the last one changes since when it waits, which can't be written.
+	w.leave(w.home, w.WorkspaceOnly(w.home, last, "a", store.RoleMember), "now()")
+	w.Exec(`CREATE FUNCTION ` + w.Ident("stuck") + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stuck'; END $$`)
+	w.Exec(`CREATE TRIGGER stuck BEFORE UPDATE OF since ON ` + w.Ident("unreachable_accounts") + ` FOR EACH ROW EXECUTE FUNCTION ` + w.Ident("stuck") + `()`)
+	_, err := w.acc.Round(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "about the next 1, so they stay; removed before in this round: 100") {
+		t.Errorf("%v", err)
+	}
+	if n := w.Count(`SELECT count(*) FROM ` + w.Ident("accounts")); n != 1 || !w.there(last) {
+		t.Errorf("%d accounts are left, want the last one", n)
 	}
 }

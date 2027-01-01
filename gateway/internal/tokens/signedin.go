@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -493,31 +492,25 @@ func (s *Service) recordAlive(ctx context.Context, wsp core.WorkspaceID) error {
 // endAccesses revokes the accesses whose end has passed (05 The clock), each with all that hangs on it and the reason. A
 // request is refused from the end on, before this comes by.
 func (s *Service) endAccesses(ctx context.Context, wsp core.WorkspaceID) error {
-	var errs []error // one that can't be ended keeps none of the others
-	for after := ""; ; {
-		var ended []string
-		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-			var err error
+	return s.ending.Each(ctx, wsp, func(ctx context.Context, after string) (ended []string, err error) {
+		err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (err error) {
 			ended, err = q.ListEndedAccesses(ctx, string(wsp), after, maxPageSize)
 			return err
 		})
 		if err != nil {
-			return errors.Join(append(errs, kelso.Wrap(problem.Internal, err, ""))...)
+			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
-		for _, id := range ended {
-			err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-				_, err := markEndedAccess(ctx, q, s.audit, wsp, id, s.now())
-				return err
-			})
-			if err != nil {
-				errs = append(errs, fmt.Errorf("access %s: %w", id, asKelso(err)))
-			}
+		return ended, nil
+	}, func(ctx context.Context, id string) error {
+		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			_, err := markEndedAccess(ctx, q, s.audit, wsp, id, s.now())
+			return err
+		})
+		if err != nil {
+			return asKelso(err)
 		}
-		if len(ended) < maxPageSize {
-			return errors.Join(errs...)
-		}
-		after = ended[len(ended)-1]
-	}
+		return nil
+	})
 }
 
 // SweepSignedOut ends the accesses whose time is over, then signs out every active device that holds no live token family of its own, as a sign-out does (its
@@ -532,32 +525,29 @@ func (s *Service) SweepSignedOut(ctx context.Context, wsp core.WorkspaceID) (int
 	if err := s.recordAlive(ctx, wsp); err != nil {
 		return 0, err
 	}
-	errs := []error{s.endAccesses(ctx, wsp)}
+	ended := s.endAccesses(ctx, wsp)
 	total := 0
-	for after := ""; ; {
-		var lapsed []store.Device
-		err := s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-			var err error
-			lapsed, err = q.ListLapsedDevices(ctx, string(wsp), after, maxPageSize)
+	err := s.lapsing.Each(ctx, wsp, func(ctx context.Context, after string) (devices []string, err error) {
+		err = s.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+			lapsed, err := q.ListLapsedDevices(ctx, string(wsp), after, maxPageSize)
+			devices = nil
+			for _, d := range lapsed {
+				devices = append(devices, d.ID)
+			}
 			return err
 		})
 		if err != nil {
-			return total, errors.Join(append(errs, kelso.Wrap(problem.Internal, err, ""))...)
+			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
-		for _, d := range lapsed {
-			done, err := s.sweepDevice(ctx, wsp, d.ID)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("device %s: %w", d.ID, err))
-			}
-			if done {
-				total++
-			}
+		return devices, nil
+	}, func(ctx context.Context, id string) error {
+		done, err := s.sweepDevice(ctx, wsp, id)
+		if done {
+			total++
 		}
-		if len(lapsed) < maxPageSize {
-			return total, errors.Join(errs...)
-		}
-		after = lapsed[len(lapsed)-1].ID
-	}
+		return err
+	})
+	return total, errors.Join(ended, err)
 }
 
 // sweepDevice signs device out if, on its locked rows, it is active and holds no live family, and reports whether it

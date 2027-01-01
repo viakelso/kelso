@@ -1,6 +1,7 @@
 package tokens_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -230,11 +231,11 @@ func TestTheChosenEndIsJudgedByOneClock(t *testing.T) {
 	}
 }
 
-// One access that can't be ended, or one device that can't be signed out, keeps none that comes after it.
-func TestWhatCantBeEndedKeepsNoOther(t *testing.T) {
-	e := setup(t)
-	type login struct{ device, family string }
-	var ended, lapsed []login
+type login struct{ device, family string }
+
+// overdue makes two accesses whose end has passed, in the order of their ids, and two devices to sign out, in the order of theirs.
+func (e *env) overdue() (ended, lapsed []login) {
+	e.t.Helper()
 	for range 2 {
 		_, _, p := e.device(allScope)
 		ended = append(ended, login{string(p.ID), string(p.Family)})
@@ -243,12 +244,19 @@ func TestWhatCantBeEndedKeepsNoOther(t *testing.T) {
 	for range 2 {
 		_, _, p := e.device(allScope)
 		if err := e.svc.RevokeFamily(e.ctx, e.wsp, p.Family, "test"); err != nil {
-			t.Fatal(err)
+			e.t.Fatal(err)
 		}
 		lapsed = append(lapsed, login{string(p.ID), string(p.Family)})
 	}
 	slices.SortFunc(ended, func(a, b login) int { return strings.Compare(a.family, b.family) })
 	slices.SortFunc(lapsed, func(a, b login) int { return strings.Compare(a.device, b.device) })
+	return ended, lapsed
+}
+
+// One access that can't be ended, or one device that can't be signed out, keeps none that comes after it.
+func TestWhatCantBeEndedKeepsNoOther(t *testing.T) {
+	e := setup(t)
+	ended, lapsed := e.overdue()
 	var out []string
 	e.audit.Fail = func(x core.AuditEntry) error {
 		if f, ok := x.Fields["families"].([]string); ok && slices.Contains(f, ended[0].family) || x.Fields["principal"] == lapsed[0].device {
@@ -267,5 +275,42 @@ func TestWhatCantBeEndedKeepsNoOther(t *testing.T) {
 	}
 	if slices.Contains(out, lapsed[0].device) || !slices.Contains(out, lapsed[1].device) {
 		t.Errorf("signed out %v, want %s too", out, lapsed[1].device)
+	}
+}
+
+// An access that somebody else has locked is passed over soon, and so is its device, which waits for it. The others end meanwhile, and
+// these two in the next round after the lock is gone.
+func TestWhatIsLockedKeepsNoOther(t *testing.T) {
+	e := setup(t)
+	ended, lapsed := e.overdue()
+	release := storetest.HoldRows(t, e.db, "token_families", ended[0].family)
+	sweep := func() error {
+		ctx, cancel := context.WithTimeout(e.ctx, 12*time.Second)
+		defer cancel()
+		_, err := e.svc.SweepSignedOut(ctx, e.wsp)
+		return err
+	}
+	out := func(device string) bool {
+		return slices.ContainsFunc(e.audit.Entries(), func(x core.AuditEntry) bool {
+			return x.Event == "device.signed_out" && x.Fields["principal"] == device
+		})
+	}
+	err := sweep()
+	if err == nil || !strings.Contains(err.Error(), ended[0].family) || !strings.Contains(err.Error(), ended[0].device) ||
+		strings.Contains(err.Error(), ended[1].family) || strings.Contains(err.Error(), ended[1].device) {
+		t.Errorf("%v, want the locked one and its device named", err)
+	}
+	if e.familyOf(core.FamilyID(ended[0].family)).RevokedAt != nil || e.familyOf(core.FamilyID(ended[1].family)).RevokedAt == nil {
+		t.Error("the access after the locked one didn't end")
+	}
+	if out(ended[0].device) || !out(ended[1].device) || !out(lapsed[0].device) || !out(lapsed[1].device) {
+		t.Error("the devices beside the locked one's weren't signed out")
+	}
+	release()
+	if err := sweep(); err != nil {
+		t.Error(err)
+	}
+	if e.familyOf(core.FamilyID(ended[0].family)).RevokedAt == nil || !out(ended[0].device) {
+		t.Error("they didn't end after the lock was gone")
 	}
 }

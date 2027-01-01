@@ -34,3 +34,6 @@ func (s *Queue) CursorAt(ctx context.Context, wsp core.WorkspaceID, sub core.Sub
 func (s *Queue) AccessEnded(wsp core.WorkspaceID, who core.PrincipalID) {
 	s.hub.wake(wsp, core.SubscriptionID(who))
 }
+
+// ReadExpired sets how many subscriptions with expired events a sweep reads at once.
+func (s *Queue) ReadExpired(n int32) { s.page = n }

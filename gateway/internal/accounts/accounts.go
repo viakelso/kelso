@@ -83,7 +83,7 @@ func (r *Remover) Round(ctx context.Context) (time.Duration, error) {
 		r.cfg.Log.WarnContext(ctx, "accounts that nobody seems to reach will be removed if that stays so", "count", found, "after", Wait.String(),
 			"list", "kelso-gateway admin unreachable-accounts")
 	}
-	for {
+	for gone := 0; ; {
 		due, err := r.cfg.Identity.DueUnreachable(ctx, Wait, batch)
 		if err != nil {
 			return 0, fmt.Errorf("accounts nobody can reach: %w", err)
@@ -94,14 +94,19 @@ func (r *Remover) Round(ctx context.Context) (time.Duration, error) {
 		// Before the transaction that removes an account, since none spans both sides. Somebody who joined a workspace in between needed
 		// a way in, and with one the account would not have waited.
 		if err := r.settle(ctx, due); err != nil {
-			return 0, fmt.Errorf("accounts nobody can reach: nothing removed, a workspace couldn't be asked: %w", err)
+			return 0, fmt.Errorf("accounts nobody can reach: a workspace couldn't be asked about the next %d, so they stay; removed before in this round: %d: %w",
+				len(due), gone, err)
 		}
 		for _, acc := range due {
 			if ctx.Err() != nil { // the rest is still due
 				return 0, ctx.Err()
 			}
-			if err := r.try(ctx, acc); err != nil {
+			removed, err := r.try(ctx, acc)
+			if err != nil {
 				return 0, fmt.Errorf("accounts nobody can reach: %w", err)
+			}
+			if removed {
+				gone++
 			}
 		}
 	}
@@ -110,30 +115,30 @@ func (r *Remover) Round(ctx context.Context) (time.Duration, error) {
 
 // try puts the account's next try off and then removes the account. The error is that nothing could be put off; that the account
 // couldn't be removed is noted in failed.
-func (r *Remover) try(ctx context.Context, acc string) error {
+func (r *Remover) try(ctx context.Context, acc string) (removed bool, err error) {
 	since, pause, mine, err := r.cfg.Identity.PostponeUnreachable(ctx, acc, Wait, firstPause, mostPause)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if delete(r.failed, acc); !mine {
-		return nil
+		return false, nil
 	}
 	until := time.Now().Add(pause)
 	raw, err := json.Marshal(core.AuditEntry{Workspace: r.cfg.Home, Time: time.Now().UTC(), Kind: core.AuditAdmin, Event: EventRemoved,
 		Fields: map[string]any{"account": acc}})
 	if err != nil {
-		return err
+		return false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, tryTime)
 	defer cancel()
-	removed, err := r.cfg.Identity.RemoveUnreachable(ctx, acc, Wait, store.HomeEntry{Home: r.cfg.Home, Entry: raw})
+	removed, err = r.cfg.Identity.RemoveUnreachable(ctx, acc, Wait, store.HomeEntry{Home: r.cfg.Home, Entry: raw})
 	if err != nil {
 		r.failed[acc] = failure{until: until, err: fmt.Errorf("remove account %s, due since %s: %w", acc, since.UTC().Format(time.RFC3339), err)}
 	}
 	if removed {
 		r.cfg.Log.InfoContext(ctx, "account nobody could reach removed", "account", acc)
 	}
-	return nil
+	return removed, nil
 }
 
 // outcome is what a round returns: with the next try of an account that couldn't be removed, if that comes before the next look.

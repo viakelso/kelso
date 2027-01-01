@@ -15,6 +15,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -297,7 +298,7 @@ func (s *Service) List(ctx context.Context, p core.Principal, f core.ApprovalFil
 	if len(f.Op) > 200 || len(f.Requester) > 200 {
 		return nil, "", invalid("filter")
 	}
-	if _, err := s.sweepExpired(ctx, wsp); err != nil {
+	if _, err := s.sweepExpired(ctx, wsp, new(jobs.Rows)); err != nil {
 		return nil, "", err
 	}
 	grant := s.clientGrant(ctx, p)

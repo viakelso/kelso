@@ -1530,6 +1530,76 @@ func TestApprovalsThatFailDontKeepTheOthers(t *testing.T) {
 	}
 }
 
+// due makes n approvals that a sweep ends with event, in the order of their ids.
+func (w *world) due(event string, n int) (due []core.ApprovalID) {
+	w.t.Helper()
+	for i := range n {
+		due = append(due, w.hold(w.comment(fmt.Sprint("due ", i))).ID)
+	}
+	slices.Sort(due)
+	if event == approvals.EventExpired {
+		w.clock.Advance(48 * time.Hour)
+	} else {
+		w.svc = w.service(approvals.Config{InUse: func(context.Context, core.WorkspaceID) (core.Begun, bool, error) {
+			return core.Begun{Stops: 1}, false, nil
+		}})
+	}
+	return due
+}
+
+func (w *world) sweepFor(d time.Duration) error {
+	ctx, cancel := context.WithTimeout(w.ctx, d)
+	defer cancel()
+	_, err := w.svc.Sweep(ctx, w.wsp)
+	return err
+}
+
+// An approval that somebody else has locked is passed over soon. The others end meanwhile, and it ends in the next round after the
+// lock is gone. More of them than a round has time for keep the one behind them for a few rounds at most.
+func TestLockedApprovalsDontKeepTheOthers(t *testing.T) {
+	t.Parallel()
+	for event, status := range map[string]core.ApprovalStatus{approvals.EventExpired: core.ApprovalExpired, approvals.EventCancelled: core.ApprovalCancelled} {
+		t.Run(event, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			due := w.due(event, 2)
+			release := storetest.HoldRows(t, w.db, "approvals", string(due[0]))
+			if err := w.sweepFor(12 * time.Second); err == nil || !strings.Contains(err.Error(), string(due[0])) || strings.Contains(err.Error(), string(due[1])) {
+				t.Errorf("%v, want the locked one named", err)
+			}
+			if a, b := w.row(due[0]).Status, w.row(due[1]).Status; a != string(core.ApprovalPending) || b != string(status) {
+				t.Errorf("the locked one is %s, the other one %s", a, b)
+			}
+			release()
+			if err := w.sweepFor(time.Minute); err != nil {
+				t.Error(err)
+			}
+			if got := w.row(due[0]).Status; got != string(status) {
+				t.Errorf("after the lock was gone it is %s", got)
+			}
+		})
+		t.Run(event+" many", func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			due := w.due(event, 6)
+			var locked []string
+			for _, id := range due[:5] {
+				locked = append(locked, string(id))
+			}
+			storetest.HoldRows(t, w.db, "approvals", locked...)
+			rounds := 0
+			for ; rounds < 10 && w.row(due[5]).Status != string(status); rounds++ {
+				if err := w.sweepFor(3 * time.Second); err == nil {
+					t.Error("nobody is told of the locked ones")
+				}
+			}
+			if rounds < 2 || rounds == 10 {
+				t.Errorf("the one behind them was done after %d rounds", rounds)
+			}
+		})
+	}
+}
+
 // Approvals from before a stop that fall due while the round is on are left to the next one: read again and again, a full
 // batch of them would keep the round going until its time is over.
 func TestRoundEndsWhenWhatAStopLeftFallsDue(t *testing.T) {

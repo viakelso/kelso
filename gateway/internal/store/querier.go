@@ -734,8 +734,8 @@ type Querier interface {
 	EventExpireSub(ctx context.Context, workspaceID string, subscriptionID string, now time.Time) ([]EventExpireSubRow, error)
 	// Subscriptions with events whose time is up (the sweeper then expires each under its row lock). A gap event no
 	// reader has been given doesn't expire on its own (it is carried into the next gap when other events expire), so it
-	// doesn't name its subscription here.
-	EventExpiredSubs(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]string, error)
+	// doesn't name its subscription here. From an id on, so that those that can't be expired aren't read again and again.
+	EventExpiredSubs(ctx context.Context, workspaceID string, now time.Time, after string, lim int32) ([]string, error)
 	// Counts a delivery of each of @positions (ascending) and returns those that may go out: not one that was acked or dropped
 	// since it was read, nor one that other readers got the last of its @max deliveries of. None once a newer stream replaced
 	// @epoch (0: no stream). The subscription's row comes first, as everywhere, so two readers don't deadlock.
