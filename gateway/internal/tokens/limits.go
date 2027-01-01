@@ -123,6 +123,7 @@ type AccessLimiter struct {
 	st    *store.Store
 	audit core.AuditLog
 	now   func() time.Time
+	rule  LimitRule // Under
 }
 
 // NewAccessLimiter returns one. now is the clock of the audit log and of the time an access is marked with; when an access is over
@@ -227,13 +228,16 @@ func (a *AccessLimiter) PreviewOwnLimits(ctx context.Context, p core.Principal, 
 }
 
 // SetOwnLimits changes the limits that the workspace of p chose, from was. They hold at once; an access that they would end within
-// the notice goes on until that is over, or until the end it had. A looser one needs a step-up.
+// the notice goes on until that is over, or until the end it had. A looser one needs a step-up
+// and, while the two-person rule holds, waits for a second person: then nothing changes and the error is a core.HeldError.
 func (a *AccessLimiter) SetOwnLimits(ctx context.Context, p core.Principal, was, want WorkspaceLimits, stepped bool) (OwnChange, error) {
 	return a.setOwn(ctx, p, want, &was, stepped, false)
 }
 
 func (a *AccessLimiter) setOwn(ctx context.Context, p core.Principal, want WorkspaceLimits, was *WorkspaceLimits, stepped, dry bool) (OwnChange, error) {
 	var out OwnChange
+	var old WorkspaceLimits
+	waits := false
 	var reached []store.HoldAccessesOffRow
 	err := a.st.WithWorkspace(ctx, p.Workspace, func(q *store.Queries) error {
 		var err error
@@ -248,10 +252,17 @@ func (a *AccessLimiter) setOwn(ctx context.Context, p core.Principal, want Works
 				if out.Loosens = want.looserThan(s.Own); out.Loosens && !stepped {
 					return s, kelso.New(problem.StepUpRequired, "a longer time for accesses, or none, needs step-up")
 				}
+				if out.Loosens && !dry {
+					var err error
+					if waits, err = a.mustWait(ctx, q, p.Workspace); err != nil || waits {
+						old = s.Own
+						return s, err
+					}
+				}
 				s.Own = want
 				return s, nil
 			}, &reached)
-		if err != nil {
+		if err != nil || waits {
 			return err
 		}
 		if out.Reached, err = whomReached(ctx, q, p, reached); err == nil && dry {
@@ -261,6 +272,9 @@ func (a *AccessLimiter) setOwn(ctx context.Context, p core.Principal, want Works
 	})
 	if err != nil && !errors.Is(err, errDryRun) {
 		return OwnChange{}, asKelso(err)
+	}
+	if waits {
+		return OwnChange{}, a.hold(ctx, p, old, want)
 	}
 	return out, nil
 }

@@ -318,6 +318,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - While the two-person rule holds, it covers every role but `member`. An admin who gives themselves `approver` or `auditor`, or
   gives it to anybody else, waits for a second owner or admin, and so does letting a disabled one back in. New users join as
   `member` only. With the rule off nothing changes.
+- Raising an approval limit while the two-person rule holds waits for a second owner or admin. It failed with an internal
+  error before, so it couldn't be raised at all.
 - Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
   others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
   Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.
@@ -371,8 +373,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - **A workspace can set shorter times for the access of agents, apps and devices:** the longest time without use, and
   the longest time in all, also for accesses that somebody keeps until they end them. Nothing is set at first. An
   access that a new limit would end within 7 days goes on for those days, or until the end it had, and its person is
-  told. A longer time takes the admin's passkey and brings nothing back that has ended. The permissions page says whom
-  a shorter time reaches before you save it, and so does the API (`/v1/admin/settings/access-limits`). `limited_by`
+  told. A longer time takes the admin's passkey, waits for a second owner or admin where the two-person rule is on, and
+  brings nothing back that has ended. The permissions page says whom a shorter time reaches before you save it, and so does the API (`/v1/admin/settings/access-limits`). `limited_by`
   says of each access whether its person, whoever runs kelso or the workspace set its end, and `idle_limit_s` how long
   it lasts without use.
 - **A token or an agent's login that is limited to connections keeps their ids.** You still write names or ids; what the API

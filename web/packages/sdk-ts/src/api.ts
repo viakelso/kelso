@@ -602,9 +602,10 @@ export class Api {
   /** getAccessLimits is how long the workspace lets agents, apps and devices keep their access, with the ETag that putAccessLimits
    * needs. */
   getAccessLimits = () => this.op<Schemas["AccessLimitsView"]>("getAccessLimits");
-  /** putAccessLimits replaces both limits. A longer time, or none, needs a step-up. */
+  /** putAccessLimits replaces both limits. A longer time, or none, needs a step-up, and while the two-person rule holds answers the held
+   * approval. */
   putAccessLimits = (l: Schemas["AccessLimits"], ifMatch: string, stepUp?: StepUpSigner) =>
-    this.op<Schemas["AccessLimitsView"]>("putAccessLimits", { body: j(l), ifMatch, ...(stepUp ? { stepUp } : {}) });
+    this.op<Schemas["AccessLimitsView"] | Schemas["Approval"]>("putAccessLimits", { body: j(l), ifMatch, ...(stepUp ? { stepUp } : {}) });
   /** previewAccessLimits says whom limits would reach, without storing them. */
   previewAccessLimits = (l: Schemas["AccessLimits"]) => this.data<Schemas["AccessLimitsPreview"]>("previewAccessLimits", { body: j(l) });
   /** requestContentRelease asks for a withheld value; the answer names the approval a person decides. */

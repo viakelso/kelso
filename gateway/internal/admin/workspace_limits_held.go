@@ -43,27 +43,39 @@ func limitsFingerprint(set core.LimitSettings) string {
 	return hex.EncodeToString(h[:16])
 }
 
-// widenings lists why changes against the stored settings set widen: each approval limit whose value in force rises.
-func widenings(set core.LimitSettings, changes []limitChange) []string {
+// inForce gives the value of c's setting in force before (under set) and after the change: 0 is the default.
+func inForce(set core.LimitSettings, c limitChange) (was, to int) {
 	from := set.Or(core.LimitSettingDefaults)
-	var why []string
-	for _, c := range changes {
-		if !core.LimitWidens(c.setting) {
-			continue
-		}
-		to := c.to
-		if to <= 0 {
-			to = *core.LimitSettingDefaults.Field(c.setting)
-		}
-		if was := *from.Field(c.setting); to > was {
-			why = append(why, fmt.Sprintf("%s rises from %d to %d", c.setting, was, to))
-		}
+	if to = c.to; to <= 0 {
+		to = *core.LimitSettingDefaults.Field(c.setting)
 	}
-	return why
+	return *from.Field(c.setting), to
 }
 
-// limitsHold is a limits change the two-person rule holds: the fingerprint of the limits it replaces, and why it
-// widens.
+// widens reports whether changes against the stored settings set raise an approval limit in force.
+func widens(set core.LimitSettings, changes []limitChange) bool {
+	return slices.ContainsFunc(changes, func(c limitChange) bool {
+		was, to := inForce(set, c)
+		return core.LimitWidens(c.setting) && to > was
+	})
+}
+
+// changed says every limit in force that changes, also one that by itself wouldn't wait: the second person approves them all.
+func changed(set core.LimitSettings, changes []limitChange) []string {
+	var out []string
+	for _, c := range changes {
+		switch was, to := inForce(set, c); {
+		case to > was:
+			out = append(out, fmt.Sprintf("%s rises from %d to %d", c.setting, was, to))
+		case to < was:
+			out = append(out, fmt.Sprintf("%s falls from %d to %d", c.setting, was, to))
+		}
+	}
+	return out
+}
+
+// limitsHold is a limits change the two-person rule holds: the fingerprint of the limits it replaces, and what it
+// changes.
 type limitsHold struct {
 	base string
 	why  []string
@@ -73,8 +85,7 @@ type limitsHold struct {
 // are held: they raise an approval limit and the two-person rule holds. other says the request changes a setting
 // other than the limits, which a held change doesn't carry.
 func (a *Admin) needsHold(ctx context.Context, q *store.Queries, was core.LimitSettings, changes []limitChange, other bool) (*limitsHold, error) {
-	why := widenings(was, changes)
-	if len(why) == 0 {
+	if !widens(was, changes) {
 		return nil, nil
 	}
 	if a.cfg.Rule == nil {
@@ -88,7 +99,7 @@ func (a *Admin) needsHold(ctx context.Context, q *store.Queries, was core.LimitS
 		return nil, kelso.New(problem.InvalidInput,
 			"raising an approval limit waits for a second owner or admin: change shared_person_accounts on its own")
 	}
-	return &limitsHold{base: limitsFingerprint(was), why: why}, nil
+	return &limitsHold{base: limitsFingerprint(was), why: changed(was, changes)}, nil
 }
 
 // holdLimits holds changes for a second owner or admin, once the transaction that decided h has ended, and answers

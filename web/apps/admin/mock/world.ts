@@ -833,7 +833,7 @@ export function handlers(w: World) {
     () => [...w.connections.values()],
   );
   // What agents may do (mock/permissions.ts): the settings page.
-  accessLimitRoutes(w.permissions, w, route, () => bobID);
+  accessLimitRoutes(w.permissions, w, route, () => bobID, () => w.holdsLimitRaises, (a) => void w.approvals.set(a.id, a));
   permissionRoutes(
     w.permissions,
     w,

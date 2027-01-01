@@ -3564,10 +3564,12 @@ export interface paths {
         /** The longest times that this workspace sets for the access of agents, apps and devices. */
         get: operations["getAccessLimits"];
         /**
-         * Replace the workspace's limits; a longer time, or none, needs step-up.
+         * Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
          * @description If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
          *     runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
          *     goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+         *     While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+         *     admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
          */
         put: operations["putAccessLimits"];
         post?: never;
@@ -13458,6 +13460,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessLimitsView"];
+                };
+            };
+            /** @description Held for a second owner or admin (kelso.settings.access@1). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
                 };
             };
             default: components["responses"]["Problem"];
