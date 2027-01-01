@@ -34,6 +34,6 @@ export const choiceOf = (limit: readonly string[]): Choice => (limit.length === 
 
 /** limitsLine says what an agent may do in one line, with the connections by label. */
 export function limitsLine(l: Schemas["AgentLimits"], label: (id: string) => string): string {
-  const where = l.connections ? l.connections.map((id) => withLimit(label(id), l.may?.[id])).join(", ") : "all connections you can use, also ones added later";
+  const where = l.connections ? l.connections.map((id) => withLimit(label(id), l.may?.[id])).join(", ") : l.personal_only ? "all of your own accounts, later ones too" : "all connections you can use, also ones added later";
   return `${l.read_only ? "only reads" : "does what you may"}: ${where}`;
 }

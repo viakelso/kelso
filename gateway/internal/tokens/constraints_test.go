@@ -232,3 +232,49 @@ func FuzzParseConstraintRequest(f *testing.F) {
 		}
 	})
 }
+
+// A helper's fixed list or another intersection must never discard the personal-account boundary it inherited.
+func TestPersonalReachSurvivesIntersectionAndNarrowing(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		personal := rapid.Bool().Draw(t, "personal")
+		fixed := rapid.Bool().Draw(t, "fixed")
+		left := constraintSet{Personal: personal}
+		right := constraintSet{Personal: !personal}
+		if fixed {
+			right.Connections = []string{"con_one"}
+		}
+		got := intersect(left, right)
+		if !got.Personal {
+			t.Fatal("intersection removed the personal boundary")
+		}
+		child, err := narrow(got, ConstraintRequest{Connections: []string{"con_one"}})
+		if err != nil || !child.Personal {
+			t.Fatal("delegation removed the personal boundary")
+		}
+	})
+}
+
+// Moving from all personal accounts to a named account must keep its action caps visible in the signed review.
+func TestPersonalReachReviewNamesActionLimits(t *testing.T) {
+	lines := yourReach.changed(constraintSet{Personal: true}, constraintSet{Connections: []string{"con_one"}, May: map[string][]string{"con_one": {"read"}}}, false, false, map[string]string{"con_one": `"work" (con_one)`})
+	if len(lines) != 2 || !strings.Contains(lines[0], "own accounts") || !strings.Contains(lines[1], `"work" (con_one)`) || !strings.Contains(lines[1], "read") {
+		t.Fatalf("review lost an account or its action limit: %q", lines)
+	}
+}
+
+// Selecting every own account removes named-account caps; the gateway must explicitly show that loss of protection.
+func TestPersonalReachReviewShowsRemovedCaps(t *testing.T){
+ lines:=yourReach.changed(constraintSet{Connections:[]string{"con_one"},May:map[string][]string{"con_one":{"read"}}},constraintSet{Personal:true},false,false,nil)
+ if !slices.Contains(lines,"Limits on single connections end"){t.Fatal("the review omitted removal of action caps")}
+}
+
+// The signature covers the JSON the browser sent: false and absent must stay distinct, as must all reach choices.
+func TestAgentPairingDecisionHashPreservesExplicitLifetime(t *testing.T){
+ seen:=map[[32]byte]bool{}
+ for _,tc:=range []struct{value *bool;body string}{{nil,`{"verdict":"approve","pairing":{"reach":"personal"}}`},{new(false),`{"verdict":"approve","pairing":{"reach":"personal","until_ended":false}}`},{new(true),`{"verdict":"approve","pairing":{"reach":"personal","until_ended":true}}`}}{
+  got,err:=deviceDecisionHash("wsp_test","PAIR-CODE",core.DeviceDecision{Verdict:"approve",Pairing:&core.AgentPairingChoice{Reach:"personal",UntilEnded:tc.value}})
+  if err!=nil{t.Fatal(err)}
+  want,err:=StepUpHash("wsp_test","POST",DeviceDecisionRoute,map[string]string{"user_code":"PAIR-CODE"},[]byte(tc.body),nil)
+  if err!=nil||got!=want||seen[got]{t.Fatal("pairing decision changed or collapsed the signed lifetime")};seen[got]=true
+ }
+}

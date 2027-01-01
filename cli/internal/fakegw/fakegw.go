@@ -644,7 +644,8 @@ func (g *Gateway) OauthDeviceAuthorization(_ context.Context, req gen.OauthDevic
 	}
 	complete := base + "/device?user_code=" + uc
 	return gen.OauthDeviceAuthorization200JSONResponse{
-		DeviceCode: dc, UserCode: uc, VerificationUri: base + "/device",
+		AgentPairing: new(req.Body.AgentName != nil),
+		DeviceCode:   dc, UserCode: uc, VerificationUri: base + "/device",
 		VerificationUriComplete: &complete, ExpiresIn: 600, Interval: &interval,
 	}, nil
 }

@@ -107,10 +107,33 @@ func (e *OAuthError) Error() string {
 // Unwrap returns the internal cause.
 func (e *OAuthError) Unwrap() error { return e.Err }
 
+// AgentPairingRequest names the agent and machine whose local key starts a device-flow pairing.
+// Connection is an optional account to offer beside all of the approving person's accounts.
+type AgentPairingRequest struct {
+	Name       string `json:"name"`
+	Machine    string `json:"machine"`
+	Connection string `json:"connection,omitempty"`
+}
+
+// AgentPairingChoice is the exact reach approved in the browser. Personal includes later personal accounts;
+// connection names only the offered account; all includes shared and other people's accessible accounts too.
+type AgentPairingChoice struct {
+	Reach      string `json:"reach"`
+	UntilEnded *bool  `json:"until_ended,omitempty"`
+}
+
+// AgentPairing is the public pairing request as known by the gateway, never its secret device code.
+type AgentPairing struct {
+	AgentPairingRequest
+	ID  string `json:"id"`
+	JKT string `json:"jkt"`
+}
+
 // DeviceAuthorizationRequest is the RFC 8628 §3.1 request.
 type DeviceAuthorizationRequest struct {
 	ClientID string
 	Scope    string
+	Pairing  *AgentPairingRequest
 	// DPoP is the optional DPoP header; when present its key is bound to the request and the token request must
 	// prove the same key. Method and URL are the request's, for the proof's htm and htu.
 	DPoP   string
@@ -123,6 +146,7 @@ type DeviceAuthorizationRequest struct {
 
 // DeviceAuthorizationGrant is the RFC 8628 §3.2 response. DeviceCode is a secret: it is shown once.
 type DeviceAuthorizationGrant struct {
+	AgentPairing    bool
 	DeviceCode      string
 	UserCode        string // XXXX-XXXX
 	VerificationURI string
@@ -283,13 +307,14 @@ type AuthorizeResult struct {
 
 // DeviceAuthorization is a device authorization as the confirm page sees it (never the device code).
 type DeviceAuthorization struct {
-	UserCode   string    `json:"user_code"`
-	ClientID   string    `json:"client_id"`
-	ClientName string    `json:"client_name"` // the registered client's display name
-	Scopes     []string  `json:"scopes"`
-	Status     string    `json:"status"`     // pending | approved | denied | consumed | expired
-	CreatedAt  time.Time `json:"created_at"` // when the device asked: the page shows "was this you, just now?"
-	ExpiresAt  time.Time `json:"expires_at"`
+	Pairing    *AgentPairing `json:"pairing,omitempty"`
+	UserCode   string        `json:"user_code"`
+	ClientID   string        `json:"client_id"`
+	ClientName string        `json:"client_name"` // the registered client's display name
+	Scopes     []string      `json:"scopes"`
+	Status     string        `json:"status"`     // pending | approved | denied | consumed | expired
+	CreatedAt  time.Time     `json:"created_at"` // when the device asked: the page shows "was this you, just now?"
+	ExpiresAt  time.Time     `json:"expires_at"`
 	// ClientAddress is the address the device request came from, raw; empty when unknown.
 	ClientAddress string `json:"client_address,omitempty"`
 }
@@ -298,6 +323,7 @@ type DeviceAuthorization struct {
 // hash the token service computes itself from the user code, verdict and device name (tokens.DeviceDecisionHash
 // documents the exact request the page asks its challenge for); deny needs only the session.
 type DeviceDecision struct {
+	Pairing    *AgentPairingChoice
 	Verdict    string // "approve" | "deny"
 	DeviceName string
 	// Scopes narrows an approval to these scopes (a non-empty subset of the request's within the approver's
@@ -461,9 +487,10 @@ type DeviceAdmin interface {
 
 // LimitsOfAgent is what a person lets an agent's own logins do.
 type LimitsOfAgent struct {
-	Connections []string            // ids; nil: every connection the user can use, later ones too
-	May         map[string][]string // as Constraints.May, by an id in Connections
-	ReadOnly    bool                // without the right to change anything
+	PersonalOnly bool                // with no list, all of the person's own accounts, later ones too
+	Connections  []string            // ids; nil: every connection the user can use, later ones too
+	May          map[string][]string // as Constraints.May, by an id in Connections
+	ReadOnly     bool                // without the right to change anything
 }
 
 // AgentLimits is what an agent's own logins may do now, together. Version names exactly this state.
@@ -531,8 +558,9 @@ const (
 
 // What a login reaches, chosen when it is made (token_families.reach).
 const (
-	ReachFixed = "fixed" // the connections in its list, no later one
-	ReachAll   = "all"   // every connection its person can use, later ones too
+	ReachPersonal = "personal" // all of the person's own accounts, later ones too; no shared accounts
+	ReachFixed    = "fixed"    // the connections in its list, no later one
+	ReachAll      = "all"      // every connection its person can use, later ones too
 	// ReachBundles is a login that follows access bundles: what is in them now, and the connections of its own list.
 	ReachBundles = "bundles"
 )
@@ -551,10 +579,10 @@ type SignedInDevice struct {
 	LastAddress      string
 	Level            Level
 	Scopes           []string
-	Connections      []string            // ids; nil: not limited, empty: it reaches none
+	Connections      []string            // ids; nil: no fixed list (personal reach may apply), empty: it reaches none
 	May              map[string][]string // as Constraints.May, its families together
 	ConnectionLabels map[string]string   // the present labels of Connections, by id, of those the user can use
-	Reach            string              // ReachFixed, ReachAll or ReachBundles, the widest of its logins
+	Reach            string              // ReachFixed, ReachAll, ReachPersonal or ReachBundles; named connections may stand beside personal reach
 	Follows          []Named             // the access bundles its logins follow
 	Bundles          []Named             // agents: the access bundles they were authorized from
 	ExpiresAt        *time.Time

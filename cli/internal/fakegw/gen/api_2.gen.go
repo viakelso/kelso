@@ -289,19 +289,22 @@ func (e HealthStatus) Valid() bool {
 
 // Defines values for LoginReach.
 const (
-	All     LoginReach = "all"
-	Bundles LoginReach = "bundles"
-	Fixed   LoginReach = "fixed"
+	LoginReachAll      LoginReach = "all"
+	LoginReachBundles  LoginReach = "bundles"
+	LoginReachFixed    LoginReach = "fixed"
+	LoginReachPersonal LoginReach = "personal"
 )
 
 // Valid indicates whether the value is a known member of the LoginReach enum.
 func (e LoginReach) Valid() bool {
 	switch e {
-	case All:
+	case LoginReachAll:
 		return true
-	case Bundles:
+	case LoginReachBundles:
 		return true
-	case Fixed:
+	case LoginReachFixed:
+		return true
+	case LoginReachPersonal:
 		return true
 	default:
 		return false
@@ -468,6 +471,15 @@ type AccessLimitsPreview struct {
 type AgentOffered struct {
 	Key   *AgentKeyCode `json:"key,omitempty"`
 	Offer *AgentOffer   `json:"offer,omitempty"`
+}
+
+// AgentPairingChoice defines model for AgentPairingChoice.
+type AgentPairingChoice struct {
+	// Reach personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+	Reach AgentPairingChoiceReach `json:"reach"`
+
+	// UntilEnded Keep until ended, within operator limits; absent or false uses the default limit without use.
+	UntilEnded *bool `json:"until_ended,omitempty"`
 }
 
 // AgentRules defines model for AgentRules.
@@ -944,7 +956,7 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
-// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+// LoginReach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.

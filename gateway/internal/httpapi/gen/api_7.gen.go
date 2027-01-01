@@ -1394,7 +1394,7 @@ type TokenFamily struct {
 	Parent           *string `json:"parent,omitempty"`
 	Principal        string  `json:"principal"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach     LoginReach `json:"reach"`
 	RevokedAt *Time      `json:"revoked_at,omitempty"`
 	Scopes    []string   `json:"scopes"`
@@ -1573,7 +1573,8 @@ type RequestContentReleaseParams struct {
 
 // DecideDeviceAuthorizationJSONBody defines body for DecideDeviceAuthorization for application/json ContentType.
 type DecideDeviceAuthorizationJSONBody struct {
-	DeviceName *string `json:"device_name,omitempty"`
+	DeviceName *string             `json:"device_name,omitempty"`
+	Pairing    *AgentPairingChoice `json:"pairing,omitempty"`
 
 	// Scopes Approve only: the scopes to grant, a non-empty subset of the request's scopes as the confirm page
 	// shows them (within the approver's roles). Absent: all of them. The device's token carries exactly

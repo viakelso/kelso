@@ -1216,7 +1216,7 @@ paths:
       x-kelso-stability: beta
       x-kelso-step-up:
         summary: "Decide device authorization {user_code}"
-        fields: [verdict, device_name, scopes]
+        fields: [verdict, device_name, scopes, pairing]
       parameters:
         - { name: user_code, in: path, required: true, schema: { type: string } }
         - $ref: "#/components/parameters/StepUpHeader"
@@ -1230,6 +1230,7 @@ paths:
               properties:
                 verdict: { type: string, enum: [approve, deny] }
                 device_name: { type: string, maxLength: 100 }
+                pairing: { $ref: "#/components/schemas/AgentPairingChoice" }
                 scopes:
                   type: array
                   maxItems: 32
@@ -7953,10 +7954,14 @@ components:
       properties:
         client_id: { type: string }
         scope: { type: string }
+        agent_name: { type: string, minLength: 1, maxLength: 64, description: "Agent pairing only: the agent whose local key proves this request. Requires agent_machine and the key-bound kelso CLI client." }
+        agent_machine: { type: string, minLength: 1, maxLength: 100, description: "Agent pairing only: a machine label chosen by the requester, not a verified identity." }
+        agent_connection: { type: string, description: "Agent pairing only: an optional connection id offered beside all of the approving person's own accounts." }
     DeviceAuthorizationResponse:
       type: object
       required: [device_code, user_code, verification_uri, expires_in]
       properties:
+        agent_pairing: { type: boolean, description: "True only when this request will create an agent login, never a personal device login." }
         device_code: { type: string, readOnly: true }
         user_code: { type: string }
         verification_uri: { type: string }
@@ -8014,10 +8019,30 @@ components:
           description: >-
             When the access ends if nothing more happens. Use moves it, a renewal doesn't. Absent when it never ends.
         history: { $ref: "#/components/schemas/HistoryId", description: "Only to a managing app: the history the answer was read from." }
+    AgentPairingChoice:
+      type: object
+      required: [reach]
+      properties:
+        reach:
+          type: string
+          enum: [personal, connection, all]
+          x-enum-varnames: [PairingPersonal, PairingConnection, PairingAll]
+          description: "personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit."
+        until_ended: { type: boolean, description: "Keep until ended, within operator limits; absent or false uses the default limit without use." }
+    AgentPairing:
+      type: object
+      required: [id, name, machine, jkt]
+      properties:
+        id: { type: string, description: "The agent id reserved by the gateway; no agent login exists until collection." }
+        name: { type: string, description: "Requester-chosen agent name, display-escaped." }
+        machine: { type: string, description: "Requester-chosen machine label, display-escaped; compare it with the terminal." }
+        jkt: { type: string, description: "The thumbprint of the key that proved the pairing request; compare it with the terminal." }
+        connection: { type: string, description: "Optional account offered for a login limited to that account." }
     DeviceAuthorization:
       type: object
       required: [user_code, client_id, scopes, status, expires_at]
       properties:
+        pairing: { $ref: "#/components/schemas/AgentPairing" }
         user_code: { type: string }
         client_id: { type: string }
         client_name: { type: string, description: The registered client's display name. Display-escaped. }
@@ -8442,6 +8467,7 @@ components:
       type: object
       required: [read_only]
       properties:
+        personal_only: { type: boolean, description: "Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused." }
         connections:
           type: array
           maxItems: 1088
@@ -8838,8 +8864,10 @@ components:
         version: { type: integer, format: int32, minimum: 1, description: "The version the user was shown. If the bundle has changed since, conflict." }
     LoginReach:
       type: string
-      enum: [fixed, all, bundles]
+      enum: [fixed, all, bundles, personal]
+      x-enum-varnames: [Fixed, All, Bundles, PersonalAccounts]
       description: >-
+        personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts.
         fixed - the connections named, and none that is added later. all - every connection the user can use, later ones
         too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the
         login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.

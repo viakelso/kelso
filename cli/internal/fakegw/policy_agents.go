@@ -394,13 +394,13 @@ func (g *Gateway) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLogin
 	a := &g.Policy.Agents[i]
 	a.Parent = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	g.Policy.Logins = append(g.Policy.Logins, AgentLogin{Agent: a.Id, Body: *req.Body})
-	reach := gen.All
+	reach := gen.LoginReachAll
 	if req.Body.Connections != nil {
-		reach = gen.Fixed
+		reach = gen.LoginReachFixed
 	}
 	var follows *[]gen.NamedRef
 	if req.Body.Follow != nil {
-		reach, follows = gen.Bundles, &[]gen.NamedRef{}
+		reach, follows = gen.LoginReachBundles, &[]gen.NamedRef{}
 		for _, f := range *req.Body.Follow {
 			j := slices.IndexFunc(g.Policy.Bundles, func(b gen.AccessBundle) bool { return b.Id == f.Bundle && b.Version == f.Version })
 			if j < 0 {

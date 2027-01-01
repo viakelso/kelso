@@ -1418,6 +1418,7 @@ type Querier interface {
 	PasskeyEnrolmentHeld(ctx context.Context, workspaceID string, userID string, approvalID string, now time.Time) error
 	// The registration of a user's first passkey uses the approved allowance, once, before it expires.
 	PasskeyEnrolmentUse(ctx context.Context, now time.Time, workspaceID string, userID string) (int64, error)
+	PersonalConnectionIDs(ctx context.Context, workspaceID string, ownerUserID string) ([]string, error)
 	// One connection for its owner's entry, locked against a concurrent change of the entry (zero or one row).
 	PersonalPolicyConnectionLock(ctx context.Context, workspaceID string, connectionID string) ([]PersonalPolicyConnectionLockRow, error)
 	// The owner's entry for a personal connection (gateway/internal/policy/personal*.go). Every query runs inside
@@ -1618,6 +1619,8 @@ type Querier interface {
 	SetAccessBundleEntries(ctx context.Context, workspaceID string, bundleID string, connections []string) error
 	SetAccessLimits(ctx context.Context, arg SetAccessLimitsParams) error
 	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
+	// The choice is stored only with the decision that this transaction approved.
+	SetAgentPairingChoice(ctx context.Context, agentPairing json.RawMessage, workspaceID string, iD string) (int64, error)
 	// Only an active member can be asked about it.
 	SetAgentResponsible(ctx context.Context, responsible string, workspaceID string, iD string) (Agent, error)
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.

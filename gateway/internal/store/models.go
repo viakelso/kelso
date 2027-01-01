@@ -856,6 +856,7 @@ type DeviceAuthorization struct {
 	DeviceName     string
 	FamilyID       *string
 	ClientAddress  string
+	AgentPairing   json.RawMessage
 }
 
 type EnrolCode struct {

@@ -15,7 +15,7 @@ OIDC provider. Everything after sign-in is kelso tokens.
 |---|---|---|---|
 | `user` | a human | passkey (WebAuthn); optionally upstream OIDC, then passkey for step-up | invite, or the first-run enrol code |
 | `device` | an enrolled machine or app install acting for one user (laptop CLI, phone) | DPoP key generated on the device; refresh token bound to it | device authorization flow approved by the user |
-| `agent` | one agent identity under a user or device (`ci-reviewer`, `task-8121`) | tokens minted by token exchange from its parent; its own DPoP key when it has one | the parent, by token exchange |
+| `agent` | one agent identity under a user or device (`ci-reviewer`, `task-8121`) | its own DPoP key and paired login, or tokens minted by token exchange from its parent | a user by passkey-approved pairing, or the parent by token exchange |
 | `app` | a third-party application (OAuth client) | client authentication (`private_key_jwt`, or none + PKCE for public clients) | admin registration or Client ID Metadata Document |
 | `service` | an operator's backend, for example a monitor | `private_key_jwt` client credentials; mTLS optional | admin |
 | `broker` | a broker instance | its Ed25519 identity key, mTLS certificate from the workspace broker CA | join token ([06](06-broker-protocol-and-grants.md#registration)) |
@@ -243,6 +243,37 @@ the redirect back to the client carrying the code; denying returns `access_denie
 from kelso's CLI with a loopback redirect must carry `dpop_jkt` (RFC 9449 §10). The consent page shows it only when
 that key is one of the user's signed-in devices (by name). A crafted link with someone else's key is refused. For
 any client, a code with `dpop_jkt` is redeemed only with that key.
+
+### Direct pairing of an agent
+
+`kelso agent pair NAME --out DIR --gateway ORIGIN --gateway-identity FINGERPRINT` uses the existing device flow
+without signing a personal CLI in. The agent's machine creates and retains its own DPoP key. Optional form fields
+`agent_name`, `agent_machine` and `agent_connection` ask for pairing; only the built-in key-bound CLI may ask.
+The response must include `agent_pairing: true`; a CLI refuses an older gateway's ordinary device response before
+collecting it. Names and machine descriptions are untrusted text, displayed in quotes beside the reserved agent id
+and key fingerprint. The public lookup never returns the secret device code.
+
+The browser defaults to every personal connection owned by the approving person, including later connections.
+This stored `personal_only` selector is resolved again for each verified request and survives refresh, resource
+exchange and delegation. It excludes shared connections and another person's personal connections. An offered
+connection id enables **Only this account**. Reaching workspace or other people's accessible connections requires
+an explicit **Include workspace accounts and other people's accounts** choice. Existing policy and broker limits
+continue to decide each action. An agent may exist before its person connects an account.
+
+Approval requires a web session and one passkey confirmation bound to the code, scopes, reach and lifetime choice.
+Gateway-derived details name the agent, machine, key, exact account reach and inactivity or explicit ending.
+For one account they also identify its connection, connector, scope, owner and service account as currently known.
+A changed review is refused before applying it. **This wasn't me** denies the request without a passkey prompt.
+The same key alone can collect the approved code, once. Collection creates an agent directly under its person and
+one standard `/v1` login; it creates no personal device. The existing resource exchange supplies `/mcp` access.
+Agent names remain unique under their parent. Expiry or denial leaves no agent or login. Agent limits preserve the
+personal selector unless the person explicitly changes its reach.
+
+The CLI keeps its private pending code with its key in the agent's directory. An interrupted wait resumes with that
+key; a different pending request or an existing login is refused rather than replaced. Once paired, it prints both
+Claude Code and codex setup commands with this directory in `KELSO_CONFIG_DIR`. In a terminal it detects the installed
+clients and offers to execute the shown commands with one explicit yes that includes any same-name replacement.
+With no terminal or `--no-prompts`, it only prints them. It never uses a shell to execute these commands.
 
 **A browser on another machine.** Over SSH the CLI's loopback port is out of the browser's reach, so
 `kelso login --admin --remote` uses the same flow with another redirect: the gateway's own copy-the-code page,
@@ -661,13 +692,14 @@ and shown with it (`reach` in `GET /v1/me/devices`):
 | | Reaches |
 |---|---|
 | `fixed` | the connections in its list, and none that is added later |
+| `personal` | all personal connections owned by the root person, including later ones; no shared connections or other people's accounts |
 | `bundles` | what is in the [access bundles](#access-bundles) it follows, at each use, and the connections in its own list |
 | `all` | every connection its person can use, also ones added later; a login made from another one, all that one reaches |
 
-A login that is `fixed` or `bundles` always has a list, also when it is empty, and one that is `all` never has one: the database
+A login that is `fixed` or `bundles` always has a list, also when it is empty, and one that is `all` or `personal` never has one: the database
 refuses anything else. So whoever reads only the list, an older gateway say, gives a login that follows bundles its own
 connections or nothing, and never everything. A word that a gateway doesn't know is refused. No setting of a workspace, a policy or
-a connection turns one into another: that takes a new login, or for `fixed` and `all` the person who
+a connection turns one into another: that takes a new login, or for `fixed`, `all` and `personal` the person who
 [changes the agent's limits](#limits-on-one-connection). Connections and rights are
 separate: a login that may only read goes on only reading when a policy or a ceiling is loosened. What is taken away, from the
 person, a connection or the policy, is gone at the next request.

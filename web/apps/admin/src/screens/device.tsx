@@ -29,18 +29,31 @@ export function Device() {
   const words = useConfirmWords();
   const [code, setCode] = useState(() => normaliseCode(loc.query.get("user_code") ?? ""));
   const [found, setFound] = useState<Schemas["DeviceAuthorization"] | null>(null);
+  const [pairingReach, setPairingReach] = useState<Schemas["AgentPairingChoice"]["reach"]>("personal");
+  const [untilEnded, setUntilEnded] = useState(false);
+  const [account, setAccount] = useState<Schemas["Connection"] | null>(null);
   const [deviceName, setDeviceName] = useState("");
   const [granted, setGranted] = useState<string[]>([]);
   const lookup = useAction(async () => {
     const d = await api.getDeviceAuthorization(normaliseCode(code));
     setFound(d);
     setGranted(d.scopes);
+    setPairingReach("personal");
+    setUntilEnded(false);
+    setAccount(null);
+    if (d.pairing?.connection) {
+      try { setAccount((await api.getConnection(d.pairing.connection)).data); } catch { /* The pairing may still choose personal accounts. */ }
+    }
   });
   const narrowed = found !== null && granted.length < found.scopes.length;
   const approve = useAction(async () => {
     if (!found) return;
     // The order of the request, so the step-up summary reads the same as the list.
     const scopes = found.scopes.filter((s) => granted.includes(s));
+    if (found.pairing) {
+      setFound(await api.approveAgentPairing(found.user_code, { reach: pairingReach, ...(untilEnded ? { until_ended: true } : {}) }, stepUp({ title: "Give this agent its own login", lines: [{ label: "Code", value: found.user_code }] }), narrowed ? scopes : undefined));
+      return;
+    }
     setFound(
       await api.approveDevice(
         found.user_code,
@@ -64,7 +77,7 @@ export function Device() {
   });
   return (
     <div className="mx-auto flex max-w-md flex-col gap-4">
-      <h1 className="text-2xl font-semibold tracking-tight">Confirm a device</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">{(found ? !!found.pairing : loc.query.get("agent") === "1") ? "Pair an agent" : "Confirm a device"}</h1>
       <Card>
         <form
           onSubmit={(e) => {
@@ -99,6 +112,27 @@ export function Device() {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
+            {found.pairing ? (
+              <div className="flex min-w-0 flex-col gap-2" data-testid="agent-pairing">
+                <p>These names were chosen by whoever ran the command. Compare them and the key fingerprint with your terminal. If this wasn&apos;t you, end the request below.</p>
+                <p>Agent <q><PlainText escaped={found.pairing.name} /></q><br /><Code>{found.pairing.id}</Code></p>
+                <p>Machine <q><PlainText escaped={found.pairing.machine} /></q></p>
+                <p>Key fingerprint<br /><Code className="break-all">{found.pairing.jkt}</Code></p>
+                {found.status === "pending" ? (
+                  <>
+                    <fieldset className="flex flex-col gap-2">
+                      <legend className="font-medium">Accounts this agent may use</legend>
+                      <label><input type="radio" name="pairing-reach" checked={pairingReach === "personal"} onChange={() => setPairingReach("personal")} /> All of my own accounts, later ones too</label>
+                      <p className="text-sm text-muted-foreground">No workspace accounts or other people&apos;s accounts. Permission settings and broker limits still decide what it may do.</p>
+                      {found.pairing.connection ? <label><input type="radio" name="pairing-reach" checked={pairingReach === "connection"} disabled={!account} onChange={() => setPairingReach("connection")} /> Only this account: {account ? <><PlainText text={account.label} /> <Code>{account.id}</Code>{account.account_label ? <> · <PlainText escaped={account.account_label} /></> : null}</> : <span>details unavailable</span>}</label> : null}
+                      <label><input type="radio" name="pairing-reach" checked={pairingReach === "all"} onChange={() => setPairingReach("all")} /> Include workspace accounts and other people&apos;s accounts I can use, later ones too</label>
+                    </fieldset>
+                    <p className="text-sm">Ends after 30 days without use, or the limit set by the gateway or workspace.</p>
+                    <label className="text-sm"><input type="checkbox" checked={untilEnded} onChange={(e) => setUntilEnded(e.target.checked)} /> Keep until I end it, within the gateway&apos;s limits</label>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt className="text-muted-foreground">Address seen by gateway</dt>
               <dd className="font-medium">
@@ -116,8 +150,8 @@ export function Device() {
             ) : null}
             {found.status === "pending" && found.scopes.length > 0 ? (
               <fieldset className="flex flex-col gap-2">
-                <legend className="text-sm font-medium">What this device may do</legend>
-                <p className="text-xs text-muted-foreground">Untick what it doesn't need. It gets only what stays ticked; ask again with <code>kelso login --scope</code> to change it later.</p>
+                <legend className="text-sm font-medium">{found.pairing ? "What this agent may do" : "What this device may do"}</legend>
+                <p className="text-xs text-muted-foreground">Untick what it doesn't need. It gets only what stays ticked; {found.pairing ? "Change it later on Devices." : <>Ask again with <code>kelso login --scope</code> to change it later.</>}</p>
                 <ul className="flex flex-col gap-1">
                   {found.scopes.map((s) => {
                     const info = scopeInfo[s];
@@ -170,11 +204,11 @@ export function Device() {
                 </ul>
               </div>
             )}
-            {found.status === "pending" ? (
+            {found.status === "pending" && !found.pairing ? (
               <Field label="Name this device (optional)" htmlFor="device-name">
                 <Input id="device-name" value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={100} />
               </Field>
-            ) : (
+            ) : found.status !== "pending" ? (
               <Alert>
                 This request is {found.status}.{" "}
                 {found.status === "approved" ? (
@@ -187,16 +221,16 @@ export function Device() {
                   </>
                 ) : null}
               </Alert>
-            )}
+            ) : null}
             <ErrorAlert error={approve.error ?? deny.error} />
           </CardContent>
           {found.status === "pending" ? (
             <CardFooter>
               <Button onClick={() => void approve.run()} disabled={approve.busy || (found.scopes.length > 0 && granted.length === 0)}>
-                {narrowed ? "Approve narrowed access" : words.button("Approve")}
+                {found.pairing ? words.button("Pair this agent") : narrowed ? "Approve narrowed access" : words.button("Approve")}
               </Button>
               <Button variant="outline" onClick={() => void deny.run()} disabled={deny.busy}>
-                Deny
+                {found.pairing ? "This wasn’t me" : "Deny"}
               </Button>
             </CardFooter>
           ) : null}

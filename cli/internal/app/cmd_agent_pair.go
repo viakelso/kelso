@@ -1,0 +1,177 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"viakelso.com/kelso/cli/internal/argv"
+	"viakelso.com/kelso/cli/internal/clierr"
+	"viakelso.com/kelso/cli/internal/config"
+	"viakelso.com/kelso/cli/internal/output"
+	kelso "viakelso.com/kelso/sdk/go"
+	"viakelso.com/kelso/sdk/go/api"
+)
+
+func init() {
+	register(&command{name: "agent pair", summary: "Give this machine's agent its own login, with one browser confirmation and no personal CLI login", examples: []string{"kelso agent pair triage --out ~/.config/kelso-agent --gateway https://… --gateway-identity kelso-gw:…"}, spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
+		{Name: "out", Kind: argv.String, Required: true, Help: "the agent's separate config directory; an interrupted pairing resumes here"},
+		{Name: "gateway", Kind: argv.String, Help: "gateway address from Connect"},
+		{Name: "gateway-identity", Kind: argv.String, Help: "gateway identity from Connect"},
+		{Name: "tls-binding-only", Kind: argv.Bool, Help: "trust a private-CA gateway through its pinned identity"},
+		{Name: "connection", Kind: argv.String, Help: "an account id to offer beside all of your own accounts, including later ones"},
+		{Name: "no-prompts", Kind: argv.Bool, Help: "print client setup commands without offering to run them"},
+		noBrowser,
+	}}, run: runAgentPair})
+}
+
+func runAgentPair(ctx context.Context, inv *invocation) error {
+	dir, err := filepath.Abs(inv.str("out"))
+	if err != nil {
+		return clierr.Usage("--out: " + err.Error())
+	}
+	st, err := inv.configStore()
+	if err != nil {
+		return err
+	}
+	if own, _ := filepath.Abs(st.Dir); own == dir {
+		return clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
+	}
+	if err := inv.outsideUserConfig(dir); err != nil {
+		return err
+	}
+	out := config.Store{Dir: dir}
+	unlock, err := lockLogin(ctx, out)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := out.Tokens().Load(ctx); !errors.Is(err, kelso.ErrSignedOut) {
+		if err != nil {
+			return configError(err)
+		}
+		return clierr.New("conflict", clierr.ExitOther, "the output directory already holds a login", "choose another --out; no key or login was replaced")
+	}
+	cfg, err := inv.agentGateway(st, out)
+	if err != nil {
+		return err
+	}
+	cfg.TLSBindingOnly = cfg.TLSBindingOnly || inv.flag("tls_binding_only")
+	hc, identity, disc, err := inv.loginTrust(ctx, cfg, cfg.Gateway)
+	if err != nil {
+		return err
+	}
+	cfg.GatewayIdentity = identity
+	if err := out.Save(cfg); err != nil {
+		return configError(err)
+	}
+	ks := config.ChooseKeystore(out, inv.env.Getenv)
+	key, _, err := config.LoadOrCreateKey(ks)
+	if err != nil {
+		return configError(err)
+	}
+	client, err := kelso.New(kelso.Config{BaseURL: cfg.Gateway, HTTPClient: hc, Key: key, Tokens: out.Tokens(), ClientID: cfg.ClientID, Now: inv.env.Now, UserAgent: "kelso-cli/" + Version, ClientName: "cli"})
+	if err != nil {
+		return err
+	}
+	pending, err := out.LoadPairing()
+	if err != nil {
+		return configError(err)
+	}
+	if pending != nil && (pending.Gateway != cfg.Gateway || pending.Name != inv.str("name") || pending.Connection != inv.str("connection") || pending.JKT != key.Thumbprint()) {
+		return clierr.New("conflict", clierr.ExitDenied, "the directory has another pending pairing", "rerun its original command, or choose another --out")
+	}
+	if pending == nil || !inv.env.Now().Before(pending.ExpiresAt) {
+		machine, err := os.Hostname()
+		if err != nil {
+			return err
+		}
+		da, err := client.StartAgentPairing(ctx, inv.str("name"), machine, inv.str("connection"))
+		if err != nil {
+			return err
+		}
+		pending = &config.PendingPairing{Gateway: cfg.Gateway, Name: inv.str("name"), Connection: inv.str("connection"), Machine: machine, JKT: key.Thumbprint(), Authorization: *da, ExpiresAt: inv.env.Now().Add(time.Duration(da.ExpiresIn) * time.Second)}
+		if err := out.SavePairing(pending); err != nil {
+			return configError(err)
+		}
+	}
+	target := pending.Authorization.VerificationURI
+	if !sameOrigin(target, cfg.Gateway) {
+		return clierr.New("gateway_mismatch", clierr.ExitDenied, "the gateway sent a pairing page on another origin", "do not pair")
+	}
+	inv.note("Pair agent %s on machine %s.", strconv.Quote(output.Clean(pending.Name)), strconv.Quote(output.Clean(pending.Machine)))
+	inv.note("Compare this key fingerprint in the browser: %s", pending.JKT)
+	inv.note("Confirm code %s at %s. If you did not run this command, choose This wasn't me.", output.Clean(pending.Authorization.UserCode), output.Clean(target))
+	if !inv.flag("no_browser") && inv.env.OpenURL != nil && inv.env.StdoutTTY {
+		_ = inv.env.OpenURL(target)
+	}
+	remaining := pending.Authorization
+	remaining.ExpiresIn = int(pending.ExpiresAt.Sub(inv.env.Now()) / time.Second)
+	if err := client.PollDeviceToken(ctx, &remaining, inv.env.Sleep); err != nil {
+		if errors.Is(err, kelso.ErrDeviceDenied) || errors.Is(err, kelso.ErrDeviceExpired) {
+			_ = out.RemovePairing()
+		}
+		inv.note("Rerun the same command to resume. If collection finished but saving failed, inspect Devices in kelso and end the agent there before pairing again.")
+		return err
+	}
+	me, err := client.API().GetMeWithResponse(ctx)
+	if err := check(me, err, http.StatusOK); err != nil {
+		return err
+	}
+	if me.JSON200.Kind != api.MeKindAgent {
+		_ = client.Revoke(ctx)
+		_ = out.Tokens().Update(ctx, func(*kelso.Tokens) (*kelso.Tokens, error) { return nil, nil })
+		return clierr.New("gateway_mismatch", clierr.ExitDenied, "the gateway did not issue an agent login", "no personal login is kept in the agent's directory")
+	}
+	if err := inv.pinAfterLogin(ctx, out, cfg, disc, me.JSON200.Workspace); err != nil {
+		return err
+	}
+	if err := out.RemovePairing(); err != nil {
+		return configError(err)
+	}
+	inv.note("Agent %s has its own key and login in %s. End it on Devices in kelso, or with kelso agent remove from your personal CLI.", output.Clean(me.JSON200.Principal), output.Clean(dir))
+	inv.offerAgentMCPClients(ctx, dir)
+	return inv.print(map[string]any{"agent": me.JSON200.Principal, "config_dir": dir, "gateway": cfg.Gateway}, nil)
+}
+
+// A client entry contains only this agent's directory, never the person's login. Print both commands even without a terminal.
+func (inv *invocation) offerAgentMCPClients(ctx context.Context, dir string) {
+	machine := inv.env.mcpClients
+	if machine == nil {
+		machine = localMCPClients{}
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		executable = "kelso"
+	}
+	commands := [][]string{{"claude", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--transport", "stdio", "--", executable, "mcp"}, {"codex", "mcp", "add", "kelso", "--env", "KELSO_CONFIG_DIR=" + dir, "--", executable, "mcp"}}
+	installed := [][]string{}
+	for _, command := range commands {
+		inv.note("%s", shellJoin(command))
+		if path, err := machine.LookPath(command[0]); err == nil {
+			installed = append(installed, append([]string{path}, command[1:]...))
+		}
+	}
+	if !inv.interactive() || inv.flag("no_prompts") || len(installed) == 0 {
+		return
+	}
+	names := []string{}
+	for _, command := range installed {
+		names = append(names, filepath.Base(command[0]))
+	}
+	inv.note("Run the shown commands for %s? This may replace an existing entry named kelso in these clients. (yes or no) [no]", strings.Join(names, ", "))
+	answer, err := readLineContext(ctx, inv.env.Stdin)
+	if err != nil || !strings.EqualFold(strings.TrimSpace(answer), "yes") {
+		return
+	}
+	for _, command := range installed {
+		if err := machine.Run(ctx, command); err != nil {
+			inv.note("Client setup did not finish for %s; use its printed command, with another entry name if needed.", filepath.Base(command[0]))
+		}
+	}
+}

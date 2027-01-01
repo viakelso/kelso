@@ -102,7 +102,7 @@ func (a *as) serve(w http.ResponseWriter, r *http.Request) {
 		if c := claims(a.t, r.Header.Get("DPoP")); c["htu"] != a.srv.URL+"/oauth2/device_authorization" || c["htm"] != http.MethodPost {
 			a.t.Errorf("device authorization proof htu %v htm %v", c["htu"], c["htm"])
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "dc", "user_code": "ABCD-EFGH", "verification_uri": a.srv.URL + "/device", "expires_in": 600, "interval": 5})
+		_ = json.NewEncoder(w).Encode(map[string]any{"agent_pairing": r.Form.Get("agent_name") != "", "device_code": "dc", "user_code": "ABCD-EFGH", "verification_uri": a.srv.URL + "/device", "expires_in": 600, "interval": 5})
 	case "/oauth2/token":
 		_ = r.ParseForm()
 		if r.Header.Get("DPoP") == "" {

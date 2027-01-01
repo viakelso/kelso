@@ -745,3 +745,25 @@ test("a container address is what the gateway saw, not a device identity", async
   await expect(request.getByTestId("address-hint")).toContainText("Confirm only a code you just started yourself");
   await axe(page, "a device request seen through a container");
 });
+
+// A read-only edit of a paired agent must keep its own-account selector, rather than silently widening to shared accounts.
+test("changing a paired agent to read-only preserves personal reach", async ({ signedIn: page, mockLog }) => {
+  await page.route("**/v1/agents/*/limits", async (r) => {
+    if (r.request().method() !== "GET") return r.fallback();
+    const response = await r.fetch();
+    const now = await response.json();
+    delete now.connections;
+    delete now.may;
+    await r.fulfill({ response, json: { ...now, personal_only: true, read_only: false } });
+  });
+  await go(page, "/devices");
+  const card = page.getByTestId("signed-in").filter({ hasText: "triage" });
+  await card.getByRole("button", { name: "Change what triage may do" }).click();
+  const form = card.getByTestId("agent-limits");
+  await expect(form.getByRole("radio", { name: "All of my own accounts, later ones too" })).toBeChecked();
+  await form.getByRole("radio", { name: "only read", exact: true }).check();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toBeHidden();
+  const put = (await mockLog()).log.findLast((x) => x.method === "PUT" && x.path.endsWith("/limits"));
+  expect(JSON.parse(put!.requestBody)).toEqual({ read_only: true, personal_only: true });
+});

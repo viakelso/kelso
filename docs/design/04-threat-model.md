@@ -741,3 +741,13 @@ remains with the encrypted credential. Staged product consent without an OAuth a
 and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
 guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
+
+### Agent pairing codes
+
+A pairing code does not establish who ran the command. The person must compare requester-chosen name and machine,
+the reserved agent id and the key fingerprint with their own terminal before confirming. The page labels names as
+somebody else's text and offers denial without a passkey. Its default reaches only that person's own accounts;
+shared or other people's accounts require a separate choice. One confirmation binds the exact choice and gateway
+review. The code is short-lived, collected once and bound to the initiating key. Pairing never creates a personal
+CLI login or transfers a person's key to the agent. Other processes under the same OS user can read the agent's
+login directory: use another OS user or a sandbox when that separation is required.
