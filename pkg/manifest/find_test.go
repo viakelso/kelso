@@ -99,9 +99,9 @@ func TestFindRejectsUnfaithfulAnswers(t *testing.T) {
 		`{"ok":true,"list":{"items":null}}`,
 		`{"ok":true,"list":{"items":{}}}`,
 		`{"ok":true,"list":{"items":[7]}}`,
-		`{"ok":true,"list":{"items":[{"id":"A","at":1}]}}`,
+		`{"ok":true,"list":{"items":[{"at":1}]}}`,
 		`{"ok":true,"list":{"items":[{"id":"A","at":{},"text":"x"}]}}`,
-		`{"ok":true,"list":{"items":[{"id":"A","at":1,"text":7}]}}`,
+		`{"ok":true,"list":{"items":[{"id":7,"at":1,"text":"x"}]}}`,
 		`{"ok":true,"list":{"items":[]},"error":{"text":"private"}}`,
 		`{"ok":true,"list":{"items":[]},"page":7}`,
 		`{"ok":true,"list":{"items":[]},"page":{"next":null}}`,
@@ -146,4 +146,29 @@ func FuzzFindAnswer(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Identification by ID needs no text; matching an unknown copy at its time needs its digest comparison.
+func TestFindNeedsTextOnlyForAPossibleCopy(t *testing.T) {
+	f := scheduledFind()
+	for _, c := range []struct {
+		body   string
+		wanted Wanted
+		want   string
+	}{
+		{`{"list":{"items":[{"id":"A","at":1}]}}`, Wanted{ID: "A"}, `{"list":{"items":[{"id":"A","at":1}]}}`},
+		{`{"list":{"items":[{"id":"B"},{"id":"A","at":1,"future":{}}]}}`, Wanted{ID: "A"}, `{"list":{"items":[{"id":"A","at":1}]}}`},
+		{`{"list":{"items":[{"id":"B","at":1}]}}`, Wanted{ID: "A", At: 2, Digest: TextDigest("copy")}, `{"list":{"items":[]}}`},
+		{`{"list":{"items":[{"id":"A","at":2}]}}`, Wanted{ID: "A", At: 2, Digest: TextDigest("copy")}, `{"list":{"items":[{"id":"A","at":2}]}}`},
+	} {
+		got := f.Answer([]byte(c.body), c.wanted)
+		if got == nil || string(got) != canon(t, c.want) {
+			t.Errorf("projection %s, want %s", got, c.want)
+		}
+	}
+	for _, body := range []string{`{"list":{"items":[{"id":"B","at":2}]}}`, `{"list":{"items":[{"id":"B","at":2,"text":7}]}}`, `{"list":{"items":[{"id":"B"}]}}`} {
+		if got := f.Answer([]byte(body), Wanted{ID: "A", At: 2, Digest: TextDigest("copy")}); got != nil {
+			t.Errorf("ambiguous copy: %s", got)
+		}
+	}
 }

@@ -768,16 +768,18 @@ func TestANoticeOfAnEndedDraftSaysWhatIsKnown(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name        string
-		gone        bool
-		missingCopy bool
-		pending     bool
-		cursorSize  int
-		says, not   string
-		titleSays   string
-		titleSaysN  string
+		name         string
+		gone         bool
+		missingCopy  bool
+		pending      bool
+		cursorSize   int
+		optionalText bool
+		says, not    string
+		titleSays    string
+		titleSaysN   string
 	}{
 		{name: "deleted", says: "Nothing was posted", not: "may have been posted", titleSays: "deleted", titleSaysN: "no longer scheduled"},
+		{name: "optional text omitted", optionalText: true, says: "Nothing was posted", not: "not known", titleSays: "deleted", titleSaysN: "no longer scheduled"},
 		{name: "both parts deleted", pending: true, says: "Nothing was posted", not: "not known", titleSays: "deleted", titleSaysN: "no longer scheduled"},
 		{name: "cursor of 1025 bytes", cursorSize: 1025, says: "Nothing was posted", not: "not known", titleSays: "deleted", titleSaysN: "no longer scheduled"},
 		{name: "cursor of 2048 bytes", cursorSize: 2048, says: "Nothing was posted", not: "not known", titleSays: "deleted", titleSaysN: "no longer scheduled"},
@@ -792,6 +794,17 @@ func TestANoticeOfAnEndedDraftSaysWhatIsKnown(t *testing.T) {
 			pages := 0
 			broker := finding(m, "slack.draft.discard", func(req core.ExecRequest) (core.ExecResult, error) {
 				res, err := base(req)
+				if c.optionalText && req.Exec.GetHttp().GetMethod() == "GET" {
+					var doc map[string]any
+					if err := json.Unmarshal(res.Body, &doc); err != nil {
+						t.Fatal(err)
+					}
+					for _, item := range doc["scheduled_messages"].([]any) {
+						delete(item.(map[string]any), "text")
+					}
+					doc["future"] = map[string]any{"nested": true}
+					res.Body, _ = json.Marshal(doc)
+				}
 				if c.cursorSize != 0 && req.Exec.GetHttp().GetMethod() == "GET" {
 					pages++
 					if pages == 1 {
@@ -893,17 +906,18 @@ func TestKeeperRetriesAnUnfaithfulDraftPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{
-		"list is a string":          `{"ok":true,"scheduled_messages":"private response"}`,
-		"list is null":              `{"ok":true,"scheduled_messages":null}`,
-		"list is missing":           `{"ok":true}`,
-		"item is not an object":     `{"ok":true,"scheduled_messages":["private response"]}`,
-		"item has no id":            `{"ok":true,"scheduled_messages":[{"text":"private response","post_at":1}]}`,
-		"trailing garbage":          `{"ok":true,"scheduled_messages":[]}private response`,
-		"trailing document":         `{"ok":true,"scheduled_messages":[]}{"text":"private response"}`,
-		"cursor is too long":        `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":"` + strings.Repeat("x", 2049) + `"}}`,
-		"cursor is an object":       `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":{"text":"private response"}}}`,
-		"metadata is not an object": `{"ok":true,"scheduled_messages":[],"response_metadata":"private response"}`,
-		"service error":             `{"ok":false,"error":"ratelimited"}`,
+		"list is a string":           `{"ok":true,"scheduled_messages":"private response"}`,
+		"list is null":               `{"ok":true,"scheduled_messages":null}`,
+		"list is missing":            `{"ok":true}`,
+		"item is not an object":      `{"ok":true,"scheduled_messages":["private response"]}`,
+		"possible copy without text": `{"ok":true,"scheduled_messages":[{"id":"Q2","channel_id":"C0KELSOGEN","post_at":1799452800}]}`,
+		"item has no id":             `{"ok":true,"scheduled_messages":[{"text":"private response","post_at":1}]}`,
+		"trailing garbage":           `{"ok":true,"scheduled_messages":[]}private response`,
+		"trailing document":          `{"ok":true,"scheduled_messages":[]}{"text":"private response"}`,
+		"cursor is too long":         `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":"` + strings.Repeat("x", 2049) + `"}}`,
+		"cursor is an object":        `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":{"text":"private response"}}}`,
+		"metadata is not an object":  `{"ok":true,"scheduled_messages":[],"response_metadata":"private response"}`,
+		"service error":              `{"ok":false,"error":"ratelimited"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorldReg(t, "slack", nil, reg)
@@ -920,7 +934,7 @@ func TestKeeperRetriesAnUnfaithfulDraftPage(t *testing.T) {
 				return res, err
 			})
 			at := time.Now().Add(5 * 24 * time.Hour).Truncate(time.Second)
-			in, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": "Q1", "posts_at": at.UTC().Format(time.RFC3339), "digest": slack.TextDigest("Draft one")})
+			in, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": "Q1", "posts_at": at.UTC().Format(time.RFC3339), "pending_at": "2027-01-09T00:00:00Z", "digest": slack.TextDigest("Draft one")})
 			kept := &keeps{items: map[string]store.KeptPutParams{"slack.draft.renew/Q1": {Op: "slack.draft.renew", Item: "Q1", Input: in}}}
 			w.p = w.with(func(cfg *pipeline.Config) { cfg.Keeps = kept })
 			items := &retryItem{oneItem: oneItem{it: store.KeptItem{WorkspaceID: string(w.wsp), ConnectionID: string(w.conn.Ref.ID), Op: "slack.draft.renew", Item: "Q1", Input: in, RenewAt: time.Now(), ActsAt: &at, Chain: []string{string(w.user)}}}}
@@ -941,8 +955,8 @@ func TestKeeperRetriesAnUnfaithfulDraftPage(t *testing.T) {
 			if items.failed != 2 || items.dropped || calls != 2 || len(kept.ids()) != 1 || !items.it.NextTry.After(time.Now()) {
 				t.Fatalf("failed %d, dropped %v, calls %d, kept %v, next %s", items.failed, items.dropped, calls, kept.ids(), items.it.NextTry)
 			}
-			if len(notices) == 0 {
-				t.Fatal("no failed-deletion notice")
+			if len(notices) != 1 {
+				t.Fatalf("failed-deletion notices: %d, want 1", len(notices))
 			}
 			n := notices[0]
 			text := (notify.Notification{Kind: notify.KindKeepFailing, Keep: &n}).Body()

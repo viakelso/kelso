@@ -310,7 +310,8 @@ runs no connector code, so a watch kind is data only:
   code or the next page's cursor. Lint refuses such an op that reads without `find`, a `find` anywhere else, and one that
   would show the text. A response must be one whole JSON document with a valid list of items; fields needed for
   completeness, including cursors up to 2,048 bytes, are kept faithfully. Otherwise the response is an error without
-  its original body, and cleanup remains retryable;
+  its original body, and cleanup remains retryable. Optional item fields do not prevent cleanup when the item can
+  already be identified or excluded by its id or time. Text is required only for a possible copy compared by digest;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.

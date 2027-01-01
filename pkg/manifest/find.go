@@ -86,21 +86,34 @@ func (f *Find) Answer(body []byte, w Wanted) []byte {
 				return nil
 			}
 			id, _ := pointerAt(it, f.ID)
-			at, _ := pointerAt(it, f.At)
-			text, _ := pointerAt(it, f.Text)
 			name, isID := id.(string)
-			words, isText := text.(string)
-			// Every item must be matchable: an unreadable item may be the wanted draft or its pending copy.
-			if !isID || name == "" || !isText {
+			if !isID || name == "" {
 				return nil
 			}
-			switch at.(type) {
-			case string, json.Number:
-			default:
-				return nil
+			match := w.ID != "" && name == w.ID
+			if match || w.At != 0 {
+				at, _ := pointerAt(it, f.At)
+				switch at.(type) {
+				case string, json.Number:
+				default:
+					return nil
+				}
+				seconds, err := strconv.ParseInt(fmt.Sprint(at), 10, 64)
+				if err != nil {
+					return nil
+				}
+				if !match && seconds == w.At {
+					text, _ := pointerAt(it, f.Text)
+					words, ok := text.(string)
+					// A candidate at the pending time cannot be ruled out without its text; other items need none.
+					if !ok {
+						return nil
+					}
+					match = TextDigest(words) == w.Digest
+				}
 			}
-			if _, err := strconv.ParseInt(fmt.Sprint(at), 10, 64); err != nil {
-				return nil
+			if !match {
+				continue
 			}
 			shown, ok := only(it, f.Show)
 			if !ok {
@@ -111,9 +124,7 @@ func (f *Find) Answer(body []byte, w Wanted) []byte {
 					return nil
 				}
 			}
-			if w.ID != "" && name == w.ID || w.At != 0 && fmt.Sprint(at) == fmt.Sprint(w.At) && TextDigest(words) == w.Digest {
-				found = append(found, shown)
-			}
+			found = append(found, shown)
 		}
 		put(out, f.Items, found)
 	}
