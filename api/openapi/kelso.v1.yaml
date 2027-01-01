@@ -7982,7 +7982,7 @@ components:
         scope: { type: string }
         client_assertion: { type: string }
         client_assertion_type: { type: string }
-        assertion: { type: string, maxLength: 8192, description: "The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet." }
+        assertion: { type: string, maxLength: 8192, description: "The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json)." }
         kelso_constraints: { type: string, description: "JSON constraints (connections, may, ops, ttl, ip_allow). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused. may says what may be done on some of these connections, as ConnectionRights; it can only take away from what the caller may do." }
         kelso_session:
           type: string
@@ -13105,8 +13105,7 @@ components:
       required: [id, external_id, stated_by]
       description: >-
         The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso,
-        and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not
-        built yet.
+        and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
       properties:
         id: { type: string, description: The user's kelso id (usr_…). }
         external_id: { $ref: "#/components/schemas/ManagedExternalId" }

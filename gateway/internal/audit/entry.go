@@ -309,6 +309,15 @@ func (l *Log) Append(ctx context.Context, q *store.Queries, e core.AuditEntry) e
 	if q == nil {
 		return ErrNoQueries
 	}
+	if p, ok := core.PrincipalFrom(ctx); ok && p.Workspace == e.Workspace && p.ActingUser != nil {
+		e.Fields = maps.Clone(e.Fields)
+		if e.Fields == nil {
+			e.Fields = map[string]any{}
+		}
+		if _, set := e.Fields["acting_user"]; !set {
+			e.Fields["acting_user"] = p.ActingUser
+		}
+	}
 	if via, ok := core.AdminViaFrom(ctx); ok {
 		// An admin change made by a change set or in setup mode names it (30 Agent-driven setup).
 		f := maps.Clone(e.Fields)

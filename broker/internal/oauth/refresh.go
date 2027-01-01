@@ -307,7 +307,7 @@ func (m *Manager) Refresh(ctx context.Context, con, slot string, seen uint32) (s
 	if err != nil {
 		return store.Credential{}, ErrRefused
 	}
-	nc := store.Credential{Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: store.NewSecret(secret), ExpiresAt: is.expires,
+	nc := store.Credential{Identity: cur.Identity, Connection: con, Slot: slot, Kind: store.KindOAuth2, Secret: store.NewSecret(secret), ExpiresAt: is.expires,
 		Scopes: scopes, ClientID: cur.ClientID, Variant: cur.Variant, Generation: cur.Generation}
 	nc.App, nc.Consents = renewedApp(cur, is.app)
 	nc.Consents = renewedScopes(nc.Consents, scopes, ownScopes(mf.Manifest, old.Client))

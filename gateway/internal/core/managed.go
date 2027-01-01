@@ -38,8 +38,10 @@ type Standing struct {
 	// Narrowings counts the changes that took something out of the app's ceiling.
 	Narrowings int64
 	// Ceiling is the app's as it is now, set whenever App is.
-	Ceiling *AppCeiling
-	ActKids []string // the app's act keys that work
+	Ceiling        *AppCeiling
+	Automation     AppAutomation
+	MintTaintFloor Taint
+	ActKids        []string // the app's act keys that work
 	// History is the database's, by this side, and the one the gateway started with.
 	History string
 }

@@ -40,9 +40,14 @@ func target(t *testing.T, without ...string) (*fake.Gateway, managed.Target) {
 
 func targetFor(t *testing.T, returnURL string, without ...string) (*fake.Gateway, managed.Target) {
 	t.Helper()
+	return targetForActID(t, returnURL, "other-act", without...)
+}
+
+func targetForActID(t *testing.T, returnURL, otherKid string, without ...string) (*fake.Gateway, managed.Target) {
+	t.Helper()
 	app := managed.Credentials{ClientID: "app_" + strings.Repeat("a", 26), Manage: newKey(t, "manage-1", "ES256"),
 		Act: newKey(t, "act-1", "EdDSA"), Spare: newKey(t, "act-2", "ES256")}
-	other := managed.Credentials{ClientID: "app_" + strings.Repeat("b", 26), Manage: newKey(t, "other-manage", "EdDSA"), Act: newKey(t, "other-act", "EdDSA")}
+	other := managed.Credentials{ClientID: "app_" + strings.Repeat("b", 26), Manage: newKey(t, "other-manage", "EdDSA"), Act: newKey(t, otherKid, "EdDSA")}
 	g, s, err := fake.Start("", fake.Options{Without: without, Apps: []fake.App{
 		{ClientID: app.ClientID, Manage: []managed.JWK{app.Manage.Public}, Act: []managed.JWK{app.Act.Public, app.Spare.Public}, ReturnURLs: []string{returnURL}},
 		{ClientID: other.ClientID, Manage: []managed.JWK{other.Manage.Public}, Act: []managed.JWK{other.Act.Public}, ReturnURLs: []string{returnURL}},
@@ -151,6 +156,29 @@ func TestRefusalsAreTheDesigns(t *testing.T) {
 func TestFakePassesManagement(t *testing.T) {
 	_, tg := target(t)
 	findings, err := managed.Management(t.Context(), tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		t.Error(f)
+	}
+}
+
+func TestFakePassesAssertions(t *testing.T) {
+	_, tg := target(t)
+	findings, err := managed.Assertions(t.Context(), tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		t.Error(f)
+	}
+}
+
+// Key ids are app-local: a foreign signature with our kid must be refused as a bad signature, not an unknown kid.
+func TestFakePassesAssertionsWithAppLocalKeyIDs(t *testing.T) {
+	_, tg := targetForActID(t, returnURL, "act-1")
+	findings, err := managed.Assertions(t.Context(), tg)
 	if err != nil {
 		t.Fatal(err)
 	}

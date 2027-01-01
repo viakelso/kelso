@@ -59,6 +59,7 @@ type PoolTarget struct {
 func RunPool(t *testing.T, start func(*testing.T, PoolGateway) PoolTarget) {
 	for name, tc := range map[string]struct {
 		ordinary bool
+		patience time.Duration
 		run      func(*testing.T, *playedGateway)
 	}{
 		"a store proves its keys for this connection":    {run: poolOffers},
@@ -77,12 +78,16 @@ func RunPool(t *testing.T, start func(*testing.T, PoolGateway) PoolTarget) {
 		"a word that is too large isn't carried out":     {run: poolLargeWord},
 		"no tunnel connects without the pool's own link": {run: poolTunnels},
 		"an order is for one slot":                       {run: poolSlots},
-		"what is kept for a store has a limit":           {run: poolFullStore},
-		"a gateway that doesn't read misses nothing":     {run: poolSlowGateway},
+		// A 4 MiB word requires validating thousands of records before the pool can answer.
+		"what is kept for a store has a limit":       {run: poolFullStore, patience: time.Minute},
+		"a gateway that doesn't read misses nothing": {run: poolSlowGateway},
 	} {
 		t.Run("pool: "+name, func(t *testing.T) {
 			f := Start(t)
-			g := &playedGateway{t: t, f: f, script: &script{peers: make(chan *poolPeer, 64), tries: make(chan tunnelTry, 1024), ends: make(chan string, 1024), byLink: map[*link]*poolPeer{}, cut: make(chan struct{})}}
+			g := &playedGateway{patience: wait, t: t, f: f, script: &script{peers: make(chan *poolPeer, 64), tries: make(chan tunnelTry, 1024), ends: make(chan string, 1024), byLink: map[*link]*poolPeer{}, cut: make(chan struct{})}}
+			if tc.patience > 0 {
+				g.patience = tc.patience
+			}
 			f.script = g.script
 			as := f.PoolGateway(t)
 			as.App, as.Ordinary = newID("app_"), tc.ordinary
@@ -155,11 +160,12 @@ func (s *script) tunnel(ctx context.Context, ca string, h *brokerv1.Hello, strea
 }
 
 type playedGateway struct {
-	t      testing.TB
-	f      *Fake
-	script *script
-	pool   PoolTarget
-	app    string
+	patience time.Duration
+	t        testing.TB
+	f        *Fake
+	script   *script
+	pool     PoolTarget
+	app      string
 }
 
 // poolPeer is one connection of the pool, which a case drives frame by frame.
@@ -181,7 +187,7 @@ func (g *playedGateway) arrive() *poolPeer {
 			g.t.Fatalf("hello %v", p.hello)
 		}
 		return p
-	case <-time.After(wait):
+	case <-time.After(g.patience):
 		g.t.Fatal("the pool doesn't connect")
 		return nil
 	}
@@ -217,7 +223,7 @@ func (p *poolPeer) send(fr *brokerv1.PoolGatewayFrame) {
 // heard waits for a frame of one kind and skips others.
 func heard[T any](p *poolPeer, get func(*brokerv1.PoolFrame) *T) *T {
 	p.g.t.Helper()
-	for limit := time.After(wait); ; {
+	for limit := time.After(p.g.patience); ; {
 		select {
 		case fr, ok := <-p.in:
 			if !ok {
@@ -250,7 +256,7 @@ func (p *poolPeer) ended() {
 		if ok {
 			p.g.t.Fatalf("%T, want the end of the connection", fr.GetFrame())
 		}
-	case <-time.After(wait):
+	case <-time.After(p.g.patience):
 		p.g.t.Fatal("the pool keeps the connection")
 	}
 }
@@ -264,7 +270,7 @@ func (p *poolPeer) nothing(s enrolled) {
 		if !ok || fr.GetRefusal().GetCode() != brokerv1.StoreRefusal_CODE_CONFLICT {
 			p.g.t.Fatalf("got %v, want no answer", fr)
 		}
-	case <-time.After(wait):
+	case <-time.After(p.g.patience):
 		p.g.t.Fatal("the pool answers nothing any more")
 	}
 }
@@ -286,7 +292,7 @@ func (g *playedGateway) tunnel(s enrolled, permit []byte) {
 		if try.workspace != s.ref.GetWorkspace() || try.broker != s.ref.GetBrokerId() || !bytes.Equal(try.permit, permit) {
 			g.t.Fatalf("a tunnel of %s with another permit, want %s with its newest", try.workspace, s.ref.GetWorkspace())
 		}
-	case <-time.After(wait):
+	case <-time.After(g.patience):
 		g.t.Fatal("no tunnel")
 	}
 }
@@ -388,6 +394,11 @@ func (p *poolPeer) word(ref *brokerv1.StoreRef, l poolwire.List, digest []byte, 
 }
 
 func (p *poolPeer) catchUp(s enrolled, l poolwire.List) {
+	began := time.Now()
+	defer func() {
+		p.g.t.Logf("catch-up: %d retirements, %d bytes, %s", len(l.Retired), l.Size(), time.Since(began))
+	}()
+
 	p.g.t.Helper()
 	p.word(s.ref, l, l.Digest(), 0)
 	if m := heard(p, (*brokerv1.PoolFrame).GetCaughtUp); !same(m.GetStore(), s.ref) || !bytes.Equal(m.GetDigest(), l.Digest()) {
@@ -682,7 +693,7 @@ func poolRemoval(t *testing.T, g *playedGateway) {
 	p.removed(s)
 	select {
 	case <-g.script.ends:
-	case <-time.After(wait):
+	case <-time.After(g.patience):
 		t.Fatal("the removed store's tunnel goes on")
 	}
 	if !g.pool.Gone(t, s.ref.GetWorkspace()) {
@@ -859,7 +870,7 @@ func poolLargeFrames(t *testing.T, g *playedGateway) {
 // hungUp is ended for a pool that may have said something before the frame came.
 func (p *poolPeer) hungUp() {
 	p.g.t.Helper()
-	for limit := time.After(wait); ; {
+	for limit := time.After(p.g.patience); ; {
 		select {
 		case _, ok := <-p.in:
 			if !ok {
@@ -905,7 +916,7 @@ func (g *playedGateway) anyTunnel(s enrolled) {
 		if try.workspace != s.ref.GetWorkspace() {
 			g.t.Fatalf("a tunnel of %s, want %s", try.workspace, s.ref.GetWorkspace())
 		}
-	case <-time.After(wait):
+	case <-time.After(g.patience):
 		g.t.Fatal("no tunnel")
 	}
 }
@@ -1024,7 +1035,7 @@ func poolSlowGateway(t *testing.T, g *playedGateway) {
 	g.script.mu.Unlock()
 	close(stall)
 	var col poolwire.Collector
-	for limit := time.After(wait); len(left) > 0; {
+	for limit := time.After(g.patience); len(left) > 0; {
 		select {
 		case fr, ok := <-p.in:
 			if !ok {

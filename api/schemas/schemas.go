@@ -19,7 +19,7 @@ var EventV1 []byte
 var LatencyClasses []byte
 
 // UserAssertionV1 is the JSON Schema of the assertion a managing app signs for a user, as {header, claims}
-// (docs/design/37-managed-workspaces.md, Acting for a user; not built yet).
+// (docs/design/37-managed-workspaces.md, Acting for a user).
 //
 //go:embed user-assertion.v1.json
 var UserAssertionV1 []byte

@@ -370,6 +370,7 @@ func (s *Service) redecide(ctx context.Context, rec record, held sealedInput, no
 			return d, core.Decision{}, refuseRun(code, "re-decision: the requester is no longer valid ("+code+")", err)
 		}
 		d.Principal.Roles, d.Principal.WebSession = roles, rec.ctx.WebSession
+		d.Principal.ActingUser = rec.ctx.ActingUser
 	}
 	if running != nil {
 		conn, err := running(ctx, d)

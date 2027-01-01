@@ -74,6 +74,8 @@ func TestWhatStaysOfAnEntry(t *testing.T) {
 				"result": m{"status": "ok", "http": 201., "answered": true, "last": "failed"}},
 			m{"chain": ids, "summary": "Comment on acme/api#4", "args_hash": hash, "decision": m{"rules": []any{"writes-ask"}, "floor": false},
 				"result": m{"ms": 4.}, "screening": m{"withheld": 1.}}},
+		{entry(core.AuditCall, "call.completed", m{"acting_user": m{"id": "usr_customer", "external_id": "customer-42", "stated_by": "app_product"}}),
+			m{"acting_user": m{"id": "usr_customer", "stated_by": "app_product"}}, m{"acting_user": m{"external_id": "customer-42"}}},
 		{entry(core.AuditCall, "call.failed", m{"call": "call_1", "op": "http.raw", "tier": "http", "http": m{"method": "GET", "path": "/customers/ada"},
 			"file":   m{"direction": "upload", "unfinished": true, "stage": "stg_1", "hosts": []any{"up.customer.example"}},
 			"result": m{"status": "failed", "http": 0}, "refusal": m{"code": "policy_denied", "broker": "host_denied", "step": "execute", "rule": "r"}}),

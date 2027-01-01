@@ -26,12 +26,13 @@ var bucketStageOutcomes = []byte("stage_outcomes")
 
 // StageBinding is fixed before a provider exchange. Workspace and app come from the store's enrolment.
 type StageBinding struct {
-	Session       string `cbor:"session"`
-	Connection    string `cbor:"connection"`
-	Slot          string `cbor:"slot"`
-	Owner         string `cbor:"owner"`
-	Reconnect     string `cbor:"reconnect,omitempty"`
-	Authorization string `cbor:"authorization,omitempty"`
+	Session       string   `cbor:"session"`
+	Connection    string   `cbor:"connection"`
+	Slot          string   `cbor:"slot"`
+	Owner         string   `cbor:"owner"`
+	Reconnect     string   `cbor:"reconnect,omitempty"`
+	Authorization string   `cbor:"authorization,omitempty"`
+	Scopes        []string `cbor:"scopes,omitempty"`
 }
 
 // StageOutcome outlives the credential. Account metadata is read from the living connection, never kept here.
@@ -160,7 +161,7 @@ func (t *Tx) putStagePending(p stagePending) error {
 }
 
 // BeginStage assigns one generation per session in the same transaction as its immutable binding.
-// A duplicate pending session must have exactly the same binding and deadline.
+// A duplicate returns the original decision and cannot renew its deadline.
 func (t *Tx) BeginStage(binding StageBinding, deadline int64) (StageOutcome, error) {
 	if err := t.stagingAllowed(); err != nil {
 		return StageOutcome{}, err
@@ -175,13 +176,6 @@ func (t *Tx) BeginStage(binding StageBinding, deadline int64) (StageOutcome, err
 	if ok {
 		if err := t.matchStageBinding(out, binding, out.Generation); err != nil {
 			return StageOutcome{}, err
-		}
-		p, pending, err := t.stagePending(binding.Session)
-		if err != nil {
-			return out, err
-		}
-		if pending && (p.Binding != binding || p.BeginDeadline != deadline) {
-			return out, ErrInvalid
 		}
 		return out, nil
 	}
@@ -280,6 +274,7 @@ func (t *Tx) PutStaged(binding StageBinding, generation uint64, sc *SealedCreden
 	p.Credential = &sc.row
 	p.Deadline = deadline
 	out.Status = "staged"
+	out.Code = ""
 	out.staged = true
 	if err := t.putStagePending(p); err != nil {
 		return out, err
@@ -306,7 +301,7 @@ func (t *Tx) EndStage(session string, generation uint64, code string) (StageOutc
 		code = "cancelled"
 	}
 	switch code {
-	case "cancelled", "expired", "superseded", "access_ended", "other_account", "already_connected", "account_busy", "account_limited", "binding_mismatch", "exchange_lost", "oauth_failed", "probe_failed":
+	case "cancelled", "expired", "superseded", "access_ended", "other_account", "already_connected", "account_busy", "account_limited", "binding_mismatch", "exchange_lost", "oauth_failed", "probe_failed", "oauth_failed:configuration", "oauth_failed:unavailable", "oauth_failed:rejected", "probe_failed:configuration", "probe_failed:unavailable", "probe_failed:rejected":
 	default:
 		return out, ErrInvalid
 	}
@@ -418,8 +413,10 @@ func (t *Tx) ActivateStaged(binding StageBinding, generation uint64, sc *SealedC
 	if err := t.rememberStage(p, canonical.ID, generation, true); err != nil {
 		return out, err
 	}
-	if err := t.IndexAccountAt(p.Account.Connector, p.Account.Instance, p.Account.ID, canonical.ID); err != nil {
-		return out, err
+	if !slices.Contains(t.AccountHoldersAt(p.Account.Connector, p.Account.Instance, p.Account.ID), canonical.ID) {
+		if err := t.IndexAccountAt(p.Account.Connector, p.Account.Instance, p.Account.ID, canonical.ID); err != nil {
+			return out, err
+		}
 	}
 	if err := t.PutRecord(canonical); err != nil {
 		return out, err
@@ -479,7 +476,7 @@ func (t *Tx) pendingStages() ([]stagePending, error) {
 
 func (t *Tx) retireStages(con, slot string, upTo uint64) error {
 	pending, err := t.pendingStages()
-	if err != nil {
+	if err != nil || len(pending) == 0 {
 		return err
 	}
 	type accountOwner struct {

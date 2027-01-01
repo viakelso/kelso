@@ -19,6 +19,7 @@ import (
 	contract "viakelso.com/kelso/conformance/managed"
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
+	"viakelso.com/kelso/gateway/internal/brokerpools"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/jobs"
@@ -740,5 +741,120 @@ func TestManagedWorkspaceConnections(t *testing.T) {
 	if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = 'connection.removed'
 		AND entry || convert_from(content, 'UTF8')::jsonb @> jsonb_build_object('connection', $2::text, 'app', $3::text, 'with_kid', 'm1')`, wsp, cons[0], string(p.app.ID)); n != 1 {
 		t.Errorf("%d entries of the app's key for the disconnection", n)
+	}
+}
+
+// Enrolment and the last first-round completion each advance activation without periodic discovery.
+func TestManagedActivationWakesWithoutSearching(t *testing.T) {
+	for _, enrolLast := range []bool{true, false} {
+		t.Run(map[bool]string{true: "enrolment last", false: "readiness last"}[enrolLast], func(t *testing.T) {
+			home, _, _ := newSides(t)
+			p := newProduct(t, home)
+			fix := team.New(t, home.db)
+			fix.Exec(`DELETE FROM `+fix.Ident("workspace_directory")+` WHERE workspace_id <> $1`, string(home.cfg.Workspace))
+			rounds := make(chan struct{}, 8)
+			all := home.backgroundJobs(home.audit)
+			for i := range all {
+				if all[i].Name == managedJob {
+					all[i].FindEvery = time.Hour
+					run := all[i].Run
+					all[i].Run = func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+						next, err := run(ctx, wsp)
+						select {
+						case rounds <- struct{}{}:
+						default:
+						}
+						return next, err
+					}
+				}
+			}
+			gate := make(chan struct{})
+			if !enrolLast {
+				all = append(all, jobs.Job{Name: "activation gate", Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+					if wsp != home.cfg.Workspace {
+						select {
+						case <-gate:
+						case <-ctx.Done():
+							return 0, ctx.Err()
+						}
+					}
+					return 0, nil
+				}})
+			}
+			var err error
+			home.jobs, err = jobs.New(home.backgroundConfig(), all...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			home.managed.UseStores(home.hub, home.jobs)
+			ctx, stop := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); home.jobs.Run(ctx) }()
+			defer func() { stop(); <-done }()
+			until(t, "home first rounds", func() bool { return home.jobs.Ready(home.cfg.Workspace) == nil })
+			for len(rounds) > 0 {
+				<-rounds
+			}
+			fix.Exec(`INSERT INTO `+fix.Ident("broker_pools")+` (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status, id, identity_pub,sealing_pub,sas,created_at)
+    VALUES ('join_a',$1,'\x00','\x00',now(),'active','brk_pool','\x00','\x00','sas',now())`, string(home.cfg.Workspace))
+			a := p.send(p.token("m1"), http.MethodPost, "/v1/managed-workspaces", `{"external_id":"prompt"}`)
+			var w struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(a.body, &w); err != nil || a.code != http.StatusAccepted {
+				t.Fatalf("create: %d %s %v", a.code, a.body, err)
+			}
+			wsp := core.WorkspaceID(w.ID)
+			records := brokerpools.New(home.idn)
+			have, err := records.Store(t.Context(), wsp)
+			if err != nil || have == nil {
+				t.Fatalf("store: %+v %v", have, err)
+			}
+			fix.Exec(`INSERT INTO broker_groups (workspace_id,id,name,labels,auto_approve,required_assurance,created_at) VALUES ($1,'bgr_a','default','{}',false,'none',now())`, w.ID)
+			fix.Exec(`INSERT INTO brokers (workspace_id,id,group_id,identity_pub,sealing_pub,sealing_pub_sig,status,sas,join_token_id) VALUES ($1,'brk_a','bgr_a','\x00','\x00','\x00','active','sas',$2)`, w.ID, "enr_a")
+			if enrolLast {
+				until(t, "workspace first rounds", func() bool { return home.jobs.Ready(wsp) == nil })
+				// Consume the readiness wake before enrolment, so it cannot hide a missing enrolment wake.
+				select {
+				case <-rounds:
+				case <-time.After(5 * time.Second):
+					t.Fatal("readiness did not wake activation")
+				}
+
+			}
+			if !enrolLast {
+				until(t, "other first rounds before enrolment", func() bool {
+					var waiting *jobs.NotReady
+					return errors.As(home.jobs.Ready(wsp), &waiting) && waiting.Job == "activation gate"
+				})
+			}
+			if err := records.Bind(t.Context(), brokerpools.Offer{Workspace: wsp, Pool: "brk_pool", Broker: "brk_a", Enrolment: "enr_a", SealingPub: []byte{0}}, time.Now(), func(brokerpools.Store) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			if err := home.storeEnrolled(t.Context(), wsp); err != nil {
+				t.Fatal(err)
+			}
+			if !enrolLast {
+				until(t, "activation waiting for readiness", func() bool {
+					return fix.Count(`SELECT count(*) FROM `+fix.Ident("managed_workspaces")+` WHERE workspace_id=$1 AND waits_for_job='activation gate'`, w.ID) == 1
+				})
+				close(gate)
+			}
+			began := time.Now()
+			for {
+				got, _, err := home.managed.Get(t.Context(), core.ManagingCaller{App: p.app.ID, Kid: "m1"}, wsp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.State == "active" {
+					break
+				}
+				if time.Since(began) > 5*time.Second {
+					t.Fatalf("activation still %s after %s with discovery disabled", got.State, time.Since(began))
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			t.Logf("active after final prerequisite in %s", time.Since(began))
+		})
 	}
 }

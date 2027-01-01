@@ -197,6 +197,7 @@ type lineage struct {
 	follows  bool // it, or one above it, follows access bundles
 	scopes   []string
 	notAfter *time.Time // the earliest ceiling in the chain
+	floor    core.Taint // the managing app's live floor
 	now      time.Time  // when the chain was read, by the database's clock
 }
 
@@ -323,7 +324,7 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 		return nil, errRevoked
 	}
 	root := deref(rows[0].RootPrincipalID)
-	l := &lineage{wsp: wsp, fams: rows, root: core.PrincipalID(root), now: rows[0].Now}
+	l := &lineage{wsp: wsp, fams: rows, root: core.PrincipalID(root), now: rows[0].Now, floor: st.MintTaintFloor}
 	if !l.rooted(st) {
 		return nil, errRevoked
 	}
@@ -548,6 +549,13 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage,
 
 		ManagedEpoch: st.Epoch, ManagedNarrowings: st.Narrowings, Ceiling: st.Ceiling,
 		Derived: st.App != "" && len(l.fams) > 1, WithoutAgent: s.withoutAgent(l),
+	}
+	if l.asserted() {
+		external := l.fams[len(l.fams)-1].RootExternalID
+		if external == "" {
+			return core.Principal{}, core.CheckUnavailable(nil)
+		}
+		p.ActingUser = &core.ActingUser{ID: core.UserID(l.root), ExternalID: external, StatedBy: l.app()}
 	}
 	if leaf.AuthTime != nil {
 		p.AuthTime = *leaf.AuthTime
@@ -987,4 +995,9 @@ func stillFollowing(stored []byte, cur, next constraintSet) (constraintSet, erro
 // outsideAuthorization is the refusal of what the token's own limits leave out.
 func outsideAuthorization(detail string) *kelso.Error {
 	return &kelso.Error{Code: problem.PolicyDenied, Detail: detail, Layer: kelso.LayerAuthorization}
+}
+
+func (l *lineage) asserted() bool {
+	first := l.fams[len(l.fams)-1]
+	return deref(first.ManagedKid) != "" && first.AppID != nil && *first.AppID == first.Manager && first.PrincipalID == string(l.root)
 }

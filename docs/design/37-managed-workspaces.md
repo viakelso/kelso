@@ -13,7 +13,7 @@
 > A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too.
 > While the grace period of a deletion runs, it can be taken back as described. Afterwards the gateway
 > [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding), except that it doesn't end the
-> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Of the hourly limits only the one for destructions is in use, for deleting a workspace, removing a user and disconnecting an account. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. User assertions are not built yet.
+> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals and work keys are not built yet.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -22,7 +22,7 @@
 > [schema](../../api/schemas/managed-answers.v1.json) too. A gateway answers those that aren't built yet, tag
 > `not-built`, with `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
 > together, and there is a [fake gateway](../../conformance/managed/README.md) to build and test a product against, with
-> suites for the product and gateway. The management suite also runs against a real gateway and broker pool; passing it alone does not provide account connection. Discovery advertises `managed_workspaces` and a stable `history`, but neither `connect_sessions` nor `user_assertion_v1`.
+> suites for the product and gateway. The management and assertion suites also run against a real gateway and broker pool; passing them does not provide account connection. Discovery advertises `managed_workspaces`, `user_assertion_v1` and a stable `history`, but not `connect_sessions`.
 
 A product built on kelso gives each of its customers, a person or a team, a workspace. Their people connect accounts on
 a short page in the product's style and never sign up for kelso. The product then calls operations for them, through the
@@ -377,6 +377,8 @@ off. A false hit is enough, and so is one mail that a stranger wrote to cause it
 agents, one key for each task, and uses the user's own token only for what it writes and for what no stranger wrote. A
 way for the operator to clear this session's taint on purpose must exist before the first `automated` product goes
 live. It doesn't change the contract.
+
+**What is built today:** work keys are not implemented. A sent `kelso_work` is ignored, without a work-state answer. Each user has one logical reader session for their own tokens and one for all derived agents. These keep their accumulated taint and mark across new assertions, session expiry and closing, until that user is removed. An ended session starts a new one with the old state; its old tokens and waiting approvals stay ended. Several requests at once share the same work.
 
 **Without keys a product is safe but asks more.** Taint only gathers in the one session. After the first stranger's text
 all agents ask more and their opaque writes are refused, and that doesn't end while the user is active.
@@ -863,7 +865,7 @@ The pool store keeps staged ciphertext outside its live credential bucket. Ordin
 no path to it. Its transaction records the session binding before an exchange and keeps a compact secret-free outcome
 for the store's life: session, generation, status, code, canonical connection, whether it reconnected, and a digest of its immutable binding.
 The digest covers workspace, managing app, session, generation, owner, proposed connection, slot, reconnect target and
-authorization; it never includes account data. Every repeated action checks it, including after an attempt ended or a
+authorization and original requested scopes; it never includes account data. Every repeated action checks it, including after an attempt ended or a
 restored unknown generation was dropped; different data is `binding_mismatch`. Account id,
 label and scopes are not copied into that outcome. A repeat reads them from the living canonical connection, including
 when its credential has since been replaced. After access ends, it returns no account and says `access_ended`.
@@ -872,8 +874,8 @@ A measured batch of 100,000 cancelled-session outcomes, with 30-byte session ids
 in the BoltDB store, including page allocation. These small records have no count limit or age-based cleanup. Pending
 bindings and ciphertext, unlike the outcomes, go when the attempt ends.
 
-The store primitives are built; their staged OAuth/tunnel integration is not yet exposed.
-The additive staging protocol will be separately advertised as `staging_v1`. Its signed credential actions are
+The store and staged OAuth/tunnel handlers are built. A managed pool store with host-selected apps advertises
+`Hello.staging_protocol = 1` (`staging_v1`); ordinary brokers advertise zero. Its signed credential actions are
 `staging.begin`, `staging.stage`, `staging.activate` and `staging.drop`; an unknown action or absent protocol is refused.
 Ordinary OAuth actions do not activate a staged credential. The signed reference binds session, generation, proposed
 connection and slot; begin also fixes personal owner, optional explicit reconnect target and manifest authorization.
@@ -881,11 +883,20 @@ Workspace and managing app follow the authenticated store and immutable enrolmen
 The broker chooses the allowed OAuth app. The grant binds all effect-bearing fields by their canonical digest.
 
 The additive message names are `CredentialAction.staging` (`session`, `generation`, `connection`, `slot`) and
-`CredentialAction.staging_begin` (`owner`, `reconnect`, `authorization`); stage uses the existing callback fields.
-The grant's `staging_hash` covers the canonical dCBOR of those fields and the callback issuer, together with the existing
-OAuth state hash. `ExecResult.staging` carries `session`, `generation`, `status`, `code`, `deadline_ms`, `connection`,
+`CredentialAction.staging_begin` (`owner`, `reconnect`, `authorization`); both objects and the original outer `scopes`
+accompany every order unchanged. Stage uses the existing callback fields. The reference owns generation: it is zero
+on begin and equals the signed grant's `gen` afterwards; the old outer `generation` stays zero. A resolved default
+variant or scope list does not replace the original selector/scopes on retries.
+The grant's `staging_hash` is SHA-256 of canonical dCBOR of the `kelso.staging.v1` domain, the complete action binding,
+original scopes, callback issuer and hashes of callback state/code (`grant.StagingHash`). The existing `sh` also binds
+OAuth state on stage. `stagingwire.Hash` and `Match` define this shared wire binding; unknown fields are refused. `ExecResult.staging` carries `session`, `generation`, `status`, `code`, `deadline_ms`, `connection`,
 `reconnected`, `limited`, optional private `account` and the computed `access_ended`. Account metadata is read from the
-living credential, not retained in the outcome. It has `id`, `host`, `steady`, plain-text `label` and `scopes`.
+living credential, not retained in the outcome. It has `id`, `host`, optional `steady`, bounded plain-text `label`, `scopes`
+and `no_scopes`. Begin puts its existing private `CredentialResult` (URL/state, client id, chosen variant/scopes) in
+`StagingResult.oauth`. The authorize URL/state/PKCE binding lives only in the pending OAuth handler; its loss ends
+`exchange_lost`. Activation checks the host's current permission for the chosen app again. `limited` compares the
+canonical connection's effective ceiling with the original proposed connection's ceiling, across every dimension. The
+original ceiling is sealed with the credential so clipping the new record does not erase this comparison.
 
 | Action | Durable result |
 |---|---|
@@ -896,10 +907,15 @@ living credential, not retained in the outcome. It has `id`, `host`, `steady`, p
 
 Final refusal codes are `superseded`, `access_ended`, `other_account`, `already_connected`, `account_busy`,
 `account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `oauth_failed` and `probe_failed`. Bad syntax or
-unknown orders are `invalid_object`; missing staging support is `staging_unsupported`. Transport, unavailable key
+unknown signed orders are `grant_invalid`; malformed staging bodies are `request_mismatch` or `binding_mismatch`.
+Missing staging support is `staging_unsupported`. Transport, unavailable key
 backend and uncommitted transaction failures are retryable and promise no durable success. Each repeat needs a new
-grant, with the same session and generation; it does not reuse a grant nonce. The store methods contain no provider
-exchange, so the exchange uncertainty and usable-begin-URL rules below belong to that later integration.
+grant, with the same session and generation; it does not reuse a grant nonce. Before the token request, a durable
+`exchange_started` marker records the uncertain boundary. A duplicate shares the running in-memory exchange; after a
+restart with no pending authorization it ends `exchange_lost` without sending the code again. A bound terminal retry
+can read its outcome even after the proposed record was removed or disabled; it cannot change access. Drop likewise
+works after removal and shares the store-wide destruction rate limit. New staging and activation retain the ordinary
+personal-owner, ceiling and remote-management checks.
 
 A repeated begin returns its same usable authorization URL and state, or a final `exchange_lost` if pending OAuth state
 was lost. It never says `begun` without a usable URL. A crash after an exchange started but before its result was stored
@@ -1238,8 +1254,8 @@ another person of the workspace who connects it later, and only the pool host wi
 so (`limited: true`) without giving a reason.
 
 **Built at the broker:** points 1 to 9 in a pool's store, with both repairs, but without a command for host limits or
-for a new key. The broker doesn't report yet that it clipped a connection: its records show the connection's own
-ceiling, so a host limit is seen only as a refusal.
+for a new key. Staged sign-in answers report partial clipping with `limited`. Ordinary state reports still show the
+connection's own ceiling; a host limit there is seen only as a refusal.
 
 #### When an account's lock ends
 
@@ -1326,7 +1342,11 @@ a person does orders a credential destroyed or a store removed.
 **Which pool.** The gateway asks the pool that was paired first and is approved. The workspace then waits for that pool, however long it is
 away: no other one is asked unless the operator revokes it. `kelso-gateway admin managed-workspaces show` names the pool and what
 the workspace waits for: the pool, a store whose broker was revoked, or then a [background job](#several-workspaces-what-must-hold-first). The gateway's log does too, when it asks and again after 10 minutes, and the home workspace's audit log names the pool once the
-workspace is active. Without a pool every workspace stays `creating`. Approving one lets those that wait go on at once.
+workspace is active. After both sides of enrolment commit, that gateway makes activation due and wakes its activation job.
+The completion of a workspace's first healthy background rounds, and recovery of a failing round, also wake activation.
+The activation job's wake delay is one second; periodic discovery remains the recovery path if a gateway
+stops between a commit and its wake. No gateway activates a workspace before checking its store and background readiness.
+Without a pool every workspace stays `creating`. Approving one lets those that wait go on at once.
 
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
 on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
@@ -1557,6 +1577,24 @@ For each connector a managing app offers, kelso uses the first that exists:
 2. the host's app, if the operator allows it for this managing app;
 3. none: the connector isn't offered, and `GET …/connectors` says why.
 
+The pool reports these offers through the existing `StateReport.consents`, also before a store has any connection.
+Its optional `sign_ins` message contains `SignInOffers.offers`: one `SignInOffer` per installed connector OAuth
+authorization with an identity probe, with `connector`, `major`, `authorization` (the manifest variant id), `app` and
+`reason`. An offered row has `app: product` or `shared` and no reason; otherwise `app` is empty and `reason` is
+`no_oauth_app`. When the selected app was entered before the connector gained another token server, the entire app
+is unavailable with `app_needs_servers`: the host re-enters it for the present servers. Offers and sign-in use the same
+metadata-only destination check over the complete resolved OAuth fence, not only the selected authorization's endpoint.
+There is no client id, product name or secret. App choice is the same as sign-in; the selected app must
+be allowed for the immutable enrolment's managing app, which the host's list must name as a product, and entered for
+the listed token server. Connectors whose per-app limits a pool cannot keep apart are not offered.
+
+Absent `sign_ins` means unknown (an older broker or an unreadable host registry); a present empty message is a known
+snapshot with no authorizations. The existing `ConsentReport.number` and `Hello.run` order it. The initial state
+report includes it; host app commands notify every open store, and the health-driven report digest includes offers
+so later changes are reported too. Host-list changes use their existing notification. These rows describe sign-in
+availability; the slot consents and [abilities](40-oauth-app-use.md#permitted-use) still decide permitted use.
+The gateway's public Connect routes are not opened by this report.
+
 Which app may be used for whom, and what a shared app is closed to, is in [40](40-oauth-app-use.md#permitted-use): for some
 services the host's app isn't available to outside products unless the operator permits it.
 
@@ -1599,8 +1637,8 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
 ## Approvals in the product
 
 [Client approvals](35-client-approvals.md) work without a kelso account. A token from an assertion is the app's own
-token for a person, which is what they require. Creating a managed workspace also creates the app's record there, with
-`signed_approval_decisions` and the approval scopes when the operator allows them for the app.
+token for a person, which is what they require. The first assertion grant creates the app's local record. Client-signed
+approvals are not implemented yet; they will use the approval scopes that the operator allows for the app.
 
 - Each approval is a request of its own: the app fetches kelso's statement with the user's token and sends the signed
   decision. The log names the user as the decider and the app it came through

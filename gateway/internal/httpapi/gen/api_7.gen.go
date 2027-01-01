@@ -718,7 +718,7 @@ type Approval struct {
 	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
-		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
 		ActingUser *ActingUser              `json:"acting_user,omitempty"`
 		At         Time                     `json:"at"`
 		By         string                   `json:"by"`
@@ -753,7 +753,7 @@ type Approval struct {
 	} `json:"preview,omitempty"`
 	Quorum    *int `json:"quorum,omitempty"`
 	Requester struct {
-		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
+		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else.
 		ActingUser *ActingUser `json:"acting_user,omitempty"`
 
 		// App The registered app the request came through (its id), if any (ADR-0031).

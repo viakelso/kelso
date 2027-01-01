@@ -138,7 +138,7 @@ func (s *Server) OauthToken(ctx context.Context, req gen.OauthTokenRequestObject
 	}
 	ri := info(ctx)
 	ri.header.Set("Cache-Control", "no-store")
-	tr := core.TokenRequest{GrantType: b.GrantType, DeviceCode: str(b.DeviceCode), ClientID: str(b.ClientId),
+	tr := core.TokenRequest{Assertion: str(b.Assertion), GrantType: b.GrantType, DeviceCode: str(b.DeviceCode), ClientID: str(b.ClientId),
 		RefreshToken: str(b.RefreshToken), Code: str(b.Code), CodeVerifier: str(b.CodeVerifier),
 		RedirectURI: str(b.RedirectUri), SubjectToken: str(b.SubjectToken), SubjectTokenType: str(b.SubjectTokenType),
 		ActorToken: str(b.ActorToken), ActorTokenType: str(b.ActorTokenType), Resource: str(b.Resource),

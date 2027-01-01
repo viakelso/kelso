@@ -86,10 +86,13 @@ type Manager struct {
 	nreserved int
 	redirect  string // the redirect URI Begin names now (Config.RedirectURI, then SetRedirectURI)
 
-	flights sync.Map // credential key → *flight
+	flights      sync.Map // credential key → *flight
+	stageFlights sync.Map // session → completion channel, only while a begin or exchange runs
 }
 
 type pendingAuth struct {
+	staging           *stagingAttempt
+	authorizeURL      string
 	con, slot, source string
 	rec               brokerlocal.ConnectionRecord // as Begin read it: the sign-in is for this destination only
 	generation        uint64                       // in a broker pool's store (state.NewGeneration), else 0
@@ -189,6 +192,10 @@ func (m *Manager) Begin(ctx context.Context, con, slot string, scopes []string, 
 
 // begin is Begin for the consumer that the gateway signed (grant.Action.Consumer), if it named one.
 func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, variant, source, signed string) (Begun, error) {
+	return m.beginFlow(ctx, con, slot, scopes, variant, source, signed, nil)
+}
+
+func (m *Manager) beginFlow(ctx context.Context, con, slot string, scopes []string, variant, source, signed string, staging *stagingAttempt) (Begun, error) {
 	slot = slotOf(slot)
 	consumer, err := m.c.State.SignInConsumer(source, signed)
 	if err != nil {
@@ -196,6 +203,8 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 	}
 	if rec, mf, err := m.record(con, slot); err != nil {
 		return Begun{}, err
+	} else if staging != nil && (slot != brokerlocal.SlotDefault || mf.Manifest.Account == nil || ownMCPSlot(mf.Manifest, slot)) {
+		return Begun{}, refusal(grant.RefusalRequestMismatch, "this connector has no staged OAuth sign-in")
 	} else if err := m.c.State.MaySignIn(ctx, con, slot, consumer); err != nil {
 		return Begun{}, commitRefusal(err)
 	} else if ownMCPSlot(mf.Manifest, slot) {
@@ -275,7 +284,12 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 		q.Set(k, v)
 	}
 	au.RawQuery = q.Encode()
-	gen, err := m.c.State.NewGeneration()
+	var gen uint64
+	if staging != nil {
+		gen = staging.generation
+	} else {
+		gen, err = m.c.State.NewGeneration()
+	}
 	if err != nil {
 		return Begun{}, refusal(grantCode(err), "")
 	}
@@ -283,9 +297,13 @@ func (m *Manager) begin(ctx context.Context, con, slot string, scopes []string, 
 	if err != nil {
 		return Begun{}, refusal(grantCode(err), "")
 	}
-	if err := m.addPending(st, pendingAuth{con: con, slot: slot, source: source, verifier: verifier, scopes: scopes,
+	var room *reservation
+	if staging != nil {
+		room = staging.room
+	}
+	if err := m.addPending(st, pendingAuth{staging: staging, authorizeURL: au.String(), con: con, slot: slot, source: source, verifier: verifier, scopes: scopes,
 		variant: variant, kind: recordedKind(mf.Manifest, variant, scopes), redirect: redirect, rec: rec, generation: gen,
-		consumer: consumer, consent: consent, clientID: clientID}, nil); err != nil {
+		consumer: consumer, consent: consent, clientID: clientID}, room); err != nil {
 		return Begun{}, err
 	}
 	return Begun{AuthorizeURL: au.String(), State: st, ClientID: clientID, Scopes: scopes, Variant: variant, Generation: gen}, nil
@@ -306,6 +324,9 @@ func (m *Manager) addPending(st string, p pendingAuth, r *reservation) error {
 		p.scopes = nil // none asked for: what an answer that names none grants isn't known
 	}
 	p.expires = m.c.Now().Add(StateTTL)
+	if p.staging != nil {
+		p.expires = p.staging.deadline
+	}
 	m.pending[st] = p
 	return nil
 }
@@ -373,13 +394,19 @@ func (m *Manager) capacityLocked(con string) error {
 	return nil
 }
 
-// take consumes a pending authorization: it must exist, be unexpired and be for con and slot. A state is consumed
-// on the first attempt, whatever its outcome.
-func (m *Manager) take(st, con, slot string) (pendingAuth, bool) {
+// takeFlow consumes a matching kind of pending authorization: it must be unexpired and for con and slot.
+// A state is consumed on the first matching attempt, whatever its outcome.
+func (m *Manager) takeFlow(st, con, slot string, staging *stagingAttempt) (pendingAuth, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.pending[st]
 	if !ok {
+		return pendingAuth{}, false
+	}
+	if (p.staging == nil) != (staging == nil) {
+		return pendingAuth{}, false
+	}
+	if staging != nil && (p.staging.binding.Session != staging.binding.Session || p.generation != staging.generation) {
 		return pendingAuth{}, false
 	}
 	delete(m.pending, st)
@@ -409,8 +436,12 @@ func (m *Manager) Pending() int {
 // probe, account pin and index). It answers oauth_state_unknown for a state it doesn't hold (unknown, expired,
 // consumed, or for another connection or slot).
 func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string) (state.Committed, error) {
+	return m.completeFlow(ctx, con, slot, st, code, iss, nil)
+}
+
+func (m *Manager) completeFlow(ctx context.Context, con, slot, st, code, iss string, staging *stagingAttempt) (state.Committed, error) {
 	slot = slotOf(slot)
-	p, ok := m.take(st, con, slot)
+	p, ok := m.takeFlow(st, con, slot, staging)
 	if !ok {
 		return state.Committed{}, refusal(grant.RefusalOAuthStateUnknown, "")
 	}
@@ -419,6 +450,15 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 			clear(p.client.Secret)
 		}
 		return state.Committed{}, refusal(grant.RefusalRequestMismatch, "code")
+	}
+	if staging != nil {
+		details, err := m.c.State.StagingDetails(staging.binding, staging.generation)
+		if err != nil {
+			return state.Committed{}, stagingError(err)
+		}
+		if details.Outcome.Status != "begun" {
+			return state.Committed{}, refusal(grant.RefusalGenerationRetired, "")
+		}
 	}
 	if err := m.c.State.SignInOpen(con, slot, p.generation); err != nil {
 		if p.client != nil {
@@ -494,10 +534,20 @@ func (m *Manager) Complete(ctx context.Context, con, slot, st, code, iss string)
 	}
 	defer clear(secret)
 	scopes := is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes))
-	res, err := m.c.State.CommitCredential(ctx, state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
+	commit := state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
 		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes, ownScopes(mf.Manifest, nil)),
 		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Variant: p.kind, Source: p.source,
-		Destination: m.c.State.Destination(p.rec), Generation: p.generation})
+		Destination: m.c.State.Destination(p.rec), Generation: p.generation}
+	var res state.Committed
+	if staging != nil {
+		commit.ClientID = is.app.Client
+		_, err = m.c.State.StageCredential(ctx, staging.binding, staging.generation, commit, is.secrets)
+		if err != nil {
+			return state.Committed{}, err
+		}
+	} else {
+		res, err = m.c.State.CommitCredential(ctx, commit)
+	}
 	if err != nil {
 		return state.Committed{}, commitRefusal(err)
 	}

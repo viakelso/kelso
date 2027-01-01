@@ -231,6 +231,11 @@ func (s *State) ConsentReport(ctx context.Context) *brokerv1.ConsentReport {
 		return nil
 	}
 	rep := &brokerv1.ConsentReport{}
+	if s.st.TakesOrders() && s.st.ManagingApp() != "" && s.signIns != nil {
+		if offers, err := s.signIns(); err == nil {
+			rep.SignIns = offers
+		}
+	}
 	for _, x := range slots {
 		out := &brokerv1.SlotConsents{ConnectionId: x.con, Slot: x.slot, Unreadable: true}
 		if c, err := s.slotCredential(ctx, x.con, x.slot); err == nil {
