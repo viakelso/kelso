@@ -31,6 +31,10 @@ type ManagedWorkspaces interface {
 	Get(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (managed.Workspace, string, error)
 	List(ctx context.Context, by core.ManagingCaller, f managed.Filter) (list []managed.Workspace, more bool, history string, err error)
 	SetPolicy(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, c managed.Choice) (managed.Workspace, string, error)
+	Suspend(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (managed.Workspace, string, error)
+	Resume(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (managed.Workspace, string, error)
+	Delete(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, noGrace bool) (managed.Workspace, string, error)
+	Restore(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (managed.Workspace, string, error)
 }
 
 // forManagingApps reports whether an operation with these scopes is a management route (37 API).

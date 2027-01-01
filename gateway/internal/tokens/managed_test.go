@@ -271,7 +271,7 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 		}
 	}
 	works("before")
-	if err := m.idn.BeginRemoval(m.ctx, m.wsp, 1, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
+	if err := m.idn.BeginRemoval(m.ctx, m.wsp, 1, time.Hour, 0, "test", nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	requests, grants := m.uses()
@@ -290,7 +290,7 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 	if err := m.svc.MaySign(core.WithEnding(m.ctx), m.p); code(err) != problem.WorkspaceDeleting {
 		t.Errorf("being deleted, the grant that ends a draft: %v", err)
 	}
-	if err := m.idn.UndoRemoval(m.ctx, m.wsp, 2, false, store.HomeEntry{}); err != nil {
+	if err := m.idn.UndoRemoval(m.ctx, m.wsp, 2, nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	works("restored")

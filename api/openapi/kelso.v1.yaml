@@ -6051,9 +6051,8 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     delete:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: deleteManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -6074,7 +6073,8 @@ paths:
         A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
         the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
         the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-        (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+        (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+        destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
       parameters:
         - name: grace
           in: query
@@ -6101,9 +6101,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: suspendManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -6123,9 +6122,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: resumeManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -6145,9 +6143,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: restoreManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]

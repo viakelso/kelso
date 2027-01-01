@@ -105,6 +105,24 @@ func (q *Queries) GetManagingAppStanding(ctx context.Context, kid string, iD str
 	return i, err
 }
 
+const holdManagingAppForOrder = `-- name: HoldManagingAppForOrder :one
+SELECT status, without_grace FROM managing_apps WHERE id = $1 FOR SHARE
+`
+
+type HoldManagingAppForOrderRow struct {
+	Status       string
+	WithoutGrace bool
+}
+
+// Keeps the app, its keys and its ceiling as they are until the order that asks is recorded: every change of them holds this row
+// for itself. Whether the key stands is asked afterwards, in a statement of its own, which sees what it waited for here.
+func (q *Queries) HoldManagingAppForOrder(ctx context.Context, id string) (HoldManagingAppForOrderRow, error) {
+	row := q.db.QueryRow(ctx, holdManagingAppForOrder, id)
+	var i HoldManagingAppForOrderRow
+	err := row.Scan(&i.Status, &i.WithoutGrace)
+	return i, err
+}
+
 const insertManagingApp = `-- name: InsertManagingApp :exec
 
 INSERT INTO managing_apps (id, name, status, automation, mint_taint_floor, steering, scopes, connectors, operations,
@@ -297,6 +315,17 @@ func (q *Queries) ListManagingApps(ctx context.Context) ([]ManagingApp, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const manageKeyStands = `-- name: ManageKeyStands :one
+SELECT EXISTS (SELECT 1 FROM managing_app_keys WHERE app_id = $1 AND kid = $2 AND key_set = 'manage' AND retired_at IS NULL)::bool
+`
+
+func (q *Queries) ManageKeyStands(ctx context.Context, appID string, kid string) (bool, error) {
+	row := q.db.QueryRow(ctx, manageKeyStands, appID, kid)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const managingAppAlerted = `-- name: ManagingAppAlerted :execrows

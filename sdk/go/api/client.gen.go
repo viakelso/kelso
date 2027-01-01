@@ -2597,6 +2597,28 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
 	CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.
+	//
+	// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+	// workspace of a customer who came back.
+	//
+	// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+	// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+	// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+	// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+	// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+	// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+	// back.
+	//
+	// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+	// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+	// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+	// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+	// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
+	DeleteManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
 	//
 	// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
@@ -2621,6 +2643,33 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestoreManagedWorkspace Take back the app's own deletion within its grace period.
+	//
+	// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+	// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+	// watches resumed.
+	// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+	// deletion it changes nothing.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
+	RestoreManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResumeManagedWorkspace Resume a workspace the app suspended.
+	//
+	// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+	// workspace it changes nothing.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
+	ResumeManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SuspendManagedWorkspace Suspend an active workspace; its credentials stay.
+	//
+	// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+	// nothing. Never counted against an hourly limit.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
+	SuspendManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListManagingAppKeys The app's own keys, both sets.
 	//
@@ -8271,6 +8320,38 @@ func (c *Client) CreateManagedWorkspace(ctx context.Context, body CreateManagedW
 	return c.Client.Do(req)
 }
 
+// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.
+//
+// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+// workspace of a customer who came back.
+//
+// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+// back.
+//
+// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
+func (c *Client) DeleteManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteManagedWorkspaceRequest(c.Server, ws, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
 //
 // Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
@@ -8316,6 +8397,63 @@ func (c *Client) UpdateManagedWorkspaceWithBody(ctx context.Context, ws ManagedW
 // Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 func (c *Client) UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateManagedWorkspaceRequest(c.Server, ws, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestoreManagedWorkspace Take back the app's own deletion within its grace period.
+//
+// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+// watches resumed.
+// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+// deletion it changes nothing.
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
+func (c *Client) RestoreManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeManagedWorkspace Resume a workspace the app suspended.
+//
+// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+// workspace it changes nothing.
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
+func (c *Client) ResumeManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SuspendManagedWorkspace Suspend an active workspace; its credentials stay.
+//
+// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+// nothing. Never counted against an hourly limit.
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
+func (c *Client) SuspendManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSuspendManagedWorkspaceRequest(c.Server, ws)
 	if err != nil {
 		return nil, err
 	}
@@ -18248,6 +18386,67 @@ func NewCreateManagedWorkspaceRequestWithBody(server string, contentType string,
 	return req, nil
 }
 
+// NewDeleteManagedWorkspaceRequest constructs an http.Request for the DeleteManagedWorkspace method
+func NewDeleteManagedWorkspaceRequest(server string, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Grace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "grace", *params.Grace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetManagedWorkspaceRequest constructs an http.Request for the GetManagedWorkspace method
 func NewGetManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
 	var err error
@@ -18325,6 +18524,108 @@ func NewUpdateManagedWorkspaceRequestWithBody(server string, ws ManagedWorkspace
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRestoreManagedWorkspaceRequest constructs an http.Request for the RestoreManagedWorkspace method
+func NewRestoreManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/restore"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResumeManagedWorkspaceRequest constructs an http.Request for the ResumeManagedWorkspace method
+func NewResumeManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/resume"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSuspendManagedWorkspaceRequest constructs an http.Request for the SuspendManagedWorkspace method
+func NewSuspendManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/suspend"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -23700,6 +24001,30 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
 	CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
 
+	// DeleteManagedWorkspaceWithResponse Delete a workspace, and its credentials after the grace period.
+	//
+	// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+	// workspace of a customer who came back.
+	//
+	// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+	// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+	// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+	// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+	// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+	// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+	// back.
+	//
+	// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+	// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+	// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+	// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+	// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
+	DeleteManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*DeleteManagedWorkspaceResponse, error)
+
 	// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -23726,6 +24051,39 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
+
+	// RestoreManagedWorkspaceWithResponse Take back the app's own deletion within its grace period.
+	//
+	// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+	// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+	// watches resumed.
+	// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+	// deletion it changes nothing.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
+	RestoreManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*RestoreManagedWorkspaceResponse, error)
+
+	// ResumeManagedWorkspaceWithResponse Resume a workspace the app suspended.
+	//
+	// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+	// workspace it changes nothing.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
+	ResumeManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*ResumeManagedWorkspaceResponse, error)
+
+	// SuspendManagedWorkspaceWithResponse Suspend an active workspace; its credentials stay.
+	//
+	// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+	// nothing. Never counted against an hourly limit.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
+	SuspendManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*SuspendManagedWorkspaceResponse, error)
 
 	// ListManagingAppKeysWithResponse The app's own keys, both sets.
 	//
@@ -32726,6 +33084,61 @@ func (r CreateManagedWorkspaceResponse) ContentType() string {
 	return ""
 }
 
+type DeleteManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r DeleteManagedWorkspaceResponse) GetJSON202() *ManagedWorkspaceAnswer {
+	return r.JSON202
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetManagedWorkspaceResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -32816,6 +33229,150 @@ func (r UpdateManagedWorkspaceResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RestoreManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RestoreManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RestoreManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RestoreManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestoreManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResumeManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResumeManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResumeManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResumeManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResumeManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResumeManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResumeManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SuspendManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SuspendManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r SuspendManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SuspendManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SuspendManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SuspendManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SuspendManagedWorkspaceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -39838,6 +40395,36 @@ func (c *ClientWithResponses) CreateManagedWorkspaceWithResponse(ctx context.Con
 	return ParseCreateManagedWorkspaceResponse(rsp)
 }
 
+// DeleteManagedWorkspaceWithResponse Delete a workspace, and its credentials after the grace period.
+//
+// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+// workspace of a customer who came back.
+//
+// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+// back.
+//
+// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
+func (c *ClientWithResponses) DeleteManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*DeleteManagedWorkspaceResponse, error) {
+	rsp, err := c.DeleteManagedWorkspace(ctx, ws, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteManagedWorkspaceResponse(rsp)
+}
+
 // GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -39881,6 +40468,57 @@ func (c *ClientWithResponses) UpdateManagedWorkspaceWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseUpdateManagedWorkspaceResponse(rsp)
+}
+
+// RestoreManagedWorkspaceWithResponse Take back the app's own deletion within its grace period.
+//
+// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+// watches resumed.
+// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+// deletion it changes nothing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
+func (c *ClientWithResponses) RestoreManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*RestoreManagedWorkspaceResponse, error) {
+	rsp, err := c.RestoreManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreManagedWorkspaceResponse(rsp)
+}
+
+// ResumeManagedWorkspaceWithResponse Resume a workspace the app suspended.
+//
+// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+// workspace it changes nothing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
+func (c *ClientWithResponses) ResumeManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*ResumeManagedWorkspaceResponse, error) {
+	rsp, err := c.ResumeManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeManagedWorkspaceResponse(rsp)
+}
+
+// SuspendManagedWorkspaceWithResponse Suspend an active workspace; its credentials stay.
+//
+// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+// nothing. Never counted against an hourly limit.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
+func (c *ClientWithResponses) SuspendManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*SuspendManagedWorkspaceResponse, error) {
+	rsp, err := c.SuspendManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSuspendManagedWorkspaceResponse(rsp)
 }
 
 // ListManagingAppKeysWithResponse The app's own keys, both sets.
@@ -46993,6 +47631,46 @@ func ParseCreateManagedWorkspaceResponse(rsp *http.Response) (*CreateManagedWork
 	return response, nil
 }
 
+// ParseDeleteManagedWorkspaceResponse parses an HTTP response from a DeleteManagedWorkspaceWithResponse call
+func ParseDeleteManagedWorkspaceResponse(rsp *http.Response) (*DeleteManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetManagedWorkspaceResponse parses an HTTP response from a GetManagedWorkspaceWithResponse call
 func ParseGetManagedWorkspaceResponse(rsp *http.Response) (*GetManagedWorkspaceResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -47035,6 +47713,105 @@ func ParseUpdateManagedWorkspaceResponse(rsp *http.Response) (*UpdateManagedWork
 	}
 
 	response := &UpdateManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestoreManagedWorkspaceResponse parses an HTTP response from a RestoreManagedWorkspaceWithResponse call
+func ParseRestoreManagedWorkspaceResponse(rsp *http.Response) (*RestoreManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResumeManagedWorkspaceResponse parses an HTTP response from a ResumeManagedWorkspaceWithResponse call
+func ParseResumeManagedWorkspaceResponse(rsp *http.Response) (*ResumeManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResumeManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSuspendManagedWorkspaceResponse parses an HTTP response from a SuspendManagedWorkspaceWithResponse call
+func ParseSuspendManagedWorkspaceResponse(rsp *http.Response) (*SuspendManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SuspendManagedWorkspaceResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

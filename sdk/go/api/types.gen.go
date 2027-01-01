@@ -4631,6 +4631,21 @@ func (e DecideDeviceAuthorizationJSONBodyVerdict) Valid() bool {
 	}
 }
 
+// Defines values for DeleteManagedWorkspaceParamsGrace.
+const (
+	DeleteManagedWorkspaceParamsGraceNone DeleteManagedWorkspaceParamsGrace = "none"
+)
+
+// Valid indicates whether the value is a known member of the DeleteManagedWorkspaceParamsGrace enum.
+func (e DeleteManagedWorkspaceParamsGrace) Valid() bool {
+	switch e {
+	case DeleteManagedWorkspaceParamsGraceNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StreamSubscriptionParamsAck.
 const (
 	OnResume StreamSubscriptionParamsAck = "on_resume"
@@ -11003,6 +11018,15 @@ type ListManagedWorkspacesParams struct {
 	Limit      *Limit                 `form:"limit,omitempty" json:"limit,omitempty"`
 	Cursor     *Cursor                `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
+
+// DeleteManagedWorkspaceParams defines parameters for DeleteManagedWorkspace.
+type DeleteManagedWorkspaceParams struct {
+	// Grace none: no grace period, so nothing can be restored. What follows the grace period begins at once: calls that still run may end, scheduled drafts are deleted at their services, and then the credentials are destroyed, about 8 days later in the worst case; credentials_destroyed_at says when. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period.
+	Grace *DeleteManagedWorkspaceParamsGrace `form:"grace,omitempty" json:"grace,omitempty"`
+}
+
+// DeleteManagedWorkspaceParamsGrace defines parameters for DeleteManagedWorkspace.
+type DeleteManagedWorkspaceParamsGrace string
 
 // UpdateManagedWorkspaceJSONBody defines body for UpdateManagedWorkspace for application/json ContentType.
 type UpdateManagedWorkspaceJSONBody struct {

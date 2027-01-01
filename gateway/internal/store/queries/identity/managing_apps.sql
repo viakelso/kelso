@@ -53,6 +53,14 @@ SELECT a.status, kelso_history()::text AS history FROM managing_apps a
 JOIN managing_app_keys k ON k.app_id = a.id AND k.kid = @kid AND k.key_set = 'manage' AND k.retired_at IS NULL
 WHERE a.id = @id;
 
+-- name: HoldManagingAppForOrder :one
+-- Keeps the app, its keys and its ceiling as they are until the order that asks is recorded: every change of them holds this row
+-- for itself. Whether the key stands is asked afterwards, in a statement of its own, which sees what it waited for here.
+SELECT status, without_grace FROM managing_apps WHERE id = @id FOR SHARE;
+
+-- name: ManageKeyStands :one
+SELECT EXISTS (SELECT 1 FROM managing_app_keys WHERE app_id = @app_id AND kid = @kid AND key_set = 'manage' AND retired_at IS NULL)::bool;
+
 -- name: SpendManagingAppJTI :execrows
 -- 0: it was used before.
 INSERT INTO managing_app_jtis (app_id, kind, jti_hash, expires_at) VALUES (@app_id, @kind, @jti_hash, @expires_at)

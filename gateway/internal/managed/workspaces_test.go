@@ -58,6 +58,7 @@ type making struct {
 	fail error // of a new workspace's keys
 	// failFor says whose keys fail; nil: everybody's
 	failFor func(core.WorkspaceID) bool
+	orders
 }
 
 func newMaking(t *testing.T) *making {
@@ -75,7 +76,7 @@ func newMaking(t *testing.T) *making {
 			return nil
 		}
 		return m.fail
-	}, m.pol)
+	}, m.pol, &m.orders)
 	return m
 }
 
