@@ -177,8 +177,26 @@ func TestManagedWorkspaceIsMade(t *testing.T) {
 	if _, err := job.Run(t.Context(), home.cfg.Workspace); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(p.send(tok, http.MethodGet, path+"/"+w.ID, ""), http.StatusOK); got.State != "active" {
-		t.Errorf("with its store: %+v", got)
+	state := func() string { return read(p.send(tok, http.MethodGet, path+"/"+w.ID, ""), http.StatusOK).State }
+	if got := state(); got != "creating" {
+		t.Errorf("with its store, and before its background work runs: %s", got)
+	}
+	// A starting gateway spreads its first rounds over a minute. This one runs already when it learns of the workspace.
+	dir := fix.Ident("workspace_directory")
+	fix.Exec(`DELETE FROM `+dir+` WHERE workspace_id = $1`, w.ID)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); home.jobs.Run(ctx) }()
+	defer func() { stop(); <-done }()
+	until(t, "the home workspace's first rounds", func() bool { return home.jobs.Ready(home.cfg.Workspace) == nil })
+	fix.Exec(`INSERT INTO `+dir+` (workspace_id, created_at) VALUES ($1, now())`, w.ID)
+	home.jobs.Created()
+	until(t, "the first rounds", func() bool { return home.jobs.Ready(wsp) == nil })
+	if _, err := job.Run(t.Context(), home.cfg.Workspace); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got != "active" {
+		t.Errorf("with its store and its background work: %s, %v", got, home.jobs.Ready(wsp))
 	}
 	if may, err := home.live.MayUse(t.Context(), wsp); err != nil || !may {
 		t.Errorf("may not be used once it is active: %v %v", may, err)

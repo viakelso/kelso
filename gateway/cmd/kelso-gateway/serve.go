@@ -671,7 +671,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	g.managed = managed.NewWorkspaces(managing, st, provisionKeys(km), pstore, g.removal)
-	g.managed.UseStores(hub)
+	g.managed.UseStores(hub, g.jobs)
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,

@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -390,12 +391,17 @@ type stores struct{ ready bool }
 
 func (s *stores) ProvideStore(context.Context, core.WorkspaceID) (bool, error) { return s.ready, nil }
 
+// background is a runner that says err of every workspace.
+type background struct{ err error }
+
+func (b *background) Ready(core.WorkspaceID) error { return b.err }
+
 // A workspace becomes active with its store and not before. While it waits, the operator sees for which pool, and the log says so
 // once it takes too long. Nothing is active because somebody only says that the store is there.
 func TestReadyWithItsStore(t *testing.T) {
 	m := newMaking(t)
 	s := &stores{}
-	m.ws.UseStores(s)
+	m.ws.UseStores(s, &background{})
 	round := func(want string) {
 		t.Helper()
 		m.clock.Advance(2 * time.Hour)
@@ -453,5 +459,57 @@ func TestReadyWithItsStore(t *testing.T) {
 	m.clock.Advance(2 * time.Hour)
 	if again, err := m.ws.Waiting(t.Context()); err != nil || again {
 		t.Errorf("an active one is still unfinished: %v", err)
+	}
+}
+
+// One whose store is there waits for the first rounds of its background jobs, and for one that fails there until it has recovered.
+// The operator sees which job and since when. A gateway where they have run makes it active without waiting for the turn of one where
+// they haven't, and nothing of the wait is kept.
+func TestReadyWithItsJobs(t *testing.T) {
+	m := newMaking(t)
+	b := &background{}
+	m.ws.UseStores(&stores{ready: true}, b)
+	since := m.clock.Now().UTC().Truncate(time.Second)
+	b.err = &jobs.NotReady{Job: "keys", Since: since}
+	w, _ := m.create("a", managed.Choice{})
+	m.fix.Exec(`INSERT INTO ` + m.fix.Ident("broker_pools") + ` (join_token_id, workspace_id, secret_hash, trust_bundle_hash, expires_at, status, id, identity_pub,
+		sealing_pub, sas, created_at) VALUES ('join_a', 'wsp_home', '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', now())`)
+	m.fix.Exec(`INSERT INTO `+m.fix.Ident("pool_stores")+` (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at)
+		VALUES ($1, 'brk_pool', $2, 'active', 'enr_a', 'brk_a', '\x00', now(), now())`, string(w.ID), string(m.by.App))
+	shows := func(state, waits string) managed.Workspace {
+		t.Helper()
+		got, err := m.ws.Operator().Get(t.Context(), w.ID)
+		if err != nil || got.State != state || !strings.Contains(got.Waits(), waits) || (got.Waits() == "") != (waits == "") {
+			t.Fatalf("%+v waits %q %v, want it %s, waiting for %q", got, got.Waits(), err, state, waits)
+		}
+		return got
+	}
+	shows("creating", "isn't fully enrolled")
+	m.fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name, labels, auto_approve, required_assurance, created_at)
+		VALUES ($1, 'bgr_a', 'default', '{}', false, 'none', now())`, string(w.ID))
+	m.fix.Exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+		VALUES ($1, 'brk_a', 'bgr_a', '\x00', '\x00', '\x00', 'revoked', 'sas', 'enr_a')`, string(w.ID))
+	shows("creating", "was revoked; it has to be removed")
+	m.fix.Exec(`UPDATE brokers SET status = 'active' WHERE workspace_id = $1`, string(w.ID))
+
+	shows("creating", `"keys" has done no round for it yet, and is waited for since `+since.Format(time.RFC3339))
+	if waiting, err := m.ws.Waiting(t.Context()); err != nil || !waiting {
+		t.Errorf("another gateway isn't let try at once: %v", err)
+	}
+	b.err = &jobs.NotReady{Job: "keys", Since: since.Add(time.Minute), Failures: 3}
+	if err := m.ws.Round(t.Context()); err != nil {
+		t.Errorf("it has only begun to wait: %v", err)
+	}
+	shows("creating", `"keys" has failed for it 3 times in a row, and is waited for since `+since.Format(time.RFC3339))
+	m.clock.Advance(time.Hour)
+	if err := m.ws.Round(t.Context()); err == nil || !strings.Contains(err.Error(), `"keys" has failed for it 3 times`) {
+		t.Errorf("after an hour the log hears %v", err)
+	}
+	b.err = nil
+	if err := m.ws.Round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := shows("active", ""); got.Job != nil {
+		t.Errorf("still kept: %+v", got.Job)
 	}
 }

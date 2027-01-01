@@ -11,7 +11,8 @@ import (
 )
 
 const activateManagedWorkspace = `-- name: ActivateManagedWorkspace :many
-UPDATE managed_workspaces w SET state = 'active', changed_at = $1, next_settle = $1, settle_tries = 0
+UPDATE managed_workspaces w SET state = 'active', changed_at = $1, next_settle = $1, settle_tries = 0,
+  waits_for_job = NULL, job_waits_since = NULL, job_failures = 0
 FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE w.workspace_id = $2 AND w.state = 'creating' AND w.unsettled_since IS NOT NULL
   AND s.workspace_id = w.workspace_id AND s.app_id = w.app_id AND s.state = 'active' AND p.status = 'active'
@@ -41,7 +42,7 @@ func (q *Queries) ActivateManagedWorkspace(ctx context.Context, now time.Time, w
 }
 
 const anyManagedWorkspace = `-- name: AnyManagedWorkspace :one
-SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 FOR UPDATE
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures FROM managed_workspaces WHERE workspace_id = $1 FOR UPDATE
 `
 
 // For the operator alone: whichever app runs it.
@@ -69,8 +70,38 @@ func (q *Queries) AnyManagedWorkspace(ctx context.Context, workspaceID string) (
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
+}
+
+const creationWaitsForJob = `-- name: CreationWaitsForJob :exec
+UPDATE managed_workspaces SET job_waits_since = CASE WHEN waits_for_job = $1::text THEN job_waits_since ELSE $2::timestamptz END,
+  waits_for_job = $1::text, job_failures = $3, next_settle = $4::timestamptz
+WHERE workspace_id = $5 AND state = 'creating'
+`
+
+type CreationWaitsForJobParams struct {
+	Job         string
+	Since       time.Time
+	Failures    int32
+	Now         time.Time
+	WorkspaceID string
+}
+
+// A workspace that is being created has its store and waits for a background job, since @since unless it waited for that job before.
+// It is due again at once: each gateway tries it when it looks next, because one where the job has had its round is enough.
+func (q *Queries) CreationWaitsForJob(ctx context.Context, arg CreationWaitsForJobParams) error {
+	_, err := q.db.Exec(ctx, creationWaitsForJob,
+		arg.Job,
+		arg.Since,
+		arg.Failures,
+		arg.Now,
+		arg.WorkspaceID,
+	)
+	return err
 }
 
 const finishCreatingNow = `-- name: FinishCreatingNow :exec
@@ -194,7 +225,7 @@ func (q *Queries) GetManagedStanding(ctx context.Context, workspaceID string) (G
 }
 
 const getManagedWorkspace = `-- name: GetManagedWorkspace :one
-SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 AND app_id = $2
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures FROM managed_workspaces WHERE workspace_id = $1 AND app_id = $2
 `
 
 func (q *Queries) GetManagedWorkspace(ctx context.Context, workspaceID string, appID string) (ManagedWorkspace, error) {
@@ -221,12 +252,15 @@ func (q *Queries) GetManagedWorkspace(ctx context.Context, workspaceID string, a
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }
 
 const getManagedWorkspaceByExternalID = `-- name: GetManagedWorkspaceByExternalID :one
-SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE app_id = $1 AND external_id = $2::text AND state <> 'deleted'
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures FROM managed_workspaces WHERE app_id = $1 AND external_id = $2::text AND state <> 'deleted'
 `
 
 func (q *Queries) GetManagedWorkspaceByExternalID(ctx context.Context, appID string, externalID string) (ManagedWorkspace, error) {
@@ -253,12 +287,15 @@ func (q *Queries) GetManagedWorkspaceByExternalID(ctx context.Context, appID str
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }
 
 const getManagedWorkspaceForUpdate = `-- name: GetManagedWorkspaceForUpdate :one
-SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 AND app_id = $2 FOR UPDATE
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures FROM managed_workspaces WHERE workspace_id = $1 AND app_id = $2 FOR UPDATE
 `
 
 func (q *Queries) GetManagedWorkspaceForUpdate(ctx context.Context, workspaceID string, appID string) (ManagedWorkspace, error) {
@@ -285,12 +322,15 @@ func (q *Queries) GetManagedWorkspaceForUpdate(ctx context.Context, workspaceID 
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }
 
 const getUnsettledWorkspace = `-- name: GetUnsettledWorkspace :one
-SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces WHERE workspace_id = $1 AND unsettled_since IS NOT NULL AND state IN ('creating', 'active')
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures FROM managed_workspaces WHERE workspace_id = $1 AND unsettled_since IS NOT NULL AND state IN ('creating', 'active')
 `
 
 func (q *Queries) GetUnsettledWorkspace(ctx context.Context, workspaceID string) (ManagedWorkspace, error) {
@@ -317,6 +357,9 @@ func (q *Queries) GetUnsettledWorkspace(ctx context.Context, workspaceID string)
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }
@@ -360,7 +403,7 @@ func (q *Queries) InsertManagedWorkspace(ctx context.Context, arg InsertManagedW
 }
 
 const listManagedWorkspaces = `-- name: ListManagedWorkspaces :many
-SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries FROM managed_workspaces w
+SELECT workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures FROM managed_workspaces w
 WHERE w.app_id = $1
   AND ($2::text = '' OR w.external_id = $2::text)
   AND ($3::text = '' OR $3::text =
@@ -415,6 +458,9 @@ func (q *Queries) ListManagedWorkspaces(ctx context.Context, arg ListManagedWork
 			&i.UnsettledSince,
 			&i.NextSettle,
 			&i.SettleTries,
+			&i.WaitsForJob,
+			&i.JobWaitsSince,
+			&i.JobFailures,
 		); err != nil {
 			return nil, err
 		}
@@ -538,7 +584,7 @@ func (q *Queries) PostponeSettling(ctx context.Context, nextSettle *time.Time, w
 }
 
 const resumeManagedByApp = `-- name: ResumeManagedByApp :one
-UPDATE managed_workspaces SET suspended_by_app = false, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+UPDATE managed_workspaces SET suspended_by_app = false, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures
 `
 
 func (q *Queries) ResumeManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error) {
@@ -565,12 +611,15 @@ func (q *Queries) ResumeManagedByApp(ctx context.Context, now time.Time, workspa
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }
 
 const resumeManagedByOperator = `-- name: ResumeManagedByOperator :one
-UPDATE managed_workspaces SET suspended_by_operator = false, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+UPDATE managed_workspaces SET suspended_by_operator = false, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures
 `
 
 func (q *Queries) ResumeManagedByOperator(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error) {
@@ -597,6 +646,9 @@ func (q *Queries) ResumeManagedByOperator(ctx context.Context, now time.Time, wo
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }
@@ -636,7 +688,7 @@ const setManagedPolicy = `-- name: SetManagedPolicy :one
 UPDATE managed_workspaces SET policy_read = $1, policy_write = $2, policy_outward = $3, policy_high_risk = $4,
   policy_seq = policy_seq + 1, changed_at = $5, unsettled_since = coalesce(unsettled_since, $5),
   next_settle = $6, settle_tries = 0
-WHERE workspace_id = $7 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+WHERE workspace_id = $7 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures
 `
 
 type SetManagedPolicyParams struct {
@@ -681,6 +733,9 @@ func (q *Queries) SetManagedPolicy(ctx context.Context, arg SetManagedPolicyPara
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }
@@ -701,7 +756,7 @@ func (q *Queries) SettleManagedWorkspace(ctx context.Context, workspaceID string
 }
 
 const storesOfManaged = `-- name: StoresOfManaged :many
-SELECT s.workspace_id, s.pool_id, s.state, p.status AS pool_status, p.connected_at FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
+SELECT s.workspace_id, s.pool_id, s.state, coalesce(s.broker_id, '')::text AS broker_id, p.status AS pool_status, p.connected_at FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = ANY($1::text[])
 `
 
@@ -709,11 +764,12 @@ type StoresOfManagedRow struct {
 	WorkspaceID string
 	PoolID      string
 	State       string
+	BrokerID    string
 	PoolStatus  string
 	ConnectedAt *time.Time
 }
 
-// Which pool has, or is to make, the stores of these workspaces.
+// Which pool has, or is to make, the stores of these workspaces. broker_id is the workspace's broker, empty before its store is enrolled.
 func (q *Queries) StoresOfManaged(ctx context.Context, workspaces []string) ([]StoresOfManagedRow, error) {
 	rows, err := q.db.Query(ctx, storesOfManaged, workspaces)
 	if err != nil {
@@ -727,6 +783,7 @@ func (q *Queries) StoresOfManaged(ctx context.Context, workspaces []string) ([]S
 			&i.WorkspaceID,
 			&i.PoolID,
 			&i.State,
+			&i.BrokerID,
 			&i.PoolStatus,
 			&i.ConnectedAt,
 		); err != nil {
@@ -741,7 +798,7 @@ func (q *Queries) StoresOfManaged(ctx context.Context, workspaces []string) ([]S
 }
 
 const suspendManagedByApp = `-- name: SuspendManagedByApp :one
-UPDATE managed_workspaces SET suspended_by_app = true, stops = stops + 1, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+UPDATE managed_workspaces SET suspended_by_app = true, stops = stops + 1, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures
 `
 
 // A higher number of stops ends for good what began before (37 The ceiling and the stop).
@@ -769,12 +826,15 @@ func (q *Queries) SuspendManagedByApp(ctx context.Context, now time.Time, worksp
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }
 
 const suspendManagedByOperator = `-- name: SuspendManagedByOperator :one
-UPDATE managed_workspaces SET suspended_by_operator = true, stops = stops + 1, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+UPDATE managed_workspaces SET suspended_by_operator = true, stops = stops + 1, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries, waits_for_job, job_waits_since, job_failures
 `
 
 // As SuspendManagedByApp.
@@ -802,6 +862,9 @@ func (q *Queries) SuspendManagedByOperator(ctx context.Context, now time.Time, w
 		&i.UnsettledSince,
 		&i.NextSettle,
 		&i.SettleTries,
+		&i.WaitsForJob,
+		&i.JobWaitsSince,
+		&i.JobFailures,
 	)
 	return i, err
 }

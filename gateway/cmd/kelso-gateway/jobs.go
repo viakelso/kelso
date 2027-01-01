@@ -146,11 +146,8 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 			return sweep, nil
 		}}),
 		// Access to a browser ends with its lease also when nobody asks any more. The short delay is how late that may be.
-		// One that fails is tried again within a minute, and so is whatever became due meanwhile.
-		{Name: browsersJob, Active: true, Delay: 10 * time.Second, Limit: 1, MaxPause: time.Minute, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
-			if wsp != g.cfg.Workspace {
-				return 0, nil // no other one has browsers
-			}
+		// One that fails is tried again within a minute, and so is whatever became due meanwhile. Only the home workspace has browsers.
+		{Name: browsersJob, Home: true, Active: true, Delay: 10 * time.Second, Limit: 1, MaxPause: time.Minute, Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
 			round, cancel := context.WithTimeout(ctx, 50*time.Second) // the rest of its minute is for what is due next
 			defer cancel()
 			failed := g.browsers.Sweep(round)
@@ -223,32 +220,25 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 	for i := range all {
 		all[i].Run = unlessDeleting(all[i].Run)
 	}
-	// The deletions of workspaces, all in the home workspace's round: one that is nearly gone has no rounds of its own.
-	return append(all, jobs.Job{Name: deletionJob, Active: true, Delay: sweep, Limit: 1, Timeout: slow,
+	// The deletions and creations of workspaces are in the home workspace's round: one that is nearly gone, or isn't made yet, has no
+	// rounds of its own.
+	return append(all, jobs.Job{Name: deletionJob, Home: true, Active: true, Delay: sweep, Limit: 1, Timeout: slow,
 		Find: g.removal.Waiting, FindEvery: searchEvery,
-		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
-			if wsp != g.cfg.Workspace {
-				return 0, nil
-			}
-			return g.removal.Round(ctx)
-		}}, jobs.Job{Name: accountsJob, Delay: sweep, Limit: 1, Timeout: slow,
-		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
-			if wsp != g.cfg.Workspace { // an account is of no workspace, so the home workspace's round serves all
-				return 0, nil
-			}
-			return g.accounts.Round(ctx)
-		}}, jobs.Job{Name: managedJob, Delay: sweep, Limit: 1, Timeout: slow, FindEvery: searchEvery,
+		Run: func(ctx context.Context, _ core.WorkspaceID) (time.Duration, error) { return g.removal.Round(ctx) },
+	}, jobs.Job{Name: accountsJob, Home: true, Delay: sweep, Limit: 1, Timeout: slow,
+		Run: func(ctx context.Context, _ core.WorkspaceID) (time.Duration, error) { return g.accounts.Round(ctx) }, // an account is of no workspace
+	}, jobs.Job{Name: managedJob, Home: true, Delay: sweep, Limit: 1, Timeout: slow, FindEvery: searchEvery,
 		Find: func(ctx context.Context, _ []core.WorkspaceID) ([]core.WorkspaceID, error) {
 			if waiting, err := g.managed.Waiting(ctx); err != nil || !waiting {
 				return nil, err
 			}
 			return []core.WorkspaceID{g.cfg.Workspace}, nil
 		},
-		Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
-			if wsp != g.cfg.Workspace { // one that isn't made yet has no rounds of its own
-				return 0, nil
+		Run: func(ctx context.Context, _ core.WorkspaceID) (time.Duration, error) {
+			if err := g.managed.Round(ctx); err != nil {
+				return 0, &jobs.Partly{Err: err} // one that can't be finished keeps no other waiting
 			}
-			return 0, g.managed.Round(ctx)
+			return 0, nil
 		}})
 }
 

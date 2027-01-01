@@ -9,7 +9,7 @@
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
 > it can list and retire its keys, create, read, list, suspend, delete and restore its workspaces and set their policy, add and
 > remove their users, and ask what became of a request.
-> A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` then. A deletion doesn't get past its grace period:
+> A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too. A deletion doesn't get past its grace period:
 > the gateway [holds it there](11-data-model-and-keys.md#deletion-and-crypto-shredding) until every part of it is built.
 > The workspace stays `deleting`, and no connection is stopped, no draft ended and no credential destroyed. While the grace
 > period runs, the deletion can be taken back as described. Afterwards it can't, although nothing has gone yet, and with
@@ -1242,7 +1242,7 @@ a person does orders a credential destroyed or a store removed.
 
 **Which pool.** The gateway asks the pool that was paired first and is approved. The workspace then waits for that pool, however long it is
 away: no other one is asked unless the operator revokes it. `kelso-gateway admin managed-workspaces show` names the pool and what
-the workspace waits for. The gateway's log does too, when it asks and again after 10 minutes, and the home workspace's audit log names the pool once the
+the workspace waits for: the pool, a store whose broker was revoked, or then a [background job](#several-workspaces-what-must-hold-first). The gateway's log does too, when it asks and again after 10 minutes, and the home workspace's audit log names the pool once the
 workspace is active. Without a pool every workspace stays `creating`. Approving one lets those that wait go on at once.
 
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
@@ -1740,8 +1740,11 @@ open and aren't stored.
   configured one. Every operation therefore gets a class in the OpenAPI document: *any workspace*, *home only*, or
   *finds its workspace from a credential*. An operation without a class stops the gateway from starting. Routes outside
   the document, such as `/mcp` and downloads, are listed the same way. The old check goes only when this is in place.
-- **Background work** covers every active workspace. A new workspace becomes `active` only once every job has done a first
-  round for it without a failure, which the runner is asked for.
+- **Background work** covers every active workspace. A new workspace becomes `active` only once every job with rounds of the
+  workspace's own has done one for it and none is failing there, which the runner is asked for. With several gateways one
+  where that holds is enough. The jobs that serve all workspaces in one round of the home workspace (deletions, creations,
+  accounts nobody can reach, access to browsers) don't count: they do nothing for the new one alone, and a failure there would hold back every
+  creation. `kelso-gateway admin managed-workspaces show` names the job that is waited for, since when, and how often it has failed.
 - **Token keys.** The keys of managed workspaces aren't in the public key set. Only kelso verifies these tokens.
 
 ## Not in the first version

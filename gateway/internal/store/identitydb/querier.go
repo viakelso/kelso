@@ -49,6 +49,9 @@ type Querier interface {
 	// The registration of a new account by invite: the invite it was begun with, and the id and display name of the
 	// account it creates.
 	CreateInviteCeremony(ctx context.Context, arg CreateInviteCeremonyParams) (WebauthnCeremony, error)
+	// A workspace that is being created has its store and waits for a background job, since @since unless it waited for that job before.
+	// It is due again at once: each gateway tries it when it looks next, because one where the job has had its round is enough.
+	CreationWaitsForJob(ctx context.Context, arg CreationWaitsForJobParams) error
 	DeleteAccount(ctx context.Context, id string) (int64, error)
 	DeleteAccountCeremonies(ctx context.Context, accountID string) error
 	DeleteAccountEmails(ctx context.Context, accountID string) error
@@ -317,7 +320,7 @@ type Querier interface {
 	StillUnreachable(ctx context.Context, accountID string, waitSecs float64) (bool, error)
 	// The number grows with the stop, in one statement. No row: the app is stopped already.
 	StopManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
-	// Which pool has, or is to make, the stores of these workspaces.
+	// Which pool has, or is to make, the stores of these workspaces. broker_id is the workspace's broker, empty before its store is enrolled.
 	StoresOfManaged(ctx context.Context, workspaces []string) ([]StoresOfManagedRow, error)
 	// A higher number of stops ends for good what began before (37 The ceiling and the stop).
 	SuspendManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error)

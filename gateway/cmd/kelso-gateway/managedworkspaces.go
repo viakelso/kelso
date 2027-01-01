@@ -207,7 +207,7 @@ func printManagedWorkspace(stdout io.Writer, w managed.Workspace) error {
 	if w.Store != nil {
 		lines = append(lines, [2]string{"broker pool", string(w.Store.Pool)})
 	}
-	if why := w.Store.Waits(); why != "" && w.State == "creating" {
+	if why := w.Waits(); why != "" {
 		lines = append(lines, [2]string{"waits", why})
 	}
 	if w.Delayed {
