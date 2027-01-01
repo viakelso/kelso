@@ -26,13 +26,26 @@ func (i *Identity) CountUnreachable(ctx context.Context, maxGap time.Duration) (
 	return found, err
 }
 
-// DueUnreachable returns at most limit accounts that have waited for as long as wait.
+// DueUnreachable returns at most limit accounts that have waited for as long as wait and whose next try has come.
 func (i *Identity) DueUnreachable(ctx context.Context, wait time.Duration, limit int32) (out []string, err error) {
 	err = i.WithIdentity(ctx, func(q *identitydb.Queries) error {
 		out, err = q.DueUnreachable(ctx, wait.Seconds(), limit)
 		return err
 	})
 	return out, err
+}
+
+// PostponeUnreachable puts the account's next try off before this one: by first, by twice that the next time, and so on up to most.
+// It returns the pause and since when the account is due, and false when it isn't any more or another gateway has taken it up.
+func (i *Identity) PostponeUnreachable(ctx context.Context, account string, wait, first, most time.Duration) (since time.Time, pause time.Duration, mine bool, err error) {
+	err = i.WithIdentity(ctx, func(q *identitydb.Queries) error {
+		rows, err := q.PostponeUnreachable(ctx, first.Seconds(), most.Seconds(), account, wait.Seconds())
+		if mine = err == nil && len(rows) == 1; mine {
+			since, pause = rows[0].DueSince, time.Duration(rows[0].PauseSecs*float64(time.Second))
+		}
+		return err
+	})
+	return since, pause, mine && err == nil, err
 }
 
 // RemoveUnreachable removes the account with everything of it on the identity side and writes e, if it is still unreachable and

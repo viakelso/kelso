@@ -41,6 +41,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/lograte"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -233,22 +234,23 @@ type StepUpVerifier interface {
 // Service implements core.TokenService, core.AuthorizationServer and core.TokenAdmin. It is safe for concurrent
 // use.
 type Service struct {
-	cfg      Config
-	st       *store.Store
-	keys     *keys.Manager
-	clock    core.Clock
-	audit    core.AuditLog
-	stepUp   StepUpVerifier
-	apps     core.AppRegistry
-	children core.ChildSessions
-	upstream core.UpstreamIdentity
-	managed  core.ManagedStandings
-	managing ManagingApps
-	locators Locators
-	clients  map[string]Client
-	issuer   string
-	log      *slog.Logger
-	boot     time.Time // when this process started: what it can't know the use of is refused (beforeBoot)
+	cfg             Config
+	st              *store.Store
+	keys            *keys.Manager
+	clock           core.Clock
+	audit           core.AuditLog
+	stepUp          StepUpVerifier
+	apps            core.AppRegistry
+	children        core.ChildSessions
+	upstream        core.UpstreamIdentity
+	managed         core.ManagedStandings
+	managing        ManagingApps
+	locators        Locators
+	clients         map[string]Client
+	issuer          string
+	log             *slog.Logger
+	ending, lapsing jobs.Rows // the parts of SweepSignedOut
+	boot            time.Time // when this process started: what it can't know the use of is refused (beforeBoot)
 
 	deviceFull  lograte.Gate // the log line of a full set of device requests
 	clockBehind lograte.Gate // the log line of a clock that differs from the database's (spendActor)

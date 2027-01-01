@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"errors"
 
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -24,16 +25,14 @@ const sweepBatch = 1000
 // revoked (DeleteForChain). Sweep returns how many events went.
 func (s *Queue) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	now := s.now()
-	var subs []string
-	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
-		var err error
-		subs, err = q.EventExpiredSubs(ctx, string(wsp), now, sweepBatch)
-		return err
-	}); err != nil {
-		return 0, err
-	}
 	total := 0
-	for _, id := range subs {
+	expired := s.expiring.Each(ctx, wsp, func(ctx context.Context, after string) (subs []string, err error) {
+		err = s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+			subs, err = q.EventExpiredSubs(ctx, string(wsp), now, after, s.page)
+			return err
+		})
+		return subs, err
+	}, func(ctx context.Context, id string) error {
 		n := 0
 		err := s.tx(ctx, wsp, func(q *store.Queries) error {
 			n = 0
@@ -53,24 +52,24 @@ func (s *Queue) Sweep(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 			return s.gap(ctx, q, wsp, rows[0], nil, ls, "expired", now)
 		})
 		if err != nil {
-			return total, err
+			return err
 		}
 		total += n
 		if n > 0 {
 			s.hub.wake(wsp, core.SubscriptionID(id))
 		}
-	}
+		return nil
+	})
+	errs := []error{expired} // what fails keeps nothing that comes after it
 	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
 		_, err := q.DeadLetterExpire(ctx, string(wsp), now)
 		return err
 	}); err != nil {
-		return total, err
+		errs = append(errs, err)
 	}
-	if err := s.flushAcks(ctx, wsp, now); err != nil {
-		return total, err
-	}
+	errs = append(errs, s.flushAcks(ctx, wsp, now))
 	n, err := s.capWorkspace(ctx, wsp)
-	return total + n, err
+	return total + n, errors.Join(append(errs, err)...)
 }
 
 // capWorkspace drops the oldest events of the largest backlogs while the workspace's queue storage is over its cap
