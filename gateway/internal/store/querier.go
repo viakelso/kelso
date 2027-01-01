@@ -546,6 +546,12 @@ type Querier interface {
 	// A creation the broker refused: the pending row never became a connection (no policy entry, never callable), so
 	// its label is free again.
 	ConnectionAbandon(ctx context.Context, now time.Time, workspaceID string, iD string) error
+	// Only never-published proposals carry this marker. Policy reconciliation holds the policy lock first;
+	// then holds their owners and locks the rows by id before reading them again.
+	ConnectionAbandonedPolicies(ctx context.Context, workspaceID string, ids []string) ([]ConnectionAbandonedPoliciesRow, error)
+	// Whether the active policy still has an entry of such a proposal: a plain read, without any lock. From the document's
+	// entries to their rows: the rows of proposals given up long ago stay, and every round asks.
+	ConnectionAbandonedPolicyExists(ctx context.Context, workspaceID string) (bool, error)
 	// The account the broker pinned for a connection (NULL until reported), its display label (the identity probe's:
 	// Mattermost's username, which a mention watch matches), its config (settings a watch's normaliser applies) and the id the
 	// service's answers use for it where that is another one (account.acts_as).
@@ -578,7 +584,7 @@ type Querier interface {
 	// INSERT runs only for a connection without a row. (Columns are qualified: unqualified, they'd be ambiguous here.)
 	ConnectionActivityOK(ctx context.Context, workspaceID string, connectionID string, now time.Time, okBefore time.Time) error
 	// An applied_locally connection becomes active under the label, scope and owner the admin chose.
-	ConnectionAdopt(ctx context.Context, arg ConnectionAdoptParams) error
+	ConnectionAdopt(ctx context.Context, arg ConnectionAdoptParams) (int64, error)
 	// A broker's report that a connection it holds draws on its own budget again.
 	ConnectionBudgetShareClear(ctx context.Context, workspaceID string, connectionID string, brokerID string) (int64, error)
 	// The shared poll budget a connection draws on (none: no row), and how many connections share it, itself included.

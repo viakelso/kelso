@@ -25,6 +25,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   retries recover after a lost answer without extending deadlines. Settled unused proposals follow ordinary removal,
   and policy entries and default locks are written only for a newly activated account.
 
+- Unused managed connection proposals release their policy entries and default locks through keeper cleanup, including
+  after restart. A removed or ending connection gets no new entry, and concurrent permission changes are preserved.
+  Adopting a connection that is disabled meanwhile is refused; before, it was reported as adopted.
+
 - A managed sign-in can be cancelled even when its begin answer was lost, without reopening sign-in after access ends.
   The broker accepts an unknown-number drop with the original binding and expires cancellations for never-begun attempts.
 
@@ -62,6 +66,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - Pool brokers offer Slack OAuth with shared app/workspace rate limits, staged activation and rotating tokens.
   A read-only connection can retain accumulated Slack rights while the broker still refuses writes; ending one
   store leaves other stores using the same installation intact.
+
+- A staged sign-in at Google that brings no refresh token is refused with `refresh_required`. Before, the account was
+  accepted and stopped working after an hour. A connection that is being signed in again keeps its credential. Ordinary
+  sign-ins are unchanged.
 
 - Pool brokers can stage sealed mail passwords with editable per-try servers and one login/password for IMAP and
   optional SMTP. Activation makes them usable; probes send no test message. Offers include local provider defaults,
@@ -117,6 +125,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
   to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
   paste and coalesces pointer movement.
+
+- Browser images pin dated Debian package sources and export package, source and license inventories. The JPEG view
+  keeps only its required GStreamer plugins; local builds no longer choose package versions from the current day.
+  Chromium's password, address and card saving prompts are disabled; website cookies and storage are retained.
 
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept

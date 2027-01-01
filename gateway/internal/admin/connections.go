@@ -1444,12 +1444,16 @@ func (a *Admin) AdoptConnection(ctx context.Context, req gen.AdoptConnectionRequ
 	}
 	var joined []core.AppRef
 	err = a.tx(ctx, func(q *store.Queries) error {
-		if err := q.ConnectionAdopt(ctx, store.ConnectionAdoptParams{Label: body.Label, Scope: string(body.Scope),
-			OwnerUserID: owner, AdoptedBy: string(p.ID), Now: a.now(), WorkspaceID: string(a.cfg.Workspace), ID: c.ID}); err != nil {
+		n, err := q.ConnectionAdopt(ctx, store.ConnectionAdoptParams{Label: body.Label, Scope: string(body.Scope),
+			OwnerUserID: owner, AdoptedBy: string(p.ID), Now: a.now(), WorkspaceID: string(a.cfg.Workspace), ID: c.ID})
+		if err != nil {
 			if store.IsCheckViolation(err) { // a member added since the check above
 				return kelso.New(problem.Conflict, "the connection has members other than its owner")
 			}
 			return internal(err)
+		}
+		if n == 0 { // disabled or removed since the check above
+			return kelso.New(problem.Conflict, "the connection is no longer pending: look at it again")
 		}
 		if c, err = a.connection(ctx, q, c.ID, false); err != nil {
 			return err

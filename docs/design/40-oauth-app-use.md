@@ -342,6 +342,9 @@ This is the rule on a hosted install. The order matters:
   credential for one product only stays that product's there too.
 - **Others:** none so far.
 
+*Not built yet* for Google: its manifest binds no use, so the switch below holds nothing back there. Until it does, a
+host shouldn't offer a shared Google app with mail scopes or Drive's restricted ones.
+
 *Built* for a history, where the manifest says it:
 
 ```yaml

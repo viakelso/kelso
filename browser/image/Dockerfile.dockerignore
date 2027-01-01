@@ -5,5 +5,8 @@
 !conformance
 !sdk/go
 !browser
+!scripts/release/buildtool
+!LICENSE
+!THIRD_PARTY_NOTICES.md
 **/testdata
 **/*_test.go

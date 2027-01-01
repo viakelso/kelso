@@ -1,0 +1,25 @@
+#!/bin/sh
+# Date-pinned indexes still use Debian's archive signatures and package hashes. Their old expiry is expected.
+set -eu
+[ "$#" = 2 ] || { echo 'usage: apt-snapshot DEBIAN_DATE SECURITY_DATE' >&2; exit 2; }
+for stamp in "$@"; do
+  case $stamp in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
+    *) echo 'invalid snapshot timestamp' >&2; exit 2 ;;
+  esac
+done
+rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
+cat > /etc/apt/sources.list.d/kelso.sources <<SOURCES
+Types: deb
+URIs: http://snapshot.debian.org/archive/debian/$1/
+Suites: trixie trixie-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Check-Valid-Until: no
+
+Types: deb
+URIs: http://snapshot.debian.org/archive/debian-security/$2/
+Suites: trixie-security
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Check-Valid-Until: no
+SOURCES

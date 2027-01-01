@@ -2476,6 +2476,54 @@ func TestOAuthCallbackShowsEveryRefusal(t *testing.T) {
 	}
 }
 
+// disablingPolicy disables the connection while its entry is written: another admin's act in the middle of an adoption.
+type disablingPolicy struct {
+	core.PolicyStore
+	disable func(core.ConnectionID)
+}
+
+func (p disablingPolicy) EnsureConnection(ctx context.Context, wsp core.WorkspaceID, c core.ConnectionRef, shortcut string, locks []core.DefaultLock, by core.PrincipalID) (core.PolicyVersion, error) {
+	p.disable(c.ID)
+	return p.PolicyStore.EnsureConnection(ctx, wsp, c, shortcut, locks, by)
+}
+
+// An adoption that changed nothing says so.
+func TestAdoptAConnectionDisabledMeanwhile(t *testing.T) {
+	w := newWorld(t)
+	con := ids.New(ids.PrefixConnection)
+	obj, err := brokerlocal.Marshal(brokerlocal.ConnectionRecord{V: 1, ID: con, Connector: "github", Major: 1, Config: map[string]string{},
+		Fence: map[string][]brokerlocal.FenceEntry{"default": {{Scheme: "https", Host: "api.github.com", PathPrefix: "/"}}},
+		Slots: []string{"default"}, Scope: "shared", Ceiling: brokerlocal.DefaultCreationCap(), Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sendReport(routing.NewState(w.st.WithWorkspace, nil), w.ctx, w.wsp, w.broker.brk, 1, &brokerv1.StateReport{
+		Changes: []*brokerv1.ChangeOutcome{{Status: "applied_locally", Kind: brokerv1.ChangeProposal_CREATE, Id: con, Object: obj,
+			Label: "local-gh"}}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := w.cfg
+	cfg.Policy = disablingPolicy{w.policy, func(id core.ConnectionID) {
+		if err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
+			return q.ConnectionSetStatus(w.ctx, "disabled", w.clock.Now(), string(w.wsp), string(id))
+		}); err != nil {
+			t.Error(err)
+		}
+	}}
+	a, err := admin.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.AdoptConnection(w.as(), gen.AdoptConnectionRequestObject{Connection: "local-gh",
+		Body: &gen.ConnectionAdopt{Label: "gh", Record: w.recordDigest("local-gh"), Scope: gen.ConnectionAdoptScopePersonal}})
+	if kelso.CodeOf(err) != problem.Conflict {
+		t.Fatalf("adopting a connection disabled meanwhile: %v", err)
+	}
+	if slices.Contains(w.events(), "connection.adopted") {
+		t.Fatal("the log says that it was adopted")
+	}
+}
+
 func TestAdoptALocallyCreatedConnection(t *testing.T) {
 	w := newWorld(t)
 	con := ids.New(ids.PrefixConnection)

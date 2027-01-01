@@ -30,6 +30,8 @@ func TestPersonalWrittenAhead(t *testing.T) {
 	}
 	refused := func(name string, wants ...string) {
 		t.Helper()
+		pendingPolicyConnection(t, e.storeEnv, "gh", e.bob) // created only now, after what was written ahead
+		defer e.f.Exec(`DELETE FROM connections WHERE workspace_id = $1 AND id = $2`, w, string(id))
 		before, _ := e.s.Active(ctx, e.ta)
 		for _, call := range []func() error{
 			func() error {
@@ -79,9 +81,7 @@ func TestPersonalWrittenAhead(t *testing.T) {
 	if err := e.s.CheckConnection(ctx, e.ta, gh, ShortcutReadOnly, nil, core.PrincipalID(e.bob)); err != nil {
 		t.Fatalf("a narrowing written ahead: %v", err)
 	}
-	group := e.f.Scalar(`SELECT id FROM broker_groups WHERE workspace_id = $1 LIMIT 1`, w).(string)
-	e.f.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin, scope, owner_user_id)
-		VALUES ($1, $2, 'gh', 'github', 1, $3, 'pending', 'local', 'personal', $4)`, w, string(id), group, string(e.bob))
+	pendingPolicyConnection(t, e.storeEnv, "gh", e.bob)
 	if _, err := e.s.EnsureConnection(ctx, e.ta, gh, ShortcutReadOnly, nil, core.PrincipalID(e.bob)); err != nil {
 		t.Fatalf("a narrowing written ahead: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestPersonalWrittenAhead(t *testing.T) {
 func TestPersonalCreatedWithShortcut(t *testing.T) {
 	e := newPersonalEnv(t, nil)
 	ctx := context.Background()
-	gh := core.ConnectionRef{ID: conID("gh"), Label: "gh", Connector: "github", Scope: "personal", Owner: e.bob}
+	gh := pendingPolicyConnection(t, e.storeEnv, "gh", e.bob)
 	if _, err := e.s.EnsureConnection(ctx, e.ta, gh, ShortcutReadOnly, nil, core.PrincipalID(e.bob)); err != nil {
 		t.Fatal(err)
 	}
