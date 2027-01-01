@@ -21,6 +21,8 @@ type PolicyState struct {
 	Versions    []gen.PolicyVersion
 	Activations []int // versions activated, in order
 	Agents      []gen.Agent
+	Bundles     []gen.AccessBundle  // the user's access bundles
+	MadeFrom    map[string][]string // the bundles each agent was registered with
 	Removed     []string
 	Logins      []AgentLogin // made with CreateAgentLogin
 	FailLogin   bool         // CreateAgentLogin fails after its confirmation
@@ -222,7 +224,74 @@ func (g *Gateway) CreateAgent(_ context.Context, req gen.CreateAgentRequestObjec
 	g.n++
 	a := gen.Agent{Id: fmt.Sprintf("agt_%026d", g.n), Name: req.Body.Name, Jkt: req.Body.Jkt, Parent: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", CreatedAt: g.now()}
 	g.Policy.Agents = append(g.Policy.Agents, a)
+	if req.Body.Bundles != nil {
+		if g.Policy.MadeFrom == nil {
+			g.Policy.MadeFrom = map[string][]string{}
+		}
+		g.Policy.MadeFrom[a.Id] = *req.Body.Bundles
+	}
 	return gen.CreateAgent201JSONResponse(a), nil
+}
+
+// ListAccessBundles lists the user's bundles.
+func (g *Gateway) ListAccessBundles(context.Context, gen.ListAccessBundlesRequestObject) (gen.ListAccessBundlesResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gen.ListAccessBundles200JSONResponse{Items: append([]gen.AccessBundle{}, g.Policy.Bundles...)}, nil
+}
+
+func (g *Gateway) bundleEntries(in []gen.AccessBundleItem) []gen.AccessBundleEntry {
+	out := []gen.AccessBundleEntry{}
+	for _, it := range in {
+		e := gen.AccessBundleEntry{Connection: it.Connection, State: gen.AccessBundleEntryStateRemoved}
+		for _, c := range g.Connections {
+			if c.Id == it.Connection || c.Label == it.Connection {
+				label := c.Label
+				e = gen.AccessBundleEntry{Connection: c.Id, Label: &label, State: gen.AccessBundleEntryStateUsable}
+			}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// CreateAccessBundle saves a bundle.
+func (g *Gateway) CreateAccessBundle(_ context.Context, req gen.CreateAccessBundleRequestObject) (gen.CreateAccessBundleResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.n++
+	b := gen.AccessBundle{Id: fmt.Sprintf("bdl_%026d", g.n), Name: req.Body.Name, Description: req.Body.Description, Version: 1,
+		Entries: g.bundleEntries(req.Body.Entries), Agents: []gen.NamedRef{}, CreatedAt: g.now(), UpdatedAt: g.now()}
+	g.Policy.Bundles = append(g.Policy.Bundles, b)
+	return gen.CreateAccessBundle201JSONResponse(b), nil
+}
+
+// UpdateAccessBundle replaces a bundle that is still at the version named.
+func (g *Gateway) UpdateAccessBundle(_ context.Context, req gen.UpdateAccessBundleRequestObject) (gen.UpdateAccessBundleResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i := range g.Policy.Bundles {
+		b := &g.Policy.Bundles[i]
+		if b.Id != req.Bundle || b.Version != req.Body.Version {
+			continue
+		}
+		b.Name, b.Description, b.Entries, b.Version = req.Body.Name, req.Body.Description, g.bundleEntries(req.Body.Entries), b.Version+1
+		return gen.UpdateAccessBundle200JSONResponse(*b), nil
+	}
+	return gen.UpdateAccessBundledefaultApplicationProblemPlusJSONResponse{Body: Prob("conflict", 409, "changed since"), StatusCode: 409}, nil
+}
+
+// DeleteAccessBundle deletes a bundle.
+func (g *Gateway) DeleteAccessBundle(_ context.Context, req gen.DeleteAccessBundleRequestObject) (gen.DeleteAccessBundleResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i, b := range g.Policy.Bundles {
+		if b.Id == req.Bundle {
+			g.Policy.Bundles = append(g.Policy.Bundles[:i], g.Policy.Bundles[i+1:]...)
+			return gen.DeleteAccessBundle204Response{}, nil
+		}
+	}
+	return gen.DeleteAccessBundledefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
 }
 
 // ListAgents lists the agents.

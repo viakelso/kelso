@@ -383,6 +383,11 @@ This will be the first public release. **There is no upgrade path from an instal
   was kept before and did nothing. The update turns the names in existing logins into ids and drops those that match no
   connection; it prints how many, and of which logins. One that loses all of them reaches nothing, and Devices says so:
   authorize it again.
+- **Access bundles:** save the connections you often give together under a name, on the Devices page or with `kelso bundle`, and
+  choose them at once when you give an agent a login (`kelso agent token --bundle work`). The agent gets the connections the
+  bundle holds then; a later change of the bundle reaches no agent.
+- Every login says what it reaches (`reach` in the API): `fixed`, the connections named, or `all`, also those you add later. A
+  login from before the update gets the word for what it already has.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
   else.
 - **A shared connection with members is hidden from everybody else**, their agents and apps too: it isn't listed, and by

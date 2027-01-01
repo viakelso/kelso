@@ -382,3 +382,29 @@ func FamiliesDiffer(t testing.TB, db *testkit.DB, a string) (columns []string) {
 	}
 	return columns
 }
+
+// HoldLeave takes a member out of the workspace, in a transaction that release commits. waited is that of HoldFamily.
+func HoldLeave(t testing.TB, db *testkit.DB, user string) (release, waited func()) {
+	t.Helper()
+	tx := begin(t, db)
+	for _, sql := range []string{`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, `UPDATE users SET status = 'left' WHERE id = $1`,
+		`DELETE FROM access_bundles WHERE owner_user_id = $1`} {
+		if _, err := tx.Exec(t.Context(), sql, user); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}, func() { waitForLock(t, db) }
+}
+
+// Bundles counts the access bundles of everybody.
+func Bundles(t testing.TB, db *testkit.DB) (n int) {
+	t.Helper()
+	if err := db.Admin.QueryRow(t.Context(), `SELECT count(*) FROM access_bundles`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}

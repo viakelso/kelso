@@ -2640,6 +2640,65 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListAccessBundles The caller's access bundles, saved selections of connections with a name.
+	//
+	// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+	// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+	// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+	//
+	// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+	ListAccessBundles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAccessBundleWithBody Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithBody(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAccessBundle Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundle(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteAccessBundle Delete an access bundle.
+	//
+	// The agents authorized from it keep what they have.
+	//
+	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+	DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAccessBundle One of the caller's access bundles.
+	//
+	// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+	GetAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAccessBundleWithBody Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAccessBundle Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundle(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RemoveChosenEnd Take the chosen end off an agent's login.
 	//
 	// For a login of the user's own agent that was made with a chosen end (access.chosen). It then lasts as one that was made
@@ -8305,6 +8364,135 @@ func (c *Client) RetireManagingAppKey(ctx context.Context, kid string, reqEditor
 // Corresponds with GET /v1/me (the `GetMe` operationId).
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAccessBundles The caller's access bundles, saved selections of connections with a name.
+//
+// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+//
+// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+func (c *Client) ListAccessBundles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAccessBundlesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAccessBundleWithBody Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *Client) CreateAccessBundleWithBody(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAccessBundleRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAccessBundle Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *Client) CreateAccessBundle(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAccessBundleRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteAccessBundle Delete an access bundle.
+//
+// The agents authorized from it keep what they have.
+//
+// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+func (c *Client) DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAccessBundleRequest(c.Server, bundle)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAccessBundle One of the caller's access bundles.
+//
+// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+func (c *Client) GetAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAccessBundleRequest(c.Server, bundle)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAccessBundleWithBody Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *Client) UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAccessBundleRequestWithBody(c.Server, bundle, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAccessBundle Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *Client) UpdateAccessBundle(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAccessBundleRequest(c.Server, bundle, body)
 	if err != nil {
 		return nil, err
 	}
@@ -18229,6 +18417,203 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListAccessBundlesRequest constructs an http.Request for the ListAccessBundles method
+func NewListAccessBundlesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateAccessBundleRequest calls the generic CreateAccessBundle builder with application/json body
+func NewCreateAccessBundleRequest(server string, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateAccessBundleRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateAccessBundleRequestWithBody constructs an http.Request for the CreateAccessBundle method, with any body, and a specified content type
+func NewCreateAccessBundleRequestWithBody(server string, params *CreateAccessBundleParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteAccessBundleRequest constructs an http.Request for the DeleteAccessBundle method
+func NewDeleteAccessBundleRequest(server string, bundle BundlePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetAccessBundleRequest constructs an http.Request for the GetAccessBundle method
+func NewGetAccessBundleRequest(server string, bundle BundlePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateAccessBundleRequest calls the generic UpdateAccessBundle builder with application/json body
+func NewUpdateAccessBundleRequest(server string, bundle BundlePath, body UpdateAccessBundleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateAccessBundleRequestWithBody(server, bundle, "application/json", bodyReader)
+}
+
+// NewUpdateAccessBundleRequestWithBody constructs an http.Request for the UpdateAccessBundle method, with any body, and a specified content type
+func NewUpdateAccessBundleRequestWithBody(server string, bundle BundlePath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewRemoveChosenEndRequest constructs an http.Request for the RemoveChosenEnd method
 func NewRemoveChosenEndRequest(server string, holder HolderPath, params *RemoveChosenEndParams) (*http.Request, error) {
 	var err error
@@ -23365,6 +23750,71 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// ListAccessBundlesWithResponse The caller's access bundles, saved selections of connections with a name.
+	//
+	// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+	// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+	// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+	ListAccessBundlesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAccessBundlesResponse, error)
+
+	// CreateAccessBundleWithBodyWithResponse Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithBodyWithResponse(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error)
+
+	// CreateAccessBundleWithResponse Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithResponse(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error)
+
+	// DeleteAccessBundleWithResponse Delete an access bundle.
+	//
+	// The agents authorized from it keep what they have.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+	DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error)
+
+	// GetAccessBundleWithResponse One of the caller's access bundles.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+	GetAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*GetAccessBundleResponse, error)
+
+	// UpdateAccessBundleWithBodyWithResponse Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error)
+
+	// UpdateAccessBundleWithResponse Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error)
 
 	// RemoveChosenEndWithResponse Take the chosen end off an agent's login.
 	//
@@ -32520,6 +32970,239 @@ func (r GetMeResponse) ContentType() string {
 	return ""
 }
 
+type ListAccessBundlesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundleList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAccessBundlesResponse) GetJSON200() *AccessBundleList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListAccessBundlesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAccessBundlesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAccessBundlesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAccessBundlesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAccessBundlesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateAccessBundleResponse) GetJSON201() *AccessBundle {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAccessBundleResponse) GetJSON200() *AccessBundle {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateAccessBundleResponse) GetJSON200() *AccessBundle {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpdateAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type RemoveChosenEndResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -39240,6 +39923,113 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 		return nil, err
 	}
 	return ParseGetMeResponse(rsp)
+}
+
+// ListAccessBundlesWithResponse The caller's access bundles, saved selections of connections with a name.
+//
+// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+func (c *ClientWithResponses) ListAccessBundlesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAccessBundlesResponse, error) {
+	rsp, err := c.ListAccessBundles(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAccessBundlesResponse(rsp)
+}
+
+// CreateAccessBundleWithBodyWithResponse Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *ClientWithResponses) CreateAccessBundleWithBodyWithResponse(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error) {
+	rsp, err := c.CreateAccessBundleWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAccessBundleResponse(rsp)
+}
+
+// CreateAccessBundleWithResponse Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *ClientWithResponses) CreateAccessBundleWithResponse(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error) {
+	rsp, err := c.CreateAccessBundle(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAccessBundleResponse(rsp)
+}
+
+// DeleteAccessBundleWithResponse Delete an access bundle.
+//
+// The agents authorized from it keep what they have.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
+	rsp, err := c.DeleteAccessBundle(ctx, bundle, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteAccessBundleResponse(rsp)
+}
+
+// GetAccessBundleWithResponse One of the caller's access bundles.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+func (c *ClientWithResponses) GetAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*GetAccessBundleResponse, error) {
+	rsp, err := c.GetAccessBundle(ctx, bundle, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAccessBundleResponse(rsp)
+}
+
+// UpdateAccessBundleWithBodyWithResponse Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *ClientWithResponses) UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
+	rsp, err := c.UpdateAccessBundleWithBody(ctx, bundle, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAccessBundleResponse(rsp)
+}
+
+// UpdateAccessBundleWithResponse Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *ClientWithResponses) UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
+	rsp, err := c.UpdateAccessBundle(ctx, bundle, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAccessBundleResponse(rsp)
 }
 
 // RemoveChosenEndWithResponse Take the chosen end off an agent's login.
@@ -46353,6 +47143,167 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Me
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAccessBundlesResponse parses an HTTP response from a ListAccessBundlesWithResponse call
+func ParseListAccessBundlesResponse(rsp *http.Response) (*ListAccessBundlesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAccessBundlesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundleList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateAccessBundleResponse parses an HTTP response from a CreateAccessBundleWithResponse call
+func ParseCreateAccessBundleResponse(rsp *http.Response) (*CreateAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AccessBundle
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteAccessBundleResponse parses an HTTP response from a DeleteAccessBundleWithResponse call
+func ParseDeleteAccessBundleResponse(rsp *http.Response) (*DeleteAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAccessBundleResponse parses an HTTP response from a GetAccessBundleWithResponse call
+func ParseGetAccessBundleResponse(rsp *http.Response) (*GetAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundle
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateAccessBundleResponse parses an HTTP response from a UpdateAccessBundleWithResponse call
+func ParseUpdateAccessBundleResponse(rsp *http.Response) (*UpdateAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundle
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

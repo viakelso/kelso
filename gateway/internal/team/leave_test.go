@@ -115,6 +115,11 @@ func TestRemoveRunsTheLeaveProcedure(t *testing.T) {
 	e.exec(`INSERT INTO connection_members (workspace_id, id, connection_id, principal_id, access) VALUES ($1, $2, $3, $4, 'read')`,
 		w, ids.New(ids.PrefixMember), string(shared), b)
 
+	for user, bundle := range map[string]string{b: ids.New(ids.PrefixBundle), string(admin): ids.New(ids.PrefixBundle)} {
+		e.exec(`INSERT INTO access_bundles (workspace_id, id, owner_user_id, name) VALUES ($1, $2, $3, 'work')`, w, bundle, user)
+		e.exec(`INSERT INTO access_bundle_entries (workspace_id, bundle_id, connection_id) VALUES ($1, $2, $3)`, w, bundle, string(shared))
+	}
+
 	left, err := e.svc.RemoveUser(ctx, e.as(admin), bob)
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +145,7 @@ func TestRemoveRunsTheLeaveProcedure(t *testing.T) {
 		"family": `SELECT count(*) FROM token_families WHERE id = '` + fam + `' AND revoked_at IS NULL`,
 		"agent":  `SELECT count(*) FROM agents WHERE id = '` + agent + `' AND status = 'active'`,
 		"device": `SELECT count(*) FROM devices WHERE id = '` + dev + `' AND status = 'active'`,
+		"bundle": `SELECT count(*) - 1 FROM access_bundles WHERE owner_user_id IN ('` + b + `', '` + string(admin) + `')`, // the admin's stays
 		"pat":    `SELECT count(*) FROM pats WHERE id = '` + pat + `' AND revoked_at IS NULL`,
 		"index":  `SELECT count(*) FROM ` + e.db.IdentitySchema + `.memberships WHERE user_id = '` + b + `' AND status = 'active'`,
 	}
