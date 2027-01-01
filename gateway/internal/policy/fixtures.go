@@ -13,6 +13,9 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 )
 
+// fixturePerson is whose the caller of a fixture without a chain is: a person's, and nobody's in particular.
+const fixturePerson core.PrincipalID = "usr_fixture"
+
 // maxFixtures bounds one fixtures file.
 const maxFixtures = 1000
 
@@ -32,7 +35,7 @@ const maxFixtures = 1000
 //     approved: false                                             # optional: re-decide with an approval counted
 //     as_person: true                                             # optional: the connection speaks as a person
 //
-// The descriptor uses the JSON field names of core.Descriptor; unknown fields are errors. A content fixture has
+// The descriptor uses the JSON field names of core.Descriptor; unknown fields are errors. Without a chain the caller is a person's. A content fixture has
 // content (ContentFixture) instead of descriptor and expect: an op output and the screening it must get.
 //
 // as_person sets what the catalog derives from the connection's identity probe and never puts in a descriptor's
@@ -101,6 +104,9 @@ func RunFixtures(p *Policy, src []byte, cons []ConnectionName) ([]core.PolicyFix
 			return nil, err
 		}
 		d.Connection.AsPerson = f.AsPerson
+		if len(d.Principal.Chain.IDs) == 0 {
+			d.Principal.Chain.IDs = []core.PrincipalID{fixturePerson}
+		}
 		dec := Evaluate(p, d, core.DecisionContext{Approved: f.Approved}).Decision
 		r := core.PolicyFixtureResult{Name: f.Name, Passed: true}
 		var why []string

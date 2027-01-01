@@ -135,6 +135,15 @@ func (l *linter) rule(r *Rule, id, path string) {
 		return
 	}
 	mp := path + ".match.principal"
+	if len(p.Of) > 0 && !slices.Contains(p.Of, core.OfPerson) {
+		switch {
+		case len(p.App) > 0:
+			l.add(LintNeverMatches, mp+".of", id, "an agent of the workspace comes from no app, so with principal.app the rule never applies", nil, "")
+		case len(p.Roles) > 0 && r.Outcome == core.OutcomeAllow:
+			l.add(LintNeverMatches, mp+".of", id, "an agent of the workspace has no role, so a rule that allows by principal.roles never "+
+				"applies to it", nil, "")
+		}
+	}
 	if len(p.Kind) > 0 {
 		reachable := callerKinds
 		if len(p.App) > 0 {

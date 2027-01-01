@@ -28,6 +28,7 @@ func TestRulesAboutRolesForAnAgentOfTheWorkspace(t *testing.T) {
 		{"any role", "", `principal.roles.exists(r, r == "member")`, true, false},
 		{"decided without the roles", "", `principal.kind == "agent" || "member" in principal.roles`, true, true},
 		{"ruled out without the roles", "", `principal.kind == "user" && "member" in principal.roles`, false, false},
+		{"the caller as a whole counts as its roles", "", `[principal].exists(p, p.kind == "agent")`, true, false},
 		{"of workspace", ", principal: { of: workspace }", "", true, true},
 		{"of person", ", principal: { of: person }", "", false, false},
 		{"of in a condition", "", `principal.of == "workspace"`, true, true},
@@ -78,5 +79,53 @@ func TestPrincipalOfTakesTwoValues(t *testing.T) {
 		if _, _, err := parseNamed([]byte(src)); err == nil {
 			t.Errorf("accepted:\n%s", src)
 		}
+	}
+}
+
+// A fixture that doesn't say whose the caller is means a person's, as the callers were before there were others: otherwise a rule
+// that was limited to people looks as if it did nothing.
+func TestFixtureCallerIsAPersonsUnlessItSaysOtherwise(t *testing.T) {
+	p := mustPolicy(t, `version: 1
+defaults: { unmatched: ask }
+rules:
+  - { id: r, match: { connection: github-org, principal: { of: person } }, outcome: deny }
+masking:
+  rules:
+    - { name: people, match: { principal: { of: person }, detector: email }, action: mask }
+`)
+	const call = `- name: call
+  expect: %s
+  rules: [%s]
+  descriptor:
+    workspace: wsp_1
+    connection: { label: github-org, connector: github, scope: shared, access: read_write }
+    tier: op
+    op: { id: github.issue.get, kind: read, risk: 1 }
+    principal: { id: agt_1, kind: agent, level: standard%s }
+`
+	const content = `- name: content
+  content:
+    connection: { label: github-org, connector: github }
+    op: github.issue.get
+%s    output: { body: "please write to ann@example.com about the invoice of last month and the one before" }
+    %s
+`
+	const masked, kept = `absent: [ "ann@example.com" ]`, `expect_output: { body: "please write to ann@example.com about the invoice of last month and the one before" }`
+	cons := []ConnectionName{{ID: conID("github-org"), Label: "github-org"}}
+	for name, src := range map[string]string{
+		"call, no chain":              fmt.Sprintf(call, "deny", "r", ""),
+		"call, a person's chain":      fmt.Sprintf(call, "deny", "r", ", chain: { ids: [usr_1, agt_1] }"),
+		"call, the workspace's chain": fmt.Sprintf(call, "ask", "defaults.unmatched", ", chain: { ids: [agt_1] }"),
+		"content, no principal":       fmt.Sprintf(content, "", masked),
+		"content, of left out":        fmt.Sprintf(content, "    principal: { kind: agent }\n", masked),
+		"content, of workspace":       fmt.Sprintf(content, "    principal: { of: workspace }\n", kept),
+	} {
+		res, err := RunFixtures(p, []byte(src), cons)
+		if err != nil || len(res) != 1 || !res[0].Passed {
+			t.Errorf("%s: %+v %v", name, res, err)
+		}
+	}
+	if _, err := RunFixtures(p, []byte(fmt.Sprintf(content, "    principal: { of: workspce }\n", masked)), cons); err == nil {
+		t.Error("a fixture with another value of principal.of is accepted")
 	}
 }

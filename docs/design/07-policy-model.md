@@ -167,7 +167,8 @@ for such an agent it errs on the side of refusing:
   allows doesn't match.
 - In a condition the roles are unknown, not empty. Where the outcome doesn't depend on them, it stands (`false && unknown` is false,
   `true || unknown` is true). Where it does, the condition counts as met in a rule that refuses or asks, and as not met in one that
-  allows; a negation changes nothing about that.
+  allows; a negation changes nothing about that. A condition that takes `principal` as a whole, such as
+  `[principal].exists(p, p.kind == "agent")`, counts as one about roles.
 - A data rule that names roles removes or masks for such an agent, and one that keeps doesn't keep.
 
 To leave these agents out of a rule about roles, add `of: person` to it. To write one for them alone, use `of: workspace`. A data rule
@@ -207,7 +208,7 @@ the token at the finding's line and column only, never a matching substring else
 
 | Code | When | Fix offered |
 |---|---|---|
-| `never_matches` | `principal.kind` lists no kind a caller can have, or none an app's calls can have where the rule also names `principal.app`, or not `agent` where `principal.of` is `workspace` only | |
+| `never_matches` | `principal.kind` lists no kind a caller can have, or none an app's calls can have where the rule also names `principal.app`, or not `agent` where `principal.of` is `workspace` only; or the rule is for agents of the workspace alone and names `principal.app`, or allows by `principal.roles` | |
 | `principal_kind_app` | `principal.kind` lists `app`. No caller's leaf is an app: a consented app calls as its user (kind `user`), and agents an app mints are kind `agent`, both with `principal.app` set to the app's id. Match `principal.app` instead | |
 | `principal_app_name` | a `principal.app` value isn't an app id (`app_…`) | the app's id, when exactly one app of the workspace has that name |
 | `principal_app_unknown` | a well-formed id no app of the workspace has (removed, or a typo) | |
