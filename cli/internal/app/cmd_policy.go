@@ -46,20 +46,29 @@ func init() {
 			{Name: "as-kind", Kind: argv.String, Help: "what if the caller were of this kind: user, agent, device or service (needs admin:policy)"},
 			{Name: "as-level", Kind: argv.String, Help: "what if the caller were at this level: standard, reviewer or top (needs admin:policy)"},
 			{Name: "as-app", Kind: argv.String, Help: "what if the call came through this app: its id, or a name exactly one app has (needs admin:policy)"},
+			{Name: "as-workspace-agent", Kind: argv.Bool, Help: "what if an agent of the workspace asked, which has no role (needs admin:policy)"},
 			{Name: "draft", Kind: argv.String, Help: "a draft policy file instead of the active version"},
 		}},
 		run: runPolicyExplain,
 	})
 }
 
-// whatIfCaller is the explain request's what-if caller from --as-kind, --as-level and --as-app; nil without them. An
+// whatIfCaller is the explain request's what-if caller from --as-kind, --as-level, --as-app and --as-workspace-agent; nil without them. An
 // app's name is resolved to its id once, here, when exactly one app has it: the policy matches ids only.
 func whatIfCaller(ctx context.Context, inv *invocation, s *session) (*api.ExplainPrincipal, error) {
 	kind, level, app := inv.str("as_kind"), inv.str("as_level"), inv.str("as_app")
-	if kind == "" && level == "" && app == "" {
+	ofWorkspace := inv.flag("as_workspace_agent")
+	if kind == "" && level == "" && app == "" && !ofWorkspace {
 		return nil, nil
 	}
 	w := &api.ExplainPrincipal{}
+	if ofWorkspace {
+		if kind != "" && kind != "agent" || app != "" {
+			return nil, clierr.Usage("an agent of the workspace is of kind agent and comes from no app: leave out --as-kind and --as-app")
+		}
+		of := api.ExplainPrincipalOfWorkspace
+		w.Of = &of
+	}
 	if kind != "" {
 		k := api.ExplainPrincipalKind(kind)
 		if !k.Valid() {

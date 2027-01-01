@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // ownerRole is the built-in role an empty approver spec defaults to (08 Solo mode: "the workspace owner").
@@ -86,12 +87,13 @@ func ownClient(p core.Principal) (Decider, bool) {
 }
 
 // reaches reports whether the decider's token constraints include the approval's connection, what it does there and its
-// op (a decider limited to other connections or ops, or to reading there, neither sees nor decides it).
+// op (a decider limited to other connections or ops, or to reading there, neither sees nor decides it). Nor does one that may not
+// read there: an approval shows what the connection holds.
 func reaches(c core.Constraints, sub Subject) bool {
 	if len(c.Connections) > 0 && !slices.Contains(c.Connections, string(sub.Connection)) {
 		return false
 	}
-	if c.LeavesOut(sub.Connection, sub.Needs) != "" {
+	if c.LeavesOut(sub.Connection, sub.Needs) != "" || c.LeavesOut(sub.Connection, []string{manifest.CategoryRead}) != "" {
 		return false
 	}
 	if len(c.Ops) > 0 {

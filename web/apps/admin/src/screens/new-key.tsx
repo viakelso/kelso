@@ -16,7 +16,7 @@ import { identityOf } from "./connect";
 
 type Given = Schemas["AgentKeyCode"] & { command: string };
 
-export function NewKey({ agent, name, waits, lang = "en", onDone }: { agent: string; name: string; waits: boolean; lang?: Lang; onDone: () => void }) {
+export function NewKey({ agent, name, waits, ofWorkspace = false, ended = false, lang = "en", onDone }: { agent: string; name: string; waits: boolean; ofWorkspace?: boolean; ended?: boolean; lang?: Lang; onDone: () => void }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const t = newKeyText[lang];
@@ -25,7 +25,8 @@ export function NewKey({ agent, name, waits, lang = "en", onDone }: { agent: str
   const reset = useAction(async () => {
     // Read first: afterwards nothing may stand between the person and the only sight of the code.
     const identity = await identityOf(await api.getDiscovery());
-    const code = await api.resetAgentKey(agent, stepUp({ title: t.stepUp, lines: [{ label: t.agent, value: name }] }));
+    const signer = stepUp({ title: t.stepUp, lines: [{ label: t.agent, value: name }] });
+    const code = await (ofWorkspace ? api.resetWorkspaceAgentKey(agent, signer) : api.resetAgentKey(agent, signer));
     const at = `--gateway ${window.location.origin}${identity ? ` --gateway-identity ${identity}` : ""}`;
     setGiven({ ...code, command: `kelso agent key ${agent} --out ~/.config/kelso-agent-${slug(name)} ${at}` });
     onDone();
@@ -46,12 +47,14 @@ export function NewKey({ agent, name, waits, lang = "en", onDone }: { agent: str
             <p>{t.until(when(given.expires_at))}</p>
             <Command command={given.command} label={t.command} lang={lang} />
             <p className="text-muted-foreground">{t.directory}</p>
-            <p>
-              {t.watches}{" "}
-              <Link to="/watches" className="underline underline-offset-2">
-                {t.watchesLink}
-              </Link>
-            </p>
+            {ofWorkspace ? null : (
+              <p>
+                {t.watches}{" "}
+                <Link to="/watches" className="underline underline-offset-2">
+                  {t.watchesLink}
+                </Link>
+              </p>
+            )}
             <div className="flex justify-end">
               <Button variant="outline" onClick={close}>
                 {t.done}
@@ -60,14 +63,16 @@ export function NewKey({ agent, name, waits, lang = "en", onDone }: { agent: str
           </div>
         ) : (
           <div className="flex flex-col gap-3 text-sm">
-            {waits ? (
+            {ended ? (
+              <p>{t.ended}</p>
+            ) : waits ? (
               <p>{t.waits}</p>
             ) : (
               <>
                 <p>{t.what}</p>
                 <div>
                   <p className="font-medium">{t.stops}</p>
-                  <ul className="list-disc pl-5">{t.stopsList.map((x) => <li key={x}>{x}</li>)}</ul>
+                  <ul className="list-disc pl-5">{[...t.stopsList, ...(ofWorkspace ? [] : [t.stopsWatches])].map((x) => <li key={x}>{x}</li>)}</ul>
                 </div>
                 <div>
                   <p className="font-medium">{t.stays}</p>
@@ -80,8 +85,8 @@ export function NewKey({ agent, name, waits, lang = "en", onDone }: { agent: str
               <Button variant="outline" onClick={close}>
                 {t.cancel}
               </Button>
-              <Button variant={waits ? "default" : "destructive"} disabled={reset.busy} onClick={() => void reset.run()}>
-                {waits ? t.again : t.confirm}
+              <Button variant={waits || ended ? "default" : "destructive"} disabled={reset.busy} onClick={() => void reset.run()}>
+                {ended ? t.revive : waits ? t.again : t.confirm}
               </Button>
             </div>
           </div>

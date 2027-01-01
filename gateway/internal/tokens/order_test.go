@@ -181,7 +181,7 @@ func TestToldEndsLocksInOrder(t *testing.T) {
 	}
 	free := storetest.HoldAccess(t, e.db, first, second)
 	done := make(chan error, 1)
-	go func() { done <- e.svc.ToldEnds(e.ctx, e.wsp, []core.NearEnd{end(second), end(first)}) }()
+	go func() { done <- e.svc.ToldEnds(e.ctx, e.wsp, e.owner, []core.NearEnd{end(second), end(first)}) }()
 	free()
 	if err := <-done; err != nil {
 		t.Fatal(err)

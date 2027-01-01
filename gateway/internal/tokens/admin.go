@@ -390,20 +390,24 @@ func (s *Service) DeleteAgent(ctx context.Context, p core.Principal, agent core.
 		if !c.hasAgent(a) || a.Status != "active" {
 			return errNotFound("agent")
 		}
-		if _, err := q.RevokeAgent(ctx, string(p.Workspace), a.ID); err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
-		now := s.now()
-		reason := "agent deleted"
-		revoked, err := q.RevokePrincipalFamilyTrees(ctx, &now, &reason, string(p.Workspace), a.ID)
-		if err != nil {
-			return kelso.Wrap(problem.Internal, err, "")
-		}
-		if err := s.afterRevoke(ctx, q, p.Workspace, revoked, reason); err != nil {
-			return err
-		}
-		return s.appendAudit(ctx, q, p.Workspace, "agent.deleted", withOwner("user", a, map[string]any{"agent": a.ID, "by": c.by()}))
+		return s.endAgent(ctx, q, p.Workspace, a, c.by())
 	})
+}
+
+// endAgent revokes the agent and every family it holds, with their subtrees.
+func (s *Service) endAgent(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, a store.Agent, by string) error {
+	if _, err := q.RevokeAgent(ctx, string(wsp), a.ID); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	now, reason := s.now(), "agent deleted"
+	revoked, err := q.RevokePrincipalFamilyTrees(ctx, &now, &reason, string(wsp), a.ID)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if err := s.afterRevoke(ctx, q, wsp, revoked, reason); err != nil {
+		return err
+	}
+	return s.appendAudit(ctx, q, wsp, "agent.deleted", withOwner("user", a, map[string]any{"agent": a.ID, "by": by}))
 }
 
 func sessionView(ws store.WorkSession) core.WorkSession {

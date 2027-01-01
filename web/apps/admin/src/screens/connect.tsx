@@ -20,6 +20,7 @@ import { Command, ErrorAlert, Loading, Page, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { ConnectionLimit } from "./agent-limits";
 import { usableIds } from "./bundles";
+import { isManager } from "./users";
 
 /** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
 export async function identityOf(d: Schemas["Discovery"]): Promise<string | undefined> {
@@ -171,7 +172,7 @@ function Downloads() {
   );
 }
 
-const ttls = [
+export const ttls = [
   { value: "1h", label: "1 hour" },
   { value: "8h", label: "8 hours" },
   { value: "24h", label: "1 day" },
@@ -179,7 +180,7 @@ const ttls = [
 ];
 /** ends are the ways a login ends (05 The clock), under the limits l where the reader may know them. The first is what happens when
  * nobody chooses. */
-const endsUnder = (l: ReturnType<typeof inEffect> | undefined) => [
+export const endsUnder = (l: ReturnType<typeof inEffect> | undefined) => [
   {
     value: "unused",
     title: "When it isn't used",
@@ -194,10 +195,10 @@ const endsUnder = (l: ReturnType<typeof inEffect> | undefined) => [
   },
   { value: "chosen", title: "At a time I choose", detail: "For one job: it stops then, used or not." },
 ] as const satisfies readonly { value: string; title: string; detail: string }[];
-const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
+export const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
-type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
+export type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
 
 /** AgentLogin is the form, or the login it made. Each agent starts from an empty form: what was chosen for one is not carried to
  * the next. */
@@ -298,7 +299,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
       throw e;
     }
   });
-  const valid = name.trim() !== "" && (all || sum.length > 0) && scopes.length > 0;
+  const valid = name.trim() !== "" && (all || sum.length > 0) && limited.every((c) => c.limit.length > 0) && scopes.length > 0;
   return (
     <Card>
       <form
@@ -312,6 +313,19 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
           <CardDescription>
             An agent gets its own key and a narrower login that ends by itself unless you say otherwise, so it never holds yours. From a signed-in CLI, <code>kelso agent token</code> does the same.
           </CardDescription>
+          {me?.with_others ? (
+            <CardDescription data-testid="outlasts-hint">
+              It is yours and ends when you leave. For automation that has to outlast a person, make it the workspace&apos;s from the start:{" "}
+              {isManager(me) ? (
+                <Link to="/team/agents" className="underline underline-offset-2">
+                  Agents of the workspace
+                </Link>
+              ) : (
+                "an owner or admin does that on the Team page"
+              )}
+              .
+            </CardDescription>
+          ) : null}
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <Field label="Agent name" htmlFor="agent-name" hint="Shown on Devices and in the audit log.">
@@ -531,7 +545,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
   );
 }
 
-function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void }) {
+export function IssuedLogin({ issued, at = { to: "/devices", label: "Devices" }, onDone }: { issued: Issued; at?: { to: "/devices" | "/team/agents"; label: string }; onDone: () => void }) {
   const [copied, setCopied] = useState(false);
   const dir = `~/.config/kelso-agent-${slug(issued.name)}`;
   const run = issued.resources === "api" ? "kelso call" : "kelso mcp";
@@ -540,7 +554,7 @@ function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void })
       <CardHeader>
         <CardTitle>Login for {issued.name}</CardTitle>
         <CardDescription>
-          {issued.access ? `Ends: ${endText(issued.access)}.` : accessEndText.en.onDevices} Connections: {issued.connections}. Scopes: {issued.scopes.join(" ")}.
+          {issued.access ? `Ends: ${endText(issued.access)}.` : at.to === "/devices" ? accessEndText.en.onDevices : null} Connections: {issued.connections}. Scopes: {issued.scopes.join(" ")}.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -555,10 +569,10 @@ function IssuedLogin({ issued, onDone }: { issued: Issued; onDone: () => void })
         <Command command={`KELSO_CONFIG_DIR=${dir} ${run}`} label="Then run the agent with" />
         <p className="text-sm text-muted-foreground">
           It shows on{" "}
-          <Link to="/devices" className="underline underline-offset-2">
-            Devices
+          <Link to={at.to} className="underline underline-offset-2">
+            {at.label}
           </Link>
-          , where you can remove it at any time.
+          , where you can {at.to === "/devices" ? "remove" : "end"} it at any time.
         </p>
       </CardContent>
       <CardFooter>

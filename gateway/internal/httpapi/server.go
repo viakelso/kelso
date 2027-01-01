@@ -18,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/authn"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -120,16 +121,20 @@ type Config struct {
 	// a page in locale; without it they are sent in English.
 	LocaliseStepUpDetails func(locale string, lines []string) []string
 	// Names writes connections by their names where a person reads them; without it the ids stay.
-	Names        ConnectionNames
-	Apps         core.AppRegistry // registered apps and the user's consents
-	Bundles      core.Bundles     // access bundles: saved selections of connections
-	Devices      core.DeviceAdmin // signed-in devices and agents, agent logins from the web admin
-	Content      ContentReleases  // content release (content.go)
-	CLIDownloads *downloads.Set   // optional: the CLI builds served under /downloads/cli/
+	Names           ConnectionNames
+	Apps            core.AppRegistry         // registered apps and the user's consents
+	Bundles         core.Bundles             // access bundles: saved selections of connections
+	Devices         core.DeviceAdmin         // signed-in devices and agents, agent logins from the web admin
+	WorkspaceAgents core.WorkspaceAgentAdmin // agents that belong to the workspace
+	// Connections lists the workspace's connections, for the preview of the rules that hold for these agents.
+	Connections  func(ctx context.Context, wsp core.WorkspaceID) ([]catalog.Connection, error)
+	Content      ContentReleases // content release (content.go)
+	CLIDownloads *downloads.Set  // optional: the CLI builds served under /downloads/cli/
 	// Compose says that the host's commands are only in containers. PrivateCA reports whether the certificate served
 	// here is one that no public authority vouches for; optional. Web sessions learn both (Me.install).
 	Compose   bool
 	PrivateCA func() bool
+
 	// Ready reports readiness checks by name (database, keys, audit); a non-nil error fails that check. Only the names
 	// and ok/failing reach the response. Optional.
 	Ready func(ctx context.Context) map[string]error

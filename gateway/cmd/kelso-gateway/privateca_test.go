@@ -41,21 +41,28 @@ func TestVouched(t *testing.T) {
 	root, rootKey := make("root", true, later, nil, nil)
 	between, betweenKey := make("between", true, later, root, rootKey)
 	leaf, _ := make("kelso.example.org", false, later, between, betweenKey)
+	longer, _ := make("kelso.example.org", false, later.Add(time.Hour), between, betweenKey)
 	expired, _ := make("kelso.example.org", false, before, between, betweenKey)
 	local, localKey := make("local", true, later, nil, nil)
 	own, _ := make("kelso.example.org", false, later, local, localKey)
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
+	intermediates := x509.NewCertPool()
+	intermediates.AddCert(between)
+	if _, err := longer.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates}); err != nil {
+		t.Fatalf("the issuer-expires-first chain is valid now: %v", err)
+	}
 	for name, c := range map[string]struct {
 		chain []*x509.Certificate
 		want  bool
 	}{
-		"a public authority's":          {[]*x509.Certificate{leaf, between}, true},
-		"a public authority's, expired": {[]*x509.Certificate{expired, between}, true},
-		"without the one between":       {[]*x509.Certificate{leaf}, false},
-		"the local CA's":                {[]*x509.Certificate{own}, false},
-		"the local CA's, with the CA":   {[]*x509.Certificate{own, local}, false},
-		"no certificate":                {nil, false},
+		"valid now, issuer expires first": {[]*x509.Certificate{longer, between}, true},
+		"a public authority's":            {[]*x509.Certificate{leaf, between}, true},
+		"a public authority's, expired":   {[]*x509.Certificate{expired, between}, true},
+		"without the one between":         {[]*x509.Certificate{leaf}, false},
+		"the local CA's":                  {[]*x509.Certificate{own}, false},
+		"the local CA's, with the CA":     {[]*x509.Certificate{own, local}, false},
+		"no certificate":                  {nil, false},
 	} {
 		var chain [][]byte
 		for _, x := range c.chain {

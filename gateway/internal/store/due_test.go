@@ -19,7 +19,7 @@ var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at acti
 	last_sign_in last_test_at last_used_at left_at missing_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at replaced_at
 	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at settled_at shredded_at signed_in_at signin_required_at started_at turn_at uncertain_since unsettled_since
 	upstream_ok_at used_at verified_at without_agent_at at auth_time iat
-	credentials_destroyed_at destroyed_at final_at outside_at log_kept_at sealed_at keys_destroyed_at rows_removed_at log_removed_at withdrawn_at`)
+	credentials_destroyed_at destroyed_at final_at outside_at log_kept_at sealed_at keys_destroyed_at unsigned_at rows_removed_at log_removed_at withdrawn_at`)
 
 // notDue are the columns with a time to come that make no background job due, with the reason. Whoever adds one says here
 // where it is refused when its time is over: no sweep may be what ends it.
@@ -27,6 +27,7 @@ var notDue = map[string]string{
 	"account_sessions.absolute_expires_at":      "identity side, of no workspace; authn refuses it",
 	"account_sessions.idle_expires_at":          "identity side, of no workspace; authn refuses it",
 	"agent_actor_jtis.expires_at":               "a used token's id; the token's own exp refuses it later; pruned with the next one",
+	"agent_ends_told.told_end":                  "as token_families.told_end, for each owner and admin",
 	"agent_key_codes.expires_at":                "refused when redeemed; the next one takes its place",
 	"approval_statements.exp":                   "refused when a grant is used",
 	"authorization_codes.expires_at":            "refused when redeemed",

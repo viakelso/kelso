@@ -37,9 +37,10 @@ export class Core {
   private async newKey() {
     this.key = await dpop.createDPoPKey();
   }
-  /** keep stores the key a sign-in just bound, so a reload continues the session. */
-  private async keep(me: Me): Promise<Me> {
+  /** keep stores the bound key and reads the full session before any screen uses it. */
+  private async keep(): Promise<Me> {
     if (this.key) await this.store.save(this.key);
+    const me = await this.api.getMe();
     this.workspace = me.workspace;
     return me;
   }
@@ -77,13 +78,15 @@ export class Core {
     await this.newKey();
     const opts = await this.api.signInOptions();
     const cred = await this.ceremonies.get(webauthn.requestOptions(opts.public_key));
-    return this.keep(await this.api.signIn({ challenge_id: opts.challenge_id, credential: webauthn.assertionJSON(cred) }));
+    await this.api.signIn({ challenge_id: opts.challenge_id, credential: webauthn.assertionJSON(cred) });
+    return this.keep();
   }
   async enrol(code: string, displayName: string, passkeyName: string): Promise<Me> {
     await this.newKey();
     const opts = await this.api.enrolOptions({ enrol_code: code, ...(displayName ? { display_name: displayName } : {}) });
     const cred = await this.ceremonies.create(webauthn.creationOptions(opts.public_key));
-    return this.keep(await this.api.enrolComplete({ challenge_id: opts.challenge_id, ...(passkeyName ? { name: passkeyName } : {}), credential: webauthn.registrationJSON(cred) }));
+    await this.api.enrolComplete({ challenge_id: opts.challenge_id, ...(passkeyName ? { name: passkeyName } : {}), credential: webauthn.registrationJSON(cred) });
+    return this.keep();
   }
   /**
    * upstream begins a sign-in at the workspace's identity provider (ADR-0026), or with an enrol code the link of the

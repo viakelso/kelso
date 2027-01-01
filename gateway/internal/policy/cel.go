@@ -258,8 +258,9 @@ func matchesTargetBinding(restrictive bool) func(args ...ref.Val) ref.Val {
 
 // celProgram is a compiled `when`.
 type celProgram struct {
-	src string
-	prg cel.Program
+	src   string
+	prg   cel.Program
+	roles bool // it reads principal.roles
 }
 
 var errWhenNotBool = errors.New("when must be a boolean expression")
@@ -304,7 +305,7 @@ func compileWhen(src string, restrictive, exactOps bool, targetCheck targetCheck
 	if err != nil {
 		return nil, err
 	}
-	return &celProgram{src: src, prg: prg}, nil
+	return &celProgram{src: src, prg: prg, roles: readsRoles(a.NativeRep().Expr())}, nil
 }
 
 // targetCheck checks the values of one matchesTarget call; see compileWhen.

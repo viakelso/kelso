@@ -29,6 +29,33 @@ describe("the way back from a sign-in at the provider", () => {
 });
 
 describe("web session", () => {
+  it("reads the full session before publishing a fresh sign-in or enrolment", async () => {
+    const bytes = new ArrayBuffer(0);
+    const credential = {
+      id: "credential", type: "public-key", rawId: bytes,
+      response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes, attestationObject: bytes },
+      getClientExtensionResults: () => ({}),
+    } as unknown as PublicKeyCredential;
+    const ceremonies = { get: async () => credential, create: async () => credential };
+    const install = { compose: true, private_ca: true };
+    for (const enrol of [false, true]) {
+      const seen: Request[] = [];
+      const f = (input: RequestInfo | URL, init?: RequestInit) => {
+        const r = new Request(input, init);
+        seen.push(r);
+        const body = r.url.endsWith("/options") ? {
+          challenge_id: "challenge", public_key: { challenge: "YQ", user: { id: "YQ", name: "owner", displayName: "Owner" }, rp: { name: "kelso" }, pubKeyCredParams: [] },
+        } : r.url.endsWith("/v1/me") ? me({ install }) : me();
+        return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
+      };
+      const c = new Core("https://gw.example", ceremonies, () => {}, keystore.memoryStore(), f as typeof fetch);
+      const result = enrol ? await c.enrol("ENR-MOCK-CODE", "Owner", "laptop") : await c.signIn();
+      expect(result.install).toEqual(install);
+      expect(seen.at(-1)?.url).toBe("https://gw.example/v1/me");
+      expect(seen.at(-1)?.headers.get("DPoP")).toMatch(/^ey/);
+    }
+  });
+
   it("restores from a stored key and proves possession of it", async () => {
     const store = keystore.memoryStore();
     const key = await dpop.createDPoPKey();

@@ -201,7 +201,7 @@ export function InviteAccept() {
             <Alert data-testid="invite-bearer">Anyone with this link can join as {o.role} until it is used or ends. If it didn't come from someone you know in this workspace, close this page.</Alert>
             {onlyThisComputer(window.location.hostname) ? (
               <Alert variant="warning" data-testid="invite-localhost">
-                This kelso runs at {window.location.host}, which only this computer reaches. A passkey you make here works at this address alone. To use kelso from another computer, ask whoever invited you for a link with another address.
+                This kelso runs at {window.location.host}, which only this computer reaches. A passkey you make here works at this address alone. Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation.
               </Alert>
             ) : null}
             {me ? <Alert variant="warning">You're signed in here already. This invite is for someone who isn't a member yet: sign out first to join with another account.</Alert> : null}

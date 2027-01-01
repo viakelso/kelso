@@ -115,6 +115,16 @@ type AgentConnection struct {
 	AgentID      string
 	ConnectionID string
 	CreatedAt    time.Time
+	May          []string
+}
+
+type AgentEndsTold struct {
+	WorkspaceID string
+	FamilyID    string
+	UserID      string
+	ToldEnd     time.Time
+	ToldIdleS   *int32
+	ToldCount   int32
 }
 
 type AgentKeyCode struct {
@@ -1804,6 +1814,11 @@ type WorkspaceRemoval struct {
 	DraftsIn               *int64
 	ReopenedIn             *int64
 	Credentials            *string
+	UnsignedIn             *int64
+	UnsignedAt             *time.Time
+	UnsignedBy             *string
+	UnsignedWhy            *string
+	UnsignedFrom           *int64
 }
 
 type WriteMark struct {

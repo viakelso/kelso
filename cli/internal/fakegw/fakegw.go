@@ -885,7 +885,7 @@ func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 	}
 	return gen.GetMe200JSONResponse{
 		Workspace: Workspace, Principal: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindDevice,
-		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"}, EndingSoon: g.endingSoon(), Ended: g.Ended,
+		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"}, EndingSoon: g.endingSoon(), Ended: g.Ended, WithOthers: g.Team.WithOthers,
 	}, nil
 }
 

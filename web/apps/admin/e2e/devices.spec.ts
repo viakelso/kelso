@@ -1,6 +1,6 @@
 // Devices and Connect a CLI or agent (22 Screens): the signed-in CLIs and agents with revoke, the code entry, the
 // login command with the gateway identity, the CLI downloads with checksums, and an agent login shown once.
-import { axe, confirmStepUp, expect, go, origin, test } from "./fixtures";
+import { axe, confirmStepUp, enrol, expect, go, origin, test } from "./fixtures";
 
 test("devices lists CLIs and agents; signing out a CLI removes its agents", async ({ signedIn: page }) => {
   await go(page, "/devices");
@@ -120,7 +120,10 @@ test("an agent login is limited on one connection, and the confirmation and the 
   await expect(limit).toHaveValue("everything");
   await limit.selectOption("choose");
   const ticks = page.getByRole("group", { name: "What it may do on work-github" });
-  await expect(ticks.getByRole("checkbox", { name: "Reads" })).toBeDisabled();
+  await ticks.getByRole("checkbox", { name: "Reads" }).uncheck();
+  await expect(ticks).toContainText("It gets only the outcome of each change");
+  await ticks.getByRole("checkbox", { name: "Writes", exact: true }).uncheck();
+  await expect(page.getByRole("button", { name: "Create login with passkey" })).toBeDisabled();
   await expect(ticks.getByRole("checkbox", { name: "Risky actions" })).not.toBeChecked();
   await expect(ticks.getByRole("checkbox", { name: "Writes other people see" })).toHaveAccessibleDescription("post, comment, send");
   await expect(ticks).toContainText("delete, can't be undone, money or access");
@@ -237,18 +240,27 @@ test("connect shows the login command with the gateway identity and the download
   await axe(page, "connect");
 });
 
-test("with Compose and a private CA the pages give the commands that work there", async ({ signedIn: page }) => {
+test("with Compose a fresh enrolment and sign-in give working host commands without a reload", async ({ page, violations, authenticator }) => {
+  void violations;
+  void authenticator;
   await page.route("**/v1/me", async (route) => {
     const r = await route.fetch();
     await route.fulfill({ response: r, json: { ...((await r.json()) as object), install: { compose: true, private_ca: true } } });
   });
-  await go(page, "/brokers");
-  await page.reload();
-  await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Run it in kelso's install folder/).first()).toBeVisible();
-  // The mock speaks plain http, where there is no certificate: lib/install.test.ts has the line with a private CA.
-  await go(page, "/connect");
-  await expect(page.locator("[data-command]").first()).toContainText(/^kelso login /);
+  await page.goto("/connect");
+  await enrol(page);
+  for (const freshSignIn of [false, true]) {
+    if (freshSignIn) {
+      await page.getByRole("button", { name: "Sign out" }).click();
+      await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+      await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+    }
+    await go(page, "/connect");
+    await expect(page.locator("[data-command]").first()).toContainText(/^kelso login /);
+    await go(page, "/brokers");
+    await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Run it in kelso's install folder/).first()).toBeVisible();
+  }
 });
 
 test("devices shows when this browser's session ends and what a copied profile could do until then", async ({ signedIn: page }) => {

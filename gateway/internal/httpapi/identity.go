@@ -235,6 +235,13 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		} else {
 			me.Handle, me.DisplayName = nonEmpty(h), nonEmpty(n)
 		}
+		if p.App == "" && (p.Kind == ids.KindUser || p.Kind == ids.KindDevice) { // an agent has no use for it
+			if others, err := s.cfg.Team.WithOthers(ctx, p); err != nil {
+				s.cfg.Log.Warn("me: whether the workspace has other members can't be read", "err", err)
+			} else {
+				me.WithOthers = trueOrNil(others)
+			}
+		}
 	}
 	if s.cfg.ConfirmSettings != nil && p.App == "" {
 		// The method a page names before it asks for a confirmation, and when it last changed. Settings that can't be
@@ -287,7 +294,7 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		if len(soon) > 0 {
 			list := make([]gen.EndingAccess, len(soon))
 			for i, a := range soon {
-				list[i] = gen.EndingAccess{Holder: a.Holder, Name: displayLine(a.Name), Access: accessEnd(a.End)}
+				list[i] = gen.EndingAccess{Holder: a.Holder, Name: displayLine(a.Name), Access: accessEnd(a.End), OfWorkspace: trueOrNil(a.OfWorkspace)}
 			}
 			me.EndingSoon = &list
 		}
@@ -298,7 +305,8 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 		if len(ended) > 0 {
 			list := make([]gen.EndedAccess, len(ended))
 			for i, a := range ended {
-				list[i] = gen.EndedAccess{Holder: a.Holder, Name: displayLine(a.Name), EndedAt: a.At, Reason: gen.EndedAccessReason(a.Reason)}
+				list[i] = gen.EndedAccess{Holder: a.Holder, Name: displayLine(a.Name), EndedAt: a.At, Reason: gen.EndedAccessReason(a.Reason),
+					OfWorkspace: trueOrNil(a.OfWorkspace)}
 			}
 			me.Ended = &list
 		}

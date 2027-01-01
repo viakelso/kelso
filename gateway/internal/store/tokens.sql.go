@@ -1677,7 +1677,7 @@ func (q *Queries) ListEndedAccesses(ctx context.Context, workspaceID string, aft
 const listEndedUnseen = `-- name: ListEndedUnseen :many
 SELECT f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.revoked_reason, f.revoked_at
 FROM token_families f
-WHERE f.workspace_id = $1 AND f.root_principal_id = $2 AND f.parent_family_id IS NULL AND f.refreshable
+WHERE f.workspace_id = $1 AND f.root_principal_id = ANY($2::text[]) AND f.parent_family_id IS NULL AND f.refreshable
   AND f.end_seen_at IS NULL AND f.revoked_reason IN ('authorization_inactive', 'authorization_expired')
   AND NOT (f.revoked_reason = 'authorization_expired' AND coalesce(f.not_after - f.created_at < interval '1439 minutes', false))
   AND NOT EXISTS (SELECT 1 FROM token_families n
@@ -1699,11 +1699,11 @@ type ListEndedUnseenRow struct {
 	RevokedAt     *time.Time
 }
 
-// The accesses a user gave that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
+// The accesses of @roots (as in ListLivingAccesses) that ended by themselves and that they haven't seen as ended, the latest first. None whose end they
 // chose for less than a day (a day has a minute of play, as in accessEnd), none whose holder got a later one or still has
 // another, and none whose agent or app they removed since.
-func (q *Queries) ListEndedUnseen(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListEndedUnseenRow, error) {
-	rows, err := q.db.Query(ctx, listEndedUnseen, workspaceID, rootPrincipalID)
+func (q *Queries) ListEndedUnseen(ctx context.Context, workspaceID string, roots []string) ([]ListEndedUnseenRow, error) {
+	rows, err := q.db.Query(ctx, listEndedUnseen, workspaceID, roots)
 	if err != nil {
 		return nil, err
 	}
@@ -1856,7 +1856,7 @@ SELECT f.id, f.principal_id, coalesce(f.app_id, '')::text AS app_id, f.idle_lift
        coalesce(extract(epoch FROM f.held_since), 0)::bigint AS held_since, coalesce(f.told_idle_s, 0)::bigint AS told_idle_s, f.told_count
 FROM token_families f
 JOIN workspaces w ON w.workspace_id = f.workspace_id
-WHERE f.workspace_id = $1 AND f.root_principal_id = $2 AND f.parent_family_id IS NULL AND f.refreshable
+WHERE f.workspace_id = $1 AND f.root_principal_id = ANY($2::text[]) AND f.parent_family_id IS NULL AND f.refreshable
   AND f.revoked_at IS NULL AND kelso_family_end(f, w, true) > clock_timestamp()
 ORDER BY f.id
 LIMIT 2000
@@ -1882,10 +1882,10 @@ type ListLivingAccessesRow struct {
 	ToldCount   int32
 }
 
-// The accesses a user gave that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
+// The accesses given by @roots, a user or agents of the workspace themselves, that still live: who holds each, when it ends if nothing more happens and by what (05 The clock). Times
 // in seconds since 1970, and 0 where there is none.
-func (q *Queries) ListLivingAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]ListLivingAccessesRow, error) {
-	rows, err := q.db.Query(ctx, listLivingAccesses, workspaceID, rootPrincipalID)
+func (q *Queries) ListLivingAccesses(ctx context.Context, workspaceID string, roots []string) ([]ListLivingAccessesRow, error) {
+	rows, err := q.db.Query(ctx, listLivingAccesses, workspaceID, roots)
 	if err != nil {
 		return nil, err
 	}
@@ -1956,14 +1956,14 @@ func (q *Queries) ListPendingDeviceAuthorizations(ctx context.Context, workspace
 
 const listStoppedFamilies = `-- name: ListStoppedFamilies :many
 SELECT id FROM token_families
-WHERE workspace_id = $1 AND root_principal_id = $2 AND revoked_at IS NULL
+WHERE workspace_id = $1 AND root_principal_id = ANY($2::text[]) AND revoked_at IS NULL
   AND kelso_session_closed(workspace_id, wsid)
 `
 
-// The unrevoked families rooted at a user whose work session was closed, or one that it went on in: they can't be used or
+// The unrevoked families rooted at one of these whose work session was closed, or one that it went on in: they can't be used or
 // renewed any more.
-func (q *Queries) ListStoppedFamilies(ctx context.Context, workspaceID string, rootPrincipalID *string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listStoppedFamilies, workspaceID, rootPrincipalID)
+func (q *Queries) ListStoppedFamilies(ctx context.Context, workspaceID string, roots []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listStoppedFamilies, workspaceID, roots)
 	if err != nil {
 		return nil, err
 	}

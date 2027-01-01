@@ -2,7 +2,7 @@
 // mail: the page shows the link once, with its token in the URL fragment, to copy and pass on, and says it is a
 // bearer link. Open invites can be revoked; the list never shows a token again.
 
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Field, Input, PlainText, Select, useStepUp } from "@kelso/ui";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Field, Input, PlainText, Select, useStepUp } from "@kelso/ui";
 import type { Schemas } from "@kelso/sdk-ts";
 import { useMemo, useState } from "react";
 
@@ -142,8 +142,7 @@ export function Invites() {
       <TeamTabs current="invites" />
       {onlyThisComputer(window.location.hostname) ? (
         <Alert variant="warning" data-testid="invite-localhost">
-          Nobody on another computer can open an invite: kelso runs at {window.location.host}, which only this computer reaches. Run the installer again with <Code>--origin</Code> and a name the others reach, before you invite them: passkeys belong to the
-          address, so the ones made here stop working then.
+          Nobody on another computer can open an invite: kelso runs at {window.location.host}, which only this computer reaches. Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation. Passkeys belong to the address where they were made.
         </Alert>
       ) : null}
       <Card>

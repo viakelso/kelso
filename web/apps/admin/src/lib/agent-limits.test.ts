@@ -4,11 +4,11 @@ import { choiceOf, keeps, limitOf, limitsLine, withLimit } from "./agent-limits"
 
 describe("the limit of a login on one connection", () => {
   // Sent as a limit, all four would hold back a kind of action that is added later; left out, a limit would be lost.
-  it("is sent for anything less than everything, always with reading", () => {
+  it("is sent for anything less than everything", () => {
     expect(limitOf(undefined)).toBeUndefined();
     expect(limitOf("read")).toEqual(["read"]);
-    expect(limitOf([])).toEqual(["read"]);
-    expect(limitOf(["high_risk", "write"])).toEqual(["read", "write", "high_risk"]);
+    expect(limitOf([])).toEqual([]);
+    expect(limitOf(["high_risk", "write"])).toEqual(["write", "high_risk"]);
     expect(limitOf(["high_risk", "outward", "write", "read"])).toBeUndefined();
   });
 
@@ -30,7 +30,7 @@ describe("the limit of a login on one connection", () => {
 
   // A form that opens with more than is stored would give the agent more with the next save.
   it("comes back from what is stored as it was", () => {
-    for (const limit of [["read"], ["read", "write"], ["read", "outward", "high_risk"]]) expect(limitOf(choiceOf(limit))).toEqual(limit);
+    for (const limit of [["read"], ["read", "write"], ["read", "outward", "high_risk"], ["write"], ["outward", "high_risk"]]) expect(limitOf(choiceOf(limit))).toEqual(limit);
   });
 
   it("is named for each connection, and its absence for the whole login", () => {

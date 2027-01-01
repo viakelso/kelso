@@ -1432,6 +1432,21 @@ func TestExplainAsAnotherCaller(t *testing.T) {
 	if seen.Kind != "agent" || seen.Level != core.LevelTop || seen.App != app || seen.ID == "" {
 		t.Errorf("principal %+v", seen)
 	}
+	// An agent of the workspace: its own root, without the caller's roles, and never at the top level of who asks.
+	body["principal"] = map[string]any{"of": "workspace"}
+	top := w.principal()
+	top.Level = core.LevelTop
+	if r = w.send(top, http.MethodPost, "/v1/policy/explain", body); r.code != http.StatusOK || seen.Of() != core.OfWorkspace ||
+		seen.Kind != "agent" || seen.Level != core.LevelStandard || len(seen.Roles) != 0 || seen.App != "" || len(seen.Chain.IDs) != 1 {
+		t.Errorf("as an agent of the workspace: %d %s, %+v", r.code, r.body, seen)
+	}
+	for _, with := range []map[string]any{{"kind": "user"}, {"roles": []string{"admin"}}, {"app": app}, {"level": "top"}, {"level": "reviewer"}} {
+		with["of"] = "workspace"
+		body["principal"] = with
+		if r = w.send(w.principal(), http.MethodPost, "/v1/policy/explain", body); r.code != http.StatusBadRequest {
+			t.Errorf("an agent of the workspace with %v: %d %s", with, r.code, r.body)
+		}
+	}
 	body["principal"] = map[string]any{"app": "Example app"}
 	if r = w.send(w.principal(), http.MethodPost, "/v1/policy/explain", body); r.code != http.StatusBadRequest {
 		t.Errorf("an app's name: %d %s", r.code, r.body)
