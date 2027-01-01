@@ -6,6 +6,15 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- `kelso browser setup` signs a new machine in by itself: it asks for the machine's sign-in first and the admin sign-in
+  after it, and over SSH takes a pasted code. Before, it ended in a refusal after the browser step. While it builds the
+  worker's images it names each one and the time passed, and a failed build says at which step, why, and how to see
+  Docker's own messages.
+
+- `kelso browser open` hands a gateway's self-signed certificate to the command it starts, in `NODE_EXTRA_CA_CERTS` and for
+  that command only, so that Node clients can connect. With a certificate from a local authority it says which file to
+  name. A variable that is already set stays as it is.
+
 - Changed contract: `ManagedConnection.service_access` replaces `provider_revocation` with a per-connection state,
   reason and available manual revocation guidance. It currently says `not_attempted`, with a reason for a disconnected
   account, a removed user and a credential out of reach: the person may still need to remove access at the service.

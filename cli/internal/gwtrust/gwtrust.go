@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,12 +78,14 @@ type Trust struct {
 	last     *State
 }
 
-// State is what the last verified connection showed: the gateway's identity, the document, and the SPKI hash.
+// State is what the last verified connection showed: the gateway's identity, the document, its TLS certificate and that
+// one's SPKI hash.
 type State struct {
-	Checked   gatewayid.Checked
-	Discovery gatewayid.Discovery
-	SPKI      []byte
-	Version   string
+	Certificate *x509.Certificate
+	Checked     gatewayid.Checked
+	Discovery   gatewayid.Discovery
+	SPKI        []byte
+	Version     string
 }
 
 // New returns the Trust for gateway URL gw (https only). base supplies TLS roots, proxy and dial settings; nil uses
@@ -321,7 +324,7 @@ func (t *Trust) verify(ctx context.Context, tc *tls.Conn) (*State, error) {
 			t.rotated = &c
 		}
 		t.mu.Unlock()
-		return &State{Checked: checked, Discovery: d, SPKI: sum[:], Version: doc.Version}, nil
+		return &State{Certificate: cs.PeerCertificates[0], Checked: checked, Discovery: d, SPKI: sum[:], Version: doc.Version}, nil
 	}
 	return nil, bindingErr("the gateway identity kept changing while the connection was verified")
 }

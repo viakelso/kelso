@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -41,8 +43,16 @@ func TestBrowserSetupOpensItsProfilePage(t *testing.T) {
 	}
 }
 
-// A fresh installation can carry its public gateway details through setup without a separate login command.
-func TestBrowserSetupCarriesTheFirstLogin(t *testing.T) {
+// onLinuxHere lets setup run on any system: what it does to the machine goes to the fake one.
+func onLinuxHere(t *testing.T) {
+	was := goos
+	goos = "linux"
+	t.Cleanup(func() { goos = was })
+}
+
+// freshSetup is a CLI that never signed in, at a terminal of a machine with Docker.
+func freshSetup(t *testing.T) (*harness, *fakeMachine) {
+	onLinuxHere(t)
 	h := newHarness(t)
 	home := t.TempDir()
 	h.envs = map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, ".config"), "KELSO_CONFIG_DIR": ""}
@@ -53,19 +63,110 @@ func TestBrowserSetupCarriesTheFirstLogin(t *testing.T) {
 	h.tty = true
 	followLogin := follow(t, h)
 	h.browse = func(u string) {
-		if !strings.Contains(u, "/connections/website?") {
+		if strings.Contains(u, "/oauth2/authorize?") {
 			followLogin(u)
 		}
 	}
-	r := h.runTTYIn("", "browser", "setup", "--source", checkout(t), "--yes", "--gateway", h.g.URL())
-	if r.code != 0 {
-		t.Fatalf("%d %s", r.code, r.err)
+	return h, m
+}
+
+// pasteBack is a browser on another machine: the person pastes the line that the gateway's page shows.
+func pasteBack(t *testing.T, h *harness) {
+	pr, pw := io.Pipe()
+	h.stdin = pr
+	h.browse = func(u string) {
+		if !strings.Contains(u, "/oauth2/authorize?") {
+			return
+		}
+		c := *h.g.Client()
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		resp, err := c.Get(u)
+		if err != nil {
+			t.Errorf("browser: %v", err)
+			return
+		}
+		_ = resp.Body.Close()
+		back, _ := url.Parse(resp.Header.Get("Location"))
+		if back.Path != "/cli/code" {
+			t.Errorf("came back to %s", back.Redacted())
+		}
+		q := back.Query()
+		go func() { _, _ = io.WriteString(pw, q.Get("code")+"."+q.Get("state")+"\n") }()
 	}
-	if len(h.g.Authorizations) != 1 || len(h.g.BrowserHostTokens) != 1 {
-		t.Fatalf("login %d, tokens %d", len(h.g.Authorizations), len(h.g.BrowserHostTokens))
+}
+
+// The command on the Website page is all that a new machine needs: it signs the machine in with the ordinary device scopes,
+// then the person at the top level. The gateway gives the top level to no other key than a signed-in device's.
+func TestBrowserSetupCarriesTheFirstLogin(t *testing.T) {
+	for _, ssh := range []bool{false, true} {
+		t.Run(map[bool]string{false: "browser here", true: "over ssh"}[ssh], func(t *testing.T) {
+			h, _ := freshSetup(t)
+			if ssh {
+				h.envs["SSH_CONNECTION"] = "192.0.2.1 50000 192.0.2.2 22"
+				pasteBack(t, h)
+			}
+			r := h.runTTYIn("", "browser", "setup", "--source", checkout(t), "--yes", "--gateway", h.g.URL())
+			if r.code != 0 {
+				t.Fatalf("%d %s", r.code, r.err)
+			}
+			if len(h.g.DeviceScopes) != 1 || h.g.DeviceScopes[0] != defaultScope {
+				t.Errorf("device sign-ins: %q", h.g.DeviceScopes)
+			}
+			if len(h.g.Authorizations) != 1 || len(h.g.BrowserHostTokens) != 1 || len(h.g.RemoteSignIns) != map[bool]int{true: 1}[ssh] {
+				t.Errorf("top-level sign-ins %d, pasted %d, tokens %d", len(h.g.Authorizations), len(h.g.RemoteSignIns), len(h.g.BrowserHostTokens))
+			}
+			if !strings.Contains(r.err, "Setup asks for two confirmations") {
+				t.Errorf("it doesn't say what comes: %s", r.err)
+			}
+			// Again on the same machine: it is a device now, and replacing that would sign its agents out.
+			if r := h.runTTYIn("", "browser", "setup", "--source", checkout(t), "--yes", "--gateway", h.g.URL()); len(h.g.Authorizations) != 2 || len(h.g.DeviceScopes) != 1 {
+				t.Errorf("again: top-level sign-ins %d, device sign-ins %d, %s", len(h.g.Authorizations), len(h.g.DeviceScopes), r.err)
+			}
+		})
 	}
-	if len(h.g.DeviceScopes) != 0 {
-		t.Fatal("setup ran a second login flow")
+}
+
+// Without a browser here too, and what it says to run again is setup, the command that the person started.
+func TestBrowserSetupWithoutABrowserSignsInFirst(t *testing.T) {
+	h, m := freshSetup(t)
+	r := h.runTTYIn("", "browser", "setup", "--source", checkout(t), "--yes", "--no-browser", "--gateway", h.g.URL())
+	if r.code == 0 || len(h.g.DeviceScopes) != 1 || len(h.g.RemoteSignIns) != 1 || len(r.opened) != 0 {
+		t.Errorf("%d, device sign-ins %d, remote %d, opened %v: %s", r.code, len(h.g.DeviceScopes), len(h.g.RemoteSignIns), r.opened, r.err)
+	}
+	if !strings.Contains(r.err, "run `kelso browser setup --no-browser` again") || strings.Contains(r.err, "kelso login --admin") {
+		t.Errorf("it names another command: %s", r.err)
+	}
+	if len(m.changes()) != 0 {
+		t.Errorf("changed before the sign-in: %v", m.changes())
+	}
+}
+
+// A machine whose sign-in has ended signs in again, also when the command doesn't name the gateway.
+func TestBrowserSetupSignsInAgainWhenSignedOut(t *testing.T) {
+	onLinuxHere(t)
+	for _, named := range []bool{false, true} {
+		h := newHarness(t)
+		h.login()
+		if r := h.run("logout"); r.code != 0 {
+			t.Fatalf("logout: %s", r.err)
+		}
+		m := newMachine()
+		h.machine = m
+		h.g.BrowserHostConnection = func(string) int64 { m.mu.Lock(); defer m.mu.Unlock(); return m.accepted }
+		h.tty = true
+		followLogin := follow(t, h)
+		h.browse = func(u string) {
+			if strings.Contains(u, "/oauth2/authorize?") {
+				followLogin(u)
+			}
+		}
+		args := []string{"browser", "setup", "--source", checkout(t), "--yes"}
+		if named {
+			args = append(args, "--gateway", h.g.URL())
+		}
+		if r := h.runTTYIn("", args...); r.code != 0 || len(h.g.DeviceScopes) != 2 {
+			t.Errorf("gateway named %v: %d, device sign-ins %d, %s", named, r.code, len(h.g.DeviceScopes), r.err)
+		}
 	}
 }
 

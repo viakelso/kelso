@@ -349,6 +349,14 @@ privacy, so it allows the output and warns that anyone who can read the file can
 address out of command arguments and masks complete endpoints in child diagnostics across writes. At EOF, only a
 partial scheme or host stays public; a partial path or query is masked too.
 
+If the gateway's certificate is self-signed, the command also gets `NODE_EXTRA_CA_CERTS` with a private temporary file that
+holds the one certificate the CLI verified on this gateway, deleted when the command ends. It is set only if the browser's
+address is at the gateway's host and the variable isn't set, also not to an empty value. A certificate signed by a private
+authority isn't passed on: Node needs the authority, which the CLI, trusting the gateway's identity, never verified, so the
+command says which file to name. Node applies the variable to every host, for the command and what it starts. That is why
+nothing beyond the accepted certificate is ever put there; a self-signed one that may sign others still lets the holder
+of the gateway's TLS key pose as any host towards this command.
+
 One live wrapper owns an identical local request: an operating-system file lock in the login's private state folder,
 keyed by login, profile and purpose, stays held while it waits or runs. A second wrapper refuses before opening anything;
 a session-id lock also covers an omitted profile or another spelling of its name. Process death releases these locks,

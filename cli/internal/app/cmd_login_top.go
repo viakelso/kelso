@@ -68,13 +68,13 @@ func (inv *invocation) loginTop(ctx context.Context, st config.Store, cfg *confi
 		switch {
 		case errors.Is(err, kelso.ErrCodeFlowMismatch):
 			if inv.flag("remote") {
-				return clierr.New("gateway_mismatch", clierr.ExitDenied, "the pasted line answers another request", "paste the line the browser shows for this request; run `kelso login --admin --remote` again")
+				return clierr.New("gateway_mismatch", clierr.ExitDenied, "the pasted line answers another request", "paste the line the browser shows for this request; run `"+inv.topCommand(true)+"` again")
 			}
-			return clierr.New("gateway_mismatch", clierr.ExitDenied, "the browser came back with an answer for another request", "do not sign in; run `kelso login --admin` again")
+			return clierr.New("gateway_mismatch", clierr.ExitDenied, "the browser came back with an answer for another request", "do not sign in; run `"+inv.topCommand(false)+"` again")
 		case errors.As(err, &oe) && oe.Code == "access_denied":
 			return clierr.New("access_denied", clierr.ExitDenied, "the top-level sign-in was refused", "")
 		case errors.As(err, &oe) && oe.Code == "invalid_grant" && inv.flag("remote"):
-			return clierr.New("expired", clierr.ExitRetry, "the code expired or was used already (it lasts a minute after the passkey confirmation)", "run `kelso login --admin --remote` again and paste the line soon after confirming")
+			return clierr.New("expired", clierr.ExitRetry, "the code expired or was used already (it lasts a minute after the passkey confirmation)", "run `"+inv.topCommand(true)+"` again and paste the line soon after confirming")
 		}
 		return err
 	}
@@ -100,6 +100,19 @@ func (inv *invocation) loginTop(ctx context.Context, st config.Store, cfg *confi
 		inv.note("%s", why)
 	}
 	return inv.print(r.JSON200, nil)
+}
+
+// topCommand names the command that signs in at the top level, for what a person runs again: with remote, its form for a
+// browser on another machine.
+func (inv *invocation) topCommand(remote bool) string {
+	name, paste := "kelso login --admin", " --remote"
+	if inv.cmd != nil && inv.cmd.name == "browser setup" {
+		name, paste = "kelso browser setup", " --no-browser"
+	}
+	if remote {
+		return name + paste
+	}
+	return name
 }
 
 // shorterSession says why an admin session is shorter than --ttl asked for, or "" when it isn't: the length is the
@@ -141,7 +154,7 @@ func (inv *invocation) topByLoopback(ctx context.Context, c *kelso.Client, scope
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
-		return nil, nil, clierr.New("unavailable", clierr.ExitOther, "cannot listen on a loopback port for the browser", "use `kelso login --admin --remote` and paste the code")
+		return nil, nil, clierr.New("unavailable", clierr.ExitOther, "cannot listen on a loopback port for the browser", "use `"+inv.topCommand(true)+"` and paste the code")
 	}
 	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", ln.Addr().(*net.TCPAddr).Port)
 	flow, err := c.StartCodeFlow(redirect, kelso.ResourceAPI, scope, kelso.LevelTop)
@@ -172,7 +185,7 @@ func (inv *invocation) topByLoopback(ctx context.Context, c *kelso.Client, scope
 
 	inv.note("To sign in at the top level, confirm with your passkey in the browser:\n  %s", output.Clean(flow.URL))
 	if inv.env.Getenv("SSH_CONNECTION") != "" || inv.env.Getenv("SSH_TTY") != "" {
-		inv.note("This looks like an SSH session: a browser on another machine cannot reach this machine's loopback port. Press Ctrl-C and run `kelso login --admin --remote` to paste the code instead.")
+		inv.note("This looks like an SSH session: a browser on another machine cannot reach this machine's loopback port. Press Ctrl-C and run `%s` to paste the code instead.", inv.topCommand(true))
 	}
 	if !inv.flag("no_browser") && inv.env.OpenURL != nil && inv.env.StdoutTTY {
 		_ = inv.env.OpenURL(flow.URL)
@@ -186,7 +199,7 @@ func (inv *invocation) topByLoopback(ctx context.Context, c *kelso.Client, scope
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
-		return nil, nil, clierr.New("timeout", clierr.ExitRetry, "the browser did not come back", "run `kelso login --admin` again, or `kelso login --admin --remote` when the browser is on another machine")
+		return nil, nil, clierr.New("timeout", clierr.ExitRetry, "the browser did not come back", "run `"+inv.topCommand(false)+"` again, or `"+inv.topCommand(true)+"` when the browser is on another machine")
 	}
 }
 
@@ -220,14 +233,14 @@ func (inv *invocation) topByPaste(ctx context.Context, c *kelso.Client, scope st
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
-		return nil, nil, clierr.New("timeout", clierr.ExitRetry, "no code was pasted", "run `kelso login --admin --remote` again")
+		return nil, nil, clierr.New("timeout", clierr.ExitRetry, "no code was pasted", "run `"+inv.topCommand(true)+"` again")
 	}
 	// The state is base64url, so the last dot separates it from the code.
 	line = strings.TrimSpace(line)
 	dot := strings.LastIndexByte(line, '.')
 	code, state := line[:max(dot, 0)], line[dot+1:]
 	if dot < 0 || code == "" || state == "" {
-		return nil, nil, clierr.New("usage", clierr.ExitUsage, "that is not the line the browser shows", "paste the whole line, code.state; run `kelso login --admin --remote` again")
+		return nil, nil, clierr.New("usage", clierr.ExitUsage, "that is not the line the browser shows", "paste the whole line, code.state; run `"+inv.topCommand(true)+"` again")
 	}
 	// iss is this gateway by construction: the page that showed the line is on its origin, checks iss against it,
 	// and the code can be redeemed only here (RFC 9207's mix-up defence is the page's check, not FinishCodeFlow's).

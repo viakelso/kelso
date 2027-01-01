@@ -98,10 +98,16 @@ release has them, setup says that none is published yet. The name and the number
 machine, asked for on a terminal; the memory of a browser and of the worker are flags (`--memory`, 2 GiB, and
 `--worker-memory`, 256 MiB). Run again, it keeps what the worker's container has unless a flag says otherwise. Before the
 plan and before any build it needs the top-level sign-in, since it looks the worker up in kelso
-(`GET /v1/admin/browser-hosts`): on a terminal it signs in there, without one it names `kelso login --admin`. It says first,
+(`GET /v1/admin/browser-hosts`): on a terminal it signs in there, without one it names `kelso login --admin`. The gateway gives that sign-in only to a key
+that is one of the person's signed-in devices, so on a machine that isn't signed in, setup runs the ordinary device sign-in
+first, with its ordinary rights, and says that two confirmations come. With `--no-browser` and on a terminal over SSH the
+top-level sign-in takes the pasted code. It says first,
 a line each, what it makes, how much memory that takes, that the worker gets Docker's socket, and, when it runs again, that
 the open browsers end; and asks once. It builds with BuildKit's default builder into this Docker (`buildx`, which it checks
-first) and never pulls an image by that name. The step-up of the local token comes when the token is due, after the build,
+first) and never pulls an image by that name. It names each image and the time passed, on a terminal in one line that is
+rewritten and elsewhere only at the start and the end of each image. A failed build is `image_build_failed` with the step and a
+reason in setup's own words and the command that shows Docker's messages, which are never repeated: they can hold paths and
+secrets. The step-up of the local token comes when the token is due, after the build,
 with a new top-level sign-in if the first one ended meanwhile. It then enrols the worker, showing what the worker says, and
 starts it, and waits at most three minutes for the gateway to report an accepted connection from this start, saying
 whether Chromium's sandbox works. A process that runs without the gateway's acceptance is a failure, with its last messages
