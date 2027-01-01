@@ -410,7 +410,9 @@ func TestIdleReconcileLeavesThePolicyAlone(t *testing.T) {
 		}
 		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return e.s.ReconcileAbandoned(wait, e.ta)
+		done := make(chan error, 1)
+		go func() { done <- e.s.ReconcileAbandoned(wait, e.ta) }()
+		return <-done
 	}); err != nil {
 		t.Fatalf("an idle round waits for a save: %v", err)
 	}
