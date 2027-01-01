@@ -2226,8 +2226,8 @@ and gateway account metadata cleared. Reports cannot restore that display metada
 broker call; otherwise the ordinary keeper records and repeats the disabling, independently of the session's seven-day
 retention. The keeper also reconciles that never-published row's policy entry and default locks, and a failed
 policy cleanup leaves the sweep unfinished. The row marker and the active entry remain its retry evidence after
-session pruning or broker confirmation. Initialization locks the pending or active connection again inside its
-policy write transaction; an ended row adds no entry. Reconciliation derives its change from the latest locked policy,
+session pruning or broker confirmation. A round that finds no such entry takes no policy lock. Initialization locks
+the connection again inside its policy write transaction; an ended row adds no entry. Reconciliation derives its change from the latest locked policy,
 preserves other settings and the owner's separate permission entry, and never selects a published account.
 An accepted canonical connection is never abandoned. As with ordinary removal, a disabled broker record
 keeps its immutable account pin if activation had committed; late activation also retains fixed-generation retirement.

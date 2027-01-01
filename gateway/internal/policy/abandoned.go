@@ -18,8 +18,21 @@ var errNoAbandonedPolicy = errors.New("policy: no abandoned entries")
 // and the active entry are the retry record, independent of Connect session retention and broker confirmation.
 func (s *Store) ReconcileAbandoned(ctx context.Context, wsp core.WorkspaceID) error {
 	var abandoned []store.ConnectionAbandonedPoliciesRow
+	// Read first, without the policy lock and without loading the document: a round with nothing to clean holds up no
+	// save, keeps the cached policy, and doesn't fail where the active version no longer loads.
+	var found bool
+	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		var err error
+		found, err = q.ConnectionAbandonedPolicyExists(ctx, string(wsp))
+		return err
+	}); err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if !found {
+		return nil
+	}
 	var base *Document
-	_, err := s.insertWith(ctx, wsp, core.PrincipalID("system"), true, "policy.abandoned_connections_removed", insertOpts{
+	_, err := s.insertWith(ctx, wsp, core.PrincipalID("system"), true, "policy.created", insertOpts{
 		prepare: func(q *store.Queries, prev *Document) error {
 			if prev == nil || len(prev.Connections) == 0 {
 				return errNoAbandonedPolicy
@@ -59,6 +72,19 @@ func (s *Store) ReconcileAbandoned(ctx context.Context, wsp core.WorkspaceID) er
 		},
 		// These locked rows never became accounts; removing their entries cannot widen a live connection.
 		gateBase: func() *Document { return base },
+		judged:   true,
+		// Its own entry, also when the cleaned document is an earlier version that is activated again.
+		within: func(q *store.Queries, v core.PolicyVersion) error {
+			if base == nil {
+				return nil
+			}
+			gone := make([]string, len(abandoned))
+			for i, c := range abandoned {
+				gone[i] = c.ID
+			}
+			return s.appendAudit(ctx, q, wsp, "policy.abandoned_connections_removed", core.PrincipalID("system"),
+				map[string]any{"version": v.Version, "connections": gone})
+		},
 	}, func(prev *Document) (*Document, *Policy, string, bool, error) {
 		if len(abandoned) == 0 {
 			return nil, nil, "", true, nil

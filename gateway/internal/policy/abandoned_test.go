@@ -14,7 +14,7 @@ import (
 )
 
 func TestEnsureConnectionCannotWriteAfterEnding(t *testing.T) {
-	for _, status := range []string{"disabled", "removed", "missing", "ending"} {
+	for _, status := range []string{"removed", "missing", "ending"} {
 		t.Run(status, func(t *testing.T) {
 			e := newStoreEnv(t, nil)
 			ctx := context.Background()
@@ -220,7 +220,12 @@ func TestAbandonedCleanupSerializesPermissionSave(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			defer once.Do(func() { close(release) })
+			looks := !saveFirst // the clean-up's first transaction only looks whether there is anything to do
 			blocked := NewStore(StoreConfig{Clock: e.clock, WithWorkspace: func(ctx context.Context, w core.WorkspaceID, f func(*store.Queries) error) error {
+				if looks {
+					looks = false
+					return e.tx(ctx, w, f)
+				}
 				return e.tx(ctx, w, func(q *store.Queries) error {
 					if err := q.PolicyLock(ctx, string(w)); err != nil {
 						return err
@@ -289,4 +294,137 @@ func pendingPolicyConnection(t *testing.T, e *storeEnv, label string, owner core
 	f.Exec(`INSERT INTO connections (workspace_id,id,label,connector,connector_major,broker_group_id,status,origin,scope,owner_user_id)
  SELECT workspace_id,$2,$3,'github',1,broker_group_id,'pending','local',$4,NULLIF($5,'') FROM connections WHERE workspace_id=$1 LIMIT 1`, string(e.ta), string(con.ID), con.Label, con.Scope, string(owner))
 	return con
+}
+
+// Disabled while it is being created isn't ended: whoever enables it later finds it with its entry.
+func TestEnsureConnectionServesADisabledConnection(t *testing.T) {
+	e := newStoreEnv(t, nil)
+	ctx := context.Background()
+	con := pendingPolicyConnection(t, e, "pending-proposal", "")
+	if err := e.tx(ctx, e.ta, func(q *store.Queries) error {
+		return q.ConnectionSetStatus(ctx, "disabled", e.clock.Now(), string(e.ta), string(con.ID))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := e.s.EnsureConnection(ctx, e.ta, con, "", nil, owner); err != nil || !v.Active {
+		t.Fatalf("a disabled connection's entry: %+v %v", v, err)
+	}
+}
+
+// Only a proposal that never became an account loses its entry: a removed connection that had a name or an account keeps it.
+func TestReconcileKeepsRemovedAccounts(t *testing.T) {
+	for name, set := range map[string]string{
+		"with its name":    `status = 'removed'`,
+		"with its account": `status = 'removed', label = id, account_id = 'acct-1'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newStoreEnv(t, nil)
+			ctx := context.Background()
+			con := pendingPolicyConnection(t, e, "once-connected", "")
+			before, err := e.s.EnsureConnection(ctx, e.ta, con, "", []core.DefaultLock{{NeverPass: []string{"otp"}}}, owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A proposal beside it that is cleaned up, so that the round gets as far as choosing.
+			other := pendingPolicyConnection(t, e, "given-up", "")
+			if _, err := e.s.EnsureConnection(ctx, e.ta, other, "", nil, owner); err != nil {
+				t.Fatal(err)
+			}
+			team.New(t, e.db).Exec(`UPDATE connections SET `+set+` WHERE workspace_id = $1 AND id = $2`, string(e.ta), string(con.ID))
+			if err := e.s.ReconcileAbandoned(ctx, e.ta); err != nil {
+				t.Fatal(err)
+			}
+			if v, err := e.s.Active(ctx, e.ta); err != nil || v.Version == before.Version {
+				t.Fatalf("a round without a proposal changed the policy: %+v %v", v, err)
+			}
+			abandonPolicyConnection(t, e, other)
+			if err := e.s.ReconcileAbandoned(ctx, e.ta); err != nil {
+				t.Fatal(err)
+			}
+			assertPolicyConnectionGone(t, e.s, e.ta, other.ID)
+			p, err := e.s.ActivePolicy(ctx, e.ta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := p.Document()
+			if _, ok := d.Connections[string(con.ID)]; !ok || d.Masking == nil || len(d.Masking.Locks) != 1 {
+				t.Fatalf("the entry or lock of a removed account is gone: %+v", d)
+			}
+		})
+	}
+}
+
+// The log says what was cleaned and doesn't call it a loosening, also where an earlier version becomes active again.
+func TestReconcileIsLoggedAsACleanup(t *testing.T) {
+	e := newStoreEnv(t, nil)
+	ctx := context.Background()
+	first := pendingPolicyConnection(t, e, "kept", "")
+	earlier, err := e.s.EnsureConnection(ctx, e.ta, first, "", nil, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	con := pendingPolicyConnection(t, e, "given-up", "")
+	if _, err := e.s.EnsureConnection(ctx, e.ta, con, "", []core.DefaultLock{{NeverPass: []string{"otp"}}}, owner); err != nil {
+		t.Fatal(err)
+	}
+	abandonPolicyConnection(t, e, con)
+	n := len(e.audit.Entries())
+	if err := e.s.ReconcileAbandoned(ctx, e.ta); err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.s.Active(ctx, e.ta)
+	if err != nil || v.Version != earlier.Version {
+		t.Fatalf("the earlier version isn't active again: %+v %v", v, err)
+	}
+	var cleaned, activated bool
+	for _, a := range e.audit.Entries()[n:] {
+		switch a.Event {
+		case "policy.abandoned_connections_removed":
+			cleaned = fmt.Sprint(a.Fields["connections"]) == fmt.Sprint([]string{string(con.ID)})
+		case "policy.activated":
+			if activated = true; a.Fields["widening"] != false {
+				t.Errorf("the clean-up counts as a loosening: %+v", a.Fields)
+			}
+		}
+	}
+	if !cleaned || !activated {
+		t.Fatalf("the clean-up isn't in the log: %+v", e.audit.Entries()[n:])
+	}
+}
+
+// A round with nothing to clean takes no policy lock, keeps the cached policy, and doesn't need a policy that loads.
+func TestIdleReconcileLeavesThePolicyAlone(t *testing.T) {
+	e := newStoreEnv(t, nil)
+	ctx := context.Background()
+	con := pendingPolicyConnection(t, e, "kept", "")
+	if _, err := e.s.EnsureConnection(ctx, e.ta, con, "", nil, owner); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := e.s.ActivePolicy(ctx, e.ta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.tx(ctx, e.ta, func(q *store.Queries) error {
+		if err := q.PolicyLock(ctx, string(e.ta)); err != nil { // somebody is saving
+			return err
+		}
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return e.s.ReconcileAbandoned(wait, e.ta)
+	}); err != nil {
+		t.Fatalf("an idle round waits for a save: %v", err)
+	}
+	if again, err := e.s.ActivePolicy(ctx, e.ta); err != nil || again != cached {
+		t.Fatalf("an idle round dropped the cached policy: %v", err)
+	}
+	// An active version that no longer loads.
+	team.New(t, e.db).Exec(`UPDATE policy_versions SET document = '{"version": 99}', format = 1, hash = sha256('x')
+		WHERE workspace_id = $1 AND id = (SELECT version_id FROM policy_active WHERE workspace_id = $1)`, string(e.ta))
+	e.s.Invalidate(e.ta)
+	if _, err := NewStore(StoreConfig{WithWorkspace: e.tx, Clock: e.clock}).ActivePolicy(ctx, e.ta); err == nil {
+		t.Fatal("the version still loads")
+	}
+	if err := NewStore(StoreConfig{WithWorkspace: e.tx, Clock: e.clock}).ReconcileAbandoned(ctx, e.ta); err != nil {
+		t.Fatalf("an idle round needs a policy that loads: %v", err)
+	}
 }

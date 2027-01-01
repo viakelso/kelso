@@ -445,7 +445,7 @@ type PolicyStore interface {
 	RoleRules(ctx context.Context, wsp WorkspaceID, source string, cons []ConnectionRef) ([]RoleRule, error)
 	// HandoverWarnings names restrictive rules that can cease holding after this person offers this agent to the workspace.
 	HandoverWarnings(ctx context.Context, wsp WorkspaceID, person, agent string, cons []ConnectionRef) ([]string, error)
-	// EnsureConnection requires a pending or active connection row without an ending mark, checked under the policy
+	// EnsureConnection requires a connection that hasn't ended (removed or ending), checked under the policy
 	// and connection locks in its write transaction (conflict otherwise). It gives the connection its entry
 	// ("no connection without a policy"), and, when shortcut names
 	// one, its permission settings set to that shortcut (30 Shortcuts; none: the workspace's), as a new active

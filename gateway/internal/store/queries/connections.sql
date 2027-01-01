@@ -379,3 +379,11 @@ SELECT id, owner_user_id FROM connections
 WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[])
   AND status = 'removed' AND label = id AND account_id IS NULL
 ORDER BY id;
+
+-- name: ConnectionAbandonedPolicyExists :one
+-- Whether the active policy still has an entry of such a proposal: a plain read, without any lock.
+SELECT EXISTS (
+  SELECT 1 FROM policy_active a
+  JOIN policy_versions v ON v.workspace_id = a.workspace_id AND v.id = a.version_id
+  JOIN connections c ON c.workspace_id = a.workspace_id AND jsonb_exists(v.document->'connections', c.id)
+  WHERE a.workspace_id = @workspace_id AND c.status = 'removed' AND c.label = c.id AND c.account_id IS NULL)::boolean;
