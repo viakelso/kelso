@@ -372,6 +372,10 @@ func (s *Slack) conversationsHistory(w http.ResponseWriter, r *http.Request, g G
 	}
 	var top []SlackMessage
 	p := params(r)
+	if oldest := p.Get("oldest"); oldest != "" && oldest != "0" && strings.Trim(oldest, "0.") == "" {
+		slackErr(w, "invalid_ts_oldest")
+		return
+	}
 	msgs := s.messages[c.ID]
 	for i := len(msgs) - 1; i >= 0; i-- { // newest first, thread replies excluded unless sent to the channel
 		m := msgs[i]

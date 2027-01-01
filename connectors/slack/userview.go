@@ -560,7 +560,7 @@ var DMMessageList = kit.Op[DMListIn, DMPage]{
 					before = latest
 				}
 				want := limit - len(page.Items)
-				req := ctx.Request("GET", "/conversations.history", kit.Query("channel", c.ID), kit.Query("oldest", in.Oldest),
+				req := ctx.Request("GET", "/conversations.history", kit.Query("channel", c.ID), kit.QueryIf("oldest", historyOldest(in.Oldest)),
 					kit.QueryIf("latest", before), kit.Query("limit", want))
 				sent++
 				if err := call(ctx, req, &hist); err != nil {
