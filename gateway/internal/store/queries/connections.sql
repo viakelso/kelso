@@ -168,16 +168,17 @@ UPDATE connections SET broker_id = @broker_id::text, record = @record::bytea, re
                        config = COALESCE(sqlc.narg(config)::jsonb, connections.config),
                        connector_major = COALESCE(sqlc.narg(connector_major)::int, connections.connector_major),
                        stored_ceiling = sqlc.narg(stored_ceiling), account_id = sqlc.narg(account_id), updated_at = @now,
-                       -- A label describes the account it came with: another account drops it until its own arrives.
-                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                       -- A label describes the account it came with: another account drops it until its own arrives. So does the same id
+                       -- at another server (moved), where it can be another person's.
+                       account_label = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean
                          THEN connections.account_label END,
-                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                       account_kind = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean
                          THEN connections.account_kind END,
-                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                       account_context = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean
                          THEN connections.account_context END,
                        account_acts_as = CASE WHEN sqlc.narg(account_acts_as)::text IS NOT NULL THEN sqlc.narg(account_acts_as)::text
-                         WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) THEN connections.account_acts_as END,
-                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id)
+                         WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean THEN connections.account_acts_as END,
+                       account_admin = CASE WHEN connections.account_id IS NOT DISTINCT FROM sqlc.narg(account_id) AND NOT @moved::boolean
                          THEN connections.account_admin ELSE false END,
                        broker_group_id = CASE WHEN connections.broker_id = @broker_id::text
                          THEN COALESCE((SELECT b.group_id FROM brokers b WHERE b.workspace_id = @workspace_id AND b.id = @broker_id::text), connections.broker_group_id)
@@ -288,9 +289,10 @@ UPDATE connections SET app_client_id = @app_client_id::text, updated_at = @now W
 
 -- name: ConnectionSetHealth :exec
 -- The outcome of a probe that did not return an account: failing (the broker's refusal code) or offline (the
--- broker could not be reached).
+-- broker could not be reached). seen is health_checked_at from before the probe: an outcome that was stored since is of a newer
+-- credential or probe, and stays.
 UPDATE connections SET health = @health, health_checked_at = @now::timestamptz, health_code = @code::text, updated_at = @now
-WHERE workspace_id = @workspace_id AND id = @id;
+WHERE workspace_id = @workspace_id AND id = @id AND health_checked_at IS NOT DISTINCT FROM sqlc.narg(seen)::timestamptz;
 
 -- name: ConnectionsOfBroker :many
 SELECT * FROM connections WHERE workspace_id = @workspace_id AND broker_id = @broker_id::text AND status <> 'removed' ORDER BY id;

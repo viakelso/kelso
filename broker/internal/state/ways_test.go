@@ -32,7 +32,7 @@ func TestEveryWayOutIsDecided(t *testing.T) {
 		"internal/watch.PollScheduler.emit": "each request of the poll was decided just before",
 
 		"internal/outbound.Outbound.probeSend": "a check says whose a credential is, to whoever manages the connection",
-		"internal/state.State.Check":           "the same",
+		"internal/state.State.check":           "the same",
 
 		"internal/oauth.Manager.Prepare":           "renews, which gives nobody anything",
 		"internal/oauth.Manager.Refresh":           "the same",

@@ -2867,6 +2867,87 @@ func TestCheckOfTheMCPSlotIsNoHealth(t *testing.T) {
 	expect("an empty slot", check("mcp"), ok, "", gen.ConnectionSlotCheckStateUnusable, grant.RefusalChangeRequired)
 }
 
+// What was checked isn't what the connection has any more: the broker says that it changed meanwhile, or an answer comes after
+// a newer credential was stored. Neither says anything of the credential there is, so the health stays.
+func TestACheckThatAChangeOvertakesIsNoHealth(t *testing.T) {
+	w := newWorld(t)
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	check := func(ctx context.Context, refusal string, meanwhile func()) (gen.Connection, error) {
+		t.Helper()
+		w.clock.Advance(admin.CheckInterval)
+		w.broker.mu.Lock()
+		w.broker.checkRefusal = refusal
+		w.broker.mu.Unlock()
+		w.broker.answered = func() {
+			w.broker.answered = nil
+			if meanwhile != nil {
+				meanwhile()
+			}
+		}
+		out, err := w.admin.CheckConnection(ctx, gen.CheckConnectionRequestObject{Connection: "work"})
+		if err != nil {
+			return gen.Connection{}, err
+		}
+		return gen.Connection(out.(gen.CheckConnection200JSONResponse)), nil
+	}
+	health := func(when, want string) {
+		t.Helper()
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), c.Id)
+			if err == nil && rows[0].Health+" "+rows[0].HealthCode != want {
+				t.Errorf("%s: health %s %s, want %s", when, rows[0].Health, rows[0].HealthCode, want)
+			}
+			return err
+		})
+	}
+	if _, err := check(w.as(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	health("a check that worked", "ok ")
+	if _, err := check(w.as(), grant.RefusalRequestMismatch, nil); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("an overtaken check answers %v", err)
+	}
+	health("an overtaken check", "ok ")
+	sealed := base64.RawURLEncoding.EncodeToString(make([]byte, hpke.Overhead+16))
+	got, err := check(w.as(), grant.RefusalAccountProbeFailed, func() {
+		w.clock.Advance(time.Second)
+		if _, err := w.admin.PutConnectionCredential(w.as(), gen.PutConnectionCredentialRequestObject{Connection: "work",
+			Body: &gen.PutConnectionCredentialJSONRequestBody{Broker: string(w.broker.brk), Op: gen.Put, Slot: "default", Sealed: sealed, Number: testNumber}}); err != nil {
+			t.Error(err)
+		}
+	})
+	if err != nil || got.Health != gen.ConnectionHealthOk {
+		t.Errorf("an answer after a newer credential: %s, %v", got.Health, err)
+	}
+	health("an answer after a newer credential", "ok ")
+	if _, err := check(w.as(), grant.RefusalAccountProbeFailed, nil); err != nil {
+		t.Fatal(err)
+	}
+	health("a check that failed", "failing "+grant.RefusalAccountProbeFailed)
+
+	// A slot that the connection's record doesn't have gets the same code, and doesn't go away by checking again.
+	w.q(func(q *store.Queries) error {
+		rows, err := q.ConnectionGet(w.ctx, string(w.wsp), c.Id)
+		if err != nil {
+			return err
+		}
+		rec, err := brokerlocal.DecodeRecord(rows[0].Record)
+		if err != nil {
+			return err
+		}
+		rec.Slots = []string{"other"}
+		obj, err := brokerlocal.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		return routing.Reported(w.ctx, q, w.wsp, w.broker.brk, rec, obj, w.clock.Now())
+	})
+	if _, err := check(w.as(), grant.RefusalRequestMismatch, nil); err != nil {
+		t.Errorf("a slot the record lacks: %v", err)
+	}
+	health("a slot the record lacks", "failing "+grant.RefusalRequestMismatch)
+}
+
 // Slack's app token opens the socket and calls nothing else: that the service takes it doesn't mean that the
 // connection's own token works, nor the other way round.
 func TestCheckOfAStreamSlotIsNoHealth(t *testing.T) {
