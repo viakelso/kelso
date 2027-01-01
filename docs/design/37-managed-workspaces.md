@@ -7,9 +7,10 @@
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
-> it can list and retire its keys, and create, read and list its workspaces and set their policy. A workspace stays
-> `creating`, because nothing gives it a broker yet. The gateway can count the hourly limits, but no route uses that
-> yet. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> it can list and retire its keys, and create, read, list, suspend, delete and restore its workspaces and set their policy.
+> A workspace stays `creating`, because nothing gives it a broker yet, and a deletion doesn't get past its grace period,
+> because nothing confirms yet that brokers have nothing left of the workspace. Of the hourly limits only the one for
+> destructions is in use, for deleting a workspace. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -1604,6 +1605,16 @@ allow is refused with that state's code:
   sessions can be made at once. The answer comes as soon as the creation is recorded; a job finishes what the request
   couldn't. A workspace that isn't ready within 10 minutes says so (`creation_delayed`) and kelso
   goes on trying.
+- **What is under way** when a workspace is suspended or its deletion begins:
+
+  | | Suspended | In deletion |
+  |---|---|---|
+  | a call whose grant is signed | runs to its end, at most as long as after [a stop](#the-ceiling-and-the-stop), and its outcome is recorded | the same |
+  | a call that needs a further grant | ends with `workspace_suspended`, and says so if a part of it was sent | the same with `workspace_deleting` |
+  | an approval that waits | can't be decided any more, and is cancelled within about a minute | the same, cancelled at once |
+  | an approved call that hasn't begun | never runs, also not after resuming | never runs, also not after a restore |
+  | tokens and sign-ins | rest, and work again after resuming | end for good |
+
 - **Suspending** applies from the next [live check](#the-ceiling-and-the-stop). It releases watches, cancels open
   approvals and connect sessions, and keeps credentials.
 - **Deleting** is the product's right as long as it manages the workspace. This is when what goes:
@@ -1620,7 +1631,9 @@ allow is refused with that state's code:
   disconnects that connection, before the deletion or while it runs: that destroys it at once, and no restore brings it
   back. If the operator allows it, the product can skip the grace period for everything (`grace=none`), for one that already
   gave its customer time to reconsider. A repeated delete never starts a new grace period; with `grace=none` it ends a
-  running one, unless the operator ordered the deletion too, and after the grace period it carries the destruction out again.
+  running one, unless the operator ordered the deletion too, and after the grace period it carries the destruction out again. Only a new deletion and an ended grace
+  period count for the hourly limit: a repeat that changes nothing, or asks for the proof, is never refused because of it.
+  Whether the app, its key and `grace=none` still stand is asked again in the transaction that records a deletion or a restore.
 - **The proof.** A record remains, together with limits set on the pool host, and the app can read it: `deleted`, when
   the credentials were destroyed, when the rows were removed, and until when the operator's backups may still hold data.
   Deletions are also logged for the operator outside the workspace, because its own log goes with it. The product's

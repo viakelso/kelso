@@ -2597,6 +2597,28 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
 	CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.
+	//
+	// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+	// workspace of a customer who came back.
+	//
+	// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+	// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+	// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+	// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+	// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+	// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+	// back.
+	//
+	// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+	// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+	// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+	// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+	// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
+	DeleteManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
 	//
 	// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
@@ -2622,6 +2644,33 @@ type ClientInterface interface {
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RestoreManagedWorkspace Take back the app's own deletion within its grace period.
+	//
+	// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+	// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+	// watches resumed.
+	// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+	// deletion it changes nothing.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
+	RestoreManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResumeManagedWorkspace Resume a workspace the app suspended.
+	//
+	// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+	// workspace it changes nothing.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
+	ResumeManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SuspendManagedWorkspace Suspend an active workspace; its credentials stay.
+	//
+	// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+	// nothing. Never counted against an hourly limit.
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
+	SuspendManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListManagingAppKeys The app's own keys, both sets.
 	//
 	// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
@@ -2639,6 +2688,65 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAccessBundles The caller's access bundles, saved selections of connections with a name.
+	//
+	// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+	// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+	// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+	//
+	// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+	ListAccessBundles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAccessBundleWithBody Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithBody(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateAccessBundle Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundle(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteAccessBundle Delete an access bundle.
+	//
+	// The agents authorized from it keep what they have.
+	//
+	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+	DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAccessBundle One of the caller's access bundles.
+	//
+	// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+	GetAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAccessBundleWithBody Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateAccessBundle Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundle(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RemoveChosenEnd Take the chosen end off an agent's login.
 	//
@@ -8212,6 +8320,38 @@ func (c *Client) CreateManagedWorkspace(ctx context.Context, body CreateManagedW
 	return c.Client.Do(req)
 }
 
+// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.
+//
+// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+// workspace of a customer who came back.
+//
+// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+// back.
+//
+// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
+func (c *Client) DeleteManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteManagedWorkspaceRequest(c.Server, ws, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
 //
 // Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
@@ -8267,6 +8407,63 @@ func (c *Client) UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspace
 	return c.Client.Do(req)
 }
 
+// RestoreManagedWorkspace Take back the app's own deletion within its grace period.
+//
+// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+// watches resumed.
+// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+// deletion it changes nothing.
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
+func (c *Client) RestoreManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeManagedWorkspace Resume a workspace the app suspended.
+//
+// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+// workspace it changes nothing.
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
+func (c *Client) ResumeManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SuspendManagedWorkspace Suspend an active workspace; its credentials stay.
+//
+// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+// nothing. Never counted against an hourly limit.
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
+func (c *Client) SuspendManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSuspendManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListManagingAppKeys The app's own keys, both sets.
 //
 // Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
@@ -8305,6 +8502,135 @@ func (c *Client) RetireManagingAppKey(ctx context.Context, kid string, reqEditor
 // Corresponds with GET /v1/me (the `GetMe` operationId).
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAccessBundles The caller's access bundles, saved selections of connections with a name.
+//
+// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+//
+// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+func (c *Client) ListAccessBundles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAccessBundlesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAccessBundleWithBody Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *Client) CreateAccessBundleWithBody(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAccessBundleRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateAccessBundle Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *Client) CreateAccessBundle(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateAccessBundleRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteAccessBundle Delete an access bundle.
+//
+// The agents authorized from it keep what they have.
+//
+// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+func (c *Client) DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAccessBundleRequest(c.Server, bundle)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAccessBundle One of the caller's access bundles.
+//
+// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+func (c *Client) GetAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAccessBundleRequest(c.Server, bundle)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAccessBundleWithBody Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *Client) UpdateAccessBundleWithBody(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAccessBundleRequestWithBody(c.Server, bundle, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateAccessBundle Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *Client) UpdateAccessBundle(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateAccessBundleRequest(c.Server, bundle, body)
 	if err != nil {
 		return nil, err
 	}
@@ -18060,6 +18386,67 @@ func NewCreateManagedWorkspaceRequestWithBody(server string, contentType string,
 	return req, nil
 }
 
+// NewDeleteManagedWorkspaceRequest constructs an http.Request for the DeleteManagedWorkspace method
+func NewDeleteManagedWorkspaceRequest(server string, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Grace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "grace", *params.Grace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetManagedWorkspaceRequest constructs an http.Request for the GetManagedWorkspace method
 func NewGetManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
 	var err error
@@ -18137,6 +18524,108 @@ func NewUpdateManagedWorkspaceRequestWithBody(server string, ws ManagedWorkspace
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRestoreManagedWorkspaceRequest constructs an http.Request for the RestoreManagedWorkspace method
+func NewRestoreManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/restore"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResumeManagedWorkspaceRequest constructs an http.Request for the ResumeManagedWorkspace method
+func NewResumeManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/resume"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSuspendManagedWorkspaceRequest constructs an http.Request for the SuspendManagedWorkspace method
+func NewSuspendManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/suspend"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -18225,6 +18714,203 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewListAccessBundlesRequest constructs an http.Request for the ListAccessBundles method
+func NewListAccessBundlesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateAccessBundleRequest calls the generic CreateAccessBundle builder with application/json body
+func NewCreateAccessBundleRequest(server string, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateAccessBundleRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateAccessBundleRequestWithBody constructs an http.Request for the CreateAccessBundle method, with any body, and a specified content type
+func NewCreateAccessBundleRequestWithBody(server string, params *CreateAccessBundleParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteAccessBundleRequest constructs an http.Request for the DeleteAccessBundle method
+func NewDeleteAccessBundleRequest(server string, bundle BundlePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetAccessBundleRequest constructs an http.Request for the GetAccessBundle method
+func NewGetAccessBundleRequest(server string, bundle BundlePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateAccessBundleRequest calls the generic UpdateAccessBundle builder with application/json body
+func NewUpdateAccessBundleRequest(server string, bundle BundlePath, body UpdateAccessBundleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateAccessBundleRequestWithBody(server, bundle, "application/json", bodyReader)
+}
+
+// NewUpdateAccessBundleRequestWithBody constructs an http.Request for the UpdateAccessBundle method, with any body, and a specified content type
+func NewUpdateAccessBundleRequestWithBody(server string, bundle BundlePath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bundle", bundle, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/me/access-bundles/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -23315,6 +24001,30 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
 	CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
 
+	// DeleteManagedWorkspaceWithResponse Delete a workspace, and its credentials after the grace period.
+	//
+	// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+	// workspace of a customer who came back.
+	//
+	// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+	// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+	// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+	// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+	// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+	// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+	// back.
+	//
+	// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+	// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+	// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+	// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+	// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
+	DeleteManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*DeleteManagedWorkspaceResponse, error)
+
 	// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -23342,6 +24052,39 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
 
+	// RestoreManagedWorkspaceWithResponse Take back the app's own deletion within its grace period.
+	//
+	// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+	// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+	// watches resumed.
+	// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+	// deletion it changes nothing.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
+	RestoreManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*RestoreManagedWorkspaceResponse, error)
+
+	// ResumeManagedWorkspaceWithResponse Resume a workspace the app suspended.
+	//
+	// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+	// workspace it changes nothing.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
+	ResumeManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*ResumeManagedWorkspaceResponse, error)
+
+	// SuspendManagedWorkspaceWithResponse Suspend an active workspace; its credentials stay.
+	//
+	// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+	// nothing. Never counted against an hourly limit.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
+	SuspendManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*SuspendManagedWorkspaceResponse, error)
+
 	// ListManagingAppKeysWithResponse The app's own keys, both sets.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -23365,6 +24108,71 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/me (the `GetMe` operationId).
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// ListAccessBundlesWithResponse The caller's access bundles, saved selections of connections with a name.
+	//
+	// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+	// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+	// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+	ListAccessBundlesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAccessBundlesResponse, error)
+
+	// CreateAccessBundleWithBodyWithResponse Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithBodyWithResponse(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error)
+
+	// CreateAccessBundleWithResponse Save a selection of connections under a name.
+	//
+	// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+	CreateAccessBundleWithResponse(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error)
+
+	// DeleteAccessBundleWithResponse Delete an access bundle.
+	//
+	// The agents authorized from it keep what they have.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+	DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error)
+
+	// GetAccessBundleWithResponse One of the caller's access bundles.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+	GetAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*GetAccessBundleResponse, error)
+
+	// UpdateAccessBundleWithBodyWithResponse Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error)
+
+	// UpdateAccessBundleWithResponse Replace an access bundle.
+	//
+	// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+	// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+	UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error)
 
 	// RemoveChosenEndWithResponse Take the chosen end off an agent's login.
 	//
@@ -32276,6 +33084,61 @@ func (r CreateManagedWorkspaceResponse) ContentType() string {
 	return ""
 }
 
+type DeleteManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r DeleteManagedWorkspaceResponse) GetJSON202() *ManagedWorkspaceAnswer {
+	return r.JSON202
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetManagedWorkspaceResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -32366,6 +33229,150 @@ func (r UpdateManagedWorkspaceResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RestoreManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RestoreManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RestoreManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RestoreManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestoreManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResumeManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResumeManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResumeManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResumeManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResumeManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResumeManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResumeManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SuspendManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SuspendManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r SuspendManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SuspendManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SuspendManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SuspendManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SuspendManagedWorkspaceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -32514,6 +33521,239 @@ func (r GetMeResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetMeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListAccessBundlesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundleList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAccessBundlesResponse) GetJSON200() *AccessBundleList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListAccessBundlesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAccessBundlesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAccessBundlesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAccessBundlesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAccessBundlesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateAccessBundleResponse) GetJSON201() *AccessBundle {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAccessBundleResponse) GetJSON200() *AccessBundle {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAccessBundleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateAccessBundleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccessBundle
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateAccessBundleResponse) GetJSON200() *AccessBundle {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpdateAccessBundleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateAccessBundleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateAccessBundleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateAccessBundleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateAccessBundleResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -39155,6 +40395,36 @@ func (c *ClientWithResponses) CreateManagedWorkspaceWithResponse(ctx context.Con
 	return ParseCreateManagedWorkspaceResponse(rsp)
 }
 
+// DeleteManagedWorkspaceWithResponse Delete a workspace, and its credentials after the grace period.
+//
+// In every state. Repeat it with the same id, never with one searched by external_id again: that may be the new
+// workspace of a customer who came back.
+//
+// At once every use of the workspace ends: calls, tokens and connect sessions are refused, waiting approvals are
+// cancelled and watches pause. For the grace period of 7 days nothing else goes. The credentials stay at the
+// broker, unused, and restoreManagedWorkspace gives the connections back as they were. After it, scheduled drafts
+// are deleted at their services, then all credentials are destroyed, then the rows go. That the credentials are
+// gone is said by credentials_destroyed_at, about 15 days after the deletion began in the worst case. To destroy
+// one sooner, disconnect its connection, before the deletion or while it runs; a restore doesn't bring that one
+// back.
+//
+// A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
+// the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
+// the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
+// (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+// destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws} (the `DeleteManagedWorkspace` operationId).
+func (c *ClientWithResponses) DeleteManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *DeleteManagedWorkspaceParams, reqEditors ...RequestEditorFn) (*DeleteManagedWorkspaceResponse, error) {
+	rsp, err := c.DeleteManagedWorkspace(ctx, ws, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteManagedWorkspaceResponse(rsp)
+}
+
 // GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -39200,6 +40470,57 @@ func (c *ClientWithResponses) UpdateManagedWorkspaceWithResponse(ctx context.Con
 	return ParseUpdateManagedWorkspaceResponse(rsp)
 }
 
+// RestoreManagedWorkspaceWithResponse Take back the app's own deletion within its grace period.
+//
+// The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
+// disconnected stays gone. Users need new tokens, approvals have to be asked for again, and paused
+// watches resumed.
+// A deletion by the operator is refused with workspace_deleting, detail by_operator. On a workspace that isn't in
+// deletion it changes nothing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/restore (the `RestoreManagedWorkspace` operationId).
+func (c *ClientWithResponses) RestoreManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*RestoreManagedWorkspaceResponse, error) {
+	rsp, err := c.RestoreManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreManagedWorkspaceResponse(rsp)
+}
+
+// ResumeManagedWorkspaceWithResponse Resume a workspace the app suspended.
+//
+// While the operator's own suspension stands, the answer is workspace_suspended with detail by_operator. On an active
+// workspace it changes nothing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/resume (the `ResumeManagedWorkspace` operationId).
+func (c *ClientWithResponses) ResumeManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*ResumeManagedWorkspaceResponse, error) {
+	rsp, err := c.ResumeManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeManagedWorkspaceResponse(rsp)
+}
+
+// SuspendManagedWorkspaceWithResponse Suspend an active workspace; its credentials stay.
+//
+// Ends the use of the workspace at once, and cancels its open approvals and connect sessions. A repeat changes
+// nothing. Never counted against an hourly limit.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/suspend (the `SuspendManagedWorkspace` operationId).
+func (c *ClientWithResponses) SuspendManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*SuspendManagedWorkspaceResponse, error) {
+	rsp, err := c.SuspendManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSuspendManagedWorkspaceResponse(rsp)
+}
+
 // ListManagingAppKeysWithResponse The app's own keys, both sets.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -39240,6 +40561,113 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 		return nil, err
 	}
 	return ParseGetMeResponse(rsp)
+}
+
+// ListAccessBundlesWithResponse The caller's access bundles, saved selections of connections with a name.
+//
+// A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+// reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+// gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/me/access-bundles (the `ListAccessBundles` operationId).
+func (c *ClientWithResponses) ListAccessBundlesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAccessBundlesResponse, error) {
+	rsp, err := c.ListAccessBundles(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAccessBundlesResponse(rsp)
+}
+
+// CreateAccessBundleWithBodyWithResponse Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *ClientWithResponses) CreateAccessBundleWithBodyWithResponse(ctx context.Context, params *CreateAccessBundleParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error) {
+	rsp, err := c.CreateAccessBundleWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAccessBundleResponse(rsp)
+}
+
+// CreateAccessBundleWithResponse Save a selection of connections under a name.
+//
+// At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/me/access-bundles (the `CreateAccessBundle` operationId).
+func (c *ClientWithResponses) CreateAccessBundleWithResponse(ctx context.Context, params *CreateAccessBundleParams, body CreateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAccessBundleResponse, error) {
+	rsp, err := c.CreateAccessBundle(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateAccessBundleResponse(rsp)
+}
+
+// DeleteAccessBundleWithResponse Delete an access bundle.
+//
+// The agents authorized from it keep what they have.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
+func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
+	rsp, err := c.DeleteAccessBundle(ctx, bundle, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteAccessBundleResponse(rsp)
+}
+
+// GetAccessBundleWithResponse One of the caller's access bundles.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/me/access-bundles/{bundle} (the `GetAccessBundle` operationId).
+func (c *ClientWithResponses) GetAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*GetAccessBundleResponse, error) {
+	rsp, err := c.GetAccessBundle(ctx, bundle, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAccessBundleResponse(rsp)
+}
+
+// UpdateAccessBundleWithBodyWithResponse Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *ClientWithResponses) UpdateAccessBundleWithBodyWithResponse(ctx context.Context, bundle BundlePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
+	rsp, err := c.UpdateAccessBundleWithBody(ctx, bundle, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAccessBundleResponse(rsp)
+}
+
+// UpdateAccessBundleWithResponse Replace an access bundle.
+//
+// Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+// agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/me/access-bundles/{bundle} (the `UpdateAccessBundle` operationId).
+func (c *ClientWithResponses) UpdateAccessBundleWithResponse(ctx context.Context, bundle BundlePath, body UpdateAccessBundleJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAccessBundleResponse, error) {
+	rsp, err := c.UpdateAccessBundle(ctx, bundle, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateAccessBundleResponse(rsp)
 }
 
 // RemoveChosenEndWithResponse Take the chosen end off an agent's login.
@@ -46203,6 +47631,46 @@ func ParseCreateManagedWorkspaceResponse(rsp *http.Response) (*CreateManagedWork
 	return response, nil
 }
 
+// ParseDeleteManagedWorkspaceResponse parses an HTTP response from a DeleteManagedWorkspaceWithResponse call
+func ParseDeleteManagedWorkspaceResponse(rsp *http.Response) (*DeleteManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetManagedWorkspaceResponse parses an HTTP response from a GetManagedWorkspaceWithResponse call
 func ParseGetManagedWorkspaceResponse(rsp *http.Response) (*GetManagedWorkspaceResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -46245,6 +47713,105 @@ func ParseUpdateManagedWorkspaceResponse(rsp *http.Response) (*UpdateManagedWork
 	}
 
 	response := &UpdateManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestoreManagedWorkspaceResponse parses an HTTP response from a RestoreManagedWorkspaceWithResponse call
+func ParseRestoreManagedWorkspaceResponse(rsp *http.Response) (*RestoreManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResumeManagedWorkspaceResponse parses an HTTP response from a ResumeManagedWorkspaceWithResponse call
+func ParseResumeManagedWorkspaceResponse(rsp *http.Response) (*ResumeManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResumeManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSuspendManagedWorkspaceResponse parses an HTTP response from a SuspendManagedWorkspaceWithResponse call
+func ParseSuspendManagedWorkspaceResponse(rsp *http.Response) (*SuspendManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SuspendManagedWorkspaceResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -46353,6 +47920,167 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Me
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAccessBundlesResponse parses an HTTP response from a ListAccessBundlesWithResponse call
+func ParseListAccessBundlesResponse(rsp *http.Response) (*ListAccessBundlesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAccessBundlesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundleList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateAccessBundleResponse parses an HTTP response from a CreateAccessBundleWithResponse call
+func ParseCreateAccessBundleResponse(rsp *http.Response) (*CreateAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AccessBundle
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteAccessBundleResponse parses an HTTP response from a DeleteAccessBundleWithResponse call
+func ParseDeleteAccessBundleResponse(rsp *http.Response) (*DeleteAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAccessBundleResponse parses an HTTP response from a GetAccessBundleWithResponse call
+func ParseGetAccessBundleResponse(rsp *http.Response) (*GetAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundle
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateAccessBundleResponse parses an HTTP response from a UpdateAccessBundleWithResponse call
+func ParseUpdateAccessBundleResponse(rsp *http.Response) (*UpdateAccessBundleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateAccessBundleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccessBundle
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

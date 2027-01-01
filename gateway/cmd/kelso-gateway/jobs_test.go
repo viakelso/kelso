@@ -722,7 +722,7 @@ INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, 
 	if n := left(home.cfg.Workspace); n != all {
 		t.Errorf("in the other one %d of %d are left", n, all)
 	}
-	if err := home.removal.Restore(ctx, other.cfg.Workspace, string(other.ownerID)); err != nil {
+	if err := home.removal.Restore(ctx, other.cfg.Workspace, string(other.ownerID), ""); err != nil {
 		t.Fatal(err)
 	}
 	if may, err := home.live.MayUse(ctx, other.cfg.Workspace); !may || err != nil {
@@ -756,7 +756,7 @@ func TestJobsInASealedWorkspace(t *testing.T) {
 	}
 	for _, step := range []func() error{
 		func() error { return home.st.CloseWorkspace(ctx, wsp, 1, 0, 0) },
-		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}) },
+		func() error { return home.idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}) },
 		func() error { return home.st.OutsideRemoved(ctx, wsp, 1, "test") },
 		func() error { return home.idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}) },
 		func() error {

@@ -121,6 +121,9 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 			return err
 		}
 		out.Families = len(fams)
+		if err := q.MemberDeleteBundles(ctx, wsp, user); err != nil {
+			return err
+		}
 		// PATs first: they are found through the agents and devices revoked next.
 		if _, err := q.MemberRevokePATs(ctx, now, wsp, user); err != nil {
 			return err

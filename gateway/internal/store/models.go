@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AccessBundle struct {
+	WorkspaceID string
+	ID          string
+	OwnerUserID string
+	Name        string
+	Description string
+	Version     int32
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type AccessBundleEntry struct {
+	WorkspaceID  string
+	BundleID     string
+	ConnectionID string
+}
+
 type Account struct {
 	ID          string
 	DisplayName string
@@ -83,6 +100,12 @@ type AgentActorJti struct {
 	AgentID     string
 	JtiHash     []byte
 	ExpiresAt   time.Time
+}
+
+type AgentBundle struct {
+	WorkspaceID string
+	AgentID     string
+	BundleID    string
 }
 
 type AgentKeyCode struct {
@@ -1447,6 +1470,7 @@ type TokenFamily struct {
 	WithAccess         bool
 	ToldEnd            *time.Time
 	EndSeenAt          *time.Time
+	Reach              string
 	HeldSince          *time.Time
 	ToldIdleS          *int32
 	ToldCount          int32

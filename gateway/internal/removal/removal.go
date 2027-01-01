@@ -4,8 +4,6 @@
 // record of the deletion on the identity side says which steps are done; the database checks each step for itself and refuses
 // one that comes too early. So a round starts wherever the last one ended, in this process or another, and every step can be
 // repeated. Two gateways that work on the same workspace only do the same thing twice.
-//
-// Nothing calls Begin yet.
 package removal
 
 import (

@@ -117,6 +117,64 @@ func (s *Server) UpdateManagedWorkspace(ctx context.Context, req gen.UpdateManag
 	return gen.UpdateManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
 }
 
+// SuspendManagedWorkspace suspends an active workspace.
+func (s *Server) SuspendManagedWorkspace(ctx context.Context, req gen.SuspendManagedWorkspaceRequestObject) (gen.SuspendManagedWorkspaceResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, history, err := ws.Suspend(ctx, by, core.WorkspaceID(req.Ws))
+	if err != nil {
+		return nil, err
+	}
+	return gen.SuspendManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+}
+
+// ResumeManagedWorkspace lifts the app's own suspension.
+func (s *Server) ResumeManagedWorkspace(ctx context.Context, req gen.ResumeManagedWorkspaceRequestObject) (gen.ResumeManagedWorkspaceResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, history, err := ws.Resume(ctx, by, core.WorkspaceID(req.Ws))
+	if err != nil {
+		return nil, err
+	}
+	return gen.ResumeManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+}
+
+// RestoreManagedWorkspace takes back the app's own deletion.
+func (s *Server) RestoreManagedWorkspace(ctx context.Context, req gen.RestoreManagedWorkspaceRequestObject) (gen.RestoreManagedWorkspaceResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, history, err := ws.Restore(ctx, by, core.WorkspaceID(req.Ws))
+	if err != nil {
+		return nil, err
+	}
+	return gen.RestoreManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+}
+
+// DeleteManagedWorkspace deletes a workspace, or answers the proof of one that is deleted.
+func (s *Server) DeleteManagedWorkspace(ctx context.Context, req gen.DeleteManagedWorkspaceRequestObject) (gen.DeleteManagedWorkspaceResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if g := req.Params.Grace; g != nil && !g.Valid() {
+		return nil, kelso.New(problem.InvalidInput, "grace")
+	}
+	w, history, err := ws.Delete(ctx, by, core.WorkspaceID(req.Ws), req.Params.Grace != nil)
+	if err != nil {
+		return nil, err
+	}
+	if w.State == "deleted" {
+		return gen.DeleteManagedWorkspace200JSONResponse(managedAnswer(w, history)), nil
+	}
+	return gen.DeleteManagedWorkspace202JSONResponse(managedAnswer(w, history)), nil
+}
+
 func managedChoice(p gen.ManagedPolicy) managed.Choice {
 	of := func(v *gen.Permission) core.Outcome {
 		if v == nil {
@@ -133,7 +191,7 @@ func managedChoice(p gen.ManagedPolicy) managed.Choice {
 
 func managedWorkspace(w managed.Workspace) gen.ManagedWorkspace {
 	out := gen.ManagedWorkspace{Id: string(w.ID), ExternalId: nonEmpty(w.ExternalID), State: gen.ManagedWorkspaceState(w.State),
-		CreatedAt: w.Created, RestorableUntil: w.RestorableUntil, Policy: gen.ManagedPolicyView{Read: gen.Permission(w.Policy.Read),
+		CreatedAt: w.Created, RestorableUntil: w.RestorableUntil, RowsRemovedAt: w.RowsRemoved, Policy: gen.ManagedPolicyView{Read: gen.Permission(w.Policy.Read),
 			Write: gen.Permission(w.Policy.Write), Outward: gen.Permission(w.Policy.Outward), HighRisk: gen.Permission(w.Policy.HighRisk)}}
 	if w.Delayed {
 		out.CreationDelayed = &w.Delayed
@@ -152,6 +210,6 @@ func managedWorkspace(w managed.Workspace) gen.ManagedWorkspace {
 func managedAnswer(w managed.Workspace, history string) gen.ManagedWorkspaceAnswer {
 	m := managedWorkspace(w)
 	return gen.ManagedWorkspaceAnswer{Id: m.Id, ExternalId: m.ExternalId, State: m.State, CreatedAt: m.CreatedAt,
-		RestorableUntil: m.RestorableUntil, Policy: m.Policy, CreationDelayed: m.CreationDelayed, History: history,
+		RestorableUntil: m.RestorableUntil, RowsRemovedAt: m.RowsRemovedAt, Policy: m.Policy, CreationDelayed: m.CreationDelayed, History: history,
 		SuspendedBy: (*gen.ManagedWorkspaceAnswerSuspendedBy)(m.SuspendedBy), DeletedBy: (*gen.ManagedWorkspaceAnswerDeletedBy)(m.DeletedBy)}
 }

@@ -228,7 +228,7 @@ func TestAnAgentLoginGivesWhatWasConfirmed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			set(`constraints = '{"connections":["` + mail + `"],"ops":["mail.*"],"ip_allow":["10.0.0.0/8"]}'`)
+			set(`reach = 'fixed', constraints = '{"connections":["` + mail + `"],"ops":["mail.*"],"ip_allow":["10.0.0.0/8"]}'`)
 			lines, err := e.svc.AgentLoginStepUpDetails(e.ctx, dp, a.ID, core.AgentLoginRequest{})
 			if err != nil {
 				t.Fatal(err)

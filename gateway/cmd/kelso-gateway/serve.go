@@ -664,7 +664,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	g.managed = managed.NewWorkspaces(managing, st, provisionKeys(km), pstore)
+	g.managed = managed.NewWorkspaces(managing, st, provisionKeys(km), pstore, g.removal)
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
@@ -980,7 +980,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			}
 			return out
 		},
-		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
+		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Bundles: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
 		Catalog: cat, Describer: tg.Runtime(rt), Pipeline: pl, Results: results, Discovery: disc, Admin: adm,
 		RP: webauthn.RelyingParty{ID: u.Hostname(), Origin: cfg.Origin, Name: "Kelso"}, TrustedProxies: proxies,
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,

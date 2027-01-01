@@ -462,6 +462,69 @@ func (q *Queries) PostponeSettling(ctx context.Context, nextSettle *time.Time, w
 	return result.RowsAffected(), nil
 }
 
+const resumeManagedByApp = `-- name: ResumeManagedByApp :one
+UPDATE managed_workspaces SET suspended_by_app = false, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+`
+
+func (q *Queries) ResumeManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, resumeManagedByApp, now, workspaceID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
+}
+
+const rowsRemovedAt = `-- name: RowsRemovedAt :many
+SELECT workspace_id, rows_removed_at::timestamptz AS at FROM workspace_removals
+WHERE workspace_id = ANY($1::text[]) AND rows_removed_at IS NOT NULL
+`
+
+type RowsRemovedAtRow struct {
+	WorkspaceID string
+	At          time.Time
+}
+
+// When the rows of deleted workspaces were removed, of those that are.
+func (q *Queries) RowsRemovedAt(ctx context.Context, workspaces []string) ([]RowsRemovedAtRow, error) {
+	rows, err := q.db.Query(ctx, rowsRemovedAt, workspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RowsRemovedAtRow{}
+	for rows.Next() {
+		var i RowsRemovedAtRow
+		if err := rows.Scan(&i.WorkspaceID, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setManagedPolicy = `-- name: SetManagedPolicy :one
 UPDATE managed_workspaces SET policy_read = $1, policy_write = $2, policy_outward = $3, policy_high_risk = $4,
   policy_seq = policy_seq + 1, changed_at = $5, unsettled_since = coalesce(unsettled_since, $5),
@@ -527,4 +590,37 @@ func (q *Queries) SettleManagedWorkspace(ctx context.Context, workspaceID string
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const suspendManagedByApp = `-- name: SuspendManagedByApp :one
+UPDATE managed_workspaces SET suspended_by_app = true, stops = stops + 1, changed_at = $1 WHERE workspace_id = $2 RETURNING workspace_id, app_id, external_id, state, suspended_by_app, suspended_by_operator, deleted_by, restorable_until, stops, created_at, changed_at, state_before, policy_read, policy_write, policy_outward, policy_high_risk, policy_seq, unsettled_since, next_settle, settle_tries
+`
+
+// A higher number of stops ends for good what began before (37 The ceiling and the stop).
+func (q *Queries) SuspendManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error) {
+	row := q.db.QueryRow(ctx, suspendManagedByApp, now, workspaceID)
+	var i ManagedWorkspace
+	err := row.Scan(
+		&i.WorkspaceID,
+		&i.AppID,
+		&i.ExternalID,
+		&i.State,
+		&i.SuspendedByApp,
+		&i.SuspendedByOperator,
+		&i.DeletedBy,
+		&i.RestorableUntil,
+		&i.Stops,
+		&i.CreatedAt,
+		&i.ChangedAt,
+		&i.StateBefore,
+		&i.PolicyRead,
+		&i.PolicyWrite,
+		&i.PolicyOutward,
+		&i.PolicyHighRisk,
+		&i.PolicySeq,
+		&i.UnsettledSince,
+		&i.NextSettle,
+		&i.SettleTries,
+	)
+	return i, err
 }

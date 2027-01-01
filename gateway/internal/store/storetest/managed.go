@@ -22,6 +22,29 @@ func ManagingApp(t testing.TB, db *testkit.DB, app string) {
 			now(), now())`, app)
 }
 
+// RetiringKey retires a key of a managing app in a transaction that stays open until done is called, as package managed does:
+// with the app's row held.
+func RetiringKey(t testing.TB, db *testkit.DB, app, kid string) (done func()) {
+	t.Helper()
+	tx, err := db.Admin.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err = tx.Exec(t.Context(), `SELECT 1 FROM `+identityTable(db, "managing_apps")+` WHERE id = $1 FOR UPDATE`, app); err == nil {
+		_, err = tx.Exec(t.Context(), `UPDATE `+identityTable(db, "managing_app_keys")+` SET retired_at = now() WHERE app_id = $1 AND kid = $2`, app, kid)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // OutboxEvents are the events of the audit entries that wait on the identity side, in their order.
 func OutboxEvents(t testing.TB, db *testkit.DB) []string {
 	t.Helper()

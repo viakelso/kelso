@@ -287,7 +287,7 @@ func (t *TokenAdmin) ListAgents(_ context.Context, p core.Principal, _ core.Toke
 }
 
 // CreateAgent implements core.TokenAdmin.
-func (t *TokenAdmin) CreateAgent(_ context.Context, p core.Principal, name, jkt string) (core.AgentRecord, error) {
+func (t *TokenAdmin) CreateAgent(_ context.Context, p core.Principal, name, jkt string, _ ...string) (core.AgentRecord, error) {
 	if name == "" || len(jkt) != 43 {
 		return core.AgentRecord{}, kelso.New(problem.InvalidInput, "name or jkt")
 	}

@@ -26,6 +26,7 @@ CompleteConnectionConfirmation -
 CompleteStepUpHandOff -
 ConfirmChangeSet -
 ConfirmWithPasskey -
+CreateAccessBundle -
 CreateAgent -
 CreateAgentLogin -
 CreateBrokerGroup admin:brokers
@@ -46,8 +47,10 @@ DecideApprovalBatch approvals:decide
 DecideApprovalByClient approvals:decide
 DecideAuthorization -
 DecideDeviceAuthorization -
+DeleteAccessBundle -
 DeleteAgent -
 DeleteIdentityProvider admin:users
+DeleteManagedWorkspace workspaces:manage
 DeleteNotificationSettings -
 DeleteSubscription events:read admin:connections
 DeleteWatch events:watch admin:connections events:read
@@ -64,6 +67,7 @@ ExplainPolicy admin:policy ops:read
 ExtendSetupMode -
 FetchFile -
 FollowWorkspacePolicy admin:connections admin:personal_connections
+GetAccessBundle -
 GetAccessLimits admin:policy
 GetActivePolicy admin:policy
 GetApp admin:apps
@@ -109,6 +113,7 @@ KeepAccess -
 KeepAccessUntilEnded -
 KeepAccessWhileUsed -
 LeaveWorkspace -
+ListAccessBundles -
 ListAgents -
 ListApprovals -
 ListApps admin:apps
@@ -172,6 +177,8 @@ RenameBroker admin:brokers
 RenameConnection admin:connections admin:personal_connections
 RequestContentRelease content:release
 ResetAgentKey -
+RestoreManagedWorkspace workspaces:manage
+ResumeManagedWorkspace workspaces:manage
 ResumeWatch events:watch
 RetireManagingAppKey workspaces:manage
 RevokeBroker admin:brokers
@@ -188,10 +195,12 @@ StartRemoteSignIn -
 StateDeviceWithoutAgent -
 StepUpOptions -
 StreamSubscription events:read
+SuspendManagedWorkspace workspaces:manage
 TestNotification -
 TestPolicy admin:policy
 UndoChangeSet -
 UnlinkIdentity -
+UpdateAccessBundle -
 UpdateApp admin:apps
 UpdateBrokerGroup admin:brokers
 UpdateIdentityProvider admin:users

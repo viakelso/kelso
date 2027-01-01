@@ -93,13 +93,13 @@ func TestTheKeeperGoesByTheRecordedFinalMark(t *testing.T) {
 		storetest.SetManaged(t, w.db, string(wsp), `suspended_by_app = true`)
 		sweep("suspended", wsp, []string{"stays"}, nil)
 		w.must(w.cfg.Audit.Finish(ctx, wsp))
-		w.order(removal.Order{Workspace: wsp, By: "app_one"})
+		w.order(removal.Order{Workspace: wsp, By: "app_one", Kid: "k1"})
 		sweep("during the grace period", wsp, []string{"stays"}, nil)
 		return wsp
 	}
 
 	a := begun("alice")
-	w.must(w.remover().Restore(ctx, a, "app_one"))
+	w.must(w.remover().Restore(ctx, a, "app_one", "k1"))
 	sweep("restored, still suspended", a, []string{"stays"}, nil)
 	storetest.SetManaged(t, w.db, string(a), `suspended_by_app = false`)
 	sweep("restored and in use", a, []string{"stays"}, []string{"removed"})

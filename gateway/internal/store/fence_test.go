@@ -365,7 +365,7 @@ func TestLateWritesAreRefused(t *testing.T) {
 	}
 	paused, pausedIdentity := begin(db.App, `SELECT count(*) FROM users`), begin(idPool, `SELECT count(*) FROM memberships`)
 
-	must(t, idn.BeginRemoval(ctx, wsp, 1, time.Hour, 0, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, wsp, 1, time.Hour, 0, "test", nil, store.HomeEntry{}))
 	must(t, s.CloseWorkspace(ctx, wsp, 1, time.Hour, 0))
 	// Closed: nothing begins, the rest goes on.
 	if err := asWorkspace(ctx, db.App, wsp, user); !store.IsDeleting(err) {
@@ -378,10 +378,10 @@ func TestLateWritesAreRefused(t *testing.T) {
 	_, err = idPool.Exec(ctx, locator("broker_ca"))
 	must(t, err)
 	// Restored, and closed again.
-	must(t, idn.UndoRemoval(ctx, wsp, 2, false, store.HomeEntry{}))
+	must(t, idn.UndoRemoval(ctx, wsp, 2, nil, store.HomeEntry{}))
 	must(t, s.ReopenWorkspace(ctx, wsp, 2))
 	must(t, asWorkspace(ctx, db.App, wsp, strings.ReplaceAll(user, "late", "early")))
-	must(t, idn.BeginRemoval(ctx, wsp, 3, 0, 0, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, wsp, 3, 0, 0, "test", nil, store.HomeEntry{}))
 	must(t, idn.NoteRemoval(ctx, wsp, 3, store.RemovalNote{Step: store.StepFinal}))
 	must(t, idn.NoteOutside(ctx, wsp, 3, true, noEntry))
 	must(t, idn.SealRemoval(ctx, wsp, 3))
@@ -542,7 +542,7 @@ func TestOneStatementOneWorkspace(t *testing.T) {
 		_, err = idPool.Exec(ctx, `UPDATE credential_locators SET workspace_id = $1 WHERE public_id IN ('a', 'b')`, string(to))
 		refused("locators moved between workspaces", err)
 	}
-	must(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test", nil, store.HomeEntry{}))
 	must(t, idn.NoteRemoval(ctx, b, 1, store.RemovalNote{Step: store.StepFinal}))
 	must(t, idn.NoteOutside(ctx, b, 1, true, noEntry))
 	must(t, idn.SealRemoval(ctx, b, 1))
@@ -713,17 +713,17 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 
 	// The identity side.
 	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}), "no deletion at this generation")
-	must(t, idn.BeginRemoval(ctx, a, 1, time.Hour, 0, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, a, 1, time.Hour, 0, "test", nil, store.HomeEntry{}))
 	refusedWith(t, idn.NoteOutside(ctx, a, 1, true, noEntry), "isn't there yet")
 	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}), "isn't there yet")
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "can still be restored")
-	must(t, idn.BeginRemoval(ctx, a, 1, 0, 0, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, a, 1, 0, 0, "test", nil, store.HomeEntry{}))
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "haven't confirmed")
 	refusedWith(t, idn.NoteOutside(ctx, a, 1, true, noEntry), "isn't there yet")
 	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepFinal}))
-	refusedWith(t, idn.UndoRemoval(ctx, a, 2, false, store.HomeEntry{}), "can't be restored")
+	refusedWith(t, idn.UndoRemoval(ctx, a, 2, nil, store.HomeEntry{}), "can't be restored")
 	must(t, idn.NoteOutside(ctx, a, 1, true, noEntry))
-	refusedWith(t, idn.UndoRemoval(ctx, a, 2, false, store.HomeEntry{}), "can't be restored")
+	refusedWith(t, idn.UndoRemoval(ctx, a, 2, nil, store.HomeEntry{}), "can't be restored")
 	outbox := pgx.Identifier{db.IdentitySchema, "audit_outbox"}.Sanitize()
 	exec(t, db.Admin, `INSERT INTO `+outbox+` (workspace_id, entry) VALUES ($1, '{}')`, string(a))
 	refusedWith(t, idn.SealRemoval(ctx, a, 1), "entries for its audit log wait")
@@ -739,11 +739,11 @@ func TestRemovalStepsAreChecked(t *testing.T) {
 	must(t, idn.RemoveWorkspace(ctx, a, 1, nil))
 	must(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepRows}))
 	refusedWith(t, idn.NoteRemoval(ctx, a, 1, store.RemovalNote{Step: store.StepLog}), "isn't there yet")
-	refusedWith(t, idn.UndoRemoval(ctx, a, 2, false, store.HomeEntry{}), "sealed")
+	refusedWith(t, idn.UndoRemoval(ctx, a, 2, nil, store.HomeEntry{}), "sealed")
 	exec(t, db.Admin, `UPDATE `+pgx.Identifier{db.IdentitySchema, "instance"}.Sanitize()+` SET operator_workspace = $1`, string(b))
 	exec(t, db.Admin, `INSERT INTO `+pgx.Identifier{db.IdentitySchema, "instance"}.Sanitize()+` (rp_id, origin, operator_workspace) SELECT 'localhost', 'http://localhost', $1
 		WHERE NOT EXISTS (SELECT 1 FROM `+pgx.Identifier{db.IdentitySchema, "instance"}.Sanitize()+`)`, string(b))
-	refusedWith(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test", store.HomeEntry{}), "the install's own")
+	refusedWith(t, idn.BeginRemoval(ctx, b, 1, 0, 0, "test", nil, store.HomeEntry{}), "the install's own")
 	refusedWith(t, s.CloseWorkspace(ctx, b, 2, 0, 0), "workspace of the install")
 }
 
@@ -756,7 +756,7 @@ func TestRestoreAgainstTheFinalStep(t *testing.T) {
 	db, s := open(t, 4)
 	idn := openIdentity(t, db)
 	wsp := bootstrap(t, s, "a")
-	must(t, idn.BeginRemoval(ctx, wsp, 1, time.Hour, 0, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, wsp, 1, time.Hour, 0, "test", nil, store.HomeEntry{}))
 
 	in := pgx.Identifier{db.IdentitySchema}.Sanitize()
 	tx, err := db.Admin.Begin(ctx)
@@ -768,7 +768,7 @@ func TestRestoreAgainstTheFinalStep(t *testing.T) {
 	_, err = tx.Exec(ctx, `SELECT `+in+`.kelso_removal_note($1, 1, 'final', '{}')`, string(wsp))
 	must(t, err)
 	undone := make(chan error, 1)
-	go func() { undone <- idn.UndoRemoval(ctx, wsp, 2, false, store.HomeEntry{}) }()
+	go func() { undone <- idn.UndoRemoval(ctx, wsp, 2, nil, store.HomeEntry{}) }()
 	for n := 0; n == 0; time.Sleep(5 * time.Millisecond) {
 		must(t, db.Admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
 			AND query LIKE 'SELECT kelso_removal_undo%'`).Scan(&n))
@@ -795,7 +795,7 @@ func TestOutsideStepAgainstAPoolThatComesBack(t *testing.T) {
 		sealing_pub, sas, epoch, created_at) VALUES ('join_a', $1, '\x00', '\x00', now(), 'active', 'brk_pool', '\x00', '\x00', 'sas', 1, now())`, string(home))
 	exec(t, db.Admin, `INSERT INTO `+in+`.pool_stores (workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, gone_epoch, gone_at,
 		created_at, changed_at) VALUES ($1, 'brk_pool', 'app_one', 'removed', 'enr_a', 'brk_a', '\x00', 1, now(), now(), now())`, string(wsp))
-	must(t, idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}))
 	must(t, idn.NoteRemoval(ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}))
 	gone := func(epoch int64) {
 		t.Helper()
@@ -887,7 +887,7 @@ func TestLogStaysSevenDays(t *testing.T) {
 	idn := openIdentity(t, db)
 	wsp := bootstrap(t, s, "a")
 	must(t, s.CloseWorkspace(ctx, wsp, 1, 0, time.Minute))
-	must(t, idn.BeginRemoval(ctx, wsp, 1, 0, time.Minute, "test", store.HomeEntry{}))
+	must(t, idn.BeginRemoval(ctx, wsp, 1, 0, time.Minute, "test", nil, store.HomeEntry{}))
 	for _, tb := range []string{"workspace_fences", db.IdentitySchema + ".workspace_removals"} {
 		var stays time.Duration
 		must(t, db.Admin.QueryRow(ctx, `SELECT log_after - closed_at FROM `+tb).Scan(&stays))

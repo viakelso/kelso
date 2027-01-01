@@ -11,6 +11,27 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AccessBundleEntryState.
+const (
+	AccessBundleEntryStateRemoved     AccessBundleEntryState = "removed"
+	AccessBundleEntryStateUnavailable AccessBundleEntryState = "unavailable"
+	AccessBundleEntryStateUsable      AccessBundleEntryState = "usable"
+)
+
+// Valid indicates whether the value is a known member of the AccessBundleEntryState enum.
+func (e AccessBundleEntryState) Valid() bool {
+	switch e {
+	case AccessBundleEntryStateRemoved:
+		return true
+	case AccessBundleEntryStateUnavailable:
+		return true
+	case AccessBundleEntryStateUsable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AccessEndLimitedBy.
 const (
 	AccessEndLimitedByOperator  AccessEndLimitedBy = "operator"
@@ -3920,6 +3941,24 @@ func (e SignedInDeviceKind) Valid() bool {
 	}
 }
 
+// Defines values for SignedInDeviceReach.
+const (
+	All   SignedInDeviceReach = "all"
+	Fixed SignedInDeviceReach = "fixed"
+)
+
+// Valid indicates whether the value is a known member of the SignedInDeviceReach enum.
+func (e SignedInDeviceReach) Valid() bool {
+	switch e {
+	case All:
+		return true
+	case Fixed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StageClass.
 const (
 	StageClassBinary StageClass = "binary"
@@ -4592,6 +4631,21 @@ func (e DecideDeviceAuthorizationJSONBodyVerdict) Valid() bool {
 	}
 }
 
+// Defines values for DeleteManagedWorkspaceParamsGrace.
+const (
+	DeleteManagedWorkspaceParamsGraceNone DeleteManagedWorkspaceParamsGrace = "none"
+)
+
+// Valid indicates whether the value is a known member of the DeleteManagedWorkspaceParamsGrace enum.
+func (e DeleteManagedWorkspaceParamsGrace) Valid() bool {
+	switch e {
+	case DeleteManagedWorkspaceParamsGraceNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StreamSubscriptionParamsAck.
 const (
 	OnResume StreamSubscriptionParamsAck = "on_resume"
@@ -4605,6 +4659,66 @@ func (e StreamSubscriptionParamsAck) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// AccessBundle defines model for AccessBundle.
+type AccessBundle struct {
+	// Agents The active agents that were authorized from it. A note by the page or the command line that made them, so it can be incomplete. They keep what they have when the bundle changes.
+	Agents      []NamedRef          `json:"agents"`
+	CreatedAt   Time                `json:"created_at"`
+	Description *string             `json:"description,omitempty"`
+	Entries     []AccessBundleEntry `json:"entries"`
+
+	// Id bdl_…
+	Id        string `json:"id"`
+	Name      string `json:"name"`
+	UpdatedAt Time   `json:"updated_at"`
+
+	// Version Name it when replacing the bundle.
+	Version int32 `json:"version"`
+}
+
+// AccessBundleCreate defines model for AccessBundleCreate.
+type AccessBundleCreate struct {
+	Description *string            `json:"description,omitempty"`
+	Entries     []AccessBundleItem `json:"entries"`
+	Name        string             `json:"name"`
+}
+
+// AccessBundleEntry defines model for AccessBundleEntry.
+type AccessBundleEntry struct {
+	// Connection The connection's id.
+	Connection string `json:"connection"`
+
+	// Label Its present label; absent when the person can't use it.
+	Label *string `json:"label,omitempty"`
+
+	// State unavailable - disabled, or the person can't use it now. Only usable ones belong into a login.
+	State AccessBundleEntryState `json:"state"`
+}
+
+// AccessBundleEntryState unavailable - disabled, or the person can't use it now. Only usable ones belong into a login.
+type AccessBundleEntryState string
+
+// AccessBundleItem defines model for AccessBundleItem.
+type AccessBundleItem struct {
+	// Connection The id or label of a connection the person can use. The id is kept.
+	Connection string `json:"connection"`
+}
+
+// AccessBundleList defines model for AccessBundleList.
+type AccessBundleList struct {
+	Items []AccessBundle `json:"items"`
+}
+
+// AccessBundleUpdate defines model for AccessBundleUpdate.
+type AccessBundleUpdate struct {
+	Description *string            `json:"description,omitempty"`
+	Entries     []AccessBundleItem `json:"entries"`
+	Name        string             `json:"name"`
+
+	// Version The version that was read.
+	Version int32 `json:"version"`
 }
 
 // AccessEnd When an access ends if nothing more happens.
@@ -8099,6 +8213,12 @@ type MembershipEnded struct {
 	Drafts *ConnectionDrafts `json:"drafts,omitempty"`
 }
 
+// NamedRef defines model for NamedRef.
+type NamedRef struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // NotificationDestination defines model for NotificationDestination.
 type NotificationDestination struct {
 	Kind NotificationDestinationKind `json:"kind"`
@@ -9234,8 +9354,11 @@ type SignedInDevice struct {
 	Access *AccessEnd `json:"access,omitempty"`
 
 	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
-	AppName  *string `json:"app_name,omitempty"`
-	ClientId *string `json:"client_id,omitempty"`
+	AppName *string `json:"app_name,omitempty"`
+
+	// Bundles Agents: the access bundles it was authorized from, as far as the page or the command line said so.
+	Bundles  *[]NamedRef `json:"bundles,omitempty"`
+	ClientId *string     `json:"client_id,omitempty"`
 
 	// ClientName The registered client's display name. Display-escaped.
 	ClientName *string `json:"client_name,omitempty"`
@@ -9266,6 +9389,9 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
+	Reach SignedInDeviceReach `json:"reach"`
+
 	// Scopes The scopes of its live families
 	Scopes []string `json:"scopes"`
 
@@ -9278,6 +9404,9 @@ type SignedInDevice struct {
 
 // SignedInDeviceKind defines model for SignedInDevice.Kind.
 type SignedInDeviceKind string
+
+// SignedInDeviceReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
+type SignedInDeviceReach string
 
 // SignedInDeviceList defines model for SignedInDeviceList.
 type SignedInDeviceList struct {
@@ -9994,6 +10123,9 @@ type AppPath = string
 // ApprovalPath defines model for ApprovalPath.
 type ApprovalPath = string
 
+// BundlePath defines model for BundlePath.
+type BundlePath = string
+
 // ConnectSessionPath defines model for ConnectSessionPath.
 type ConnectSessionPath = string
 
@@ -10562,6 +10694,9 @@ type ListAgentsParams struct {
 
 // CreateAgentJSONBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONBody struct {
+	// Bundles The ids of the caller's access bundles that the agent is authorized from. A note for its person; it gives no access. Only with the person's own login. One that isn't theirs is not_found.
+	Bundles *[]string `json:"bundles,omitempty"`
+
 	// Jkt RFC 7638 thumbprint of the agent's DPoP key
 	Jkt  string `json:"jkt"`
 	Name string `json:"name"`
@@ -10884,10 +11019,24 @@ type ListManagedWorkspacesParams struct {
 	Cursor     *Cursor                `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// DeleteManagedWorkspaceParams defines parameters for DeleteManagedWorkspace.
+type DeleteManagedWorkspaceParams struct {
+	// Grace none: no grace period, so nothing can be restored. What follows the grace period begins at once: calls that still run may end, scheduled drafts are deleted at their services, and then the credentials are destroyed, about 8 days later in the worst case; credentials_destroyed_at says when. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period.
+	Grace *DeleteManagedWorkspaceParamsGrace `form:"grace,omitempty" json:"grace,omitempty"`
+}
+
+// DeleteManagedWorkspaceParamsGrace defines parameters for DeleteManagedWorkspace.
+type DeleteManagedWorkspaceParamsGrace string
+
 // UpdateManagedWorkspaceJSONBody defines body for UpdateManagedWorkspace for application/json ContentType.
 type UpdateManagedWorkspaceJSONBody struct {
 	// Policy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
 	Policy ManagedPolicy `json:"policy"`
+}
+
+// CreateAccessBundleParams defines parameters for CreateAccessBundle.
+type CreateAccessBundleParams struct {
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // RemoveChosenEndParams defines parameters for RemoveChosenEnd.
@@ -11295,6 +11444,12 @@ type CreateManagedWorkspaceJSONRequestBody = ManagedWorkspaceCreate
 
 // UpdateManagedWorkspaceJSONRequestBody defines body for UpdateManagedWorkspace for application/json ContentType.
 type UpdateManagedWorkspaceJSONRequestBody UpdateManagedWorkspaceJSONBody
+
+// CreateAccessBundleJSONRequestBody defines body for CreateAccessBundle for application/json ContentType.
+type CreateAccessBundleJSONRequestBody = AccessBundleCreate
+
+// UpdateAccessBundleJSONRequestBody defines body for UpdateAccessBundle for application/json ContentType.
+type UpdateAccessBundleJSONRequestBody = AccessBundleUpdate
 
 // PutNotificationSettingsJSONRequestBody defines body for PutNotificationSettings for application/json ContentType.
 type PutNotificationSettingsJSONRequestBody = NotificationSettingsUpdate

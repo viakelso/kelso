@@ -578,6 +578,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/access-bundles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's access bundles, saved selections of connections with a name.
+         * @description A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+         *     reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+         *     gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+         */
+        get: operations["listAccessBundles"];
+        put?: never;
+        /**
+         * Save a selection of connections under a name.
+         * @description At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+         */
+        post: operations["createAccessBundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/access-bundles/{bundle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the caller's access bundles. */
+        get: operations["getAccessBundle"];
+        /**
+         * Replace an access bundle.
+         * @description Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+         *     agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+         */
+        put: operations["updateAccessBundle"];
+        post?: never;
+        /**
+         * Delete an access bundle.
+         * @description The agents authorized from it keep what they have.
+         */
+        delete: operations["deleteAccessBundle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/accesses/{holder}/keep": {
         parameters: {
             query?: never;
@@ -3986,7 +4038,8 @@ export interface paths {
          *     A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
          *     the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
          *     the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-         *     (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+         *     (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+         *     destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
          */
         delete: operations["deleteManagedWorkspace"];
         options?: never;
@@ -4954,6 +5007,59 @@ export interface components {
             /** @description How many of the member's agents, apps and devices. */
             count: number;
         };
+        AccessBundleList: {
+            items: components["schemas"]["AccessBundle"][];
+        };
+        AccessBundle: {
+            /** @description bdl_… */
+            id: string;
+            name: string;
+            description?: string;
+            /**
+             * Format: int32
+             * @description Name it when replacing the bundle.
+             */
+            version: number;
+            entries: components["schemas"]["AccessBundleEntry"][];
+            /** @description The active agents that were authorized from it. A note by the page or the command line that made them, so it can be incomplete. They keep what they have when the bundle changes. */
+            agents: components["schemas"]["NamedRef"][];
+            created_at: components["schemas"]["Time"];
+            updated_at: components["schemas"]["Time"];
+        };
+        AccessBundleEntry: {
+            /** @description The connection's id. */
+            connection: string;
+            /** @description Its present label; absent when the person can't use it. */
+            readonly label?: string;
+            /**
+             * @description unavailable - disabled, or the person can't use it now. Only usable ones belong into a login.
+             * @enum {string}
+             */
+            readonly state: "usable" | "unavailable" | "removed";
+        };
+        AccessBundleItem: {
+            /** @description The id or label of a connection the person can use. The id is kept. */
+            connection: string;
+        };
+        AccessBundleCreate: {
+            name: string;
+            description?: string;
+            entries: components["schemas"]["AccessBundleItem"][];
+        };
+        AccessBundleUpdate: {
+            name: string;
+            description?: string;
+            entries: components["schemas"]["AccessBundleItem"][];
+            /**
+             * Format: int32
+             * @description The version that was read.
+             */
+            version: number;
+        };
+        NamedRef: {
+            id: string;
+            name: string;
+        };
         SignedInDevice: {
             /** @description The device (dev_) or agent (agt_) principal. */
             id: string;
@@ -4981,6 +5087,13 @@ export interface components {
             connection_labels?: {
                 [key: string]: string;
             };
+            /**
+             * @description fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
+             * @enum {string}
+             */
+            reach: "fixed" | "all";
+            /** @description Agents: the access bundles it was authorized from, as far as the page or the command line said so. */
+            bundles?: components["schemas"]["NamedRef"][];
             expires_at?: components["schemas"]["Time"];
             /** @description Its live token families. */
             families?: number;
@@ -8191,6 +8304,8 @@ export interface components {
         WatchPath: string;
         SubscriptionPath: string;
         FileHandlePath: string;
+        /** @description The id of an access bundle of the caller. */
+        BundlePath: string;
         /** @description Who holds the access - a device (dev_), an agent (agt_) or an app (app_). */
         HolderPath: string;
         AppPath: string;
@@ -8992,6 +9107,128 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listAccessBundles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bundles, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessBundleList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createAccessBundle: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessBundleCreate"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessBundle"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAccessBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an access bundle of the caller. */
+                bundle: components["parameters"]["BundlePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bundle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessBundle"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateAccessBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an access bundle of the caller. */
+                bundle: components["parameters"]["BundlePath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessBundleUpdate"];
+            };
+        };
+        responses: {
+            /** @description The bundle now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessBundle"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteAccessBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of an access bundle of the caller. */
+                bundle: components["parameters"]["BundlePath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     keepAccess: {
         parameters: {
             query?: never;
@@ -9464,6 +9701,8 @@ export interface operations {
                     name: string;
                     /** @description RFC 7638 thumbprint of the agent's DPoP key */
                     jkt: string;
+                    /** @description The ids of the caller's access bundles that the agent is authorized from. A note for its person; it gives no access. Only with the person's own login. One that isn't theirs is not_found. */
+                    bundles?: string[];
                 };
             };
         };

@@ -383,6 +383,11 @@ This will be the first public release. **There is no upgrade path from an instal
   was kept before and did nothing. The update turns the names in existing logins into ids and drops those that match no
   connection; it prints how many, and of which logins. One that loses all of them reaches nothing, and Devices says so:
   authorize it again.
+- **Access bundles:** save the connections you often give together under a name, on the Devices page or with `kelso bundle`, and
+  choose them at once when you give an agent a login (`kelso agent token --bundle work`). The agent gets the connections the
+  bundle holds then; a later change of the bundle reaches no agent.
+- Every login says what it reaches (`reach` in the API): `fixed`, the connections named, or `all`, also those you add later. A
+  login from before the update gets the word for what it already has.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
   else.
 - **A shared connection with members is hidden from everybody else**, their agents and apps too: it isn't listed, and by
@@ -464,9 +469,9 @@ This will be the first public release. **There is no upgrade path from an instal
   to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
-  document. A gateway serves only its first part: an app's own token and its keys, and creating, reading and listing its
-  workspaces and setting their policy. The other operations answer 501 `not_implemented`. A fake gateway and a suite
-  (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
+  document. A gateway serves only its first part: an app's own token and its keys, and creating, reading, listing,
+  suspending, deleting and restoring its workspaces and setting their policy. The other operations answer 501
+  `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. Such a workspace can't be used yet: it stays `creating`.
 

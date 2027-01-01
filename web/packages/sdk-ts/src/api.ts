@@ -45,6 +45,10 @@ export const routes = {
   removeChosenEnd: ["DELETE", "/v1/me/accesses/{holder}/chosen_end"],
   keepAccessWhileUsed: ["DELETE", "/v1/me/accesses/{holder}/until_ended"],
   seeEndedAccess: ["POST", "/v1/me/accesses/{holder}/end_seen"],
+  listAccessBundles: ["GET", "/v1/me/access-bundles"],
+  createAccessBundle: ["POST", "/v1/me/access-bundles"],
+  updateAccessBundle: ["PUT", "/v1/me/access-bundles/{bundle}"],
+  deleteAccessBundle: ["DELETE", "/v1/me/access-bundles/{bundle}"],
   createAgent: ["POST", "/v1/agents"],
   createAgentLogin: ["POST", "/v1/agents/{agent}/login"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
@@ -334,8 +338,16 @@ export class Api {
   seeEndedAccess = (holder: string) => this.data<undefined>("seeEndedAccess", { params: { holder } });
   /** keepAccessWhileUsed takes that back: the time without use starts now. */
   keepAccessWhileUsed = (holder: string) => this.data<Schemas["AccessEnd"]>("keepAccessWhileUsed", { params: { holder } });
-  /** createAgent registers an agent under the caller with the thumbprint of its DPoP key. */
-  createAgent = (name: string, jkt: string, idempotencyKey: string) => this.data<Schemas["Agent"]>("createAgent", { body: { name, jkt }, idempotencyKey });
+  /** createAgent registers an agent under the caller with the thumbprint of its DPoP key. bundles are the access bundles its
+   * login is made from, a note only: the login names the connections itself. */
+  createAgent = (name: string, jkt: string, idempotencyKey: string, bundles?: string[]) =>
+    this.data<Schemas["Agent"]>("createAgent", { body: { name, jkt, ...(bundles?.length ? { bundles } : {}) }, idempotencyKey });
+  /** listAccessBundles lists the caller's saved selections of connections. */
+  listAccessBundles = () => this.data<Schemas["AccessBundleList"]>("listAccessBundles");
+  createAccessBundle = (body: Schemas["AccessBundleCreate"], idempotencyKey: string) => this.data<Schemas["AccessBundle"]>("createAccessBundle", { body: j(body), idempotencyKey });
+  /** updateAccessBundle replaces a bundle; version is the one that was read (conflict when it changed since). */
+  updateAccessBundle = (bundle: string, body: Schemas["AccessBundleUpdate"]) => this.data<Schemas["AccessBundle"]>("updateAccessBundle", { params: { bundle }, body: j(body) });
+  deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
   createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
