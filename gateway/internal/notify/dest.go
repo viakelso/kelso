@@ -332,7 +332,8 @@ func (n Notification) Body() string {
 	case KindKeepEnded:
 		if k := n.Keep; k != nil && k.Gone {
 			fmt.Fprintf(&b, "Connection %s may no longer be used for %s, so kelso stopped renewing it. It is no longer scheduled at the "+
-				"service, but it was gone before kelso could delete it: it may have been posted.\n", k.Connection, keptName(k.Item))
+				"service, but deletion was not confirmed for every recorded part. It is not known whether it was posted; "+
+				"an unconfirmed part may instead have been deleted earlier or never created.\n", k.Connection, keptName(k.Item))
 		} else if k != nil {
 			fmt.Fprintf(&b, "Connection %s may no longer be used for %s, so kelso deleted it at the service instead of renewing it. "+
 				"Nothing was posted.\n", k.Connection, keptName(k.Item))

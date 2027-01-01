@@ -636,8 +636,8 @@ type Discarded struct {
 	// Released is set when the draft was left alone: the person rescheduled it in Slack to post sooner than kelso's
 	// record, so it is a message of theirs that posts then.
 	Released string `json:"released,omitempty"`
-	// Gone is set when Slack had the draft or its copy no more: the person deleted it, or it was posted. What was still there is
-	// deleted all the same.
+	// Gone is set when deletion was not confirmed for every recorded part. An absent pending copy may never have
+	// been created, or it may have been posted or deleted. Anything still scheduled is deleted all the same.
 	Gone bool `json:"gone,omitempty"`
 }
 
@@ -674,7 +674,7 @@ func discardDraft(ctx kit.Ctx, in DraftRenewIn) (Discarded, error) {
 	if old == nil && pending == nil {
 		return Discarded{}, errNoDraft
 	}
-	out := Discarded{ID: in.ID, Channel: in.Channel, Gone: old == nil && in.ID != ""}
+	out := Discarded{ID: in.ID, Channel: in.Channel, Gone: old == nil && in.ID != "" || pendingAt != 0 && pending == nil}
 	del := func(id string) error {
 		err := deleteScheduled(ctx, in.Channel, id)
 		if gone(err) {
@@ -718,6 +718,9 @@ func findKept(ctx kit.Ctx, in DraftRenewIn, pendingAt int64) (old, pending *slac
 		if err := call(ctx, ctx.Request("GET", "/chat.scheduledMessages.list", kit.Query("channel", in.Channel), kit.Query("limit", 100),
 			kit.QueryIf("cursor", cursor), kit.JSON(want)), &raw); err != nil {
 			return nil, nil, err
+		}
+		if raw.Messages == nil {
+			return nil, nil, kit.ErrUpstreamBody
 		}
 		for _, m := range raw.Messages {
 			switch {

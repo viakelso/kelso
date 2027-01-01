@@ -396,7 +396,10 @@ consumer, the use, the host's entries and the mode, and answers *allowed* or a r
   request names the recorded draft, and the broker answers [for that one alone](09-connectors.md#watch-specs): whether it is
   there, and when it posts, never a text. Every other read, every renewal and raw request stays refused. **What the broker
   can't check** is that the draft is one of kelso's: that is the gateway's record, and the broker has no list of them. The
-  gateway deletes the draft when its renewal is due, and says so; consent given again before then keeps it.
+  gateway deletes the draft when its renewal is due, and reports what was confirmed for every recorded part. A page
+  that cannot be faithfully projected is a failed deletion: the record stays for another try and the person is told.
+  A missing part has an uncertain past, including a pending copy that may never have been made. Consent given again
+  before a later try keeps the draft.
 - **Older versions.** The new fields come with a protocol number in both directions. A gateway sends no bound use to a
   broker that doesn't know it, and a broker refuses a bound use without the fields. It has no fallback.
 

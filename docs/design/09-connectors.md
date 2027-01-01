@@ -308,7 +308,9 @@ runs no connector code, so a watch kind is data only:
   digest of its text. It is for the broker, which doesn't send it on: the broker looks for the item in the service's answer
   and gives the gateway only the fields named in `show` of it, and those in `keep` of what is around it, such as an error
   code or the next page's cursor. Lint refuses such an op that reads without `find`, a `find` anywhere else, and one that
-  would show the text;
+  would show the text. A response must be one whole JSON document with a valid list of items; fields needed for
+  completeness, including cursors up to 2,048 bytes, are kept faithfully. Otherwise the response is an error without
+  its original body, and cleanup remains retryable;
 - per op (and optionally per route, for a service whose limits are per method) its `rate_group`: the group its
   calls draw from, the budget polls of that group share ([23](23-events-and-watches.md#cadence-budgets-and-backoff)).
   A manifest with one rate group binds every op to it by default; lint refuses a name `rate_groups` doesn't declare.
@@ -1337,7 +1339,8 @@ the manifest, `pkg/manifest/keep.go`, `gateway/internal/keeper`):
    owner once (`keep_released`). A draft whose connection may no longer be used for it (`use_not_permitted`,
    [40](40-oauth-app-use.md#where-it-is-decided)) is deleted at the service when its renewal is due, and whoever can act
    is told (`keep_ended`). The notice says that nothing was posted only if the service confirmed the deletion: a draft
-   that was gone before it may have been posted, and then the notice says that. If the deletion fails, it names the time
+   or a recorded copy whose deletion was not confirmed has an uncertain past: it may have been posted, deleted earlier,
+   or, for a pending copy, never created. The notice says so. If the deletion fails, it names the time
    the draft posts, and each later try asks for the renewal first, so that consent given again keeps the draft. When
    kelso itself has to stop renewing, it deletes the item at the service first (below).
 8. **Several gateways:** a due item is claimed for five minutes by compare-and-set, and a renewal is cut off half way

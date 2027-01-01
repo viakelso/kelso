@@ -16,7 +16,7 @@ type KeepNotice struct {
 	// Withdrawn: the connection may not be used for the item any more, so kelso ends it instead of renewing it. Ended says that it
 	// did; else ending it failed (Code, Attempts), and kelso keeps trying.
 	Withdrawn, Ended bool
-	Gone             bool      // with Ended: the service had it, or its copy, no more, so it may have acted on it
+	Gone             bool      // with Ended: deletion was not confirmed for every recorded part; its past is uncertain
 	ActsAt           time.Time // when the service acts on it by itself; zero: unknown
 	// Left are items of a connection that ended which couldn't be ended at the service: each acts by itself (a Slack
 	// draft posts). The other fields but Connection are then unset.

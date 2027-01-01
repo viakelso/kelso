@@ -22,8 +22,8 @@ func canon(t *testing.T, s string) string {
 
 // The answer names the wanted item alone and never a text, whatever else the service said.
 func TestFindAnswersWithTheItemAlone(t *testing.T) {
-	const body = `{"ok":true,"error":{"text":"secret"},"note":"secret","page":{"next":"c1","text":"secret"},"list":{"total":3,"items":[
-		{"id":"A","at":100,"text":"a &amp; b","by":"secret"},{"id":"B","at":"200","text":"secret"},{"id":"C","at":100,"text":"secret"},7]}}`
+	const body = `{"ok":true,"note":"secret","page":{"next":"c1","text":"secret"},"list":{"total":3,"items":[
+		{"id":"A","at":100,"text":"a &amp; b","by":"secret"},{"id":"B","at":"200","text":"secret"},{"id":"C","at":100,"text":"secret"}]}}`
 	digest := TextDigest("a & b")
 	for _, c := range []struct{ name, wanted, want string }{
 		{"by its id", `{"id":"B"}`, `{"id":"B","at":"200"}`},
@@ -89,4 +89,61 @@ func TestTheEndOfAKeptItemReadsOnlyWithFind(t *testing.T) {
 			t.Errorf("%s: %v", name, fmt.Sprint(Lint(route(c.change))))
 		}
 	}
+}
+
+// Invalid collections and unrepresentable envelope fields never become an empty successful page.
+func TestFindRejectsUnfaithfulAnswers(t *testing.T) {
+	for _, body := range []string{
+		`{"ok":true,"list":{"items":[]}}trailing`,
+		`{"ok":true,"list":{"items":[]}}{}`,
+		`{"ok":true,"list":{"items":null}}`,
+		`{"ok":true,"list":{"items":{}}}`,
+		`{"ok":true,"list":{"items":[7]}}`,
+		`{"ok":true,"list":{"items":[{"id":"A","at":1}]}}`,
+		`{"ok":true,"list":{"items":[{"id":"A","at":{},"text":"x"}]}}`,
+		`{"ok":true,"list":{"items":[{"id":"A","at":1,"text":7}]}}`,
+		`{"ok":true,"list":{"items":[]},"error":{"text":"private"}}`,
+		`{"ok":true,"list":{"items":[]},"page":7}`,
+		`{"ok":true,"list":{"items":[]},"page":{"next":null}}`,
+	} {
+		if got := scheduledFind().Answer([]byte(body), Wanted{ID: "A"}); got != nil {
+			t.Errorf("invalid answer projected: %s", got)
+		}
+	}
+	for _, body := range []string{`{"ok":false,"error":"ratelimited"}`, `{"ok":false,"error":"missing_scope"}`} {
+		if got := scheduledFind().Answer([]byte(body), Wanted{ID: "A"}); string(got) != canon(t, body) {
+			t.Errorf("service error: %s", got)
+		}
+	}
+}
+
+func FuzzFindAnswer(f *testing.F) {
+	for _, seed := range []string{`{}`, `{"ok":true,"list":{"items":[]}}`, `{"ok":false,"error":"ratelimited"}`, `{"list":{"items":[{"id":"A","at":1,"text":"private"}]}}`} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		got := scheduledFind().Answer([]byte(body), Wanted{ID: "A"})
+		if got == nil {
+			return
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(got, &doc); err != nil {
+			t.Fatalf("invalid projection: %v", err)
+		}
+		if list, ok := pointerAt(doc, "/list/items"); ok {
+			items, ok := list.([]any)
+			if !ok {
+				t.Fatal("projected list is not an array")
+			}
+			for _, item := range items {
+				id, _ := pointerAt(item, "/id")
+				if id != "A" {
+					t.Fatal("unrelated item returned")
+				}
+				if _, ok := pointerAt(item, "/text"); ok {
+					t.Fatal("text returned")
+				}
+			}
+		}
+	})
 }

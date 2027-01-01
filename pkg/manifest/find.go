@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -31,7 +33,7 @@ type Wanted struct {
 }
 
 // maxFound bounds a value that Find hands out.
-const maxFound = 1024
+const maxFound = 2048
 
 // PlainText is a text with the entities for &, < and > undone that a service may keep in their place.
 func PlainText(text string) string {
@@ -57,28 +59,64 @@ func (f *Find) Wants(body []byte) (w Wanted, err error) {
 	return w, nil
 }
 
-// Answer is what of a service's answer may be handed out to whoever wants w; nil for one that is no JSON object.
+// Answer is what of a service's answer may be handed out to whoever wants w; nil when it cannot be faithfully projected.
 func (f *Find) Answer(body []byte, w Wanted) []byte {
 	var doc map[string]any
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.UseNumber()
-	if d.Decode(&doc) != nil || doc == nil {
+	if d.Decode(&doc) != nil || doc == nil || d.Decode(new(any)) != io.EOF {
 		return nil
 	}
-	found := []any{}
-	list, _ := pointerAt(doc, f.Items)
-	items, _ := list.([]any)
-	for _, it := range items {
-		id, _ := pointerAt(it, f.ID)
-		at, _ := pointerAt(it, f.At)
-		text, isText := pointerAt(it, f.Text)
-		words, _ := text.(string)
-		if w.ID != "" && id == any(w.ID) || w.At != 0 && isText && fmt.Sprint(at) == fmt.Sprint(w.At) && TextDigest(words) == w.Digest {
-			found = append(found, only(it, f.Show))
-		}
+	out, ok := only(doc, f.Keep)
+	if !ok {
+		return nil
 	}
-	out := only(doc, f.Keep)
-	put(out, f.Items, found)
+	list, exists, valid := foundAt(doc, f.Items)
+	if !valid {
+		return nil
+	}
+	if exists {
+		items, ok := list.([]any)
+		if !ok {
+			return nil
+		}
+		found := []any{}
+		for _, it := range items {
+			if _, ok := it.(map[string]any); !ok {
+				return nil
+			}
+			id, _ := pointerAt(it, f.ID)
+			at, _ := pointerAt(it, f.At)
+			text, _ := pointerAt(it, f.Text)
+			name, isID := id.(string)
+			words, isText := text.(string)
+			// Every item must be matchable: an unreadable item may be the wanted draft or its pending copy.
+			if !isID || name == "" || !isText {
+				return nil
+			}
+			switch at.(type) {
+			case string, json.Number:
+			default:
+				return nil
+			}
+			if _, err := strconv.ParseInt(fmt.Sprint(at), 10, 64); err != nil {
+				return nil
+			}
+			shown, ok := only(it, f.Show)
+			if !ok {
+				return nil
+			}
+			for _, p := range f.Show {
+				if _, ok := pointerAt(it, p); !ok {
+					return nil
+				}
+			}
+			if w.ID != "" && name == w.ID || w.At != 0 && fmt.Sprint(at) == fmt.Sprint(w.At) && TextDigest(words) == w.Digest {
+				found = append(found, shown)
+			}
+		}
+		put(out, f.Items, found)
+	}
 	b, err := json.Marshal(out)
 	if err != nil {
 		return nil
@@ -86,23 +124,44 @@ func (f *Find) Answer(body []byte, w Wanted) []byte {
 	return b
 }
 
-// only is an object of what of v is at pointers: short strings, numbers and booleans.
-func only(v any, pointers []string) map[string]any {
+// only copies declared scalar fields. A present field that cannot be represented must not silently disappear.
+func only(v any, pointers []string) (map[string]any, bool) {
 	out := map[string]any{}
 	for _, p := range pointers {
-		x, ok := pointerAt(v, p)
+		x, exists, valid := foundAt(v, p)
+		if !valid {
+			return nil, false
+		}
+		if !exists {
+			continue
+		}
 		switch x := x.(type) {
 		case string:
-			ok = ok && len(x) <= maxFound
+			if len(x) > maxFound {
+				return nil, false
+			}
 		case bool, json.Number:
 		default:
-			ok = false
+			return nil, false
 		}
-		if ok {
-			put(out, p, x)
+		put(out, p, x)
+	}
+	return out, true
+}
+
+// foundAt distinguishes an absent field from a path through an invalid object.
+func foundAt(v any, pointer string) (value any, exists, valid bool) {
+	for _, name := range strings.Split(strings.TrimPrefix(pointer, "/"), "/") {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return nil, false, false
+		}
+		v, ok = obj[name]
+		if !ok {
+			return nil, false, true
 		}
 	}
-	return out
+	return v, true, true
 }
 
 // put sets v at a pointer of plain names (lintFind).

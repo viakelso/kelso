@@ -768,20 +768,38 @@ func TestANoticeOfAnEndedDraftSaysWhatIsKnown(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name       string
-		gone       bool
-		says, not  string
-		titleSays  string
-		titleSaysN string
+		name        string
+		gone        bool
+		missingCopy bool
+		pending     bool
+		cursorSize  int
+		says, not   string
+		titleSays   string
+		titleSaysN  string
 	}{
 		{name: "deleted", says: "Nothing was posted", not: "may have been posted", titleSays: "deleted", titleSaysN: "no longer scheduled"},
-		{name: "gone before the deletion", gone: true, says: "may have been posted", not: "Nothing was posted", titleSays: "no longer scheduled", titleSaysN: "deleted"},
+		{name: "both parts deleted", pending: true, says: "Nothing was posted", not: "not known", titleSays: "deleted", titleSaysN: "no longer scheduled"},
+		{name: "cursor of 1025 bytes", cursorSize: 1025, says: "Nothing was posted", not: "not known", titleSays: "deleted", titleSaysN: "no longer scheduled"},
+		{name: "cursor of 2048 bytes", cursorSize: 2048, says: "Nothing was posted", not: "not known", titleSays: "deleted", titleSaysN: "no longer scheduled"},
+		{name: "pending copy already absent", missingCopy: true, says: "not known whether it was posted", not: "Nothing was posted", titleSays: "no longer scheduled", titleSaysN: "deleted"},
+		{name: "gone before the deletion", gone: true, says: "not known whether it was posted", not: "Nothing was posted", titleSays: "no longer scheduled", titleSaysN: "deleted"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorldReg(t, "slack", nil, reg)
 			env := cfakes.Start(t)
 			env.Clock.Set(time.Now())
-			broker := finding(m, "slack.draft.discard", fakeBroker(env, "Bearer "+cfakes.SlackBotToken))
+			base := fakeBroker(env, "Bearer "+cfakes.SlackBotToken)
+			pages := 0
+			broker := finding(m, "slack.draft.discard", func(req core.ExecRequest) (core.ExecResult, error) {
+				res, err := base(req)
+				if c.cursorSize != 0 && req.Exec.GetHttp().GetMethod() == "GET" {
+					pages++
+					if pages == 1 {
+						res.Body = []byte(`{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":"` + strings.Repeat("x", c.cursorSize) + `"}}`)
+					}
+				}
+				return res, err
+			})
 			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
 				if c.gone && strings.HasSuffix(req.Exec.GetHttp().GetUrl(), "/chat.deleteScheduledMessage") {
 					if _, err := broker(req); err != nil { // somebody else was first
@@ -793,8 +811,14 @@ func TestANoticeOfAnEndedDraftSaysWhatIsKnown(t *testing.T) {
 			w.p = w.with(func(cfg *pipeline.Config) { cfg.Keeps = &keeps{items: map[string]store.KeptPutParams{}} })
 			at := time.Now().Add(5 * 24 * time.Hour).Truncate(time.Second)
 			id := schedule(t, env, cfakes.SlackGeneral, "Draft one", at)
-			in, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": id, "posts_at": at.UTC().Format(time.RFC3339),
-				"digest": slack.TextDigest("Draft one")})
+			fields := map[string]string{"channel": cfakes.SlackGeneral, "id": id, "posts_at": at.UTC().Format(time.RFC3339), "digest": slack.TextDigest("Draft one")}
+			if c.pending {
+				schedule(t, env, cfakes.SlackGeneral, "Draft one", at.Add(24*time.Hour))
+			}
+			if c.missingCopy || c.pending {
+				fields["pending_at"] = at.Add(24 * time.Hour).UTC().Format(time.RFC3339)
+			}
+			in, _ := json.Marshal(fields)
 			var got []core.KeepNotice
 			k, err := keeper.New(keeper.Config{Items: oneItem{it: store.KeptItem{WorkspaceID: string(w.wsp), ConnectionID: string(w.conn.Ref.ID),
 				Op: "slack.draft.renew", Item: id, Input: in, RenewAt: time.Now(), ActsAt: &at, Chain: []string{string(w.user)}}},
@@ -808,6 +832,9 @@ func TestANoticeOfAnEndedDraftSaysWhatIsKnown(t *testing.T) {
 			}
 			if _, err := k.Sweep(context.Background(), w.wsp); err != nil || len(got) != 1 || !got[0].Ended {
 				t.Fatalf("%v, told %+v", err, got)
+			}
+			if c.cursorSize != 0 && pages != 2 {
+				t.Fatalf("pages %d, want 2", pages)
 			}
 			n := notify.Notification{Kind: notify.KindKeepEnded, Keep: &got[0]}
 			if text := n.Body(); !strings.Contains(text, c.says) || strings.Contains(text, c.not) || !strings.Contains(text, id) {
@@ -849,4 +876,99 @@ func schedule(t *testing.T, env *cfakes.Env, channel, text string, at time.Time)
 		t.Fatalf("scheduling: %v %s", err, out.Error)
 	}
 	return out.ID
+}
+
+// A listing that cannot establish absence keeps the draft recorded and retryable, and warns its owner of failed deletion.
+func TestKeeperRetriesAnUnfaithfulDraftPage(t *testing.T) {
+	mf, err := manifests.Get(slack.ID, slack.Major)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Decode(mf.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := catalog.NewRegistry(catalog.Source{Connector: slack.Connector(), Manifest: m, Digest: mf.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"list is a string":          `{"ok":true,"scheduled_messages":"private response"}`,
+		"list is null":              `{"ok":true,"scheduled_messages":null}`,
+		"list is missing":           `{"ok":true}`,
+		"item is not an object":     `{"ok":true,"scheduled_messages":["private response"]}`,
+		"item has no id":            `{"ok":true,"scheduled_messages":[{"text":"private response","post_at":1}]}`,
+		"trailing garbage":          `{"ok":true,"scheduled_messages":[]}private response`,
+		"trailing document":         `{"ok":true,"scheduled_messages":[]}{"text":"private response"}`,
+		"cursor is too long":        `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":"` + strings.Repeat("x", 2049) + `"}}`,
+		"cursor is an object":       `{"ok":true,"scheduled_messages":[],"response_metadata":{"next_cursor":{"text":"private response"}}}`,
+		"metadata is not an object": `{"ok":true,"scheduled_messages":[],"response_metadata":"private response"}`,
+		"service error":             `{"ok":false,"error":"ratelimited"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorldReg(t, "slack", nil, reg)
+			env := cfakes.Start(t)
+			broker := fakeBroker(env, "Bearer "+cfakes.SlackBotToken)
+			calls := 0
+			w.router.Func = finding(m, "slack.draft.discard", func(req core.ExecRequest) (core.ExecResult, error) {
+				calls++
+				if req.Exec.GetHttp().GetMethod() != "GET" {
+					t.Error("a deletion was attempted")
+				}
+				res, err := broker(req)
+				res.Body = []byte(body)
+				return res, err
+			})
+			at := time.Now().Add(5 * 24 * time.Hour).Truncate(time.Second)
+			in, _ := json.Marshal(map[string]string{"channel": cfakes.SlackGeneral, "id": "Q1", "posts_at": at.UTC().Format(time.RFC3339), "digest": slack.TextDigest("Draft one")})
+			kept := &keeps{items: map[string]store.KeptPutParams{"slack.draft.renew/Q1": {Op: "slack.draft.renew", Item: "Q1", Input: in}}}
+			w.p = w.with(func(cfg *pipeline.Config) { cfg.Keeps = kept })
+			items := &retryItem{oneItem: oneItem{it: store.KeptItem{WorkspaceID: string(w.wsp), ConnectionID: string(w.conn.Ref.ID), Op: "slack.draft.renew", Item: "Q1", Input: in, RenewAt: time.Now(), ActsAt: &at, Chain: []string{string(w.user)}}}}
+			var notices []core.KeepNotice
+			k, err := keeper.New(keeper.Config{Items: items, Renewer: withdrawn{w.p}, Lineage: noLineage{},
+				Notifier: told(func(n core.KeepNotice) { notices = append(notices, n) }), InUse: core.AlwaysInUse, MayKeep: core.AlwaysUsable,
+				MayEnd: func(context.Context, core.WorkspaceID) (core.Begun, *kelso.Error, error) {
+					return core.Begun{}, nil, nil
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if _, err := k.Sweep(t.Context(), w.wsp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if items.failed != 2 || items.dropped || calls != 2 || len(kept.ids()) != 1 || !items.it.NextTry.After(time.Now()) {
+				t.Fatalf("failed %d, dropped %v, calls %d, kept %v, next %s", items.failed, items.dropped, calls, kept.ids(), items.it.NextTry)
+			}
+			if len(notices) == 0 {
+				t.Fatal("no failed-deletion notice")
+			}
+			n := notices[0]
+			text := (notify.Notification{Kind: notify.KindKeepFailing, Keep: &n}).Body()
+			if !n.Withdrawn || n.Ended || !strings.Contains(text, "That has failed") || !strings.Contains(text, at.UTC().Format(time.RFC3339)) || strings.Contains(text, "private response") {
+				t.Errorf("notice: %+v, %s", n, text)
+			}
+		})
+	}
+}
+
+type retryItem struct {
+	oneItem
+	failed  int
+	dropped bool
+}
+
+func (r *retryItem) Failed(_ context.Context, _ core.WorkspaceID, _ store.KeptItem, _ string, next time.Time, notified *time.Time) error {
+	r.failed++
+	r.it.NextTry = next
+	if notified != nil {
+		r.it.NotifiedAt = notified
+	}
+	return nil
+}
+
+func (r *retryItem) Drop(context.Context, core.WorkspaceID, store.KeptItem) error {
+	r.dropped = true
+	return nil
 }

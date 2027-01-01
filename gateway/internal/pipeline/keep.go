@@ -92,7 +92,7 @@ type RenewResult struct {
 	// Released is the reason the renew op gave for releasing the item instead of renewing it (manifest
 	// keep.released: the service says it is no longer kelso's to keep); the item was dropped. "" otherwise.
 	Released string
-	// Gone is of an end op: the service had the item, or a part of it, no more, so nobody knows whether it acted on it. What was
+	// Gone is of an end op: deletion was not confirmed for every recorded part, so its past is uncertain. What was
 	// still there is ended.
 	Gone bool
 }

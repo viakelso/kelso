@@ -208,7 +208,8 @@ This will be the first public release. **There is no upgrade path from an instal
   taken off the connection: kelso goes on moving it to a later time until somebody sends or deletes it, or the connection
   is removed. When the connection may no longer be used for a draft, as after a withdrawn consent, kelso deletes it at
   Slack once it would have to be moved, and tells you; update the brokers for this. A notice about a draft that kelso
-  can't move or delete says when it posts.
+  can't move or delete says when it posts. A failed cleanup stays recorded for another try. The ending notice says
+  nothing was posted only when deletion was confirmed for every recorded part, including a pending copy.
 - Removing a connection stops it at the gateway at once and at its broker once its drafts are deleted. The gateway goes on
   telling a broker that was away or didn't answer until it has confirmed; before, a connection removed while its broker was
   away stayed enabled there. `disabled_at_broker` on a connection says whether the broker has it disabled. To stop a
