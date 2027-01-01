@@ -418,7 +418,8 @@ and which slots hold a credential.
   broker doesn't say, each slot that it may have been counts.
 - **A call to come needs everything that the broker asks for**, by the first of its slots that holds a credential. That is
   decided before anybody is asked, before signing, and once more in the transaction that records a yes: somebody may have
-  withdrawn in between. A no is always recorded.
+  withdrawn in between. A no is always recorded. Of an approval from before the gateway kept what its call needs, only the
+  withdrawal is asked; the broker decides the call.
 - **Withheld, not erased.** Once somebody agrees again, it is there again. Only events are dropped, as at the broker.
 - **It is seen.** Nothing looks empty instead. A call and its answer are refused with the reason and who can change it. An
   approval and a log entry have `withheld` with both, in place of the content, and a queue gives a

@@ -164,6 +164,9 @@ func (s *Service) approveUpstream(ctx context.Context, q *store.Queries, dec Dec
 	if !matches(item, rec) {
 		return kelso.New(problem.Conflict, "the statement does not match the approval")
 	}
+	if err := approvable(ctx, q, rec); err != nil { // as in approveOne
+		return err
+	}
 	rows, err := q.ApprovalGetStatement(ctx, string(wsp), item.Aid, item.Nonce)
 	if err != nil {
 		return internal("get statement", err)

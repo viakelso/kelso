@@ -137,6 +137,49 @@ func TestEveryPlaceThatKeepsContentSaysWhatItCameBy(t *testing.T) {
 	}
 }
 
+// Somebody may have withdrawn since the statement was made, so each way to record a yes asks again (docs/design/40 Where it is
+// decided). Every function that records a decision has a row: it asks, or this says why it needn't.
+func TestEveryYesAsksForTheConsent(t *testing.T) {
+	const asks = ""
+	rows := map[string]string{
+		"approvals.Service.approveOne":      asks,
+		"approvals.Service.approveUpstream": asks,
+		"approvals.Service.clientDecideTx":  asks,
+
+		"approvals.Service.deny":              "a no always counts",
+		"approvals.Service.insertDecision":    "for its callers, which are here",
+		"approvals.Service.insertDecisionVia": "the same",
+	}
+	found := map[string]bool{}
+	eachFunction(t, func(fn string, mentions map[string]bool, body ast.Node) {
+		records := false
+		ast.Inspect(body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				switch types.ExprString(c.Fun) {
+				case "s.insertDecision", "s.insertDecisionVia", "q.ApprovalInsertDecision":
+					records = true
+				}
+			}
+			return true
+		})
+		if !records {
+			return
+		}
+		found[fn] = true
+		switch why, ok := rows[fn]; {
+		case !ok:
+			t.Errorf("%s records a decision and has no row", fn)
+		case why == asks && !mentions["approvable"]:
+			t.Errorf("%s records a yes and doesn't ask: it doesn't mention approvable", fn)
+		}
+	})
+	for _, fn := range slices.Sorted(maps.Keys(rows)) {
+		if !found[fn] {
+			t.Errorf("%s has a row and records no decision", fn)
+		}
+	}
+}
+
 // Where a rule of the service's provider (docs/design/09 Provider rules) decides too who gets what the gateway keeps, the consent
 // is asked first: without it nothing that the rule asks for helps. Every function that asks for the consent has a row here: either
 // the rule comes after it, or this says why it isn't asked. A new one fails until it has a row.

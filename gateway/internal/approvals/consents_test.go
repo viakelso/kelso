@@ -152,6 +152,25 @@ func TestAnApprovalFromBeforeFollowsItsConsent(t *testing.T) {
 	}
 }
 
+// What the call of an approval from before would need isn't known. Its yes isn't refused for that: the broker decides the call.
+func TestAnApprovalFromBeforeIsntRefusedForItsScopes(t *testing.T) {
+	t.Parallel()
+	const app = "app_planner"
+	w := newWorld(t)
+	c := w.comment("from before")
+	c.by.App = app
+	a := w.hold(c)
+	storetest.SetConsents(t, w.db, string(w.wsp), string(w.con), "default", appuse.Slot{Mode: appuse.Hosted, Occupied: true,
+		Caller: appuse.CallerNamed, Scopes: []string{"read", "history"}, Entries: []appuse.SlotEntry{{Apps: []string{app}, Scopes: []string{"read"}}}})
+	if _, err := w.svc.Statement(w.ctx, w.owner, []core.ApprovalID{a.ID}); code(err) != problem.UseNotPermitted {
+		t.Fatalf("one that says nothing of its scopes: %v", err)
+	}
+	w.exec("UPDATE approvals SET context = context - 'origin' - 'use'")
+	if got, err := w.approve(w.owner, w.ownerKey, a.ID); err != nil || got.Status != core.ApprovalApproved {
+		t.Errorf("from before: %s %v", got.Status, err)
+	}
+}
+
 // A call isn't held without saying what its preview came by.
 func TestHoldWantsAnOrigin(t *testing.T) {
 	t.Parallel()

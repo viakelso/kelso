@@ -220,8 +220,8 @@ func approvable(ctx context.Context, q *store.Queries, rec record) error {
 	if err := known.Kept(o); err != nil {
 		return err
 	}
-	if u, ok := rec.use(); ok {
-		_, err = known.ToCome(u)
+	if rec.ctx.Use != nil {
+		_, err = known.ToCome(*rec.ctx.Use)
 	}
 	return err
 }

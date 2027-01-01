@@ -59,7 +59,8 @@ type recordContext struct {
 	ReadAccount string `json:"read_account,omitempty"`
 	// Origin is what the preview's content came by (HoldRequest.Origin).
 	Origin *core.Origin `json:"origin,omitempty"`
-	// Use is what the call will use; none for an op of kelso's own.
+	// Use is what the call will use. It is nil for an op of kelso's own, and for an approval from before it was kept: what the
+	// call of that one needs isn't known, and only the broker decides it.
 	Use *core.SlotUse `json:"use,omitempty"`
 }
 
@@ -130,17 +131,6 @@ func (r record) origin() core.Origin {
 		return core.OfNoService()
 	}
 	return core.CameBy(r.connection(), r.consumer())
-}
-
-// use is what the approval's call will use, false for an op of kelso's own.
-func (r record) use() (core.SlotUse, bool) {
-	switch {
-	case r.ctx.Use != nil:
-		return *r.ctx.Use, true
-	case r.connection() == "" || strings.HasPrefix(r.row.Op, core.InternalOpPrefix):
-		return core.SlotUse{}, false
-	}
-	return core.SlotUse{Connection: r.connection(), Consumer: r.consumer()}, true
 }
 
 // consumer is the requester's Principal.Consumer. What only the keeper's principal has isn't held.
