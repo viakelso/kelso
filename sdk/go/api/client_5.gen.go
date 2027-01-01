@@ -38,7 +38,7 @@ func (c *Client) GetReadiness(ctx context.Context, reqEditors ...RequestEditorFn
 // PreviewAgentRulesWithBody The rules about roles that also hold for agents of the workspace. Nothing is stored. Needs admin:users and admin:connections too.
 //
 // An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
-// `of: person` (docs/design/07-policy.md). Asked before an agent is made, with the connections it is to get, or before a
+// `of: person` (docs/design/07-policy-model.md). Asked before an agent is made, with the connections it is to get, or before a
 // policy is saved, with the draft in `source`. Without connections it answers for the agents that the workspace has.
 //
 // Takes any type of body and a specified content type.
