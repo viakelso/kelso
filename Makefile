@@ -107,6 +107,7 @@ gen-manifests:
 
 gen-openapi: tools
 	cd gateway/internal/httpapi && $(BIN)/oapi-codegen -config oapi-codegen.yaml ../../../api/openapi/kelso.v1.yaml
+	cd api && go run ./internal/cmd/splitgen ../gateway/internal/httpapi/gen/api.gen.go
 
 # The Go SDK client and the CLI's fake gateway (server interfaces) from the same OpenAPI document.
 gen-sdk: tools
@@ -114,6 +115,7 @@ gen-sdk: tools
 		$(BIN)/oapi-codegen -config oapi-codegen.client.yaml ../../../api/openapi/kelso.v1.yaml
 	cd api && go run ./internal/cmd/splitgen ../sdk/go/api/client.gen.go
 	cd cli/internal/fakegw/gen && $(BIN)/oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi/kelso.v1.yaml
+	cd api && go run ./internal/cmd/splitgen ../cli/internal/fakegw/gen/api.gen.go
 
 gen-ts: web-install
 	cd web && pnpm --filter @kelso/sdk-ts gen

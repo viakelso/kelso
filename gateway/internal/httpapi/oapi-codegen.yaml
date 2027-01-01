@@ -1,4 +1,5 @@
 # oapi-codegen config for the public API (api/openapi/kelso.v1.yaml). Run by `make generate` from this directory.
+# api/internal/cmd/splitgen cuts the output into several files (scripts/nobinaries.mjs limits a tracked file).
 package: gen
 generate:
   models: true

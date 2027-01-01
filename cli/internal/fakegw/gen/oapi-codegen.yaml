@@ -1,4 +1,5 @@
 # oapi-codegen config for the strict server interfaces the CLI's fake gateway implements (test support only).
+# api/internal/cmd/splitgen cuts the output into several files (scripts/nobinaries.mjs limits a tracked file).
 package: gen
 generate:
   models: true
