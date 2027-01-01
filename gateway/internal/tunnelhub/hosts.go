@@ -440,7 +440,7 @@ func (h *Hub) RenewHost(ctx context.Context, req *connect.Request[browserhostv1.
 // names the registration that was compared: one that came with another token since has another code, and isn't
 // approved. The host gets its certificate the next time it asks.
 func (h *Hub) ApproveHost(ctx context.Context, wsp core.WorkspaceID, id, code string, by core.PrincipalID) (store.BrowserHost, error) {
-	return h.changeHost(ctx, wsp, id, EventHostApproved, nil, func(q *store.Queries, row store.BrowserHost) ([]store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, by, EventHostApproved, nil, func(q *store.Queries, row store.BrowserHost) ([]store.BrowserHost, error) {
 		if row.Status == HostPending && !sas.Equal(row.Sas, code) {
 			return nil, kelso.New(problem.InvalidInput, "the code isn't the one that the browser host shows; don't approve it")
 		}
@@ -451,8 +451,8 @@ func (h *Hub) ApproveHost(ctx context.Context, wsp core.WorkspaceID, id, code st
 
 // PauseHost lets an active host in no more, or lets a paused one in again. Its certificate, its profiles and their data
 // stay. The caller cuts its connection.
-func (h *Hub) PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pause bool) (store.BrowserHost, error) {
-	return h.changeHost(ctx, wsp, id, EventHostPaused, map[string]any{"paused": pause}, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
+func (h *Hub) PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pause bool, by core.PrincipalID) (store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, by, EventHostPaused, map[string]any{"paused": pause}, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
 		return q.BrowserHostPause(ctx, pause, string(wsp), id)
 	})
 }
@@ -460,7 +460,7 @@ func (h *Hub) PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pa
 // WithdrawHost takes a host out of the workspace: from now on its certificates and renewals are refused. Its profiles stay
 // as records, and their data on its machine, until somebody deletes them. The caller cuts its connection.
 func (h *Hub) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error) {
-	return h.changeHost(ctx, wsp, id, EventHostWithdrawn, nil, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, by, EventHostWithdrawn, nil, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
 		return q.BrowserHostWithdraw(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
 	})
 }
@@ -469,13 +469,13 @@ func (h *Hub) WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string,
 // is lost. It is final. Its key is never let in again, also not to come back, so nothing can start in its profiles any
 // more, and their records may be closed. Their data may still be on that machine. The caller cuts its connection.
 func (h *Hub) GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error) {
-	return h.changeHost(ctx, wsp, id, EventHostGone, nil, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
+	return h.changeHost(ctx, wsp, id, by, EventHostGone, nil, func(q *store.Queries, _ store.BrowserHost) ([]store.BrowserHost, error) {
 		return q.BrowserHostGiveUp(ctx, string(by), h.cfg.Clock.Now(), string(wsp), id)
 	})
 }
 
 // changeHost applies change and writes event, in one transaction. A host the change doesn't apply to is a conflict.
-func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id, event string, fields map[string]any,
+func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID, event string, fields map[string]any,
 	change func(q *store.Queries, locked store.BrowserHost) ([]store.BrowserHost, error)) (store.BrowserHost, error) {
 	var row store.BrowserHost
 	err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
@@ -497,7 +497,7 @@ func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id, event st
 			return kelso.New(problem.Conflict, "the browser host is "+hs[0].Status)
 		}
 		row = rows[0]
-		f := map[string]any{"host": id}
+		f := map[string]any{"host": id, "actor": string(by)}
 		for k, v := range fields {
 			f[k] = v
 		}
@@ -559,6 +559,11 @@ func (h *Hub) claimWith(ctx context.Context, wsp core.WorkspaceID, tok JoinToken
 		t := toks[0]
 		if t.UsedByBrokerID != nil && *t.UsedByBrokerID != string(key) {
 			return errTokenRefused // bound to another registrant
+		}
+		// Bound or not: a key without a record has nothing that waits for its approval, and a token that was refused
+		// after it was bound would otherwise outlive its end.
+		if !h.cfg.Clock.Now().Before(t.ExpiresAt) {
+			return errTokenRefused
 		}
 		if err := fits(t); err != nil {
 			return err

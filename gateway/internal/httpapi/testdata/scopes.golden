@@ -74,6 +74,7 @@ GetApp admin:apps
 GetApproval -
 GetApprovalEvidence audit:read
 GetBroker admin:brokers
+GetBrowserHost admin:brokers admin:personal_connections
 GetCatalog catalog:read ops:read
 GetChangeSet admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
 GetConfirmation -
@@ -120,6 +121,7 @@ ListApps admin:apps
 ListAuditEntries audit:read
 ListBrokerGroups admin:brokers
 ListBrokers admin:brokers
+ListBrowserHosts admin:brokers admin:personal_connections
 ListChangeSets admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
 ListConnectionHealth admin:connections admin:personal_connections
 ListConnections catalog:read ops:read audit:read
@@ -149,6 +151,7 @@ NarrowConnectionCeiling admin:connections admin:personal_connections
 OpenConnectionConfirmationHandOff -
 OpenHeldMail admin:connections admin:personal_connections
 OpenSetupMode -
+PauseBrowserHost admin:brokers admin:personal_connections
 PauseWatch events:watch admin:connections events:read
 PolicyCoverage admin:policy
 PrepareConnectionConfirmation -
@@ -178,6 +181,7 @@ RenameConnection admin:connections admin:personal_connections
 RequestContentRelease content:release
 ResetAgentKey -
 RestoreManagedWorkspace workspaces:manage
+ResumeBrowserHost admin:brokers admin:personal_connections
 ResumeManagedWorkspace workspaces:manage
 ResumeWatch events:watch
 RetireManagingAppKey workspaces:manage
@@ -210,4 +214,5 @@ UpdateUser admin:users
 UpdateWatch events:watch
 UpdateWorkspaceSettings admin:connections
 WaitApproval approvals:wait ops:read ops:write
+WithdrawBrowserHost admin:brokers admin:personal_connections
 WithdrawDeviceWithoutAgent -

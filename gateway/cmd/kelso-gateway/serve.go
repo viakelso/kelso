@@ -799,7 +799,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	// Browser sessions (38). Hosts enrol with the hub and are let in by their certificates.
 	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
 		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Outbound: ownTokens, Audit: alog, Clock: clock, Log: log,
-		Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost}); err != nil {
+		Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost, Instance: files.InstanceName(),
+		Instances: func(ctx context.Context, q *store.Queries) ([]string, error) { // those whose word a cut waits for
+			return q.GatewayInstancesSeen(ctx, string(cfg.Workspace), clock.Now().Add(-files.FleetLive))
+		}}); err != nil {
 		return err
 	}
 	limitsOp := &laterOp{} // the workspace settings run a held raise of the approval limits; set once they exist
@@ -893,7 +896,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			if g.mcp != nil {
 				g.mcp.CatalogChanged()
 			}
-		}, Rule: tp, Drafts: g.keeper})
+		}, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere})
 	if err != nil {
 		return err
 	}
@@ -1144,6 +1147,9 @@ func (g *gateway) serve(ctx context.Context, f serveFlags) error {
 	// ADR-0027 §8: a person deprovisioned through another process is rechecked here too (LISTEN upstream_ended).
 	wg.Add(1)
 	go func() { defer wg.Done(); _ = g.st.Listen(bg, upstream.EndedChannel, g.upstream.Ended) }()
+	// A browser host that was paused or withdrawn through another process is cut here too (LISTEN browser_host_cut).
+	wg.Add(1)
+	go func() { defer wg.Done(); _ = g.st.Listen(bg, browsers.CutChannel, g.browsers.Heard) }()
 	// The identity side's audit entries that weren't delivered when written: now, then every authn.DefaultOutboxRetry.
 	wg.Add(1)
 	go func() { defer wg.Done(); g.authn.RunOutbox(bg) }()

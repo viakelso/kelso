@@ -239,14 +239,22 @@ type Querier interface {
 	BrowserHostByKey(ctx context.Context, workspaceID string, keyID string) ([]BrowserHost, error)
 	BrowserHostByName(ctx context.Context, workspaceID string, name string) ([]BrowserHost, error)
 	BrowserHostCertificateIssued(ctx context.Context, certNotAfter time.Time, workspaceID string, iD string) error
-	BrowserHostConnected(ctx context.Context, workspaceID string, iD string) (int64, error)
+	// A new connection's number, for an active host only. A pause or a withdrawal raises the number under the same row
+	// lock, so a connection either gets its number before it, and counts for nothing after it, or gets none.
+	BrowserHostConnected(ctx context.Context, workspaceID string, iD string) ([]int64, error)
+	// Tells every gateway process on the database to cut a host's connection, or that one has, at the commit
+	// (browsers.CutChannel).
+	BrowserHostCutNotify(ctx context.Context, kind string, workspaceID string, rest string) error
 	BrowserHostGet(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
 	// Final: the host doesn't come back. Its key is never let in again.
 	BrowserHostGiveUp(ctx context.Context, by string, now time.Time, workspaceID string, iD string) ([]BrowserHost, error)
 	BrowserHostInsert(ctx context.Context, arg BrowserHostInsertParams) (BrowserHost, error)
-	BrowserHostList(ctx context.Context, workspaceID string) ([]BrowserHost, error)
+	// Hosts with the machine that their local token named, if any. pick, if given, picks one; owner, if given, keeps only
+	// that user's personal hosts. Withdrawn hosts and those that don't come back only with removed.
+	BrowserHostList(ctx context.Context, arg BrowserHostListParams) ([]BrowserHostListRow, error)
 	BrowserHostLock(ctx context.Context, workspaceID string, iD string) ([]BrowserHost, error)
-	// Pausing and resuming change nothing but whether the host is let in.
+	// Pausing and resuming change nothing but whether the host is let in. A pause, a withdrawal and giving up raise the
+	// number of the host's connection, so that whatever its connection of before says counts for nothing on any gateway.
 	BrowserHostPause(ctx context.Context, pause bool, workspaceID string, iD string) ([]BrowserHost, error)
 	// A host that waits for its code, or never got its certificate, comes with a new token: the record takes what the token
 	// says, and its code.
@@ -802,6 +810,7 @@ type Querier interface {
 	GatewayInstanceSweep(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// Records this gateway instance's release and file protocol (at start, then on every heartbeat).
 	GatewayInstanceUpsert(ctx context.Context, arg GatewayInstanceUpsertParams) error
+	GatewayInstancesSeen(ctx context.Context, workspaceID string, since time.Time) ([]string, error)
 	GetAccessBundle(ctx context.Context, workspaceID string, owner string, iD string) (AccessBundle, error)
 	// The active users with this e-mail address (case-insensitive), for `kelso-gateway admin enrol-code --account`.
 	GetActiveUserByEmail(ctx context.Context, workspaceID string, email string) ([]User, error)

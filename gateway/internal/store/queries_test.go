@@ -13,6 +13,7 @@ var noWorkspaceFilter = map[string]string{
 	"LockWorkspaceKeyPurpose": "takes an advisory lock keyed by workspace and purpose; touches no table",
 	"LockKeyMaterial":         "takes an advisory lock keyed by workspace; touches no table",
 	"UpstreamNotifyEnded":     "sends a notification naming the workspace; touches no table",
+	"BrowserHostCutNotify":    "sends a notification naming the workspace; touches no table",
 }
 
 var (
