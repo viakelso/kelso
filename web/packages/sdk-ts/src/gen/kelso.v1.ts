@@ -4038,7 +4038,8 @@ export interface paths {
          *     A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
          *     the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
          *     the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-         *     (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+         *     (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+         *     destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
          */
         delete: operations["deleteManagedWorkspace"];
         options?: never;
@@ -4597,7 +4598,7 @@ export interface components {
             client_assertion_type?: string;
             /** @description The jwt-bearer grant's user assertion (api/schemas/user-assertion.v1.json). Not built yet. */
             assertion?: string;
-            /** @description JSON constraints (connections, ops, ttl). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused. */
+            /** @description JSON constraints (connections, may, ops, ttl, ip_allow). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused. may says what may be done on some of these connections, as ConnectionRights; it can only take away from what the caller may do. */
             kelso_constraints?: string;
             /** @description "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor. */
             kelso_session?: string;
@@ -4881,8 +4882,10 @@ export interface components {
             parent?: string;
             level: components["schemas"]["Level"];
             scopes: string[];
-            /** @description The family's own limits. Its parents' limits always apply too, so with a parent an absent list means the parent's, not no limit. */
+            /** @description The family's own limits; `may` in them is a ConnectionRights. Its parents' limits always apply too, so with a parent an absent list means the parent's, not no limit. */
             constraints?: components["schemas"]["JSONObject"];
+            /** @description True when this gateway can't read the limits stored for the family, for example because a newer version wrote them. It refuses the family until it is updated; `constraints` then allow nothing. Absent otherwise. */
+            limits_unreadable?: boolean;
             session?: string;
             client_id?: string;
             dpop?: boolean;
@@ -4901,11 +4904,21 @@ export interface components {
             jkt: string;
             created_at: components["schemas"]["Time"];
         };
+        /**
+         * @description A category of actions (design 30). An action can be in several.
+         * @enum {string}
+         */
+        ActionCategory: "read" | "write" | "outward" | "high_risk";
+        /** @description By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit. */
+        ConnectionRights: {
+            [key: string]: components["schemas"]["ActionCategory"][];
+        };
         AgentLogin: {
             agent: components["schemas"]["Agent"];
             scopes: string[];
             /** @description Connection ids. Absent - every connection the user can use. */
             connections?: string[];
+            may?: components["schemas"]["ConnectionRights"];
             /** @description The work session the families share. */
             session?: string;
             /** @description The chosen end; absent when none was. */
@@ -5086,6 +5099,10 @@ export interface components {
             connection_labels?: {
                 [key: string]: string;
             };
+            /** @description What its families, together, may do on some of these connections. */
+            may?: components["schemas"]["ConnectionRights"];
+            /** @description True when this gateway can't read the limits stored for one of its families, or for one that family was lent from, for example because a newer version wrote them. It refuses that family until it is updated; `connections` and `may` are about the others. Absent otherwise. */
+            limits_unreadable?: boolean;
             /**
              * @description fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. Chosen when the login is made; no setting changes it.
              * @enum {string}
@@ -9740,6 +9757,8 @@ export interface operations {
                     connections?: string[];
                     /** @description The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
                     ops?: string[];
+                    /** @description What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. */
+                    may?: components["schemas"]["ConnectionRights"];
                     /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. The login's work sessions follow each other, each with what the one before had read (taint); closing one stops the agent for good; remove the agent to take the login off the list. */
                     ttl?: string;
                     /** @description Keep the login until the user ends it, and the other logins of this agent. Otherwise lack of use ends it, after 30 days unless whoever runs kelso set another limit. */

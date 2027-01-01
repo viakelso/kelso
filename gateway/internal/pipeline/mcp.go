@@ -751,6 +751,9 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (M
 					t.Known = cls.By != manifest.ByDefault
 				}
 			}
+			if !r.forCall && r.pr.Constraints.LeavesOut(conn.ID, toolCategories(t)) != "" {
+				continue // its caller may not call it here; the listing before a call keeps it, so that the call says why
+			}
 			tools = append(tools, t)
 			defs = append(defs, def)
 		}
@@ -780,6 +783,14 @@ func (r *run) listMCP(ctx context.Context, req MCPListRequest, server string) (M
 	}
 	list.size = size
 	return list, nil
+}
+
+// toolCategories are the action categories of a call of t: one that isn't known counts as every kind of write.
+func toolCategories(t MCPTool) []string {
+	if !t.Known {
+		return manifest.OpCategories("", 0, nil)
+	}
+	return manifest.OpCategories(t.Class.Kind, t.Class.Risk, t.Class.Effects)
 }
 
 // mcpFields are a tool call's audit fields: the class, the tool, its definition hash and the arguments hash, never

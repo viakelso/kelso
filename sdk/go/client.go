@@ -495,9 +495,10 @@ func (c *Client) accessToken(ctx context.Context, resource string, force bool) (
 			tr, err := c.renew(ctx, rt, resource)
 			var oe *OAuthError
 			if errors.As(err, &oe) && oe.Code == "invalid_grant" {
-				// The exchanged family ended (expired, or revoked on its own): exchange again from the login.
+				// The exchanged family ended (expired, or revoked on its own): exchange again from the login. Its token stays
+				// until the new one is there: an agent can't exchange, and a gateway that is being updated may refuse now what
+				// it accepts again later.
 				nt := t.clone()
-				delete(nt.Exchanged, resource)
 				delete(nt.Access, resource)
 				exchange = true
 				return nt, nil

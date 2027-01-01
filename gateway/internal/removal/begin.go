@@ -19,10 +19,10 @@ import (
 
 // Audit events, of kind admin. EventBegun and EventRestored are also in the home workspace's log, EventTakenOver only there.
 const (
-	EventBegun     = "workspace.deletion_began"      // asked_by, restorable_until; at home also workspace
+	EventBegun     = "workspace.deletion_began"      // asked_by, restorable_until; at home also workspace, and with_kid for an app
 	EventTakenOver = "workspace.deletion_taken_over" // workspace, asked_by: the operator ordered an app's deletion too
 	EventStopped   = "workspace.connections_stopped" // connections, open_calls, oldest_open_call; once more for those that browsers needed
-	EventRestored  = "workspace.restored"            // nothing; at home by and workspace
+	EventRestored  = "workspace.restored"            // nothing; at home by, workspace, and with_kid for an app
 )
 
 const (
@@ -45,6 +45,7 @@ const (
 type Order struct {
 	Workspace core.WorkspaceID
 	By        string // the managing app's id, the person's, or the operator's name
+	Kid       string // the key with which an app orders it; without one that stands no app's order is recorded
 	NoGrace   bool   // the workspace can't be restored; only for one that an app runs
 }
 
@@ -80,6 +81,10 @@ func (r *Remover) Begin(ctx context.Context, o Order) error {
 	defer r.cfg.Wake() // also when a step fails after the order was written down
 	if !running || o.NoGrace && was.Restorable {
 		fields := map[string]any{"asked_by": o.By}
+		var as *store.AppOrder
+		if asApp {
+			as, fields["with_kid"] = &store.AppOrder{App: o.By, Kid: o.Kid, NoGrace: o.NoGrace}, o.Kid
+		}
 		if grace > 0 {
 			fields["restorable_until"] = time.Now().Add(grace).UTC().Format(time.RFC3339)
 		}
@@ -87,10 +92,8 @@ func (r *Remover) Begin(ctx context.Context, o Order) error {
 		if err != nil {
 			return err
 		}
-		if err := r.cfg.Identity.BeginRemoval(ctx, o.Workspace, gen, grace, logStays, o.By, e); errors.Is(err, store.ErrOperatorsDeletion) {
-			return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: "by_operator"}
-		} else if err != nil {
-			return fmt.Errorf("removal: %w", err)
+		if err := r.cfg.Identity.BeginRemoval(ctx, o.Workspace, gen, grace, logStays, o.By, as, e); err != nil {
+			return refusal(err)
 		}
 	}
 	// The order stands. An operator's makes the deletion theirs, so that has to be known before the answer.
@@ -109,8 +112,8 @@ func (r *Remover) Begin(ctx context.Context, o Order) error {
 
 // Restore takes back a deletion whose grace period runs. by is as Order.By; an app restores only what no operator deleted.
 // Connections and drafts go on as they were. Tokens, sign-ins, approvals and watches that the deletion ended or paused stay
-// so. The workspace is restored when the answer is nil, and Round finishes whatever of it fails here.
-func (r *Remover) Restore(ctx context.Context, wsp core.WorkspaceID, by string) error {
+// so. kid is as Order.Kid. The workspace is restored when the answer is nil, and Round finishes whatever of it fails here.
+func (r *Remover) Restore(ctx context.Context, wsp core.WorkspaceID, by, kid string) error {
 	was, err := r.cfg.Identity.Removing(ctx, wsp)
 	if err != nil {
 		return fmt.Errorf("removal: %w", err)
@@ -135,24 +138,41 @@ func (r *Remover) Restore(ctx context.Context, wsp core.WorkspaceID, by string) 
 	}); err != nil {
 		return fmt.Errorf("removal: ending what the deletion ends, before the restore: %w", err)
 	}
-	e, err := r.homeEntry(wsp, EventRestored, map[string]any{"by": by})
+	fields := map[string]any{"by": by}
+	var as *store.AppOrder
+	if asApp {
+		as, fields["with_kid"] = &store.AppOrder{App: by, Kid: kid}, kid
+	}
+	e, err := r.homeEntry(wsp, EventRestored, fields)
 	if err != nil {
 		return err
 	}
-	err = r.cfg.Identity.UndoRemoval(ctx, wsp, was.Generation+1, asApp, e)
-	if errors.Is(err, store.ErrOperatorsDeletion) {
-		return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: "by_operator"}
-	}
+	err = r.cfg.Identity.UndoRemoval(ctx, wsp, was.Generation+1, as, e)
 	if err != nil {
 		if now, nerr := r.cfg.Identity.Removing(ctx, wsp); nerr == nil && now.State != "open" && !now.Restorable { // it ended meanwhile
 			return tooLate(now)
 		}
-		return fmt.Errorf("removal: %w", err)
+		return refusal(err)
 	}
 	if err := r.carryOn(ctx, wsp, r.reopen); err != nil {
 		r.cfg.Log.ErrorContext(ctx, "a workspace is restored, and its job goes on with what failed", "workspace", string(wsp), "err", err.Error())
 	}
 	return nil
+}
+
+// refusal is the answer to an order that wasn't recorded.
+func refusal(err error) error {
+	switch {
+	case errors.Is(err, store.ErrOperatorsDeletion):
+		return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: "by_operator"}
+	case errors.Is(err, store.ErrAppKey):
+		return kelso.New(problem.Unauthenticated, "")
+	case errors.Is(err, store.ErrAppStopped):
+		return kelso.New(problem.AppStopped, "")
+	case errors.Is(err, store.ErrAppNeedGrace):
+		return kelso.New(problem.CeilingDenied, "grace")
+	}
+	return fmt.Errorf("removal: %w", err)
 }
 
 // tooLate is the refusal of a restore after the grace period.

@@ -120,7 +120,8 @@ document: a design change that touches a boundary updates this file in the same 
 
 - **Can:** call what its token and policy allow without approval; read everything those allow; create approval
   requests (spam).
-- **Cannot:** exceed its token's constraints (intersection of the act chain); approve its own requests; see
+- **Cannot:** exceed its token's constraints (intersection of the act chain), such as only reading on one connection, whatever the
+  policy allows; approve its own requests; see
   credentials; write outward after reading untrusted content without approval (taint); read OTPs or secrets that
   filters recognise, unless a person lets them through (`sensitive: mark`); widen anything by editing policy (needs an admin with passkey step-up).
 - **Detection:** per-session anomaly signals (approval-request rate, denied-call rate) can be derived from the audit
@@ -320,9 +321,10 @@ and no command opens a pool's store yet.
 Built so far of the app's own access: a token for the management routes, of a type that no other route takes. A stolen one
 is of no use without the key of its DPoP proofs, ends after 5 minutes, and ends at once when the app is stopped or the
 **manage** key it came from is retired. All it opens yet is the list of the app's keys and retiring them, and making the
-app's workspaces, reading them and setting their policy, never looser than the ceiling. A thief of the key can therefore
-loosen a workspace as far as the ceiling allows, and make workspaces without a limit. Each is in the operator's log, with
-the app and the key.
+app's workspaces, reading them, setting their policy, never looser than the ceiling, and suspending, deleting and restoring
+them. A thief of the key can therefore loosen a workspace as far as the ceiling allows, make workspaces without a limit, and
+stop the product's customers from working. Deletions are limited by the hour and can be taken back for 7 days, unless the
+operator lets the app skip that time. All of it is in the operator's log, with the app and the key.
 
 ### Compromised broker
 

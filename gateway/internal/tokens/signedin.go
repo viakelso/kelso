@@ -14,6 +14,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Signed-in devices and agents (22 Screens: Account). A user sees, in the web admin, every device they approved and
@@ -94,6 +95,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		if err != nil {
 			return err
 		}
+		refused := unreadable(fams)
 		byPrincipal := map[string][]store.ListLiveTokenFamiliesByRootRow{}
 		for _, f := range fams {
 			id := f.TokenFamily.PrincipalID
@@ -118,7 +120,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			} else if !store.IsNotFound(err) {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
-			summarise(&v, live, ends, stopped)
+			summarise(&v, live, ends, stopped, refused)
 			out = append(out, v)
 		}
 		agents, err := q.ListUserAgents(ctx, string(p.Workspace), user)
@@ -136,7 +138,7 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 			}
 			v := core.SignedInDevice{ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, Parent: core.PrincipalID(a.ParentID),
 				AppName: apps[deref(a.AppID)], CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}
-			summarise(&v, live, ends, stopped)
+			summarise(&v, live, ends, stopped, refused)
 			out = append(out, v)
 		}
 		notes, err := q.ListAgentBundles(ctx, string(p.Workspace), user)
@@ -153,6 +155,27 @@ func (s *Service) ListSignedIn(ctx context.Context, p core.Principal) ([]core.Si
 		return nameConnections(ctx, q, p.Workspace, user, out)
 	})
 	return out, asKelso(err)
+}
+
+// unreadable are the families of fams, a user's live ones, that this gateway refuses because it can't read the limits stored for
+// them or for one they were lent from.
+func unreadable(fams []store.ListLiveTokenFamiliesByRootRow) map[string]bool {
+	parent, out := map[string]string{}, map[string]bool{}
+	for _, r := range fams {
+		parent[r.TokenFamily.ID] = deref(r.TokenFamily.ParentFamilyID)
+		if familyView(r.TokenFamily, r.EndsAt).LimitsUnreadable {
+			out[r.TokenFamily.ID] = true
+		}
+	}
+	for id := range parent {
+		for up := parent[id]; up != ""; up = parent[up] {
+			if out[up] {
+				out[id] = true
+				break
+			}
+		}
+	}
+	return out
 }
 
 // nameConnections fills the present labels of the connections of list that user can use. One they can't use any more
@@ -209,11 +232,13 @@ func appNames(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agents
 }
 
 // summarise fills what a principal's live families allow, together: the union of their scopes, the highest level,
-// the union of their connection lists (nil when one family is unrestricted) and the latest expiry (nil
-// when one family has none), which is never after the end of the principal's own access.
-func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, ends map[string]core.AccessEnd, stopped []string) {
+// the union of their connection lists (nil when one family is unrestricted) and of what they may do there, and the latest
+// expiry (nil when one family has none), which is never after the end of the principal's own access. A family of refused
+// (unreadable) reaches nothing.
+func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootRow, ends map[string]core.AccessEnd, stopped []string, refused map[string]bool) {
 	scopes := map[string]bool{}
 	conns := map[string]bool{}
+	may, open := map[string][]string{}, map[string]bool{} // open: a family has no limit of what it may do there
 	unrestricted, never := false, false
 	v.Level, v.Stopped, v.Reach = core.LevelStandard, true, core.ReachFixed
 	for _, row := range fams {
@@ -222,20 +247,27 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 		for _, sc := range f.Scopes {
 			scopes[sc] = true
 		}
-		if f.Reach == core.ReachAll { // one login that reaches later connections is enough
+		if f.Reach == core.ReachAll && !refused[f.ID] { // one login that reaches later connections is enough
 			v.Reach = core.ReachAll
 		}
 		if f.Level == string(core.LevelTop) || (f.Level == string(core.LevelReviewer) && v.Level == core.LevelStandard) {
 			v.Level = core.Level(f.Level)
 		}
 		cs := familyView(f, row.EndsAt).Constraints
+		if refused[f.ID] {
+			v.LimitsUnreadable = true
+			cs = core.Constraints{Connections: []string{emptyMark}}
+		}
 		if len(cs.Connections) == 0 {
 			unrestricted = true
 		}
 		for _, c := range cs.Connections {
-			if c != emptyMark {
-				conns[c] = true
+			if c == emptyMark {
+				continue
 			}
+			conns[c] = true
+			m, limited := cs.May[c]
+			may[c], open[c] = inOrder(append(may[c], m...)), open[c] || !limited
 		}
 		if never = never || exp.IsZero(); never {
 			v.ExpiresAt = nil
@@ -249,6 +281,10 @@ func summarise(v *core.SignedInDevice, fams []store.ListLiveTokenFamiliesByRootR
 	v.Scopes = slices.Sorted(maps.Keys(scopes))
 	if !unrestricted {
 		v.Connections = append([]string{}, slices.Sorted(maps.Keys(conns))...)
+		maps.DeleteFunc(may, func(c string, _ []string) bool { return open[c] })
+		if len(may) > 0 {
+			v.May = may
+		}
 	}
 	v.Families = len(fams)
 	if end, ok := ends[string(v.ID)]; ok {
@@ -647,10 +683,10 @@ func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.
 	if l.resources["mcp"] && len(intersectScopes(l.scopes, core.MCPScopes)) == 0 {
 		return l, kelso.New(problem.InvalidInput, "no scope the MCP endpoint serves")
 	}
-	if ask.Connections, err = connectionIDs(ctx, q, p.Workspace, c.root, parent.Connections, req.Connections); err != nil {
-		var ce connectionsError
-		if errors.As(err, &ce) {
-			return l, kelso.New(problem.InvalidInput, ce.Error())
+	if ask.Connections, ask.May, err = connectionIDs(ctx, q, p.Workspace, c.root, parent.Connections, req.Connections, req.May); err != nil {
+		var le limitError
+		if errors.As(err, &le) {
+			return l, kelso.New(problem.InvalidInput, le.Error())
 		}
 		return l, err
 	}
@@ -723,7 +759,11 @@ func (l agentLogin) lines(ctx context.Context, q *store.Queries, p core.Principa
 		out = append(out, "Connections: none that you can use now")
 	}
 	for _, c := range l.connections {
-		out = append(out, "Connection: "+c.Label+" ("+c.Connector+", "+c.ID+")")
+		line := "Connection: " + c.Label + " (" + c.Connector + ", " + c.ID + ")"
+		if may, limited := l.cons.May[c.ID]; limited {
+			line += ", " + mayLine(may)
+		}
+		out = append(out, line)
 	}
 	switch {
 	case req.TTL != 0:
@@ -734,6 +774,20 @@ func (l agentLogin) lines(ctx context.Context, q *store.Queries, p core.Principa
 		out = append(out, "Until: you end it, or the agent hasn't worked for 30 days (or the time that whoever runs kelso or your workspace has set)")
 	}
 	return out, nil
+}
+
+// mayLine says in words what a login may do on a connection that has a limit of its own.
+func mayLine(may []string) string {
+	words := map[string]string{manifest.CategoryRead: "read", manifest.CategoryWrite: "change things",
+		manifest.CategoryOutward: "send to others", manifest.CategoryHighRisk: "do what is high risk"}
+	var out []string
+	for _, c := range inOrder(may) {
+		out = append(out, words[c])
+	}
+	if len(out) == 0 {
+		return "where it may do nothing"
+	}
+	return "where it may only " + strings.Join(out, ", ")
 }
 
 // rightsLine says in words what scopes allow, and names them unless they are what an agent gets by default.
@@ -813,7 +867,7 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			grant = "cli-agent-login"
 		}
 		var parent *lineage
-		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: l.cons.Connections, ExpiresAt: notAfter,
+		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, Connections: l.cons.Connections, May: l.cons.May, ExpiresAt: notAfter,
 			RefreshTokens: map[string]string{}}
 		for _, res := range []string{"api", "mcp"} {
 			if !resources[res] {
@@ -855,6 +909,9 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			}
 		}
 		fields := map[string]any{"agent": a.ID, "by": l.by, "scopes": scopes, "connections": l.cons.Connections}
+		if len(l.cons.May) > 0 {
+			fields["may"] = l.cons.May
+		}
 		if l.cons.Ops != nil {
 			fields["ops"] = l.cons.Ops
 		}

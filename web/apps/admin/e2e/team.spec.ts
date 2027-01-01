@@ -167,6 +167,35 @@ test("giving a member admin is held for a second owner or admin, and the approva
   await expect(page.getByTestId("decision")).toHaveCount(0);
 });
 
+test("whoever asked for a held change takes it back, without a passkey", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
+  await page.getByRole("dialog", { name: /Bob Member/ }).getByRole("button", { name: "Give admin" }).click();
+  await confirmStepUp(page, /Give .* the role admin/);
+  await page.getByTestId("held").getByRole("link", { name: "Open the approval" }).click();
+  const card = page.getByTestId("take-back");
+  await expect(card).toContainText("You asked for this");
+  await axe(page, "a held change of one's own");
+  const before = (await mockLog()).stepUps;
+  await card.getByRole("button", { name: "Take back" }).click();
+  await expect(page.getByTestId("approval")).toContainText("cancelled");
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId("decided-elsewhere")).toHaveCount(0);
+  expect((await mockLog()).stepUps).toEqual(before);
+});
+
+test("a held change that somebody else asked for can't be taken back here", async ({ signedIn: page }) => {
+  const id = "apr_someoneelsesomeoneelsesome";
+  const who = "usr_someoneelsesomeoneelsesome";
+  await page.request.post("/__mock/approval", {
+    headers: { "Kelso-Client": "web-admin" },
+    data: { id, op: "kelso.team.member@1", summary: "Give a member admin", connection: "", requester: { root: who, leaf: who, chain: [who] }, can_decide: false },
+  });
+  await go(page, `/approvals/${id}`);
+  await expect(page.getByTestId("approval")).toContainText("pending");
+  await expect(page.getByTestId("take-back")).toHaveCount(0);
+});
+
 test("removing a member names what will be revoked, steps up, and leaves them as left", async ({ signedIn: page, mockLog }) => {
   await team(page, { personal: true, twoPerson: "off" });
   await go(page, "/team");

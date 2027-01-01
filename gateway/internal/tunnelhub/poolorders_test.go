@@ -793,7 +793,7 @@ func TestTheEndOfAStore(t *testing.T) {
 	}
 	pool, c, wsp, brk := p.inUse(true)
 	ref := refOf(wsp, brk)
-	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", store.HomeEntry{}); err != nil {
+	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	const conC = "con_cccccccccccccccccccccccccc"
@@ -982,7 +982,7 @@ func TestAClosedWorkspaceGetsNoOtherStore(t *testing.T) {
 	if err := p.pools().Revoke(p.ctx, old.id, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, time.Hour, 7*24*time.Hour, "test", store.HomeEntry{}); err != nil {
+	if err := p.idn.BeginRemoval(p.ctx, wsp, 1, time.Hour, 7*24*time.Hour, "test", nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.hub.WantStore(p.ctx, wsp, p.joinPool().id); kelso.CodeOf(err) != problem.Conflict {

@@ -446,6 +446,30 @@ func TestOwnHoldFromTheCLI(t *testing.T) {
 	}
 }
 
+// Whoever asked takes their held change back in the web session they asked in, which can't decide it.
+func TestRequesterTakesBack(t *testing.T) {
+	e := newEnv(t)
+	narrow, wide := e.version(srcNarrow), e.version(srcWide)
+	if _, err := e.activate(e.a, narrow); err != nil {
+		t.Fatal(err)
+	}
+	b, bKey := e.admin("ben")
+	_, err := e.activate(e.a, wide)
+	h := e.held(err, core.OpPolicyActivate)
+	if v, err := e.appr.View(e.ctx, e.a, h.ID); err != nil || v.CanDecide {
+		t.Fatalf("the requester's view: can_decide %v, %v", v.CanDecide, err)
+	}
+	if got, err := e.appr.Cancel(e.ctx, e.a, h.ID, ""); err != nil || got.Status != core.ApprovalCancelled {
+		t.Fatalf("taking it back: %v %v", got.Status, err)
+	}
+	if _, err := e.approve(b, bKey, h.ID); err == nil {
+		t.Fatal("a change that was taken back was approved")
+	}
+	if e.active() != narrow {
+		t.Fatalf("active version %d after taking back, want %d", e.active(), narrow)
+	}
+}
+
 // A held activation runs only against the version it replaced: if the active version changed meanwhile, it fails
 // (conflict) and the active version stays.
 func TestHeldActivationRunsAgainstItsBase(t *testing.T) {

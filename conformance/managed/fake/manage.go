@@ -277,8 +277,11 @@ func (g *Gateway) deleteWorkspace(c *call) (int, any, *refusal) {
 	if atOnce && !c.a.Ceiling.WithoutGrace && g.has("grace") {
 		return 0, nil, no(problem.CeilingDenied, "grace")
 	}
-	if bad := g.destroys(c); bad != nil {
-		return 0, nil, bad
+	running := c.w.State == "deleting" && (!atOnce || !g.now().Before(c.w.GraceUntil))
+	if c.w.State != "deleted" && !running { // a repeat that changes nothing isn't counted
+		if bad := g.destroys(c); bad != nil {
+			return 0, nil, bad
+		}
 	}
 	status := http.StatusAccepted
 	if c.w.State == "deleted" {

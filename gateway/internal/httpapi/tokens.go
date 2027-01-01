@@ -53,6 +53,9 @@ func (s *Server) ListTokenFamilies(ctx context.Context, req gen.ListTokenFamilie
 			return nil, err
 		}
 		g.Constraints = &c
+		if f.LimitsUnreadable {
+			g.LimitsUnreadable = &f.LimitsUnreadable
+		}
 		out.Items = append(out.Items, g)
 	}
 	return gen.ListTokenFamilies200JSONResponse(out), nil

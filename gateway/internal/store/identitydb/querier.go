@@ -124,6 +124,9 @@ type Querier interface {
 	GetWorkspaceRemoval(ctx context.Context, workspaceID string) (WorkspaceRemoval, error)
 	// The gateway processes that run on this database (16 Background work, gateway_leases), by the database's clock.
 	HoldGatewayLease(ctx context.Context, instance string, secs float64) error
+	// Keeps the app, its keys and its ceiling as they are until the order that asks is recorded: every change of them holds this row
+	// for itself. Whether the key stands is asked afterwards, in a statement of its own, which sees what it waited for here.
+	HoldManagingAppForOrder(ctx context.Context, id string) (HoldManagingAppForOrderRow, error)
 	InsertAccount(ctx context.Context, iD string, displayName string) (Account, error)
 	InsertAccountPasskey(ctx context.Context, arg InsertAccountPasskeyParams) (AccountPasskey, error)
 	InsertAccountSession(ctx context.Context, arg InsertAccountSessionParams) (AccountSession, error)
@@ -178,6 +181,7 @@ type Querier interface {
 	// Locks the account's row for the transaction: removals of its passkeys run one at a time, so two at once can't
 	// take the last one.
 	LockAccount(ctx context.Context, id string) (string, error)
+	ManageKeyStands(ctx context.Context, appID string, kid string) (bool, error)
 	// When each managed workspace and its app were last changed.
 	ManagedChanges(ctx context.Context) ([]ManagedChangesRow, error)
 	// A managed workspace is in deletion as its record says. An app's own deletion becomes the operator's when they order it too,
@@ -275,6 +279,7 @@ type Querier interface {
 	RestartUnreachable(ctx context.Context, accountID string, endedAt time.Time) error
 	// Whether the deletion that a restore at this generation has just lifted was the operator's.
 	RestoredFromOperator(ctx context.Context, generation *int64, workspaceID string) (bool, error)
+	ResumeManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error)
 	RetireManagingAppKey(ctx context.Context, now time.Time, appID string, kid string) (int64, error)
 	// Ends one session and its grants; returns how many sessions ended (0 or 1).
 	RevokeAccountSession(ctx context.Context, now time.Time, iD string, reason string) (int64, error)
@@ -283,6 +288,8 @@ type Querier interface {
 	RevokeAccountSessions(ctx context.Context, now time.Time, accountID string, reason string) (int64, error)
 	// Ends the sessions a removed passkey admitted and their grants; returns how many of them were live.
 	RevokePasskeySessions(ctx context.Context, now time.Time, passkeyID string, reason string) (int64, error)
+	// When the rows of deleted workspaces were removed, of those that are.
+	RowsRemovedAt(ctx context.Context, workspaces []string) ([]RowsRemovedAtRow, error)
 	SetManagedPolicy(ctx context.Context, arg SetManagedPolicyParams) (ManagedWorkspace, error)
 	// None when the app chose again meanwhile.
 	SettleManagedWorkspace(ctx context.Context, workspaceID string, policySeq int64) (int64, error)
@@ -293,6 +300,8 @@ type Querier interface {
 	StillUnreachable(ctx context.Context, accountID string, waitSecs float64) (bool, error)
 	// The number grows with the stop, in one statement. No row: the app is stopped already.
 	StopManagingApp(ctx context.Context, now time.Time, iD string) (int64, error)
+	// A higher number of stops ends for good what began before (37 The ceiling and the stop).
+	SuspendManagedByApp(ctx context.Context, now time.Time, workspaceID string) (ManagedWorkspace, error)
 	SweepCeremonies(ctx context.Context, before time.Time) (int64, error)
 	// By the database's clock, which dates the chosen end of an access.
 	SweepCredentialLocators(ctx context.Context, spareS float64) (int64, error)

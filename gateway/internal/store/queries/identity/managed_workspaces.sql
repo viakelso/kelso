@@ -99,3 +99,15 @@ SELECT * FROM managed_workspaces WHERE workspace_id = @workspace_id AND unsettle
 -- None when the app chose again meanwhile.
 UPDATE managed_workspaces SET unsettled_since = NULL, next_settle = NULL, settle_tries = 0
 WHERE workspace_id = @workspace_id AND policy_seq = @policy_seq;
+
+-- name: SuspendManagedByApp :one
+-- A higher number of stops ends for good what began before (37 The ceiling and the stop).
+UPDATE managed_workspaces SET suspended_by_app = true, stops = stops + 1, changed_at = @now WHERE workspace_id = @workspace_id RETURNING *;
+
+-- name: ResumeManagedByApp :one
+UPDATE managed_workspaces SET suspended_by_app = false, changed_at = @now WHERE workspace_id = @workspace_id RETURNING *;
+
+-- name: RowsRemovedAt :many
+-- When the rows of deleted workspaces were removed, of those that are.
+SELECT workspace_id, rows_removed_at::timestamptz AS at FROM workspace_removals
+WHERE workspace_id = ANY(@workspaces::text[]) AND rows_removed_at IS NOT NULL;
