@@ -4209,6 +4209,10 @@ paths:
       x-kelso-stability: alpha
       parameters:
         - { name: session, in: path, required: true, schema: { type: string } }
+        - name: only_without_person
+          in: query
+          schema: { type: boolean, default: false }
+          description: Automatic cleanup leaves a session with person control alone, checked under the profile lock.
       responses:
         "204": { description: It ends. The profile is free once its browser is known to be gone. }
         default: { $ref: "#/components/responses/Problem" }

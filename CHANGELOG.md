@@ -251,6 +251,9 @@ This will be the first public release. **There is no upgrade path from an instal
 - `kelso browser open [profile] --purpose "..." -- command` waits for a browser and passes its address through the
   command's environment, then closes the session when the command ends or is interrupted. Without a command it prints
   the address for another tool; redirected files must be private. `kelso browser close` ends such a session.
+  A live wrapper owns an identical local request. Automatic cleanup preserves person control at the gateway; unread
+  output cannot hold cleanup up. Cancellation ends nonterminal process groups on POSIX; Windows ends the direct
+  command only, and warns that file access rights cannot be verified there.
 - Agents can open a browser session, read its state, fetch its address and close it through `/v1/browser-sessions`.
   Repeating the same request finds the session already opened or waiting for approval. The profile may be omitted
   when the login has access to only one.

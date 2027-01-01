@@ -262,8 +262,26 @@ provider is asked afterwards.
 in `KELSO_BROWSER_URL` and `PLAYWRIGHT_MCP_CDP_ENDPOINT`. It closes the session when the command ends or is interrupted;
 interrupting the wait withdraws the request. A wait that reaches `--timeout` leaves the request for an identical retry,
 and says so. Without a command the address is the requested result, and `kelso browser close` ends its session; direct
-file output is refused unless only the file's owner can read it. The CLI keeps the address out of command arguments and
-masks it in child diagnostics, including across writes.
+file output on POSIX is refused unless only the file's owner can read it. Windows mode bits cannot establish file
+privacy, so it allows the output and warns that anyone who can read the file can use the browser. The CLI keeps the
+address out of command arguments and masks complete endpoints in child diagnostics across writes; a harmless partial
+public URL at EOF is unchanged.
+
+One live wrapper owns an identical local request: an operating-system file lock in the login's private state folder,
+keyed by login, profile and purpose, stays held while it waits or runs. A second wrapper refuses before opening anything;
+a session-id lock also covers an omitted profile or another spelling of its name. Process death releases these locks,
+and an ordinary wait timeout releases them while retaining the gateway request for a retry.
+
+On POSIX a command without terminal input has its own process group. Cancellation sends that group SIGTERM, then
+SIGKILL if needed; terminal commands stay in their foreground group so Ctrl-C reaches them without breaking terminal
+input. A normal command exit leaves deliberate descendants alone. On Windows cancellation ends only the direct command;
+descendants may continue until the browser session ends. Automatic cleanup asks the gateway to close only without person
+control, checked under the profile lock; a person's manual close remains unconditional.
+
+Unconsumed output cannot hold the browser open after the command ends or prevent cancellation. Child output uses
+separate pipes and a bounded forwarding queue; only child forwarding waits for space. Session cleanup starts before output
+draining, which waits at most 100 ms before the CLI stops forwarding. This bound protects the local CLI against an
+unresponsive output reader and is independent of the gateway's session limits.
 
 Reading the state of a session, fetching its address, a sign of life and closing it are plain requests of the one that
 opened it. "The one" is its token family and work session, not only its agent: two tokens of one agent can have different

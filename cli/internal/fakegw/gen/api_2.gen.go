@@ -1507,6 +1507,12 @@ type StartRemoteSignInJSONBody struct {
 	CodeChallenge string `json:"code_challenge"`
 }
 
+// CloseBrowserSessionParams defines parameters for CloseBrowserSession.
+type CloseBrowserSessionParams struct {
+	// OnlyWithoutPerson Automatic cleanup leaves a session with person control alone, checked under the profile lock.
+	OnlyWithoutPerson *bool `form:"only_without_person,omitempty" json:"only_without_person,omitempty"`
+}
+
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
@@ -2114,7 +2120,7 @@ type ServerInterface interface {
 	GetBrowserSessionAddress(w http.ResponseWriter, r *http.Request, session string)
 	// CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
 	// (POST /v1/browser-sessions/{session}/close)
-	CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string)
+	CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string, params CloseBrowserSessionParams)
 	// GetCatalog Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	// (GET /v1/catalog)
 	GetCatalog(w http.ResponseWriter, r *http.Request)

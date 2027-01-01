@@ -11803,6 +11803,12 @@ type OpenBrowserSessionJSONBody struct {
 	StartUrl *string `json:"start_url,omitempty"`
 }
 
+// CloseBrowserSessionParams defines parameters for CloseBrowserSession.
+type CloseBrowserSessionParams struct {
+	// OnlyWithoutPerson Automatic cleanup leaves a session with person control alone, checked under the profile lock.
+	OnlyWithoutPerson *bool `form:"only_without_person,omitempty" json:"only_without_person,omitempty"`
+}
+
 // ListConnectionsParams defines parameters for ListConnections.
 type ListConnectionsParams struct {
 	Limit  *Limit            `form:"limit,omitempty" json:"limit,omitempty"`

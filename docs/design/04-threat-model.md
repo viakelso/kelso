@@ -482,7 +482,10 @@ With "Full access" nobody is asked before an agent opens one ([38](38-browser-se
   can run after the profile was given to somebody else. Then two browsers run in one profile until the late one is found and ended, and newer
   sign-ins can be replaced ([38](38-browser-sessions.md#when-an-unclear-start-frees-the-profile)).
 
-[38](38-browser-sessions.md#threats) has the full table.
+[38](38-browser-sessions.md#threats) has the full table. The CLI wrapper gives one live local process ownership of an identical browser request with an operating-system
+lock. Automatic cleanup preserves person control under the gateway's profile lock, and neither an unread output pipe
+nor a nonterminal command's descendants can keep cancellation from reaching session cleanup. Normal command completion
+leaves intentional background work alone; Windows cancellation covers only the direct command.
 
 ### Upstream confirmations
 

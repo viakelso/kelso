@@ -1,1 +1,1 @@
-{"error":{"code":"not_found","message":"not_found","hint":"ask your user to set up a browser worker and a profile, or give this login access to an existing profile","status":404,"detail":"browser profile","exit":3}}
+{"error":{"code":"not_found","message":"not_found","hint":"this command needs an existing accessible browser profile; profile creation is not available in this version. Ask your user for access to an existing profile","status":404,"detail":"browser profile","exit":3}}

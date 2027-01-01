@@ -2271,7 +2271,7 @@ type ClientInterface interface {
 	// CloseBrowserSession End a browser session, or take back the request for one. Closing it again changes nothing.
 	//
 	// Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
-	CloseBrowserSession(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CloseBrowserSession(ctx context.Context, session string, params *CloseBrowserSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetCatalog Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	//
