@@ -1108,6 +1108,16 @@ func (q *Queries) ConnectionReported(ctx context.Context, arg ConnectionReported
 }
 
 const connectionSetAccount = `-- name: ConnectionSetAccount :execrows
+WITH old AS (
+  SELECT c.id AS connection, c.account_id AS was FROM connections c
+  WHERE c.workspace_id = $10 AND c.id = $11 AND sha256(c.record) = c.record_digest
+    AND (c.record_digest = $12::bytea OR c.account_id = $2::text)
+  FOR NO KEY UPDATE
+), forgotten AS (
+  UPDATE connection_activity SET credential_set_by = NULL FROM old
+  WHERE connection_activity.workspace_id = $10 AND connection_activity.connection_id = old.connection
+    AND connection_activity.credential_set_by IS NOT NULL AND old.was <> $2::text
+)
 UPDATE connections SET account_label = coalesce($1, account_label),
                        account_kind = CASE WHEN account_id IS NOT DISTINCT FROM $2::text
                          THEN coalesce($3, account_kind) ELSE $3 END,
@@ -1123,9 +1133,7 @@ UPDATE connections SET account_label = coalesce($1, account_label),
                        account_admin = $8::boolean,
                        account_id = $2::text,
                        health = 'ok', health_checked_at = $9::timestamptz, health_code = '', updated_at = $9
-WHERE workspace_id = $10 AND id = $11
-  AND sha256(record) = record_digest
-  AND (record_digest = $12::bytea OR account_id = $2::text)
+FROM old WHERE connections.workspace_id = $10 AND connections.id = old.connection
 `
 
 type ConnectionSetAccountParams struct {
@@ -1153,6 +1161,7 @@ type ConnectionSetAccountParams struct {
 // only while the record is the one the action was sent for (seen_digest), or names this account by now. And the stored
 // record, which the server shown is read from, must be the one the broker reported last: of a change made while the broker
 // was stopped the gateway first gets the digest alone.
+// As in ConnectionReported, another account than before forgets who set the credential; a sign-in names its person after this.
 func (q *Queries) ConnectionSetAccount(ctx context.Context, arg ConnectionSetAccountParams) (int64, error) {
 	result, err := q.db.Exec(ctx, connectionSetAccount,
 		arg.AccountLabel,

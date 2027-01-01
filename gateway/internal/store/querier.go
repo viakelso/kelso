@@ -575,6 +575,7 @@ type Querier interface {
 	// only while the record is the one the action was sent for (seen_digest), or names this account by now. And the stored
 	// record, which the server shown is read from, must be the one the broker reported last: of a change made while the broker
 	// was stopped the gateway first gets the digest alone.
+	// As in ConnectionReported, another account than before forgets who set the credential; a sign-in names its person after this.
 	ConnectionSetAccount(ctx context.Context, arg ConnectionSetAccountParams) (int64, error)
 	// The display label of the account a broker-local credential change pinned, from the broker's change outcome
 	// (cleaned by the caller): stored only while the connection still holds that account, so a label never describes

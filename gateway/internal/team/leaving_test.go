@@ -10,6 +10,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/team"
 )
 
@@ -114,12 +115,16 @@ func TestLeavingNamesWhatEnds(t *testing.T) {
 		e.exec(`INSERT INTO invites (workspace_id, id, secret_hash, role_id, created_by, expires_at, revoked_at) VALUES ($1, $2, $3, $4, $5,
 			now() + interval '1 day', CASE WHEN $6 THEN now() END)`, w, ids.New(ids.PrefixInvite), []byte{byte(i)}, role, b, ended)
 	}
+	storetest.WatchSources(t, e.db, w, b)
+	for _, paused := range []bool{false, true} {
+		storetest.AddWatch(t, e.db, w, b, "", "src_a", paused)
+	}
 	l, err := e.svc.Leaving(t.Context(), e.as(e.owner), bob)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(l.Agents) != 1 || l.Agents[0].ID != deploy || !l.Agents[0].LastUsed.Equal(used) || !slices.Equal(l.Apps, []team.LeavingApp{{ID: app, Name: "Board"}}) ||
-		l.Requests != 1 || l.Invites != 1 || l.Watches != 0 || l.Drafts != 0 {
+		l.Requests != 1 || l.Invites != 1 || l.Watches != 2 || l.WatchesActive != 1 || l.Drafts != 0 {
 		t.Fatalf("%+v", l)
 	}
 }

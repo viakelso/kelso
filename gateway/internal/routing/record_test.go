@@ -1187,6 +1187,48 @@ func TestAnotherAccountForgetsWhoSignedIn(t *testing.T) {
 	}
 }
 
+// The same when the answer of a credential action names the other account, which comes before the broker's report. An answer
+// that is not stored forgets nothing.
+func TestAnotherAccountInAnAnswerForgetsWhoSignedIn(t *testing.T) {
+	w := newRecordWorld(t)
+	digest := sha256.Sum256(w.original)
+	run, revision := int64(2), int64(1)
+	w.q(func(q *store.Queries) error {
+		return q.ConnectionReported(w.ctx, store.ConnectionReportedParams{BrokerID: string(w.brk), Record: w.original, RecordDigest: digest[:],
+			Run: &run, Revision: &revision, Now: time.Now(), WorkspaceID: string(w.wsp), ID: w.con})
+	})
+	w.q(func(q *store.Queries) error {
+		return q.ConnectionActivityCredential(w.ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(w.wsp), ConnectionID: w.con,
+			Source: "pasted", SetBy: "usr_bob"})
+	})
+	for _, c := range []struct {
+		name, account string
+		seen          []byte
+		stored        int64
+		known         bool
+	}{
+		{"the first account", "1", digest[:], 1, true},
+		{"the same account", "1", digest[:], 1, true},
+		{"another account, of an older record", "2", []byte{1}, 0, true},
+		{"another account", "2", digest[:], 1, false},
+	} {
+		var n int64
+		known := false
+		w.q(func(q *store.Queries) (err error) {
+			if n, err = q.ConnectionSetAccount(w.ctx, store.ConnectionSetAccountParams{AccountID: c.account, Run: run, Revision: revision,
+				Now: time.Now(), WorkspaceID: string(w.wsp), ID: w.con, SeenDigest: c.seen}); err != nil {
+				return err
+			}
+			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), &w.con)
+			known = err == nil && len(rows) == 1 && rows[0].CredentialSetBy != nil
+			return err
+		})
+		if n != c.stored || known != c.known {
+			t.Errorf("%s: stored %d, known %v", c.name, n, known)
+		}
+	}
+}
+
 // During an update, a gateway from before absent_run stores the record that is there again, by statements that say nothing
 // of it (ConnectionRecordDigest, ConnectionReported): the deletion holds no longer, and the stop is owed.
 func TestAnOlderGatewayEndsADeletion(t *testing.T) {

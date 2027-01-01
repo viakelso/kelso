@@ -183,8 +183,9 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 		return Left{}, s.hold(ctx, p, held)
 	}
 	// The membership has ended: a failure in a step is logged, and each step's own sweep finishes it (the reconcile for the
-	// index, the keeper for drafts and brokers, the watch service's loop). They go on though the caller has gone, and the
-	// answer waits for all of them together no longer than keeper.FollowUpTime.
+	// index, the keeper for drafts and brokers, the watch service's loop). Except for the requests: one that couldn't be
+	// cancelled stays until it expires, and can't run, because its chain has ended. The steps go on though the caller has
+	// gone, and the answer waits for all of them together no longer than keeper.FollowUpTime.
 	since := time.Now()
 	ended, _ := keeper.FollowUp(ctx, keeper.FollowUpTime, s.cfg.Log, func(ctx context.Context) stopped {
 		s.step(ctx, func(ctx context.Context) { s.dropLocators(ctx, p.Workspace, invites) })
