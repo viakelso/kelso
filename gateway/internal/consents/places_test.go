@@ -137,6 +137,63 @@ func TestEveryPlaceThatKeepsContentSaysWhatItCameBy(t *testing.T) {
 	}
 }
 
+// Where a rule of the service's provider (docs/design/09 Provider rules) decides too who gets what the gateway keeps, the consent
+// is asked first: without it nothing that the rule asks for helps. Every function that asks for the consent has a row here: either
+// the rule comes after it, or this says why it isn't asked. A new one fails until it has a row.
+func TestTheConsentIsAskedBeforeTheProvidersRule(t *testing.T) {
+	const both = ""
+	rows := map[string]string{
+		"content.Service.Execute":    both,
+		"content.Service.Release":    both,
+		"content.Service.Request":    both,
+		"events.Watches.Deliverable": both,
+		"pipeline.Pipeline.mayHave":  both,
+
+		"approvals.Service.List":   "what an approval shows doesn't ask by which way it came (09, Not built yet)",
+		"approvals.Service.shown":  "the same",
+		"approvals.approvable":     "the same; what is allowed then runs, and each request is decided",
+		"audit.withholding.view":   "the log shows names and targets, and nothing says by which way they came",
+		"events.Watches.permitted": "for Deliverable, which asks the rule",
+		"pipeline.Results.Look":    "a released value: content.Service.Execute asked when it was released, minutes before",
+	}
+	asks := []string{"consents.Kept", "known.Kept", "p.cfg.Consents.Kept", "s.kept", "s.permitted"}
+	found := map[string]bool{}
+	eachFunction(t, func(fn string, _ map[string]bool, body ast.Node) {
+		var consent, rule token.Pos
+		ast.Inspect(body, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name := types.ExprString(c.Fun)
+			if slices.Contains(asks, name) && consent == 0 {
+				consent = c.Pos()
+			}
+			if (strings.HasSuffix(name, ".Forbids") || name == "s.byRule") && rule == 0 {
+				rule = c.Pos()
+			}
+			return true
+		})
+		if consent == 0 {
+			return
+		}
+		found[fn] = true
+		switch why, ok := rows[fn]; {
+		case !ok:
+			t.Errorf("%s asks for the consent and has no row: does a provider's rule decide there too?", fn)
+		case why == both && rule < consent:
+			t.Errorf("%s doesn't ask a provider's rule after the consent", fn)
+		case why != both && rule != 0:
+			t.Errorf("%s asks a provider's rule, and its row says that it doesn't", fn)
+		}
+	})
+	for _, fn := range slices.Sorted(maps.Keys(rows)) {
+		if !found[fn] {
+			t.Errorf("%s has a row and doesn't ask for the consent", fn)
+		}
+	}
+}
+
 // An opener in a variable of a package, and a caller of an opener that has its row, need a row too.
 func TestTheTableSeesEveryOpener(t *testing.T) {
 	for src, want := range map[string]string{
@@ -252,7 +309,7 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 			"callOp callOpAny callHTTP callGraphQL callMCPTool kelso_op_read kelso_op_write kelso_op_critical kelso_http kelso_graphql kelso_mcp_call"},
 		{"an approval's preview: approvals.Service.shown, and List", "listApprovals getApproval decideApproval decideApprovalBatch decideApprovalByClient cancelApproval"},
 		{"what is signed: approvals.Service.openForTouch", "buildApprovalStatement buildClientApprovalStatement"},
-		{"a withheld value: content.Service.permitted", "requestContentRelease kelso_content_release"},
+		{"a withheld value: content.Service.Request and Execute", "requestContentRelease kelso_content_release"},
 		{"events: events.Watches.Deliverable", "listSubscriptionEvents streamSubscription"},
 		{"the log's content: audit.Withholding", "listAuditEntries getApprovalEvidence"},
 

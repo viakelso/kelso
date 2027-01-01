@@ -1,6 +1,7 @@
 package events
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -18,8 +19,9 @@ import (
 // gap that says so and who can change it, instead of a silence that looks like a service where nothing happens. That is so too
 // for what an earlier read held back. After they agreed again new ones come.
 func TestEventsOfAWithdrawnConsentAreAGap(t *testing.T) {
-	for name, held := range map[string]bool{"queued": false, "held back by the policy before": true} {
-		t.Run(name, func(t *testing.T) {
+	const policy, rule = "held back by the policy before", "held back by a provider's rule, which still holds"
+	for _, held := range []string{"", policy, rule} {
+		t.Run(cmp.Or(held, "queued"), func(t *testing.T) {
 			f := newFed(t)
 			set := func(withdrawn bool) {
 				storetest.SetConsents(t, f.db, string(f.wsp), string(f.con), "default", storetest.Consents(withdrawn, "app_planner"))
@@ -33,9 +35,18 @@ func TestEventsOfAWithdrawnConsentAreAGap(t *testing.T) {
 					t.Fatalf("batch rejected: %s", ack.GetReason())
 				}
 			}
+			read := func() core.EventPage {
+				t.Helper()
+				pg, err := f.sink.Read(f.ctx, f.p, f.sub, "", 1000, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return pg
+			}
 			set(false)
 			send(1, item(1), item(2))
-			if held {
+			switch held {
+			case policy:
 				f.policy.Func = func(core.Descriptor, core.DecisionContext) core.Decision {
 					return core.Decision{Outcome: core.OutcomeDeny, Rules: []string{"no"}}
 				}
@@ -43,6 +54,11 @@ func TestEventsOfAWithdrawnConsentAreAGap(t *testing.T) {
 					t.Fatalf("against the policy: %v", got)
 				}
 				f.policy.Func = nil
+			case rule:
+				f.ruled(0)
+				if pg := read(); len(pg.Events) != 0 || len(pg.HeldBack) != 1 {
+					t.Fatalf("under the rule: %+v", pg)
+				}
 			}
 			set(true)
 			var got []map[string]any
@@ -50,6 +66,9 @@ func TestEventsOfAWithdrawnConsentAreAGap(t *testing.T) {
 				if got = f.readRaw(f.p, f.sub); len(got) > 0 {
 					break
 				}
+			}
+			if pg := read(); len(pg.HeldBack) != 0 {
+				t.Errorf("withdrawn, and still held back: %+v", pg.HeldBack)
 			}
 			b, err := json.Marshal(got)
 			if err != nil {
@@ -75,6 +94,9 @@ func TestEventsOfAWithdrawnConsentAreAGap(t *testing.T) {
 				t.Errorf("the gap says %s", b)
 			}
 
+			if held == rule {
+				return // it keeps new ones back
+			}
 			set(false)
 			send(2, item(3))
 			var ids []any
