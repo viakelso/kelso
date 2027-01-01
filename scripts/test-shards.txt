@@ -6,6 +6,7 @@ e2e-core ./conformance/e2e
 e2e-core ./conformance/e2e/agentiface
 e2e-core ./conformance/e2e/exampleapp
 e2e-apps ./conformance/e2e/apps
+e2e-apps ./conformance/e2e/managed
 
 gateway-1 ./gateway/internal/authn
 gateway-1 ./gateway/internal/approvals

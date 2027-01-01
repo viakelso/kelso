@@ -1,4 +1,4 @@
-package e2e
+package managed_test
 
 import (
 	"bytes"
@@ -34,7 +34,7 @@ func TestManagedRestoreRepeatsTheProductsRemovals(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "s")
 	var log bytes.Buffer
 	s, err := stack.Start(t.Context(), stack.Config{Root: repoRoot, Dir: dir,
-		DatabaseURL: db.AdminDSN(), Bins: stack.Bins{Gateway: bins.gateway, Broker: bins.broker},
+		DatabaseURL: db.AdminDSN(), Bins: stack.Bins{Gateway: bins.Gateway, Broker: bins.Broker},
 		Connectors: []string{"github"}, DeletionInterval: time.Second, Log: &log})
 	if err != nil {
 		t.Fatal(err)
