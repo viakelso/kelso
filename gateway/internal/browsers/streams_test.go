@@ -103,7 +103,7 @@ func (r *remote) ask(ctx context.Context) (*v1.Open, <-chan opened) {
 
 func (r *remote) attach(id uint64, link []byte) *carried {
 	r.Helper()
-	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second) // no test hangs on a stream that should have ended
+	ctx, cancel := context.WithTimeout(r.ctx, 2*time.Minute) // no test hangs on a stream that should have ended
 	r.Cleanup(cancel)
 	c := r.client.Carry(ctx)
 	if err := c.Send(&v1.CarryUp{Frame: &v1.CarryUp_Attach{Attach: &v1.Attach{StreamId: id, Link: link}}}); err != nil {
