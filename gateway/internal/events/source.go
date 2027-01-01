@@ -509,31 +509,34 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	began, may, merr := s.cfg.InUse.Now(ctx, wsp)
-	done, silent := 0, map[core.BrokerID]bool{}
+	silent := map[core.BrokerID]bool{}
+	var settled, failed []string // what this Sync has tried itself: it tries nothing twice
 	for first := len(ts.tried) == 0; ; {
 		var rows []store.Source
 		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
 			rows, err = q.SourcesToSync(ctx, store.SourcesToSyncParams{WorkspaceID: string(wsp), Propose: may, Epoch: began.Stops,
-				Tried: ts.tried, Lim: s.batch})
+				Tried: slices.Concat(ts.tried, settled), Lim: s.batch})
 			return err
 		}); err != nil {
-			return done, errors.Join(merr, err)
+			return len(settled), errors.Join(merr, err)
 		}
 		if len(rows) == 0 {
-			if ts.tried = nil; first {
-				return done, merr
+			if first {
+				ts.tried = nil
+				return len(settled), merr
 			}
-			first = true // now those that the Sync before had tried
+			first, ts.tried = true, slices.Clone(failed) // now those that the Sync before had tried
 			continue
 		}
 		for _, r := range rows {
 			if ctx.Err() != nil {
-				return done, merr // they stay marked
+				return len(settled), merr // they stay marked
 			}
-			ts.tried = append(ts.tried, r.ID)
 			if s.syncRow(ctx, t, wsp, r, silent) {
-				done++
+				settled = append(settled, r.ID) // not in ts.tried: marked anew, as a removal, it waits for no other
+				continue
 			}
+			failed, ts.tried = append(failed, r.ID), append(ts.tried, r.ID)
 		}
 	}
 }

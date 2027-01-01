@@ -30,6 +30,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/core"
@@ -118,6 +119,9 @@ type Config struct {
 // same jobs at once.
 type Runner struct {
 	cfg Config
+
+	mu     sync.Mutex
+	longer map[jobKey]int // how many times its share a job's first step in a Run gets, when more than once
 }
 
 // New returns a Runner.
@@ -147,7 +151,7 @@ func New(cfg Config) (*Runner, error) {
 		}
 		names[s.Name()] = true
 	}
-	return &Runner{cfg: cfg}, nil
+	return &Runner{cfg: cfg, longer: map[jobKey]int{}}, nil
 }
 
 // Job is a re-wrap job's state and progress.
@@ -302,8 +306,13 @@ func (r *Runner) Ensure(ctx context.Context, wsp core.WorkspaceID) ([]Job, error
 }
 
 // Run ensures the workspace's jobs and steps them until none has work left that it can do now, ctx ends or budget
-// has passed (0: no limit). It returns the jobs as they are then. A job whose step fails, or takes more than its share of ctx's time,
-// gets no other step in this Run and keeps none of the others; the error names it.
+// has passed (0: no limit). It returns the jobs as they are then. A job whose step fails, or takes more than the time it gets,
+// gets no other step in this Run and keeps none of the others.
+//
+// Each job's first step in a Run gets at least its share of the budget, so that a slow job never takes the turn of the others.
+// Cut there, it has failed, the error names it, and its first step in the next Run gets longer: a step isn't done in parts, so
+// one that needs more than the share would never end. A later step has only what is left of the budget, and is left to the next
+// Run when that is too little: no failure.
 func (r *Runner) Run(ctx context.Context, wsp core.WorkspaceID, budget time.Duration) ([]Job, error) {
 	start := time.Now()
 	jobs, err := r.Ensure(ctx, wsp)
@@ -311,19 +320,29 @@ func (r *Runner) Run(ctx context.Context, wsp core.WorkspaceID, budget time.Dura
 		return nil, err
 	}
 	errs := []error{r.resealLocals(ctx, wsp, jobs)}
-	failed := map[keywrap.Purpose]bool{}
-	for {
+	rests := map[keywrap.Purpose]bool{}
+	for first := true; ; first = false {
 		worked := false
-		jobs = slices.DeleteFunc(jobs, func(j Job) bool { return !j.Live() || failed[j.Purpose] })
+		jobs = slices.DeleteFunc(jobs, func(j Job) bool { return !j.Live() || rests[j.Purpose] })
 		for n, j := range jobs {
 			part, cancel := ctx, func() {}
-			if d, ok := ctx.Deadline(); ok {
-				part, cancel = context.WithTimeout(ctx, time.Until(d)/time.Duration(len(jobs)-n))
+			if d, ok := r.stepTime(ctx, j, start, budget, len(jobs), n, first); ok {
+				if d <= 0 {
+					break
+				}
+				part, cancel = context.WithTimeout(ctx, d)
 			}
 			w, err := r.Step(part, j)
+			cut := err != nil && part.Err() != nil
 			cancel()
 			if err != nil {
-				errs, failed[j.Purpose] = append(errs, err), true
+				rests[j.Purpose] = true
+				if cut && first {
+					r.giveMore(j)
+				}
+				if !cut || first || ctx.Err() != nil {
+					errs = append(errs, err)
+				}
 			}
 			worked = worked || w
 		}
@@ -335,7 +354,63 @@ func (r *Runner) Run(ctx context.Context, wsp core.WorkspaceID, budget time.Dura
 		}
 	}
 	jobs, err = Jobs(ctx, r.cfg.Store, wsp)
+	for _, j := range jobs {
+		if !j.Live() {
+			r.forget(j)
+		}
+	}
 	return jobs, errors.Join(append(errs, err)...)
+}
+
+// stepTime is how long the step of the nth of count jobs may take; ok is false when nothing limits it.
+func (r *Runner) stepTime(ctx context.Context, j Job, start time.Time, budget time.Duration, count, n int, first bool) (d time.Duration, ok bool) {
+	rest := time.Duration(count - n)
+	end, ends := ctx.Deadline()
+	most := time.Until(end) / rest // of ctx's time, which a longer first step must leave to the others too
+	if budget <= 0 {
+		return most, ends
+	}
+	d = time.Until(start.Add(budget)) / rest
+	if first {
+		d = max(d, budget/time.Duration(count)*time.Duration(r.times(j)))
+	}
+	if ends {
+		d = min(d, most)
+	}
+	return d, true
+}
+
+// A first step that is cut gets moreTimes as long in the next Run, up to mostTimes its share.
+const (
+	moreTimes = 4
+	mostTimes = 16
+)
+
+// jobKey is a job over the Runs of one Runner.
+type jobKey struct {
+	workspace core.WorkspaceID
+	purpose   keywrap.Purpose
+	version   uint32
+}
+
+func (j Job) key() jobKey { return jobKey{j.Workspace, j.Purpose, j.ToVersion} }
+
+func (r *Runner) times(j Job) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return max(r.longer[j.key()], 1)
+}
+
+func (r *Runner) giveMore(j Job) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.longer[j.key()] = min(max(r.longer[j.key()], 1)*moreTimes, mostTimes)
+}
+
+func (r *Runner) forget(j Job) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.longer, j.key())
 }
 
 // resealLocals reseals the Local copies of every purpose with a live job, when the runner owns them. It runs on every

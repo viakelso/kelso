@@ -870,6 +870,67 @@ func TestASyncGoesOnWhereTheLastOneEnded(t *testing.T) {
 	}
 }
 
+// A Sync tries nothing twice: when it comes around to what the one before had tried, what failed a moment ago waits for the next.
+func TestASyncTriesNoSourceTwice(t *testing.T) {
+	w := newWorld(t)
+	srcs := w.untold(3)
+	ctx, cancel := context.WithCancel(w.ctx)
+	var asked []string
+	w.tunnel.Hook = func(_ context.Context, source string) error {
+		asked = append(asked, source)
+		switch {
+		case len(asked) == 1:
+			cancel()
+			return context.Canceled
+		case source == srcs[1]:
+			return kelso.New(problem.BrokerUnavailable, "")
+		}
+		return nil
+	}
+	if _, err := w.sources.Sync(ctx, w.wsp); err != nil {
+		t.Fatal(err)
+	}
+	w.sync()
+	if want := []string{srcs[0], srcs[1], srcs[2], srcs[0]}; !slices.Equal(asked, want) {
+		t.Errorf("asked about %v, want %v", asked, want)
+	}
+}
+
+// A source that its broker was told of in a Sync that was cut off, and whose last watch goes then, is removed there before anything
+// else is told.
+func TestARemovalWaitsForNoOtherSource(t *testing.T) {
+	w := newWorld(t)
+	p := w.user(w.owner, "")
+	sub := w.subscription(p, "full")
+	w.tunnel.Unavailable = true
+	var made []core.Watch
+	for i := range 3 {
+		w.clock.Advance(time.Second)
+		made = append(made, w.mustCreate(p, sub, map[string]any{"project": i + 1}, "issue.updated"))
+	}
+	w.tunnel.Unavailable = false
+	ctx, cancel := context.WithCancel(w.ctx)
+	var asked []string
+	w.tunnel.Hook = func(_ context.Context, source string) error {
+		if asked = append(asked, source); len(asked) == 2 && ctx.Err() == nil {
+			cancel()
+			return context.Canceled
+		}
+		return nil
+	}
+	if n, err := w.sources.Sync(ctx, w.wsp); n != 1 || err != nil {
+		t.Fatalf("%d settled, %v", n, err)
+	}
+	asked = nil
+	if err := w.watches.Delete(w.ctx, p, made[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	w.sync() // after the one that the removal has begun
+	if len(asked) != 3 || asked[0] != string(made[0].Source) {
+		t.Errorf("asked about %v, want %s first", asked, made[0].Source)
+	}
+}
+
 // untold makes n sources that no broker was told about, in the order in which a Sync takes them.
 func (w *world) untold(n int) (srcs []string) {
 	w.t.Helper()
