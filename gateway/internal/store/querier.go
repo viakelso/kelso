@@ -103,8 +103,8 @@ type Querier interface {
 	ApprovalConsumeStatement(ctx context.Context, now time.Time, workspaceID string, approvalID string, nonce []byte) (int64, error)
 	ApprovalCountPending(ctx context.Context, workspaceID string, requesterLeaf string, now time.Time) (int32, error)
 	ApprovalDecisions(ctx context.Context, workspaceID string, approvalID string) ([]ApprovalDecision, error)
-	// Open approvals past their expiry (sweeps).
-	ApprovalDueExpiry(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]string, error)
+	// Open approvals past their expiry (sweeps), the oldest first and from one on, so that one that can't be ended isn't read again and again.
+	ApprovalDueExpiry(ctx context.Context, workspaceID string, now time.Time, after string, lim int32) ([]string, error)
 	// Moves an approval from one of @from to a terminal status and deletes its sealed input (08 rule 6). Returns the
 	// row when the transition happened, nothing otherwise (compare-and-set).
 	ApprovalEnd(ctx context.Context, arg ApprovalEndParams) ([]Approval, error)
@@ -172,7 +172,7 @@ type Querier interface {
 	// act through connection membership, not approver specs (as in a web session's principal).
 	ApprovalUserState(ctx context.Context, workspaceID string, userID string) ([]ApprovalUserStateRow, error)
 	// Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
-	// app's ceiling (37 The ceiling and the stop). One past its expiry is left to the expiry.
+	// app's ceiling (37 The ceiling and the stop), from one on. One past its expiry is left to the expiry.
 	ApprovalsFromBefore(ctx context.Context, arg ApprovalsFromBeforeParams) ([]ApprovalsFromBeforeRow, error)
 	// The readiness checks of /readyz (16 Observability). Reads only.
 	// How long the oldest audit entry of the workspace has waited for the sequencer, in seconds by the database's clock
@@ -734,8 +734,8 @@ type Querier interface {
 	EventExpireSub(ctx context.Context, workspaceID string, subscriptionID string, now time.Time) ([]EventExpireSubRow, error)
 	// Subscriptions with events whose time is up (the sweeper then expires each under its row lock). A gap event no
 	// reader has been given doesn't expire on its own (it is carried into the next gap when other events expire), so it
-	// doesn't name its subscription here.
-	EventExpiredSubs(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]string, error)
+	// doesn't name its subscription here. From an id on, so that those that can't be expired aren't read again and again.
+	EventExpiredSubs(ctx context.Context, workspaceID string, now time.Time, after string, lim int32) ([]string, error)
 	// Counts a delivery of each of @positions (ascending) and returns those that may go out: not one that was acked or dropped
 	// since it was read, nor one that other readers got the last of its @max deliveries of. None once a newer stream replaced
 	// @epoch (0: no stream). The subscription's row comes first, as everywhere, so two readers don't deadlock.

@@ -1484,6 +1484,9 @@ type UnreachableAccount struct {
 	Since     time.Time
 	Waited    pgtype.Interval
 	SeenAt    time.Time
+	DueSince  *time.Time
+	Tries     int32
+	NextTry   *time.Time
 }
 
 type UpstreamConsumedToken struct {
