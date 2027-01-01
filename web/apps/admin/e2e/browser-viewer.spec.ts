@@ -52,7 +52,7 @@ test("the opaque viewer decodes pictures, clears admission and sends phone or de
   expect(apiRequests).toEqual([]);
 });
 
-type InputMessage = { input?: { key?: { keysym: number; down: boolean }; pointer?: { x: number; y: number; button?: number; down?: boolean } }; ack?: string; secret?: string };
+type InputMessage = { input?: { wheel?: { dx?: number; dy?: number }; key?: { keysym: number; down: boolean }; pointer?: { x: number; y: number; button?: number; down?: boolean } }; ack?: string; secret?: string };
 
 async function openControls(page: import("@playwright/test").Page) {
   const messages: InputMessage[] = [];
@@ -149,4 +149,27 @@ test("pointer moves coalesce into drawn frames and the last position precedes a 
   const press = messages.findIndex((m) => m.input?.pointer?.button === 1 && m.input.pointer.down);
   expect(messages[press - 1]?.input?.pointer).toMatchObject({ x: 0, y: 0, button: 0 });
   expect(moves().length).toBeLessThanOrEqual(11);
+});
+
+
+test("held pointer moves precede later keys, wheels and scroll-button input", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  const screen = page.locator("#screen");
+  for (const kind of ["key", "wheel", "up", "down"]) {
+    await screen.focus();
+    const before = messages.length;
+    await screen.evaluate((canvas) => {
+      const box = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: box.left + box.width * .75, clientY: box.top + box.height * .25, bubbles: true }));
+    });
+    if (kind === "key") await page.keyboard.press("a");
+    else if (kind === "wheel") await screen.dispatchEvent("wheel", { deltaY: 120 });
+    else await page.getByRole("button", { name: kind === "up" ? "Scroll up" : "Scroll down", exact: true }).click();
+    await expect.poll(() => messages.slice(before).filter((m) => m.input).length).toBeGreaterThanOrEqual(2);
+    const inputs = messages.slice(before).filter((m) => m.input).map((m) => m.input!);
+    expect(inputs[0]?.pointer).toMatchObject({ x: 1, y: 0, button: 0 });
+    if (kind === "key") expect(inputs[1]?.key).toMatchObject({ keysym: 97, down: true });
+    else expect(inputs[1]?.wheel?.dy).toBe(kind === "up" ? -120 : 120);
+  }
 });

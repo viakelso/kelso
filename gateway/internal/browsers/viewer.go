@@ -241,9 +241,9 @@ func fromViewer(conn *websocket.Conn, st *Stream, control bool, awaiting *atomic
 				}
 				continue
 			}
-			if !flushMove(true) {
-				return v1.Closed_REASON_ENDED
-			}
+		}
+		if !flushMove(true) {
+			return v1.Closed_REASON_ENDED
 		}
 		if st.Send(&v1.CarryDown{Frame: &v1.CarryDown_Input{Input: input}}) != nil {
 			return v1.Closed_REASON_ENDED

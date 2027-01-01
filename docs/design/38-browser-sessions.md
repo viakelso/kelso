@@ -689,8 +689,8 @@ acknowledgement; the existing worker stream bounds JPEG bytes. The viewer accept
 4096-by-2160 picture area, with neither dimension above 4096, protecting gateway memory and browser image decoding.
 One unacknowledged picture per viewer bounds memory under a slow display; it drops intermediate pictures instead of
 collecting them. The page coalesces pointer movement to the newest position, at most once per drawn frame and no more
-than twenty times a second. A button press first flushes the last position, even between frames. The gateway also
-coalesces excess movement.
+than twenty times a second. Every later key, wheel or button input first flushes the last position, even between frames. The gateway also
+coalesces excess movement and preserves that input order.
 Full login/profile checks run once a second rather than for every input; an ended or replaced session closes its streams,
 and the worker checks control and wanted-state number on every input. The one-second recheck bounds revocation delay
 without making typing or pointer movement contend with profile endings for database locks. These protocol invariants are not profile permissions. Worker owners keep their existing stream,

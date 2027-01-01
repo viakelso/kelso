@@ -136,7 +136,7 @@ test("a changed start racing another page offers continuing or finishing the run
   });
   await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
   await confirmStepUp(page, "Sign in to browser profile");
-  await expect(page.getByText(/finish the running sign-in first/)).toBeVisible();
+  await expect(page.getByText(/Finish the running sign-in first/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Go on with it", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Finish it", exact: true })).toBeEnabled();
 });

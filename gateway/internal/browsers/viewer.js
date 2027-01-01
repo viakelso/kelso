@@ -13,7 +13,10 @@ socket.binaryType="arraybuffer";
 socket.onopen=()=>{socket.send(JSON.stringify({secret}));secret="";};
 socket.onclose=()=>{ ready=false; status.textContent="This viewer ended. Open it again from the profile page while the session is running."; };
 socket.onerror=()=>{ status.textContent="The viewer could not connect. Open it again from the profile page."; };
-function send(input) { if(ready && control && socket.readyState===WebSocket.OPEN) socket.send(JSON.stringify({input})); }
+function send(input) {
+ if(!input.pointer || input.pointer.button!==0)flushMove(true);
+ if(ready && control && socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({input}));
+}
 socket.onmessage=async(event)=>{
  try {
   if(typeof event.data==="string") {
