@@ -365,9 +365,10 @@ type CommentCreateIn struct {
   `standard`, `full`). `raw: true` returns the full object, still masked and screened.
 - **Field tags:** `summary` (may appear in summaries and logs), `sensitive` (never in summaries or logs; redacted
   before hashing), `target`, `free_text`. A field can't be both `summary` and `sensitive`.
-- **Summary templates** fill `{field}` (or `{field|trim:n}`) from summary-safe fields, `–` for an empty value. A part
-  in brackets holds at least one placeholder and is left out when all of its placeholders are empty, so an op with
-  many optional filters names only those given: `Search pages[ in space {space}][, label {label}]`.
+- **Summary templates** fill `{field}` (or `{field|trim:n}`) from summary-safe fields, `–` for an empty value. They may
+  also name a target that `RuleFields` computes and `Targets` canonicalises, for a place inside a pasted link. A part in
+  brackets holds at least one placeholder and is left out when all of its placeholders are empty, so an op with many
+  optional filters names only those given: `Search pages[ in space {space}][, label {label}]`.
 - **`ctx.Do` is the only way out.** Op code has no HTTP client. `kit` builds the request, the runtime checks it
   against the op's manifest routes (so a read op can't send a write), attaches a grant and sends it to the broker.
   The other way out is a [declared read](#declared-reads), checked against the read op's routes instead.
@@ -998,6 +999,22 @@ everything written or changed in a repository since a time. [39](39-long-reads.m
 covers and what it can't show. It reads the repository's issues, issue comments and review comments by their last change,
 and the reviews of each pull request it gives. Its items are of several types, so its identity names where each item's own
 type stands (`type_at`).
+
+### Pasted links
+
+`github.link.resolve` (GitHub 1.22.0) takes a `link` and gives the place it names and what it points to there
+([39](39-long-reads.md#finding-a-place-and-the-command-line)). Only the place is read. The item comes from the link's text
+alone: that it exists, and that the account may read it, is for the operation that reads it.
+
+| Operation | The place | What the link points to |
+|---|---|---|
+| `github.link.resolve` | `id`, `full_name`, `owner`, `name`, `visibility` | `kind`: `repo`, `issue`, `pull`, `comment`, `review`, `review_comment` or `other`; `number`, `item_id`. GitHub opens the address of an issue for a pull request too, so `issue` and `pull` are what the link says |
+
+`other` is something else in the place, such as a file. White space around the link, `<…>` and a marked text (`:~:`) are
+left off. A link without a repository (`/orgs/…`, `/settings/…`) is refused before anything is sent, and so is one whose
+path a browser changes before it opens it (`..`, an empty part). The summary names the repository, never the link, whose
+query can hold a token. A link from before a repository was renamed or moved is `not_found`, although a browser still
+opens it: GitHub's redirect isn't followed, and the rules were asked about the old name.
 
 ### Links between items
 

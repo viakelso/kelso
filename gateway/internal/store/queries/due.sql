@@ -72,6 +72,16 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
     WHERE 'browser_runs.over_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
       AND x.state = 'freed' AND x.freed_by IS NOT NULL AND x.over_at > now()
   UNION ALL
+  -- Once a session is ending its lease has nothing more to end at a provider. On a worker the job takes the lease away.
+  SELECT 'browser_profiles.lease_end' AS name, min(x.lease_end) AS at FROM browser_profiles x
+    WHERE 'browser_profiles.lease_end' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
+      AND (x.provider IS NULL OR NOT EXISTS (SELECT 1 FROM browser_sessions s
+             WHERE s.workspace_id = x.workspace_id AND s.id = x.session_id AND s.state = 'ending'))
+  UNION ALL
+  SELECT 'browser_sessions.queued_at' AS name, min(x.queued_at) AS at FROM browser_sessions x
+    WHERE 'browser_sessions.queued_at' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
+      AND x.state = 'waiting' AND x.turn_at IS NULL
+  UNION ALL
   SELECT 'connection_activity.rate_limited_until' AS name, min(x.rate_limited_until) AS at FROM connection_activity x
     WHERE 'connection_activity.rate_limited_until' = ANY (@columns::text[]) AND x.workspace_id = @workspace_id
       AND x.rate_limited_until > @now::timestamptz

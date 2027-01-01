@@ -644,6 +644,9 @@ func (s *ApprovalService) Recover(_ context.Context, wsp core.WorkspaceID) (int,
 
 // AuditLog records entries in memory, in append order, with gapless sequence numbers.
 type AuditLog struct {
+	// Fail returns why an entry can't be written, nil for one that can. Optional, set before use.
+	Fail func(core.AuditEntry) error
+
 	mu      sync.Mutex
 	entries []core.AuditEntry
 }
@@ -654,6 +657,11 @@ var ReservedAuditFields = []string{"v", "kind", "event", "time", "tenant", "seq"
 
 // Append implements core.AuditLog; q may be nil. Like the real log, it refuses Fields that set a reserved member.
 func (l *AuditLog) Append(ctx context.Context, _ *store.Queries, e core.AuditEntry) error {
+	if l.Fail != nil {
+		if err := l.Fail(e); err != nil {
+			return err
+		}
+	}
 	for _, k := range ReservedAuditFields {
 		if _, ok := e.Fields[k]; ok {
 			return fmt.Errorf("fakes: audit entry %s: field %q is reserved", e.Event, k)

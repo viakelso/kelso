@@ -261,6 +261,45 @@ test("an agent login can be kept until its person ends it, and names no other en
   expect(sent).not.toHaveProperty("ttl");
 });
 
+// Before the confirmation the page says what a new key ends and what it leaves; then it shows the code with the whole command. What
+// the agent had set up waits until its person lets it go on, which works once the agent has its key.
+test("a new key for an agent, and its watches afterwards", async ({ signedIn: page }) => {
+  const now = new Date().toISOString();
+  const agent = { id: "agt_nightlynightlynightlynig", kind: "agent", name: "Nightly job", parent: "me", created_at: now, last_used_at: now, level: "standard", scopes: ["ops:read", "events:watch"], families: 1, access: { unless_used: false, soon: false, until_ended: true } };
+  const watch = { id: "wat_nightlynightlynightlynig", connection: "con_gone", kind: "github.issue.changed", events: ["issue.updated"], subscription: "sub_nightlynightlynightlynig", status: "active", owner: agent.id, created_at: now };
+  const seed = (data: object) => page.request.post(`${origin()}/__mock/signed-in`, { data });
+  expect((await seed({ items: [agent], watches: [watch] })).ok()).toBe(true);
+  await go(page, "/devices");
+  const card = page.locator(`[data-id=${agent.id}]`);
+  await expect(page.locator("[data-id=agt_triagetriagetriagetriage]").getByRole("button", { name: /New key/ })).toHaveCount(0); // it was only lent an access
+  await card.getByRole("button", { name: "New key for Nightly job" }).click();
+  const dialog = page.getByRole("dialog", { name: /Nightly job/ });
+  await expect(dialog).toContainText("Stops at once");
+  await expect(dialog).toContainText("Its watches, until you let each go on");
+  await expect(dialog).toContainText("When its access ends");
+  await axe(page, "a new key, before the confirmation");
+  await dialog.getByRole("button", { name: "Take the old key away" }).click();
+  await confirmStepUp(page, "Give an agent a new key");
+  await expect(dialog).toContainText("BCDF-GHJK");
+  await expect(dialog.locator("[data-command]")).toHaveText(
+    new RegExp(`^kelso agent key ${agent.id} --out ~/\\.config/kelso-agent-nightly-job --gateway ${origin()} --gateway-identity kelso-gw:\\w+$`),
+  );
+  await axe(page, "a new key, with the code");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(card).toContainText("waits for its new key");
+  await expect(card.getByRole("button", { name: "New code for Nightly job" })).toBeVisible();
+
+  await go(page, "/watches");
+  const w = page.locator(`[data-id=${watch.id}]`);
+  await expect(w).toContainText("Nightly job");
+  await expect(w.getByTestId("watch-paused")).toContainText("Delete it if you don't");
+  await w.getByRole("button", { name: /go on/ }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "enter its code" })).toBeVisible();
+  expect((await seed({ items: [agent] })).ok()).toBe(true); // the machine has entered the code
+  await w.getByRole("button", { name: /go on/ }).click();
+  await expect(w).toHaveAttribute("data-status", "active");
+});
+
 test("stating that no AI agent uses a sign-in takes a confirmation, and taking it back doesn't", async ({ signedIn: page, mockLog }) => {
   await go(page, "/devices");
   const who = page.locator("[data-id=dev_laptoplaptoplaptoplaptop]").getByTestId("without-agent");

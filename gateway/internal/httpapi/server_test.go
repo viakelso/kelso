@@ -1266,8 +1266,8 @@ func TestConnectionCreationAndOAuthNeedStepUp(t *testing.T) {
 		}
 		return nil
 	}
-	for _, path := range []string{"/v1/admin/connections", "/v1/admin/connections/work-github/oauth"} {
-		body := map[string]any{"connector": "github", "label": "x", "broker_group": "bgr_x"}
+	for _, path := range []string{"/v1/admin/connections", "/v1/admin/connections/" + ids.New(ids.PrefixConnection) + "/oauth"} {
+		body := map[string]any{"connector": "github", "label": "x", "broker_group": testGroup}
 		if r := w.send(w.principal(core.ScopeAdminConnections), http.MethodPost, path, body); r.code != http.StatusUnauthorized ||
 			r.problem()["code"] != string(problem.StepUpRequired) || reached {
 			t.Fatalf("%s without step-up: %d %s", path, r.code, r.body)

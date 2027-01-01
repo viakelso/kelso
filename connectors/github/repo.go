@@ -35,8 +35,9 @@ type Repo struct {
 	ID int64 `json:"id"`
 	// FullName is "owner/name" in lower case, the canonical form of the repo target.
 	FullName string `json:"full_name"`
-	Owner    string `json:"owner"`
-	Name     string `json:"name"`
+	// Owner and Name are in lower case too, as every input takes them (RepoRef).
+	Owner string `json:"owner"`
+	Name  string `json:"name"`
 	// Visibility is public, private or internal; derived from private when GitHub doesn't state it.
 	Visibility    string `json:"visibility"`
 	Archived      bool   `json:"archived,omitempty"`
@@ -50,7 +51,7 @@ type Repo struct {
 }
 
 func projectRepo(r ghRepo) Repo {
-	out := Repo{ID: r.ID, FullName: strings.ToLower(r.FullName), Owner: r.Owner.Login, Name: r.Name, Visibility: r.Visibility, Archived: r.Archived,
+	out := Repo{ID: r.ID, FullName: strings.ToLower(r.FullName), Owner: strings.ToLower(r.Owner.Login), Name: strings.ToLower(r.Name), Visibility: r.Visibility, Archived: r.Archived,
 		Fork: r.Fork, DefaultBranch: r.DefaultBranch, URL: r.HTMLURL, PushedAt: r.PushedAt}
 	if out.Visibility == "" {
 		out.Visibility = "public"

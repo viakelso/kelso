@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"viakelso.com/kelso/pkg/tlog"
 	kelso "viakelso.com/kelso/sdk/go"
@@ -37,6 +38,7 @@ const (
 	KeyFile    = "dpop-key.pem"
 	lockFile   = "tokens.lock"
 	auditLock  = "audit.lock"
+	loginLock  = "login.lock"
 )
 
 // maxFile bounds every state file.
@@ -313,6 +315,24 @@ func (t *TokenFile) Load(context.Context) (*kelso.Tokens, error) {
 		return nil, errors.New("config: tokens.json is not valid JSON")
 	}
 	return &tok, nil
+}
+
+// loginLockWait is how long a command waits for another one that puts a login into the same directory. That one may wait for a person.
+const loginLockWait = 2 * time.Second
+
+// ErrLoginBusy says that another command is putting a login into the directory.
+var ErrLoginBusy = errors.New("config: another command is putting a login into this directory")
+
+// LockLogin takes the directory for a command that puts a login into it, from its look at what is there until configuration, key and
+// tokens are written: without it, two commands could leave the key of one beside the tokens of the other.
+func (s Store) LockLogin(ctx context.Context) (func(), error) {
+	short, cancel := context.WithTimeout(ctx, loginLockWait)
+	defer cancel()
+	unlock, err := Lock(short, s.path(loginLock))
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return nil, ErrLoginBusy
+	}
+	return unlock, err
 }
 
 // Update loads, applies fn and saves under the cross-process lock. fn returning nil removes the file.

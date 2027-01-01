@@ -635,7 +635,8 @@ identity key rotates only with `kelso-gateway identity rotate`.
 
 One runner in the gateway does the work that no request waits for, for every workspace of the install: the audit log
 (numbers, checkpoints, lost entries, [retention](12-audit-log.md#retention-pruning-and-erasure)), watches and their sources, notifications, kept items, connection states, the care
-of keys, the index of memberships, and the removal of whatever has ended.
+of keys, the index of memberships, the end of access to a browser whose lease ran out, and the removal of whatever has
+ended.
 
 - **Which workspaces:** those in `workspace_directory` ([29](29-workspaces-and-teams.md#the-identity-schema)), read again
   every minute and when this gateway makes a workspace. A row whose workspace doesn't exist gets no work, and goes after
@@ -689,6 +690,7 @@ of keys, the index of memberships, and the removal of whatever has ended.
   one that hangs in a gateway that lives on ends when that gateway is restarted.
 - **Accounts nobody can reach** are removed by a job of the home workspace after 30 days in which a gateway ran
   ([29](29-workspaces-and-teams.md#accounts-nobody-can-reach)). `kelso-gateway admin unreachable-accounts` lists the candidates, and the earliest time for each.
+  One that can't be removed is tried again after growing pauses, up to an hour, and doesn't hold up the others.
 - **A managed workspace whose creation or change of policy broke off** is finished by a job of the home workspace, 30 s after
   the request at the earliest. One that keeps failing is tried again after growing pauses, up to an hour, and doesn't hold up
   the others ([37](37-managed-workspaces.md#policy-within-the-ceiling)).

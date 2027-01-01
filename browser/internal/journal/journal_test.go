@@ -726,3 +726,45 @@ func command(s *Session, r cdp.Record) error {
 	_, err := s.Command(r)
 	return err
 }
+
+// At the end of a workspace every line goes, also the lines of a session that ended just now, but nothing while a session
+// still writes.
+func TestTheEndOfTheWorkspaceDeletesEveryLine(t *testing.T) {
+	dir := t.TempDir()
+	j := open(t, dir, clock.NewFake(start))
+	old := begin(t, j, "brs_a")
+	if _, err := old.Command(mouse); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writes := begin(t, j, "brs_b")
+	if err := j.Delete(); err == nil {
+		t.Error("deleted while a session writes")
+	}
+	if got := jsonl(t, dir); len(got) != 2 {
+		t.Errorf("after a refusal: %v", got)
+	}
+	if err := writes.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if got := jsonl(t, dir); len(got) != 0 {
+		t.Errorf("left: %v", got)
+	}
+	if _, err := j.Start("brs_c"); err != nil {
+		t.Errorf("after the end: %v", err)
+	}
+}
+
+func jsonl(t *testing.T, dir string) []string {
+	t.Helper()
+	got, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}

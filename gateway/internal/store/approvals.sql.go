@@ -195,15 +195,21 @@ func (q *Queries) ApprovalDecisions(ctx context.Context, workspaceID string, app
 }
 
 const approvalDueExpiry = `-- name: ApprovalDueExpiry :many
-SELECT id FROM approvals
-WHERE workspace_id = $1 AND status IN ('pending', 'approved') AND expires_at <= $2
-ORDER BY expires_at
-LIMIT $3
+SELECT o.id FROM approvals o
+WHERE o.workspace_id = $1 AND o.status IN ('pending', 'approved') AND o.expires_at <= $2
+  AND ($3::text = '' OR (o.expires_at, o.id) > (SELECT a.expires_at, a.id FROM approvals a WHERE a.workspace_id = $1 AND a.id = $3))
+ORDER BY o.expires_at, o.id
+LIMIT $4
 `
 
-// Open approvals past their expiry (sweeps).
-func (q *Queries) ApprovalDueExpiry(ctx context.Context, workspaceID string, now time.Time, lim int32) ([]string, error) {
-	rows, err := q.db.Query(ctx, approvalDueExpiry, workspaceID, now, lim)
+// Open approvals past their expiry (sweeps), the oldest first and from one on, so that one that can't be ended isn't read again and again.
+func (q *Queries) ApprovalDueExpiry(ctx context.Context, workspaceID string, now time.Time, after string, lim int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, approvalDueExpiry,
+		workspaceID,
+		now,
+		after,
+		lim,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1255,11 +1261,12 @@ func (q *Queries) ApprovalUserState(ctx context.Context, workspaceID string, use
 }
 
 const approvalsFromBefore = `-- name: ApprovalsFromBefore :many
-SELECT id, managed_epoch < $1::bigint AS stopped FROM approvals
-WHERE workspace_id = $2 AND status IN ('pending', 'approved') AND expires_at > $3
-  AND (managed_epoch < $1 OR managed_narrowings < $4::bigint)
-ORDER BY expires_at
-LIMIT $5
+SELECT o.id, o.managed_epoch < $1::bigint AS stopped FROM approvals o
+WHERE o.workspace_id = $2 AND o.status IN ('pending', 'approved') AND o.expires_at > $3
+  AND (o.managed_epoch < $1 OR o.managed_narrowings < $4::bigint)
+  AND ($5::text = '' OR (o.expires_at, o.id) > (SELECT a.expires_at, a.id FROM approvals a WHERE a.workspace_id = $2 AND a.id = $5))
+ORDER BY o.expires_at, o.id
+LIMIT $6
 `
 
 type ApprovalsFromBeforeParams struct {
@@ -1267,6 +1274,7 @@ type ApprovalsFromBeforeParams struct {
 	WorkspaceID string
 	Now         time.Time
 	Narrowings  int64
+	After       string
 	Lim         int32
 }
 
@@ -1276,13 +1284,14 @@ type ApprovalsFromBeforeRow struct {
 }
 
 // Open approvals asked for before the app's or the workspace's last stop, or before something was last taken out of the
-// app's ceiling (37 The ceiling and the stop). One past its expiry is left to the expiry.
+// app's ceiling (37 The ceiling and the stop), from one on. One past its expiry is left to the expiry.
 func (q *Queries) ApprovalsFromBefore(ctx context.Context, arg ApprovalsFromBeforeParams) ([]ApprovalsFromBeforeRow, error) {
 	rows, err := q.db.Query(ctx, approvalsFromBefore,
 		arg.Stops,
 		arg.WorkspaceID,
 		arg.Now,
 		arg.Narrowings,
+		arg.After,
 		arg.Lim,
 	)
 	if err != nil {

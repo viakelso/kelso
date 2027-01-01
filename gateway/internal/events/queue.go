@@ -66,6 +66,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/aead"
@@ -184,6 +185,9 @@ type Queue struct {
 	cfg QueueConfig
 	lim QueueLimits
 	hub *waitHub
+
+	expiring jobs.Rows // the first part of Sweep
+	page     int32     // subscriptions that it reads at once
 
 	mu        sync.Mutex
 	polls     map[core.OwnerKey]int // open long-polls per owner
@@ -316,7 +320,7 @@ func NewQueue(cfg QueueConfig) (*Queue, error) {
 	if l.MaxPageBytes <= 0 {
 		l.MaxPageBytes = MaxPageBytes
 	}
-	return &Queue{cfg: cfg, lim: l, hub: newWaitHub(), polls: map[core.OwnerKey]int{},
+	return &Queue{cfg: cfg, lim: l, page: sweepBatch, hub: newWaitHub(), polls: map[core.OwnerKey]int{},
 		pollsWsp: map[core.WorkspaceID]int{}, streams: map[core.OwnerKey]int{},
 		ackAudits: map[core.SubscriptionID]ackAudit{}}, nil
 }

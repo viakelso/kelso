@@ -426,6 +426,22 @@ func (p *profiles) expireChildAccess() {
 	}
 }
 
+// Two commands at once could leave the key or the record of one login beside the tokens of the other.
+func TestOneCommandAtATimeGivesAChildItsLogin(t *testing.T) {
+	p := newProfiles(t)
+	p.childSetup()
+	unlock, err := (config.Store{Dir: p.dir("acme-ro")}).LockLogin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.fails(p.term("", "profile", "init", "acme-ro"), "conflict", 1)
+	if n := len(p.g.Policy.Agents) + len(p.g.Sessions); n != 0 {
+		t.Errorf("it made %d things at the gateway", n)
+	}
+	unlock()
+	p.ok(p.term("", "profile", "init", "acme-ro"))
+}
+
 func TestChildProfileSessions(t *testing.T) {
 	p := newProfiles(t)
 	p.childSetup()

@@ -64,6 +64,7 @@ message HostFrame {
     ViewResult view = 5;
     Events events = 6;
     Refused refused = 7;
+    ProfilesDeleted profiles_deleted = 8;
   }
 }
 
@@ -77,6 +78,7 @@ message GatewayFrame {
     EventsStored events_stored = 6;
     Open open = 7;
     Settings settings = 8; // the answer to Hello: the first frame, and only the first
+    DeleteProfiles delete_profiles = 9;
   }
 }
 
@@ -146,6 +148,47 @@ enum Failure {
   FAILURE_START = 4; // the browser doesn't start
   FAILURE_NUMBER = 5; // not the number the host has reached
   FAILURE_UNKNOWN = 6; // no such viewer or profile, or it has ended
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The end of a workspace
+// ---------------------------------------------------------------------------------------------------------------
+
+// DeleteProfiles is the order, in the final step of the deletion of the worker's workspace, to delete everything the
+// worker has of it: every browser ends, then the profiles' data, their wanted states and the journal, also the lines of
+// sessions that ended long ago, go. Nothing else deletes the journal early. The worker keeps one line of its own: the
+// workspace, the order, the time and how many profiles went. It answers with ProfilesDeleted, also when it had nothing,
+// and does it all again when the order comes again.
+message DeleteProfiles {
+  // Names the order on this connection; the answer carries it, and goes only to this connection. An order whose
+  // connection ended before the worker began it isn't begun; one that was begun goes on to its end, and the next order
+  // gets its own answer.
+  uint64 request_id = 1;
+  // For the line that the worker keeps: the workspace and the number of its deletion.
+  string workspace_id = 2;
+  uint64 deletion = 3;
+}
+
+// ProfilesDeleted answers DeleteProfiles. Without failed, nothing of the workspace is left on the worker but its line.
+// Otherwise the parts in failed may still be there, and the gateway gives the order again.
+message ProfilesDeleted {
+  // With workspace_id and deletion, those of the order that it answers: the gateway takes only an answer whose three match
+  // what it asked, on the connection on which it asked.
+  uint64 request_id = 1;
+  // How many profiles went: those the worker knew and those whose data it found.
+  uint32 profiles = 2;
+  repeated Part failed = 3;
+
+  enum Part {
+    PART_UNSPECIFIED = 0;
+    PART_BROWSER = 1; // a browser doesn't end, so nothing was deleted
+    PART_DATA = 2; // the data of a profile
+    PART_RECORD = 3; // the wanted states
+    PART_JOURNAL = 4;
+  }
+
+  string workspace_id = 4;
+  uint64 deletion = 5;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

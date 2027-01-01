@@ -159,7 +159,8 @@ func isAdmin(p core.Principal) bool { return p.HasScope(core.ScopeAdminConnectio
 
 // userSelf reports whether p is a user acting as themself in a web session (no app, no agent). Such a user sees,
 // pauses and deletes every watch rooted at them, whichever of their apps or agents created it, without
-// events:watch, which a member's web session doesn't hold; creating, changing and resuming a watch still take it.
+// events:watch, which a member's web session doesn't hold; creating, changing and resuming a watch still take it, but for one
+// from before an agent's new key, which only this user can let go on (heir).
 func userSelf(p core.Principal) bool {
 	return p.Kind == ids.KindUser && p.ID == p.Root() && p.App == "" && p.WebSession != ""
 }
@@ -1165,7 +1166,7 @@ func afterReset(ctx context.Context, q *store.Queries, row store.Watch) error {
 	return err
 }
 
-// change writes what an update or a resume makes of a watch, unless it is from before a reset.
+// change writes what an update or a resume makes of a watch, unless it is from before a reset and its person didn't say so.
 func change(ctx context.Context, q *store.Queries, to store.WatchUpdateParams) error {
 	n, err := q.WatchUpdate(ctx, to)
 	if err == nil && n == 0 {
@@ -1174,9 +1175,71 @@ func change(ctx context.Context, q *store.Queries, to store.WatchUpdateParams) e
 	return err
 }
 
-// Resume implements core.WatchService: the owner resumes a paused watch. Consent and policy are evaluated again
-// for the caller (only allow resumes), and the watch takes the source of its key again.
+var (
+	errHeirWaits = kelso.New(problem.Conflict, "the agent waits for its new key: enter its code on its machine first")
+	errNoHeir    = kelso.New(problem.Conflict, "the agent has no login of its own any more that could go on with this watch: delete it, or "+
+		"let the agent make a new one")
+)
+
+// heir is the access that goes on with a watch from before a reset once the person p says so in their web session: one of the same
+// agent, with its new key, that reaches the connection. nil: the watch isn't such a one, or p isn't its person.
+func (s *Watches) heir(ctx context.Context, p core.Principal, id core.WatchID) (*core.Principal, error) {
+	if !userSelf(p) {
+		return nil, nil
+	}
+	var row store.Watch
+	var was core.Principal
+	var fams []store.ListAgentAccessFamiliesRow
+	before := false
+	if err := s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) (err error) {
+		if row, err = s.load(ctx, q, p, id, true, false); err != nil || row.RootPrincipalID != string(p.ID) {
+			return err
+		}
+		if before, err = q.WatchFromBeforeAReset(ctx, row.WorkspaceID, row.ID); err != nil || !before {
+			return err
+		}
+		if err := json.Unmarshal(row.Principal, &was); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		fams, err = q.ListAgentAccessFamilies(ctx, row.WorkspaceID, string(was.ID))
+		return err
+	}); err != nil || !before {
+		return nil, err
+	}
+	refused := errNoHeir
+	for _, f := range fams {
+		if f.ParentFamilyID != nil {
+			continue
+		}
+		if f.AwaitsKey {
+			refused = errHeirWaits
+			continue
+		}
+		now, err := s.cfg.Standing(ctx, p.Workspace, core.FamilyID(f.ID))
+		if err := unanswered(err); err != nil {
+			return nil, err
+		}
+		if err != nil || mayOwn(now) != nil || ownerOf(now) != ownerOf(was) {
+			continue
+		}
+		if _, err := s.cfg.Catalog.Connection(ctx, now, row.ConnectionID); err == nil {
+			return &now, nil
+		}
+	}
+	return nil, refused
+}
+
+// Resume implements core.WatchService: the owner resumes a paused watch, or a person one of their agent's from before its new key.
+// Consent and policy are evaluated again for the owner (only allow resumes), and the watch takes the source of its key again.
 func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID) (core.Watch, error) {
+	caller := p
+	heir, err := s.heir(ctx, p, id)
+	if err != nil {
+		return core.Watch{}, err
+	}
+	if heir != nil {
+		p = *heir
+	}
 	if err := mayOwn(p); err != nil {
 		return core.Watch{}, err
 	}
@@ -1192,7 +1255,7 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 		return r.Status == string(core.WatchActive) && r.ManagedEpoch == p.ManagedEpoch
 	}
 	if goesOn(cur) {
-		return s.Get(ctx, p, id)
+		return s.Get(ctx, caller, id)
 	}
 	args, err := decodeArgs(cur.Args)
 	if err != nil {
@@ -1208,14 +1271,16 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 		if row, err = s.load(ctx, q, p, id, false, true); err != nil || goesOn(row) {
 			return err
 		}
-		if err := afterReset(ctx, q, row); err != nil {
-			return err
+		if heir == nil {
+			if err := afterReset(ctx, q, row); err != nil {
+				return err
+			}
 		}
 		if err := subscriptionOwned(ctx, q, p.Workspace, core.SubscriptionID(cur.SubscriptionID), ownerOf(p)); err != nil {
 			return err
 		}
 		resumed = true
-		return s.resume(ctx, q, p.Workspace, row, p, pl)
+		return s.resume(ctx, q, p.Workspace, row, p, pl, string(caller.ID), heir != nil)
 	})
 	if err != nil {
 		return core.Watch{}, err
@@ -1227,11 +1292,13 @@ func (s *Watches) Resume(ctx context.Context, p core.Principal, id core.WatchID)
 		s.recheck(ctx, p.Workspace, id, pl.under)
 		s.syncSources(ctx, p.Workspace)
 	}
-	return s.Get(ctx, p, id)
+	return s.Get(ctx, caller, id)
 }
 
-// resume makes a paused watch active again on the source of its key, in q's transaction.
-func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, row store.Watch, p core.Principal, pl plan) error {
+// resume makes a paused watch active again for p on the source of its key, in q's transaction, because by said so ("": the policy);
+// person: they are the one of a watch from before a reset.
+func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, row store.Watch, p core.Principal, pl plan, by string,
+	person bool) error {
 	src, err := s.source(ctx, q, p, pl, core.WatchID(row.ID))
 	if err != nil {
 		return err
@@ -1240,7 +1307,8 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 	if err := change(ctx, q, store.WatchUpdateParams{Events: row.Events, SubscriptionID: row.SubscriptionID, SourceID: string(src.ID),
 		CapS: int32(pl.capS), MaxLatencyS: int32(pl.maxLatS), //nolint:gosec // 30..900, 0..900 (watchCap)
 		Principal: snapshot(p), PolicyDecision: decisionJSON(pl.decision),
-		PolicyVersion: pl.under, ManagedEpoch: p.ManagedEpoch, Anew: true, Now: now, WorkspaceID: string(wsp), ID: row.ID}); err != nil {
+		PolicyVersion: pl.under, ManagedEpoch: p.ManagedEpoch, Anew: true, Now: now, WorkspaceID: string(wsp), ID: row.ID,
+		ByItsPerson: person}); err != nil {
 		return err
 	}
 	if err := q.WatchSetStatus(ctx, store.WatchSetStatusParams{Status: string(core.WatchActive), Now: now,
@@ -1259,9 +1327,12 @@ func (s *Watches) resume(ctx context.Context, q *store.Queries, wsp core.Workspa
 	if err := q.SubWake(ctx, string(wsp), row.SubscriptionID); err != nil {
 		return err
 	}
-	return s.audit(ctx, q, wsp, core.EventWatchResumed, now, map[string]any{"watch": row.ID,
-		"connection": row.ConnectionID, "watch_kind": row.Kind, "source": string(src.ID), "chain": row.Chain,
-		"client": row.Client, "decision": decisionFields(pl.decision)})
+	f := map[string]any{"watch": row.ID, "connection": row.ConnectionID, "watch_kind": row.Kind, "source": string(src.ID),
+		"chain": row.Chain, "client": row.Client, "decision": decisionFields(pl.decision)}
+	if by != "" {
+		f["by"] = by
+	}
+	return s.audit(ctx, q, wsp, core.EventWatchResumed, now, f)
 }
 
 // Delete implements core.WatchService: the owner, or an admin, deletes a watch; its source goes when no active

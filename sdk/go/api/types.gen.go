@@ -5566,7 +5566,7 @@ type BrokerManagementMode string
 
 // BrokerMove defines model for BrokerMove.
 type BrokerMove struct {
-	// Group The target group
+	// Group The id of the target group (bgr_…). A name is refused.
 	Group string `json:"group"`
 }
 
@@ -6659,6 +6659,7 @@ type ConnectionConfirmationProof struct {
 
 // ConnectionCreate defines model for ConnectionCreate.
 type ConnectionCreate struct {
+	// BrokerGroup The id of the broker group (bgr_…). A name is refused.
 	BrokerGroup string `json:"broker_group"`
 
 	// Ceiling The broker ceiling (api/cddl/broker-local.cddl).
@@ -9496,6 +9497,9 @@ type SignedInDevice struct {
 	// AppName Agents: the name of the app that registered it for the user. Absent when no app did. Display-escaped.
 	AppName *string `json:"app_name,omitempty"`
 
+	// AwaitsKey Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
 	// Bundles Agents: the access bundles it was authorized from, as far as the page or the command line said so.
 	Bundles  *[]NamedRef `json:"bundles,omitempty"`
 	ClientId *string     `json:"client_id,omitempty"`
@@ -10036,7 +10040,7 @@ type WatchStatus string
 type WatchCreate struct {
 	Args *JSONObject `json:"args,omitempty"`
 
-	// Connection Connection id (con_…) or label.
+	// Connection Connection id (con_…) or label. In a change set only the id.
 	Connection string   `json:"connection"`
 	Events     []string `json:"events"`
 	Kind       string   `json:"kind"`
@@ -10280,6 +10284,9 @@ type BundlePath = string
 
 // ConnectSessionPath defines model for ConnectSessionPath.
 type ConnectSessionPath = string
+
+// ConnectionIdPath defines model for ConnectionIdPath.
+type ConnectionIdPath = string
 
 // ConnectionPath defines model for ConnectionPath.
 type ConnectionPath = string
