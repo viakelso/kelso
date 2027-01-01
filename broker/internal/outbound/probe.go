@@ -3,13 +3,16 @@ package outbound
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -197,6 +200,9 @@ func (o *Outbound) probeStream(ctx context.Context, req state.ProbeRequest) erro
 func (o *Outbound) probeSend(ctx context.Context, req state.ProbeRequest, method string, t netguard.Target, rb io.Reader,
 	contentType string) ([]byte, [][]byte, error) {
 	if err := o.checkHost(ctx, t); err != nil {
+		if req.StagedInput {
+			return nil, nil, &state.ProbeFailure{Code: "server_unreachable", Class: "unavailable"}
+		}
 		return nil, nil, ErrProbe
 	}
 	if !slices.Contains(manifest.Methods, method) {
@@ -219,12 +225,32 @@ func (o *Outbound) probeSend(ctx context.Context, req state.ProbeRequest, method
 	client := &http.Client{Transport: o.transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return netguard.ErrRedirect
 	}}
+	var sent atomic.Bool
+	if req.StagedInput {
+		hr = hr.WithContext(httptrace.WithClientTrace(hr.Context(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }}))
+	}
 	resp, err := client.Do(hr)
 	if err != nil {
+		if req.StagedInput {
+			code := "server_unreachable"
+			class := "unavailable"
+			var cert *tls.CertificateVerificationError
+			if errors.As(err, &cert) {
+				code = "certificate_invalid"
+				class = "configuration"
+			}
+			return nil, injected, &state.ProbeFailure{Code: code, Class: class, Sent: sent.Load()}
+		}
 		return nil, injected, ErrProbe
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if req.StagedInput && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		return nil, injected, &state.ProbeFailure{Code: "credentials_rejected", Class: "rejected", Sent: true}
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxProbeResponse+1))
+	if req.StagedInput && (err != nil || resp.StatusCode >= 500) {
+		return nil, injected, &state.ProbeFailure{Code: "probe_failed", Class: "unavailable", Sent: true}
+	}
 	if err != nil || len(body) > MaxProbeResponse || resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, injected, ErrProbe
 	}

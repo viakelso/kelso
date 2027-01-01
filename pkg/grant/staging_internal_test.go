@@ -26,7 +26,7 @@ func TestStagingGrantsRequireTheirVersionedBindingAndGeneration(t *testing.T) {
 				if a.SH == nil {
 					a.SH = make([]byte, 32)
 				} else {
-					a.SH = nil
+					a.SH = make([]byte, 31)
 				}
 			}} {
 				changed := g
@@ -36,5 +36,21 @@ func TestStagingGrantsRequireTheirVersionedBindingAndGeneration(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSealedStageGrantNeedsTheBodyBindingButNoOAuthState(t *testing.T) {
+	g := sampleGrant()
+	g.Act = Action{K: ActionCredential, Op: OpStagingStage, Slot: "default", Gen: 1, StagingHash: make([]byte, 32)}
+	if err := Validate(g); err != nil {
+		t.Fatal(err)
+	}
+	g.Act.StagingHash = nil
+	if err := Validate(g); err == nil {
+		t.Fatal("sealed stage without its digest accepted")
+	}
+	g.Act.Op = "oauth.complete"
+	if err := Validate(g); err == nil {
+		t.Fatal("ordinary OAuth accepted without its state hash")
 	}
 }

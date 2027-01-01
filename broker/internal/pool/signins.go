@@ -13,7 +13,7 @@ import (
 	"viakelso.com/kelso/pkg/netguard"
 )
 
-// SignIns describes only the enrolled product's OAuth authorizations, without opening any app secret.
+// SignIns describes the enrolled product's authorizations, without opening any app secret.
 func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, error) {
 	list, err := o.s.r.HostList()
 	if err != nil {
@@ -41,12 +41,20 @@ func (o AppsOf) SignIns(manifests []manifest.Manifest) (*brokerv1.SignInOffers, 
 			return nil, ErrInvalid
 		}
 		for _, v := range m.Auth.Variants {
+			if m.ID == "telegram" && v.ID == "bot_token" && v.Kind == manifest.AuthPath {
+				row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Method: "sealed", Reason: "staging_unsupported"}
+				if known && state.StagedInputAuthorization(m, v.ID) {
+					row.Reason = ""
+				}
+				out.Offers = append(out.Offers, row)
+				continue
+			}
 			if v.Kind != manifest.AuthOAuth2 || v.OAuth == nil {
 				continue
 			}
 			fence, fenceErr := signInFence(m, v.OAuth.TokenURL)
 			needsServers := fenceErr == nil && app.ClientID != "" && state.CheckServers(manifest.Manifest{}, brokerlocal.ConnectionRecord{Fence: fence}, app.meta()) != nil
-			row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Reason: "no_oauth_app"}
+			row := &brokerv1.SignInOffer{Connector: m.ID, Major: uint32(version.Major), Authorization: v.ID, Method: "oauth2", Reason: "no_oauth_app"}
 			usable := known && fenceErr == nil && app.ClientID != "" && manifest.TokenURLListed(m, v.OAuth.TokenURL) && manifest.OAuthInFence(v.OAuth, fence)
 			if m.RateShare != nil && m.RateShare.By == manifest.RateShareApp {
 				usable = false

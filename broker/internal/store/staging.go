@@ -62,6 +62,7 @@ type StagePolicy func(*Tx, brokerlocal.ConnectionRecord, bool) (brokerlocal.Conn
 
 type stagePending struct {
 	Account StageAccount `cbor:"account"`
+	Input   *stageInput  `cbor:"input,omitempty"`
 
 	Binding       StageBinding `cbor:"binding"`
 	BeginDeadline int64        `cbor:"begin_deadline"`
@@ -301,7 +302,7 @@ func (t *Tx) EndStage(session string, generation uint64, code string) (StageOutc
 		code = "cancelled"
 	}
 	switch code {
-	case "cancelled", "expired", "superseded", "access_ended", "other_account", "already_connected", "account_busy", "account_limited", "binding_mismatch", "exchange_lost", "oauth_failed", "probe_failed", "oauth_failed:configuration", "oauth_failed:unavailable", "oauth_failed:rejected", "probe_failed:configuration", "probe_failed:unavailable", "probe_failed:rejected":
+	case "cancelled", "expired", "superseded", "access_ended", "other_account", "already_connected", "account_busy", "account_limited", "binding_mismatch", "exchange_lost", "oauth_failed", "probe_failed", "oauth_failed:configuration", "oauth_failed:unavailable", "oauth_failed:rejected", "probe_failed:configuration", "probe_failed:unavailable", "probe_failed:rejected", "tries_exhausted":
 	default:
 		return out, ErrInvalid
 	}
@@ -317,8 +318,11 @@ func (t *Tx) EndStage(session string, generation uint64, code string) (StageOutc
 	}
 	out.Status = "dropped"
 	out.Code = code
-	if code == "expired" {
+	switch code {
+	case "expired":
 		out.Status = "expired"
+	case "tries_exhausted":
+		out.Status = "failed"
 	}
 	if err := t.tx.Bucket(bucketStaging).Delete([]byte(session)); err != nil {
 		return out, err

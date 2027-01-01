@@ -18,6 +18,10 @@ import (
 
 // BeginStaging fixes the binding and generation before the provider sees an authorization request.
 func (s *State) BeginStaging(binding store.StageBinding) (out store.StageOutcome, created bool, err error) {
+	return s.beginStaging(binding, 10*time.Minute)
+}
+
+func (s *State) beginStaging(binding store.StageBinding, ttl time.Duration) (out store.StageOutcome, created bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.st.TakesOrders() || s.st.ManagingApp() == "" {
@@ -38,7 +42,7 @@ func (s *State) BeginStaging(binding store.StageBinding) (out store.StageOutcome
 			}
 		}
 		created = !exists
-		out, err = tx.BeginStage(binding, s.now().Add(10*time.Minute).UnixMilli())
+		out, err = tx.BeginStage(binding, s.now().Add(ttl).UnixMilli())
 		return err
 	})
 	return
@@ -107,7 +111,7 @@ func (s *State) StageCredential(ctx context.Context, binding store.StageBinding,
 	if !ok {
 		return s.EndStaging(ctx, binding, generation, "access_ended")
 	}
-	if c.Kind != store.KindOAuth2 || c.Connection != binding.Connection || c.Slot != binding.Slot || !slices.Equal(c.Destination, s.Destination(rec)) {
+	if c.Kind != store.KindOAuth2 && c.Kind != store.KindToken || c.Connection != binding.Connection || c.Slot != binding.Slot || !slices.Equal(c.Destination, s.Destination(rec)) {
 		return store.StageOutcome{}, destinationChanged()
 	}
 	mf, ok := s.ms.Get(rec.Connector, rec.Major)
@@ -116,8 +120,14 @@ func (s *State) StageCredential(ctx context.Context, binding store.StageBinding,
 	}
 	cred := store.Credential{Connection: rec.ID, Slot: binding.Slot, Kind: c.Kind, Secret: store.NewSecret(c.Secret), Scopes: slices.Clone(c.Scopes), Servers: rec.Servers(binding.Slot, s.files(rec)), Generation: generation, ExpiresAt: c.ExpiresAt, ClientID: c.ClientID, Variant: c.Variant, App: c.App}
 	defer cred.Secret.Clear()
-	acct, err := s.prober.Probe(ctx, ProbeRequest{Record: rec, Manifest: mf.Manifest, Slot: binding.Slot, Credential: cred})
+	acct, err := s.prober.Probe(ctx, ProbeRequest{Record: rec, Manifest: mf.Manifest, Slot: binding.Slot, Credential: cred, StagedInput: c.Kind == store.KindToken})
 	if err != nil {
+		if c.Kind == store.KindToken {
+			if _, ok := errors.AsType[*ProbeFailure](err); ok {
+				return store.StageOutcome{}, err
+			}
+			return store.StageOutcome{}, &ProbeFailure{Code: "probe_failed", Class: "rejected", Sent: true}
+		}
 		return store.StageOutcome{}, probeRefusal(err)
 	}
 	if !grant.AccountIDOK(acct.ID) || stageAccountLeaks(acct, injected) {
@@ -131,15 +141,18 @@ func (s *State) StageCredential(ctx context.Context, binding store.StageBinding,
 		return store.StageOutcome{}, err
 	}
 	var said *bool
-	if len(mf.Manifest.Account.StableID) > 0 || mf.Manifest.Account.Steady == manifest.SteadySignIn {
+	if c.Kind == store.KindOAuth2 && (len(mf.Manifest.Account.StableID) > 0 || mf.Manifest.Account.Steady == manifest.SteadySignIn) {
 		yes := true
 		said = &yes
 	}
 	requested := rec.Ceiling
 	cred.Identity = &store.CredentialIdentity{RequestedCeiling: &requested, ID: acct.ID, Label: stageLabel(acct.Label), Host: store.FenceInstance(rec.Fence), Steady: mf.Manifest.Account.IsSteady(acct.Kind, said), Earlier: acct.Earlier, ActsAs: acct.ActsAs, ActsAsFixed: acct.ActsAsFixed}
-	if c.Consent != nil && c.App != nil {
+	if c.Consent != nil {
 		one := *c.Consent
-		one.App, one.Account, one.At = *c.App, acct.ID, s.now().UnixMilli()
+		if c.App != nil {
+			one.App = *c.App
+		}
+		one.Account, one.At = acct.ID, s.now().UnixMilli()
 		cred.Consents = []store.Consent{one}
 	}
 	s.mu.Lock()
