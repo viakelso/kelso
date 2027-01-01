@@ -42,6 +42,7 @@ const en = {
   resumeApp: "The app resumes it once it may again.",
   resumeYou: "Let it go on if you know it. Delete it if you don't.",
   resumeRule: "It goes on by itself once its person states on Devices, or an admin on the app's page, that no AI agent or model is behind it.",
+  resumeRuleAgent: "It stays paused as long as the service has this rule. Nobody can state for an agent that no AI agent is behind it.",
   resumeRoom: "It goes on by itself once there is room: delete a watch on the connection that you don't need, or accept a longer latency on one.",
   resumePerson: "The person whose agent it is lets it go on, or an owner or admin if it is the workspace's.",
   goOn: "Let it go on",

@@ -250,7 +250,9 @@ source-record = {
     says `broker_outdated` until the broker is updated. A source that such a broker already has goes on.
   - A watch whose source has failed for a day because of the rule is paused with `provider_rule`, not `source_failing`. Such a
     watch goes on by itself once its person, or an admin for an app, states that no agent is behind it; if it finds no room, it waits
-    for that (`no_room`).
+    for that (`no_room`). Nobody can state it of an agent, so the watch of an agent, also of one of the
+    [workspace](05-identity-and-tokens.md#agents-of-the-workspace), stays paused while the rule holds. An owner or admin who lets a watch of the
+    workspace's agent go on does so for the agent: the watch still reads for an agent's use, though they do it in a web session.
   - If a rule goes from a manifest again, sources that were split stay so, until their watches end or are resumed.
 - **The ceiling applies.** A source is accepted only if the connection's ceiling allows the kind's read op for its
   root principal (access, ops glob, root principals), so a gateway can't make the broker poll more than the local

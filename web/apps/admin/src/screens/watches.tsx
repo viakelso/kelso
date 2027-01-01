@@ -233,7 +233,7 @@ function WatchEntry({ w, names, onPause, onGoOn, onDelete, busy }: { w: Watch; n
         ) : null}
         {w.status === "paused" ? (
           <p className="text-muted-foreground" data-testid="watch-paused">
-            {t.paused(w.paused_reason ? t.pausedReasons[w.paused_reason] : t.noReason)} {w.paused_reason === "provider_rule" ? t.resumeRule : w.paused_reason === "no_room" ? t.resumeRoom : mine ? t.resumeYou : reset ? t.resumePerson : w.app ? t.resumeApp : t.resumeCli}
+            {t.paused(w.paused_reason ? t.pausedReasons[w.paused_reason] : t.noReason)} {w.paused_reason === "provider_rule" ? (w.owner.startsWith("agt_") ? t.resumeRuleAgent : t.resumeRule) : w.paused_reason === "no_room" ? t.resumeRoom : mine ? t.resumeYou : reset ? t.resumePerson : w.app ? t.resumeApp : t.resumeCli}
           </p>
         ) : null}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">

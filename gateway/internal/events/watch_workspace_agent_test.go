@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -112,5 +113,34 @@ func TestAnAdminLetsTheWatchOfAWorkspaceAgentGoOn(t *testing.T) {
 	}
 	if es := w.audited(core.EventWatchResumed); len(es) != 1 || es[0].Fields["by"] != string(admin.ID) {
 		t.Errorf("audited %+v", es)
+	}
+}
+
+// Whoever lets the watch of a workspace's agent go on doesn't lend it their own use: a web session is without an agent, the watch never is.
+// So a rule of the service about agents holds for it, and no owner or admin gets it past that.
+func TestTheWatchOfAWorkspaceAgentReadsForAnAgent(t *testing.T) {
+	w := newWorld(t)
+	w.ruled(time.Hour)
+	w.activate(1)
+	agent := w.workspaceAgent()
+	wt := w.mustCreate(agent, w.subscription(agent, "full"), project42, "issue.updated")
+	w.reset(agent)
+	w.round()
+	next := agent
+	w.login(&next)
+	admin := w.user(w.newUser(), "")
+	admin.ClientID, admin.WebSession = "", "web_test"
+	admin.Scopes = []string{core.ScopeEventsRead, core.ScopeAdminUsers, core.ScopeAdminConnections}
+	got, err := w.watches.Resume(w.ctx, admin, wt.ID)
+	if err != nil || got.Use != core.UseAgent || w.source(got.Source).WithoutAgent {
+		t.Fatalf("let go on by an admin: %+v, %v", got, err)
+	}
+	w.reset(next)
+	w.round()
+	last := next
+	w.login(&last)
+	w.clock.Advance(time.Hour)
+	if _, err := w.watches.Resume(w.ctx, admin, wt.ID); codeOf(err) != problem.ProviderRule {
+		t.Errorf("once the rule holds: %v", err)
 	}
 }
