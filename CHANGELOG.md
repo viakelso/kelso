@@ -537,7 +537,9 @@ This will be the first public release. **There is no upgrade path from an instal
   from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
   connected there.
 - The host of a broker pool enters OAuth apps with `kelso-broker pool oauth-app`: its own, for the managing apps that it allows, or one
-  that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool.
+  that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool. When such a sign-in
+  fails because of the app, people are told that it is for the host (`host_oauth_app`), not to enter one:
+  after the sign-in, on the connection's page, in the health report and by a refused call. The host's log says what is wrong with which app.
 
 ### Operating it
 

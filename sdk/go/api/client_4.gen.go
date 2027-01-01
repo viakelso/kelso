@@ -3993,7 +3993,8 @@ func (r ResumeWatchResponse) StatusCode() int {
 // access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
 // the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
 // refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
-// oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+// oauth_code_rejected or endpoint_unreachable, or host_oauth_app, when an app manages the workspace and its broker pool's
+// host has to look at the OAuth app; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
 // rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
 // maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
 //

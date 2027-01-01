@@ -206,6 +206,31 @@ func TestManagedWorkspaceIsMade(t *testing.T) {
 	}
 }
 
+// The gateway as it is assembled knows which workspace an app manages: there an OAuth app is for the host of the broker pool. Its
+// own workspace is nobody's.
+func TestTheHostsAppInAManagedWorkspace(t *testing.T) {
+	home, _, _ := newSides(t)
+	p := newProduct(t, home)
+	var w struct{ ID string }
+	if a := p.send(p.token("m1"), http.MethodPost, "/v1/managed-workspaces", `{"external_id":"c-1"}`); a.code != http.StatusAccepted || json.Unmarshal(a.body, &w) != nil {
+		t.Fatalf("%d %s", a.code, a.body)
+	}
+	fix := team.New(t, home.db)
+	for _, wsp := range []string{w.ID, string(home.cfg.Workspace)} {
+		fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, wsp)
+		for con, source := range map[string]string{"con_oauth": "oauth", "con_pasted": "pasted"} {
+			fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, status, origin)
+				VALUES ($1, $2, $2, 'github', 1, 'bgr_a', 'active', 'tunnel')`, wsp, con)
+			fix.Exec(`INSERT INTO connection_activity (workspace_id, connection_id, credential_source) VALUES ($1, $2, $3)`, wsp, con, source)
+		}
+		for con, want := range map[core.ConnectionID]bool{"con_oauth": wsp == w.ID, "con_pasted": false} {
+			if got := home.admin.HostsApp(t.Context(), core.WorkspaceID(wsp), con); got != want {
+				t.Errorf("managed %v, %s: %v", wsp == w.ID, con, got)
+			}
+		}
+	}
+}
+
 // An app suspends, deletes and restores its workspace through the API, with the real deletion behind it. It takes back only
 // what it did itself, and of a deleted workspace the proof is left, without the app's own name for the customer.
 func TestManagedWorkspaceIsDeleted(t *testing.T) {

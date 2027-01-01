@@ -6615,7 +6615,7 @@ type Connection struct {
 	Health          ConnectionHealth `json:"health"`
 	HealthCheckedAt *Time            `json:"health_checked_at,omitempty"`
 
-	// HealthCode The refusal or problem code of the last check when it failed; absent when health is ok or unknown.
+	// HealthCode The refusal or problem code of the last check when it failed; absent when health is ok or unknown. host_oauth_app stands for a refusal of the OAuth app in a workspace that an app manages.
 	HealthCode *string `json:"health_code,omitempty"`
 	Id         string  `json:"id"`
 

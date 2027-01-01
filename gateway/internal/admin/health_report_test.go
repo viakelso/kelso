@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -238,6 +239,64 @@ func TestHealthSignInExpiredHelp(t *testing.T) {
 	// A connector whose guide says nothing about it gets no help.
 	if guideHelp("slack")[grant.RefusalOAuthRefreshRejected].Text != "" {
 		t.Fatal("slack help")
+	}
+}
+
+// In a workspace that an app manages, nobody can enter the OAuth app, so no command to do so is offered.
+func TestHealthOfTheHostsApp(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	checked := now.Add(-time.Minute)
+	brk, acct := "brk_a", "1234"
+	for _, code := range []string{grant.RefusalOAuthClientRejected, grant.RefusalCredentialMoved} {
+		for _, managed := range []bool{false, true} {
+			r := report(healthInput{now: now, online: true, oauth: true, managed: managed, help: guideHelp("github"),
+				conn: store.Connection{ID: "con_a", Label: "work", Connector: "github", Status: "active", Health: "failing", HealthCode: code,
+					HealthCheckedAt: &checked, BrokerID: &brk, AccountID: &acct},
+				activity: &store.ConnectionActivity{CredentialSource: credentialOAuth}})
+			if len(r.Issues) != 1 || r.Credential.State != gen.ConnectionHealthCredentialStateRejected {
+				t.Fatalf("%s: %+v", code, r.Issues)
+			}
+			is := r.Issues[0]
+			if toHost := is.Fix.Command == nil && is.Fix.Action == gen.ConnectionHealthFixActionNone && is.Help == nil &&
+				strings.Contains(is.Summary, "broker pool") && strings.HasSuffix(is.Fix.Label, "github"); toHost != managed {
+				t.Errorf("%s, managed %v: %+v", code, managed, is)
+			}
+		}
+	}
+}
+
+// What isn't about the host's app stays as it was in a managed workspace: the sign-in of an MCP server has a client of its own, and
+// a pasted credential has none. A call says itself whether it was about the host's app.
+func TestHealthOfWhatIsNotTheHostsApp(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	before := now.Add(-time.Minute)
+	brk, acct := "brk_a", "1234"
+	for name, tc := range map[string]struct {
+		probe, call, detail, source string
+		mcpOnly, host               bool
+	}{
+		"a check of an MCP server's own client": {probe: grant.RefusalOAuthClientRejected, source: credentialOAuth, mcpOnly: true},
+		"a pasted credential":                   {probe: grant.RefusalCredentialMoved, source: credentialPasted},
+		"a call with an MCP server's client":    {call: grant.RefusalOAuthClientRejected, detail: grant.RefusalOAuthClientRejected, source: credentialOAuth},
+		"a call with the host's app":            {call: grant.RefusalCredentialMoved, detail: "Nothing was sent: " + core.HostAppText, source: credentialOAuth, host: true},
+	} {
+		in := healthInput{now: now, online: true, oauth: true, managed: true, mcpOnly: tc.mcpOnly,
+			conn:     store.Connection{ID: "con_a", Label: "work", Connector: "github", Status: "active", Health: "ok", BrokerID: &brk, AccountID: &acct},
+			activity: &store.ConnectionActivity{CredentialSource: tc.source}}
+		if tc.probe != "" {
+			in.conn.Health, in.conn.HealthCode, in.conn.HealthCheckedAt = "failing", tc.probe, &before
+		} else {
+			in.activity.LastErrorAt, in.activity.LastErrorCode = &before, string(problem.BrokerRefused)
+			in.activity.LastErrorRefusal, in.activity.LastErrorDetail = tc.call, tc.detail
+		}
+		r := report(in)
+		if len(r.Issues) != 1 || (r.Issues[0].Summary == core.HostAppText) != tc.host {
+			t.Errorf("%s: %+v", name, r.Issues)
+		}
+		v := gen.Connection{HealthCode: &tc.probe}
+		if in.tellHost(&v); *v.HealthCode != tc.probe {
+			t.Errorf("%s: the connection's page says %s", name, *v.HealthCode)
+		}
 	}
 }
 

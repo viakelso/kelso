@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/policy"
 )
 
@@ -19,6 +20,8 @@ type healthWords struct {
 	endRefusal                 string
 	signInExpired, signInAgain string
 	clientRejected, giveSecret string
+	hostApp                    string
+	askHost                    func(connector string) string
 	moved, enterAgain          string
 	missing, addCredential     string
 	mcpOnly                    string
@@ -70,6 +73,10 @@ var healthEn = healthWords{ //nolint:gosec // G101: words for people, not a cred
 	signInAgain:    "Sign in to the service again",
 	clientRejected: "The service refused the OAuth app's client ID or secret when the broker renewed the sign-in: the secret was reset or deleted.",
 	giveSecret:     "Give the broker the app's current client secret",
+	hostApp:        core.HostAppText,
+	askHost: func(connector string) string {
+		return "Tell the host of the broker pool that it is about " + connector
+	},
 	moved: "The connection now goes to a server that its stored token or app secret wasn't entered for, so the broker doesn't use it. " +
 		"Check the server first.",
 	enterAgain: "Enter the credential again",

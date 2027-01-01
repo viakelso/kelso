@@ -636,6 +636,17 @@ func (a *Admin) checked(ctx context.Context, c store.Connection) (gen.CheckConne
 	if err := a.withPersonShared(ctx, []store.Connection{c}, views); err != nil {
 		return nil, err
 	}
+	if c.HealthCode != "" && a.managed(ctx, c.WorkspaceID) {
+		if err := a.tx(ctx, func(q *store.Queries) error {
+			hs, err := a.healthSources(ctx, q, core.WorkspaceID(c.WorkspaceID), true, &c)
+			if err == nil {
+				hs.input(a, c, a.now()).tellHost(&views[0])
+			}
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
 	return gen.CheckConnection200JSONResponse(views[0]), nil
 }
 
@@ -1000,6 +1011,12 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 			return nil, kelso.New(problem.InvalidInput, "variant: which kind of sign-in this connection has now isn't known; name the one "+
 				"to sign in with: "+strings.Join(kinds, ", "))
 		}
+		var ke *kelso.Error
+		if reason := a.hostApp(ctx, c.WorkspaceID, slot, ex.refusal); reason != ex.refusal && errors.As(err, &ke) {
+			told := *ke
+			told.Refusal, told.Detail = reason, core.HostAppText
+			return nil, &told
+		}
 		return nil, err
 	}
 	state := r.GetState()
@@ -1216,6 +1233,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 			if accepted == grant.RefusalEndpointUnreachable {
 				unreached = ex.detail
 			}
+			accepted = a.hostApp(ctx, string(a.cfg.Workspace), f.slot, accepted)
 			a.finishFlow(ctx, sh[:], con, httpapi.OAuthRefused, accepted, unreached, false)
 			return httpapi.OAuthDone(con, httpapi.OAuthRefused, accepted), nil
 		}
@@ -1282,6 +1300,19 @@ func missingScopes(requested, granted []string) bool {
 		}
 	}
 	return false
+}
+
+// hostApp is the reason that a refused sign-in is told with. In a workspace that an app manages, whatever is wrong with the OAuth
+// app is for the host of its broker pool, and the broker's own code would send people to enter an app that they can't. An MCP
+// server's sign-in has a client of its own.
+func (a *Admin) hostApp(ctx context.Context, wsp, slot, refusal string) string {
+	switch refusal {
+	case grant.RefusalOAuthClientRejected, grant.RefusalChangeRequired, grant.RefusalCredentialMoved:
+		if slot != brokerlocal.SlotMCP && a.managed(ctx, wsp) {
+			return httpapi.ReasonHostApp
+		}
+	}
+	return refusal
 }
 
 // refusedAfterState returns the broker's refusal code when err is one of refusedAfterStateCodes, else "".

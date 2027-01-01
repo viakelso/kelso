@@ -39,6 +39,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -69,6 +70,7 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (
 // fakeBroker is the hub with one broker behind it: it keeps the records the gateway proposes (clipped to the
 // default creation cap, narrowing only), holds credential proposals, and verifies every grant it receives.
 type fakeBroker struct {
+	noApp  bool // there is no OAuth app to sign in with
 	silent bool // connected, and never answers
 	old    bool // from before connection_unknown
 	// tx is the hub's transaction, and joinTokens counts the join tokens it made.
@@ -507,6 +509,9 @@ func (f *fakeBroker) Execute(ctx context.Context, req core.ExecRequest) (core.Ex
 	case "oauth.begin":
 		if f.opened {
 			return refused(brokerlocal.CodeWideningRequiresLocal)
+		}
+		if f.noApp {
+			return refused(grant.RefusalChangeRequired)
 		}
 		if res.Variant = a.GetVariant(); res.Variant == "" {
 			if f.beginRuns == "" {
@@ -2240,6 +2245,130 @@ func TestOAuthCallbackShowsTheBrokersRefusalOfABrokerBegunFlow(t *testing.T) {
 	if _, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
 		State: string(w.broker.brk) + "." + c.Id + ".forged", Code: ptr("pinned")}}); kelso.CodeOf(err) != problem.OAuthStateUnknown {
 		t.Fatalf("forged: %v", err)
+	}
+}
+
+// In a workspace that an app manages, people are told that the OAuth app is for the pool's host, and not to enter one.
+func TestTheHostsAppIsTheHostsBusiness(t *testing.T) {
+	managed := false
+	w := newWorldWith(t, func(c *admin.Config) {
+		c.Managed = func(_ context.Context, wsp core.WorkspaceID) (bool, error) {
+			if wsp != c.Workspace {
+				t.Errorf("asked about workspace %q", wsp)
+			}
+			return managed, nil
+		}
+	})
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	for _, managed = range []bool{false, true} {
+		for _, code := range []string{grant.RefusalOAuthClientRejected, grant.RefusalChangeRequired, grant.RefusalCredentialMoved, grant.RefusalAccountMismatch} {
+			want := code
+			if managed && code != grant.RefusalAccountMismatch {
+				want = httpapi.ReasonHostApp
+			}
+			res, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			begun := res.(gen.BeginConnectionOAuth200JSONResponse)
+			out, err := w.admin.OauthCallback(w.ctx, gen.OauthCallbackRequestObject{Params: gen.OauthCallbackParams{
+				State: strings.TrimPrefix(begun.AuthorizeUrl, "https://auth.fakes.test/authorize?state="), Code: ptr("refuse:" + code)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if loc := *out.(gen.OauthCallback303Response).Headers.Location; loc != "/oauth-done?connection="+c.Id+"&reason="+want+"&result=refused" {
+				t.Errorf("managed %v, %s: sent the browser to %s", managed, code, loc)
+			}
+			flow, err := w.admin.GetConnectionOAuthFlow(w.as(), gen.GetConnectionOAuthFlowRequestObject{Connection: "work", Flow: *begun.Flow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := flow.(gen.GetConnectionOAuthFlow200JSONResponse).Reason; got == nil {
+				t.Errorf("managed %v, %s: the flow gives no reason", managed, code)
+			} else if *got != want {
+				t.Errorf("managed %v, %s: the flow says %s", managed, code, *got)
+			}
+		}
+		// No app at all: the sign-in doesn't begin.
+		w.broker.mu.Lock()
+		w.broker.noApp = true
+		w.broker.mu.Unlock()
+		_, err := w.admin.BeginConnectionOAuth(w.as(), gen.BeginConnectionOAuthRequestObject{Connection: "work"})
+		var ke *kelso.Error
+		want := grant.RefusalChangeRequired
+		if managed {
+			want = httpapi.ReasonHostApp
+		}
+		if !errors.As(err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != want || managed != strings.Contains(ke.Detail, "broker pool") {
+			t.Errorf("managed %v, no app: %+v", managed, err)
+		}
+		w.broker.mu.Lock()
+		w.broker.noApp = false
+		w.broker.mu.Unlock()
+	}
+}
+
+// The connection's page says the same of the host's app as the page a sign-in ends on: in the list, on its own and after a check.
+func TestTheConnectionsPageSendsToTheHost(t *testing.T) {
+	managed := false
+	w := newWorldWith(t, func(c *admin.Config) {
+		// The gateway's own reads the workspace's standing in a transaction, which panics when the caller holds one (store.Join).
+		c.Managed = func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
+			return managed, c.Tx(ctx, wsp, func(*store.Queries) error { return nil })
+		}
+	})
+	c := w.create("work", gen.ShortcutReadOnly, nil)
+	w.q(func(q *store.Queries) error {
+		return q.ConnectionActivityCredential(w.ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(w.wsp), ConnectionID: c.Id, Source: "oauth"})
+	})
+	w.broker.mu.Lock()
+	w.broker.checkRefusal = grant.RefusalOAuthClientRejected
+	w.broker.mu.Unlock()
+	checked, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := func(v gen.Connection) string {
+		if v.HealthCode == nil {
+			return ""
+		}
+		return *v.HealthCode
+	}
+	if got := code(gen.Connection(checked.(gen.CheckConnection200JSONResponse))); got != grant.RefusalOAuthClientRejected {
+		t.Fatalf("an ordinary workspace: %s", got)
+	}
+	for _, managed = range []bool{false, true} {
+		want := grant.RefusalOAuthClientRejected
+		if managed {
+			want = httpapi.ReasonHostApp
+		}
+		list, err := w.admin.ListConnections(w.as(), gen.ListConnectionsRequestObject{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		one, err := w.admin.GetConnection(w.as(), gen.GetConnectionRequestObject{Connection: "work"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := w.admin.CheckConnection(w.as(), gen.CheckConnectionRequestObject{Connection: "work"}) // as last checked
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.admin.GetConnectionHealth(w.as(), gen.GetConnectionHealthRequestObject{Connection: "work"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.admin.ListConnectionHealth(w.as(), gen.ListConnectionHealthRequestObject{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.admin.SweepConnectionStates(w.ctx, w.wsp); err != nil {
+			t.Fatal(err)
+		}
+		for where, got := range map[string]string{"list": code(list.(gen.ListConnections200JSONResponse).Items[0]),
+			"connection": code(one.(gen.GetConnection200JSONResponse).Body), "check": code(gen.Connection(again.(gen.CheckConnection200JSONResponse)))} {
+			if got != want {
+				t.Errorf("managed %v, %s: %s, want %s", managed, where, got, want)
+			}
+		}
 	}
 }
 
