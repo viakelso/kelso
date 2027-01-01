@@ -300,8 +300,12 @@ workspaces for customers who have no kelso account. Management and the user asse
 client-signed approvals are not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
 app-wide durable replay records and DPoP. Ownership precedes state, user and ceiling checks; an hourly user place is taken
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
-A copied database backup still forgets later replay records and state: the restore barrier is required before the first
-customer-connect release, as design 37 states.
+A copied database backup still forgets later replay records and state. Before serving outside products again, the
+operator runs the offline [`admin restored` command](37-managed-workspaces.md#after-a-restore): managed authority ends,
+apps stop and both histories change together. Starting an app requires operator review; its product repeats its own
+removals before customer work. Earlier managed signatures remain refused after the app starts. Home and ordinary
+workspace authority is unchanged. Matching old backups cannot reveal their own lost intentions; the command and the
+product's durable ledger supply that boundary. Independent audit-pin admission evidence remains a later addition.
 
 Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
 only a request to recheck readiness: activation still verifies the committed pool store and every background job.

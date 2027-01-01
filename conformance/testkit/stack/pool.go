@@ -95,3 +95,13 @@ func (s *Stack) JoinPool(ctx context.Context) (*PoolHost, error) {
 	})
 	return h, err
 }
+
+// RestoreManaged runs the offline owner command without giving the serving process the owner's login.
+func (s *Stack) RestoreManaged(ctx context.Context) error {
+	env := append(append([]string{}, s.gwEnv...), "KELSO_MIGRATE_DATABASE_URL="+s.DB.OwnerDSN)
+	r := Run(ctx, env, "", s.cfg.Bins.Gateway, "admin", "restored")
+	if r.Err != nil {
+		return fmt.Errorf("managed restore: %w\n%s", r.Err, Tail(r.Stderr, 2000))
+	}
+	return nil
+}

@@ -376,7 +376,7 @@ func TestIssueForAManagingApp(t *testing.T) {
 		}
 	})
 	want(t, err, problem.AppStopped)
-	want(t, u.reg.MayManage(t.Context(), app.ID, "m1"), problem.AppStopped)
+	want(t, u.reg.MayManage(t.Context(), app.ID, "m1", u.clock.Now()), problem.AppStopped)
 	if _, err := u.reg.Start(t.Context(), app.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestIssueForAManagingApp(t *testing.T) {
 		}
 	})
 	want(t, err, problem.Unauthenticated)
-	want(t, u.reg.MayManage(t.Context(), app.ID, "m1"), problem.Unauthenticated)
+	want(t, u.reg.MayManage(t.Context(), app.ID, "m1", u.clock.Now()), problem.Unauthenticated)
 	if entries() != 1 {
 		t.Errorf("%d entries", entries())
 	}

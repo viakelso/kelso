@@ -8,6 +8,7 @@ kelso-gateway serve              serve the web admin, the API and the broker tun
 kelso-gateway tls bind           record the TLS keys a terminating proxy presents (--cert FILE, up to 8)
 kelso-gateway identity rotate    rotate the gateway identity key (--yes)
 kelso-gateway admin enrol-code   print a single-use enrol code for an account (--account; default the owner; --yes; --json)
+kelso-gateway admin restored     finish an outside-product database restore offline; stop every gateway first
 kelso-gateway admin join-token   print a single-use join token and command for the default broker group (--json)
 kelso-gateway recovery-key show  print the recovery key's fingerprint, or that none is set (--json)
 kelso-gateway recovery-key new   make the recovery key here and print it, only to a terminal (--replace)
@@ -31,9 +32,9 @@ kelso-gateway version
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `KELSO_STATE_DIR` | all | state directory, mode 0700 (default `/var/lib/kelso-gateway`) |
-| `KELSO_DATABASE_URL` | init, serve, admin, every keys command but export and restore | Postgres URL of the `kelso_app` role |
+| `KELSO_DATABASE_URL` | init, serve, admin except restored, every keys command but export and restore | Postgres URL of the `kelso_app` role |
 | `KELSO_IDENTITY_DATABASE_URL` | init, serve, admin enrol-code | Postgres URL of a login of the install's identity role (`<schema>_identity`): accounts, passkeys and web sessions live in the identity schema, which the app login can't read. serve refuses to start when the two URLs log in as the same role, when either login is a member of the other's role, or when its origin differs from the one init recorded |
-| `KELSO_MIGRATE_DATABASE_URL` | init | optional: Postgres URL of the migration role; init runs the migrations |
+| `KELSO_MIGRATE_DATABASE_URL` | init, admin restored | Postgres URL of the schema owner: optional for init to run migrations, required for the offline managed restore |
 | `KELSO_DATABASE_ALLOW_UNVERIFIED_TLS` | init, serve, admin, keys | `true` accepts a database on another host without a verified certificate (default `false`; see below) |
 | `KELSO_RECOVERY_KEY` | keys restore | the recovery key, or with `_FILE` the file the web admin downloads (otherwise read from stdin) |
 | `KELSO_ORIGIN` | init | the public origin, `https://host[:port]` (or `--origin`) |

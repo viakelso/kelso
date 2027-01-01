@@ -207,10 +207,27 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
 backup.** The restored database has forgotten it, and the time since the backup [doesn't count as time without
 use](05-identity-and-tokens.md#the-clock).
 
-Planned: a gateway with [managed workspaces](37-managed-workspaces.md#after-a-restore) needs one more step after a restore,
-because an old database has forgotten stops, retired keys and what was destroyed. Never open a copy of a broker pool's
-store with the live key backend, not even to look at it: using the copy can replace the keys, and the original is then
-unreadable for good. The broker notices a copy only when the same process has the original open.
+For an installation only you use: a backup can bring back access removed since it was made; review and repeat those
+removals, and never treat missing data as proof of deletion. No extra restore command is required.
+
+**For gateways serving outside products, finish recovery before any gateway serves anyone.** After restoring either
+database side (or both):
+
+1. Keep every gateway process stopped, on every host; stop its broker pools too. Restore the database and keys as below,
+   and apply the current migrations with `kelso-gateway init` before starting a service.
+2. With the installation's environment and schema-owner credentials (`KELSO_MIGRATE_DATABASE_URL` or its `_FILE`), run
+   `kelso-gateway admin restored`. It resets only managed authority and stops every managing app. Both histories and
+   the reset commit together; if the command fails or is interrupted, correct the cause and run it again while still offline.
+3. Review each app with `kelso-gateway admin managing-apps show --app APP`: its keys, ceiling and stops may have returned
+   from the backup too. Retire keys that should no longer work, correct the ceiling, and leave unwanted apps stopped.
+4. Start the gateway and pools, then deliberately start each reviewed app with
+   `kelso-gateway admin managing-apps start --app APP`. The product must reconcile its own users, workspaces and durable
+   removal orders under the new history before it resumes customer work; see the
+   [product guide](../../conformance/managed/README.md#after-a-gateway-or-product-restore).
+
+An isolated pool-store restore uses the existing held-store catch-up; it does not need this database command.
+Never open a copy of a broker pool's store with the live key backend just to look at it: using the copy can replace keys
+and make the original unreadable. The broker notices a copy only when the same process has the original open.
 
 **Never put a newer file back after an older one was in use.** The older file goes on by itself, and at its next key change
 (a credential is destroyed, deleted or replaced by a new sign-in, or catching up brings an order) the newer file is lost

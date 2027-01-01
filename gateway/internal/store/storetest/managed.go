@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -204,4 +205,11 @@ func HoldRemoval(ctx context.Context, idn *store.Identity, wsp core.WorkspaceID,
 		}
 		return fn()
 	})
+}
+
+// SetManagedRestoreCutoff gives the live managed verifiers a declared restore time without changing other app state.
+func SetManagedRestoreCutoff(t testing.TB, db *testkit.DB, at time.Time) {
+	t.Helper()
+	execAdmin(t, db, `CREATE OR REPLACE FUNCTION `+identityTable(db, "kelso_restored_at")+
+		`() RETURNS timestamptz LANGUAGE sql STABLE AS $q$SELECT '`+at.UTC().Format(time.RFC3339Nano)+`'::timestamptz$q$`)
 }

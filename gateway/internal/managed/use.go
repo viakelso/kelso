@@ -58,8 +58,14 @@ func (r *Registry) VerifyClient(ctx context.Context, set Set, issuer, assertionT
 	if err != nil || a.KeyID == "" {
 		return Signed{}, refused
 	}
+	var cutoff time.Time
 	var working []map[string]string // the one key the header names, if it works and is of the set
 	if err := r.cfg.Identity.WithAppClient(ctx, func(q *identitydb.Queries) error {
+		var err error
+		cutoff, err = q.GetManagedRestoreCutoff(ctx)
+		if err != nil {
+			return err
+		}
 		keys, err := q.ListManagingAppKeys(ctx, a.ClientID)
 		for _, k := range keys {
 			if k.Kid != a.KeyID || Set(k.KeySet) != set || k.RetiredAt != nil {
@@ -87,7 +93,7 @@ func (r *Registry) VerifyClient(ctx context.Context, set Set, issuer, assertionT
 	if err != nil {
 		return Signed{}, kelso.Wrap(problem.Internal, err, "")
 	}
-	if a.Verify(keys, issuer, r.now()) != nil {
+	if a.Verify(keys, issuer, r.now()) != nil || !a.AfterRestore(cutoff) || !tokens.IssuedAfterRestore(r.now(), cutoff) {
 		return Signed{}, refused
 	}
 	return Signed{App: core.AppID(a.ClientID), Kid: a.KeyID, Kind: KindClient, jti: a.JTIHash(), exp: a.Expiry()}, nil

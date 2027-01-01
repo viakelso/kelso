@@ -565,12 +565,14 @@ func TestNobodyGetsAroundTheFence(t *testing.T) {
 	const open, workspace = "'kelso.fence_open'", "'kelso.workspace'"
 
 	// The functions, as all migrations together leave them.
-	rows, err := db.Admin.Query(context.Background(), `SELECT p.proname::text, p.prosrc, coalesce(array_to_string(p.proconfig, ' '), '')
-		FROM pg_proc p WHERE p.pronamespace IN (to_regnamespace($1), to_regnamespace($2))`, db.Schema, db.IdentitySchema)
+	rows, err := db.Admin.Query(context.Background(), `SELECT p.proname::text, p.prosrc, coalesce(array_to_string(p.proconfig, ' '), ''), p.prosecdef,
+        has_function_privilege('kelso_app', p.oid, 'EXECUTE') OR has_function_privilege($3, p.oid, 'EXECUTE')
+		FROM pg_proc p WHERE p.pronamespace IN (to_regnamespace($1), to_regnamespace($2))`, db.Schema, db.IdentitySchema, db.IdentityRole)
 	must(t, err)
 	var name, body, config string
+	var definer, runtime bool
 	noted := map[string]bool{}
-	_, err = pgx.ForEachRow(rows, []any{&name, &body, &config}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&name, &body, &config, &definer, &runtime}, func() error {
 		if strings.Contains(config, "kelso.") {
 			t.Errorf("%s runs with a setting of the check: %s", name, config)
 		}
@@ -578,6 +580,8 @@ func TestNobodyGetsAroundTheFence(t *testing.T) {
 			switch {
 			case m[1] == open && (name == "kelso_fence" || name == "kelso_fence_alone"):
 				noted[name] = true
+			case m[1] == workspace && name == "kelso_restore_managed" && !definer && !runtime:
+				// Offline only: the owner resets managed authority across workspaces. Neither runtime login may enter it.
 			case m[1] == workspace && !writes.MatchString(body): // looks into several workspaces, one after the other
 			default:
 				t.Errorf("the function %s sets %s", name, m[1])

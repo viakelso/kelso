@@ -25,7 +25,7 @@ func (a *oneApp) VerifyManaging(context.Context, string, string, string) (tokens
 	return tokens.ManagingClient{App: a.app, Kid: "m1", Issue: func(context.Context, string) (string, error) { return "hst_x", nil }}, nil
 }
 
-func (a *oneApp) MayManage(_ context.Context, app core.AppID, kid string) error {
+func (a *oneApp) MayManage(_ context.Context, app core.AppID, kid string, _ time.Time) error {
 	if app != a.app || kid != "m1" {
 		return errors.New("asked for another app or key")
 	}

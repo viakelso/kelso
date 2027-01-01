@@ -32,6 +32,12 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
+- After restoring a gateway database that serves outside products, keep every gateway stopped and run
+  `kelso-gateway admin restored` before starting services. It changes both histories, revokes managed token families,
+  ends pending managed work and stops every managing app for review. Ordinary-workspace authority is unchanged.
+  Products must repeat their removals before serving customers under the new history; the operator and product guides
+  describe the sequence. Restoring only a pool store still catches up automatically.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first

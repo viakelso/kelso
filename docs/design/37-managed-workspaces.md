@@ -575,8 +575,8 @@ Retry-After: 5
 
 ### When the history changes
 
-`history` is an opaque random id of the database's past. It changes when a backup is restored ([After a
-restore](#after-a-restore)), and then statements from before may no longer be true. Histories have no order: two of them
+`history` is an opaque random id of the database's past. The offline command changes it after a backup restore
+([After a restore](#after-a-restore)), when statements from before may no longer be true. Histories have no order: two of them
 can only be equal or different. These answers carry the one they were read from:
 
 - the token answer and `/.well-known/kelso`;
@@ -584,15 +584,15 @@ can only be equal or different. These answers carry the one they were read from:
 - reading and listing workspaces, and the outcome of a request, `not_found` included.
 
 **The two sides of the database.** Users and tokens are in the workspace's schema, apps, keys and stops on the identity
-side, and no transaction spans both. So each side keeps the history, and a restore gives both the same new one while no
-gateway runs:
+side, and runtime transactions use one side. Each keeps the history; the offline schema-owner command resets both
+in one transaction, giving both the same new one while no gateway runs:
 
 - A gateway remembers the history it started with. It doesn't start when the two sides differ, and stops serving, after at
   most 15 seconds, when one of them has another history than at the start.
 - `workspace_deleted` and `user_unknown` are answered only when both sides show that history. Otherwise the answer is
   `check_unavailable`.
 
-The command that gives a new history is not built yet ([After a restore](#after-a-restore)). It is required before the first release that lets customers connect accounts, not before a test installation can exercise the flow. Until then a restore changes none, and nothing here notices it.
+A backup restore alone does not change it: the operator must run the command before serving outside products again.
 
 **The rule.** A client keeps one record that all its processes share: the `history` it knows, whether it has
 **reconciled** with it, and a `generation`, a random value that is new with every change of the other two.
@@ -1517,13 +1517,24 @@ A backup brings old data back. For managed workspaces that is a question of secu
 removed users, retired keys, used assertions and that an approved call already ran; an old store of the pool still holds
 credentials that were destroyed since.
 
-- **The database has a `history`,** which changes with every restore. Clients [compare it](#when-the-history-changes)
+- **The database has a `history`,** which the command changes after a restore. Clients [compare it](#when-the-history-changes)
   before they conclude that something has ended. It tells them about a restore; it doesn't prevent one. A product also
   names a [starting taint](#what-the-product-must-do) for the conversations it already had.
-- **A restore ends with a host command** (`kelso-gateway admin restored`). It gives the database a new `history`, ends
-  all tokens, connect sessions, open approvals and approved calls that haven't run, and **stops every managing app**
-  until the operator has checked its keys, ceiling and stops and starts it again. The gateway refuses to serve managed
-  workspaces when the database is older than its audit pins or than what the pool last saw, until the command has run.
+- **A database restore ends with a host command** (`kelso-gateway admin restored`), while every gateway is stopped.
+  The schema owner gives both sides one new `history`, revokes managed token families and ends open managed approvals
+  and approved calls that have not run, and **stops every managing app**. An execution that may have left is unknown,
+  never replayed. Home and ordinary-workspace tokens and approvals are unchanged. The reset and both histories commit
+  together; an interrupted command is safely run again. The operator checks each app's keys, ceiling and stops before
+  starting it. The product then repeats its own removals under the new history **before serving customers again**.
+- **Earlier signatures stay refused after an app starts.** Management tokens, managed client authentication and user
+  assertions must be issued after the command's time plus the existing 5-second clock allowance. The allowance is added
+  to the cutoff, never subtracted. There is no new claim. For client authentication without `iat`, an expiry beyond the
+  longest assertion that could still have been valid proves freshness conservatively; a new short-lived one may wait
+  up to five minutes and five seconds. Products should generate fresh signatures with `iat`.
+- **Later: independent rollback evidence at managed admission.** Surviving signed audit pins can expose an older database
+  or a fork and should then hold managed work for operator recovery. A pool reports sign-in and retirement maxima, not
+  a database history or all forgotten intentions. Neither can replace the command: restoring the matching old witnesses
+  too is unobservable. This additional admission check is not built in this step.
 - **A pool opens no store before the gateway told it what was destroyed.** This happens at every connection, so nobody
   has to notice a restore. The gateway keeps the newest destroyed generation of each connection and the removal of each
   workspace for as long as the operator keeps backups. The pool carries out what it missed and then opens the store. A
@@ -1567,7 +1578,9 @@ also hide a destruction from a restored pool. So today a pool's key backend must
 stores: a store key destroyed there stays destroyed. An encrypted backup of both together can be added later without a
 new format, because every store catches up before it is used. It would still have the gap named here.
 
-**Built:** the held store, catching up, and the enrolment record that a store is made with and never opens without. The pool commands and protocol use them before a store is admitted.
+**Built:** the held store, catching up, enrolment and the offline managed-authority reset. The pool commands and protocol
+use catch-up before admission. Ending open gateway connect sessions belongs immediately before publishing the new history;
+the session engine must wire `managed.EndConnectSessionsForRestore` there before account connection is released.
 
 ## OAuth apps
 
