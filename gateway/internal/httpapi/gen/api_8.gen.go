@@ -1024,7 +1024,9 @@ type LeavingConnectionReason string
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-// of keys the operator made; for backups see backup_days.
+// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only when the broker
+// is connected and hasn't confirmed the order anew for ten minutes: its store may have come back from a backup.
 type ManagedConnectionState string
 
 // ManagedOutcomeState defines model for ManagedOutcome.State.

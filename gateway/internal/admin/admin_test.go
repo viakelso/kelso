@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -191,6 +192,15 @@ func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tu
 			}
 			now := f.now()
 			h.ConfirmedAt, h.Unheard = &now, false
+			if _, was := f.orders.Destroyed[o.Connection]; !was && !slices.ContainsFunc(f.orders.Orders, func(h tunnelhub.Order) bool {
+				return h.Connection == o.Connection && h.ConfirmedAt == nil
+			}) {
+				f.orders.Destroyed = maps.Clone(f.orders.Destroyed)
+				if f.orders.Destroyed == nil {
+					f.orders.Destroyed = map[string]time.Time{}
+				}
+				f.orders.Destroyed[o.Connection] = now
+			}
 			return true, nil
 		}
 	}

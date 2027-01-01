@@ -979,12 +979,26 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 | `destroyed` | the broker confirmed it |
 
 - **"At once" means every use,** in the step that records the order. The credential goes after the scheduled drafts: a service
-  posts those by itself, and only this credential can delete them. That is mostly a matter of seconds. It is two days at most
-  while the broker is away. In a workspace that is suspended or in its grace period they wait until it may be used again, or go with
-  the deletion. Whoever asks can choose not to wait (`wait=none`): then the credential goes now, and the answer names the drafts
-  that are left and post by themselves. Ending the access at the service too will come between the two steps.
-- If the pool connects anew while an order waits for drafts, its store hears that order with all others before it is used. Drafts
-  that are left then are reported as left.
+  posts those by itself, and only this credential can delete them. That is mostly a matter of seconds, or of some
+  minutes while the broker is there but the service refuses or fails. While the broker is away kelso waits until it is back, or
+  until two days before a draft posts, so that people still hear of it in time. For a draft of next month that can be weeks.
+  When a draft's time isn't known, it is a week after kelso would have moved it on. In a workspace that is suspended or in its
+  grace period they wait until it may be used again, or go with the deletion. Whoever can't wait that long says so (`wait=none`),
+  also later in a repeat: then the credential goes now, and the drafts that are left post by themselves. Ending
+  the access at the service too will come between the two steps.
+- **What is left at the service is recorded** in the step that gives it up, and the connection shows it from then on
+  (`scheduled_left`): in the answer, in a repeat and in the list, for a removed user's connections too. So an app that lost an
+  answer, or whose order ended in the background, can still tell the person. The record has the connection and the time of
+  each, nothing of a message, and goes with the workspace.
+- **If the pool connects anew while an order waits for drafts,** its store doesn't hear of that order yet: it would destroy the
+  credential first, and the drafts would post. The order follows over the store's tunnel once the drafts are deleted or given up.
+  Nothing else can use the credential meanwhile, as before. An order that the store has confirmed once is never left out: the
+  store may have come back from a backup.
+- **What the app reads stays.** Once the pool has confirmed everything of a connection, that is `destroyed` with the time of this first
+  confirmation, from which `backup_days` counts. A pool that is away, connects anew or hears a repeat changes nothing in it. Inside,
+  a confirmation still counts for one connection of the pool only. So the answer goes back to `destruction_pending` when the store is
+  there and hasn't confirmed for ten minutes: its tunnel is up, or its pool has connected and the store hasn't caught up. The
+  answer to a repeat says with its status code whether this very order is confirmed.
 - **What `destroyed` means:** the credential can no longer be read through the store and its key backend, by anybody.
   The same holds for a replaced credential and for a staged one that was dropped. It is **no** promise about
   - a call that already runs, which ends with the credential it has read. Other copies in the broker's memory go with the
@@ -1013,7 +1027,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   gateway disables first, and the connection's own rate doesn't limit it; all orders of a store share a rate of their
   own. An order for a connection or slot the store doesn't know is carried out too: its number is never given
   again, and no record of the name is kept, so that invented names can't fill the store. A store that isn't a pool's
-  refuses it (`local_only`), and so does the store of an ordinary workspace in a pool. The OAuth app's slot can't be named.
+  refuses it (`local_only`), and so does the store of an ordinary workspace in a pool. The slots of OAuth apps can't be named.
 - **Every sign-in is numbered at the gateway before anybody can use it.** Before the broker is sent a credential for a slot, or
   begins a sign-in there, the gateway keeps the place for that slot's order; without one nothing is sent. The number that the
   broker gives is stored before anybody gets the sign-in's address or hears that it is done. In a workspace that is being deleted no
@@ -1037,7 +1051,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   Others that begin later don't change that. From then on the order is raised over what the slot holds, as above.
 - **A confirmation counts for one connection of the pool.** The store or its keys may come back from a backup between two of
   them. The gateway sends each order that the store hasn't confirmed at the pool's present connection, about every minute, to a
-  store that has caught up; any other store hears all orders before it is used. A confirmation that arrives after the pool
+  store that has caught up; any other store hears the orders before it is used. A confirmation that arrives after the pool
   connected again doesn't count. When nobody has ever confirmed an order for an hour, the gateway's log says so. It isn't
   part of the readiness check: a pool that is away must not take the gateway out of service for everybody else.
 - The gateway signs an order also for a workspace that is stopped or being deleted, since it gives nobody access.
@@ -1299,7 +1313,7 @@ binding yet, and names every store that is removed.
 |---|---|---|
 | 1 | The pool opens the store held and reports its highest number and what it has retired | – |
 | 2 | The gateway takes over what it didn't know | at the gateway |
-| 3 | It sends its highest number and every order, confirmed or not, with a digest of all | – |
+| 3 | It sends its highest number and every order, confirmed or not, with a digest of all. Only an order that [waits for scheduled drafts](#destroying-a-credential) is left out | – |
 | 4 | The store catches up, and the pool answers with the digest | in the store and its key backend |
 | 5 | The gateway confirms these orders and makes a random permit for this epoch and store | at the gateway |
 | 6 | The store's tunnel connects and names the permit | – |

@@ -538,7 +538,7 @@ This will be the first public release. **There is no upgrade path from an instal
   suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). Each gets its store
   from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
   connected there. An app can already list and disconnect its users' accounts: the pool then destroys the credential, after the
-  scheduled drafts that need it. `kelso-gateway serve --backup-days` tells apps how long your backups may still hold one.
+  scheduled drafts that need it. What can't be deleted there stays named. `kelso-gateway serve --backup-days` tells apps how long your backups may still hold one.
 - The host of a broker pool enters OAuth apps with `kelso-broker pool oauth-app`: its own, for the managing apps that it allows, or one
   that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool. When such a sign-in
   fails because of the app, people are told that it is for the host (`host_oauth_app`), not to enter one:

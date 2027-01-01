@@ -296,10 +296,26 @@ type ManagedConnection struct {
 	AccountLabel    string
 	Limited         bool // the pool's host limits it further
 	Created         time.Time
-	Destroyed       *time.Time // in ManagedDestroyed: when the pool confirmed the last of it
+	Destroyed       *time.Time // in ManagedDestroyed: when the pool first confirmed the last of it
+	Confirmed       bool       // the pool has confirmed the newest order, at its present connection
 	Ordered         bool       // its destruction is ordered
-	Drafts          KeptEnded  // what became of its drafts, in the answer to whoever ended it
+	Scheduled       ScheduledLeft
 }
+
+// ScheduledLeft is what kelso couldn't delete at a service before the credential went, and which the service acts on by itself.
+type ScheduledLeft struct {
+	Count int
+	Items []ScheduledItem // the first MaxScheduledLeft, the first to act first
+}
+
+// ScheduledItem is one of them: its connection and time, and nothing of what it is.
+type ScheduledItem struct {
+	Connection ConnectionID
+	ActsAt     *time.Time // nil: not known
+}
+
+// MaxScheduledLeft bounds the items that are named.
+const MaxScheduledLeft = 100
 
 // ManagedConnectionFilter chooses among them. The zero value is all.
 type ManagedConnectionFilter struct {

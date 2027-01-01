@@ -313,7 +313,7 @@ func (s *Server) DeleteManagedConnection(ctx context.Context, req gen.DeleteMana
 	if err != nil {
 		return nil, err
 	}
-	if out := s.managedConnection(c); c.State == core.ManagedDestroyed {
+	if out := s.managedConnection(c); c.State == core.ManagedDestroyed && c.Confirmed {
 		return gen.DeleteManagedConnection200JSONResponse(out), nil
 	} else {
 		return gen.DeleteManagedConnection202JSONResponse(out), nil
@@ -323,7 +323,7 @@ func (s *Server) DeleteManagedConnection(ctx context.Context, req gen.DeleteMana
 func (s *Server) managedConnection(c core.ManagedConnection) gen.ManagedConnection {
 	out := gen.ManagedConnection{Id: string(c.ID), User: c.User, Connector: c.Connector, State: gen.ManagedConnectionState(c.State), AccountId: c.AccountID,
 		AccountIdSteady: c.AccountIDSteady, AccountHost: nonEmpty(c.AccountHost), AccountLabel: c.AccountLabel, Limited: c.Limited, CreatedAt: c.Created,
-		DestroyedAt: c.Destroyed, Drafts: DraftsView(c.Drafts)}
+		DestroyedAt: c.Destroyed, ScheduledLeft: scheduledLeft(c.Scheduled)}
 	if c.Health != "" {
 		h := gen.ConnectionState(c.Health)
 		out.Health = &h
@@ -334,6 +334,17 @@ func (s *Server) managedConnection(c core.ManagedConnection) gen.ManagedConnecti
 	if c.Ordered {
 		r := gen.NotAttempted
 		out.ProviderRevocation = &r
+	}
+	return out
+}
+
+func scheduledLeft(l core.ScheduledLeft) *gen.ScheduledLeft {
+	if l.Count == 0 {
+		return nil
+	}
+	out := &gen.ScheduledLeft{Count: l.Count, Items: make([]gen.ScheduledLeftItem, len(l.Items))}
+	for i, it := range l.Items {
+		out.Items[i] = gen.ScheduledLeftItem{Connection: string(it.Connection), ActsAt: it.ActsAt}
 	}
 	return out
 }

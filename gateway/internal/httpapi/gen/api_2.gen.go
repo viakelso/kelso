@@ -1229,6 +1229,14 @@ type RemoteSignInTicket struct {
 	Ticket    string    `json:"ticket"`
 }
 
+// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+type ScheduledLeft struct {
+	Count int `json:"count"`
+
+	// Items The first 100, the one that goes out soonest first and those without a time last.
+	Items []ScheduledLeftItem `json:"items"`
+}
+
 // ScreeningField defines model for ScreeningField.
 type ScreeningField struct {
 	Action  *string            `json:"action,omitempty"`

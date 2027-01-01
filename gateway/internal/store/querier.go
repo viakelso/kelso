@@ -635,6 +635,9 @@ type Querier interface {
 	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error)
 	// Removed ones too, whose access at the service nobody ended; but not those that never became one (ConnectionAbandon).
 	ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error)
+	// Notes of the ended connections, or the one that is named, that the store has now confirmed everything that is ordered: the first
+	// time stays.
+	ConnectionsDestroyed(ctx context.Context, now time.Time, workspaceID string, connectionID string, epoch int64) error
 	// What kelso keeps with these connections is to be ended, also what is recorded later: they have been stopped for good. 0:
 	// by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
 	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error
@@ -688,9 +691,9 @@ type Querier interface {
 	CredentialOrderGet(ctx context.Context, workspaceID string, connectionID string, slot string) ([]CredentialOrderGetRow, error)
 	// stands: somebody ordered this, and the gateway numbered no newer sign-in in the slot since. The others are what a store reported.
 	CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error)
-	// The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
+	// The store carried out every order of the workspace, except what it wasn't told of: the connections in waiting. The first confirmation of an epoch stays. Where a sign-in is under way
 	// (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
-	CredentialOrdersConfirm(ctx context.Context, epoch int64, now time.Time, workspaceID string, openSince time.Time) error
+	CredentialOrdersConfirm(ctx context.Context, arg CredentialOrdersConfirmParams) error
 	// With the store that they were for: the next one has none of its credentials.
 	CredentialOrdersForget(ctx context.Context, workspaceID string) error
 	// An order never gets lower, and a higher one isn't confirmed. times is 1 when somebody ordered this, else 0.
@@ -718,6 +721,7 @@ type Querier interface {
 	DeleteUserRoleBindings(ctx context.Context, workspaceID string, userID string) (int64, error)
 	// Crypto-shredding: the wrapped secrets go, for good.
 	DestroyKeyMaterial(ctx context.Context, workspaceID string) (int64, error)
+	DestroyedConnections(ctx context.Context, workspaceID string) ([]DestroyedConnectionsRow, error)
 	// Crypto-shredding (11 Deletion): every key of the workspace becomes unusable at once.
 	DisableAllWorkspaceKeys(ctx context.Context, workspaceID string) (int64, error)
 	// Retiring keys whose overlap has ended become disabled.
@@ -997,11 +1001,14 @@ type Querier interface {
 	KeptFailed(ctx context.Context, arg KeptFailedParams) error
 	// What a service acts on by itself, because nobody could end it, the first to act first.
 	KeptGivenUp(ctx context.Context, workspaceID string) ([]KeptItem, error)
+	// The workspace's connections for which KeptHoldsStop says so.
+	KeptHolding(ctx context.Context, workspaceID string) ([]string, error)
 	// Whether the broker isn't to be told yet that the gateway stopped a connection: items or browsers are still to be ended with
 	// its credential, and the stop is the one that ended it. A stop somebody made before or after that one is never held back.
 	KeptHoldsStop(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	// Gives an item up: it is no longer to be ended, only to be told of (@until: by this run until then). Only if no one
-	// moved it since it was read (as KeptClaim), so one of several gateways records it. acts_at: NULL when it isn't known.
+	// moved it since it was read (as KeptClaim), so one of several gateways records it: then it returns 1, else 0. acts_at: NULL
+	// when it isn't known. In a managed workspace it is recorded for the app too, which asks later than people are told.
 	KeptLeave(ctx context.Context, arg KeptLeaveParams) (int64, error)
 	// Every item of these connections, the first to act by itself first.
 	KeptOf(ctx context.Context, workspaceID string, connectionIds []string) ([]KeptItem, error)
@@ -1480,6 +1487,8 @@ type Querier interface {
 	RewrapWithheldValueSwap(ctx context.Context, arg RewrapWithheldValueSwapParams) (int64, error)
 	RewrapWithheldValues(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]WithheldItem, error)
 	RewrapWithheldValuesLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	// What these connections left at their services: for each the first @most, the first to act first, and how many there are.
+	ScheduledLeft(ctx context.Context, workspaceID string, connectionIds []string, most int64) ([]ScheduledLeftRow, error)
 	// The user has seen that the accesses of this holder ended.
 	SeeEndedAccesses(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) error
 	SequenceAuditEntries(ctx context.Context, arg SequenceAuditEntriesParams) (int64, error)

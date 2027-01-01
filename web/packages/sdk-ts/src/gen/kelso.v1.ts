@@ -4318,7 +4318,9 @@ export interface paths {
         /**
          * Remove a user and destroy the credentials of their connections.
          * @description Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
-         *     The connections go through the states of ManagedConnection.state.
+         *     The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+         *     services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+         *     or after this.
          *
          *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
          *     destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
@@ -4493,9 +4495,14 @@ export interface paths {
         /**
          * Disconnect an account and destroy its credential.
          * @description Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
-         *     kelso made with it are deleted at the service, which needs it: mostly within seconds, two days at most while the
-         *     broker is away, and in a workspace that is suspended or being deleted not before it may be used again. Until then the
-         *     state is disabled. wait says not to wait for them.
+         *     kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+         *     - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+         *     - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+         *       weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+         *     - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+         *
+         *     An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+         *     after the waiting, is in scheduled_left, here, in a repeat and in the list.
          *
          *     The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
          *     with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
@@ -5688,7 +5695,7 @@ export interface components {
             channel?: string;
             /** @description When it posts by itself. */
             posts_at?: components["schemas"]["Time"];
-            /** @description Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. disconnected: whoever disconnected the account didn't wait for it. timeout, credential_refused, a problem code or a broker's refusal code otherwise. */
+            /** @description Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise. */
             code: string;
             /** @description Whether the gateway goes on trying to delete it: while its broker is away until two days before the draft posts, and for some minutes once the broker is there. If that fails, or when false, a person deletes it at the service. */
             retrying: boolean;
@@ -8564,7 +8571,9 @@ export interface components {
              *     destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
              *     repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
              *     no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-             *     of keys the operator made; for backups see backup_days.
+             *     of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+             *     while the broker is away and when you repeat the order. It goes back to destruction_pending only when the broker
+             *     is connected and hasn't confirmed the order anew for ten minutes: its store may have come back from a backup.
              * @enum {string}
              */
             state: "active" | "disabled" | "destruction_pending" | "destroyed";
@@ -8580,17 +8589,27 @@ export interface components {
             account_label: string;
             limited: boolean;
             created_at: components["schemas"]["Time"];
-            /** @description In destroyed. */
+            /** @description In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it. */
             destroyed_at?: components["schemas"]["Time"];
             /** @description In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
-            /** @description In the answer to a disconnection that found scheduled drafts. */
-            drafts?: components["schemas"]["ConnectionDrafts"];
+            scheduled_left?: components["schemas"]["ScheduledLeft"];
             /**
              * @description Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
              * @enum {string}
              */
             provider_revocation?: "not_attempted";
+        };
+        /** @description Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are. */
+        ScheduledLeft: {
+            count: number;
+            /** @description The first 100, the one that goes out soonest first and those without a time last. */
+            items: components["schemas"]["ScheduledLeftItem"][];
+        };
+        ScheduledLeftItem: {
+            connection: string;
+            /** @description Absent when kelso doesn't know it. */
+            acts_at?: components["schemas"]["Time"];
         };
         ManagingAppKey: {
             kid: string;
@@ -15510,7 +15529,7 @@ export interface operations {
     deleteManagedConnection: {
         parameters: {
             query?: {
-                /** @description none: destroy the credential now. Drafts that are left post by themselves; drafts.left in the answer names them. */
+                /** @description none: destroy the credential now. Drafts that are left post by themselves (scheduled_left). */
                 wait?: "none";
             };
             header?: never;
@@ -15523,7 +15542,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Destroyed. */
+            /** @description Destroyed, and the broker has confirmed this order. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15532,7 +15551,7 @@ export interface operations {
                     "application/json": components["schemas"]["ManagedConnection"];
                 };
             };
-            /** @description Ordered; the broker hasn't confirmed yet. */
+            /** @description Ordered; the broker hasn't confirmed this order yet. After a repeat the state can be destroyed all the same, from the first time. */
             202: {
                 headers: {
                     [name: string]: unknown;

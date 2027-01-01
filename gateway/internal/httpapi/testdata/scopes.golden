@@ -52,6 +52,7 @@ DecideDeviceAuthorization -
 DeleteAccessBundle -
 DeleteAgent -
 DeleteIdentityProvider admin:users
+DeleteManagedConnection workspaces:manage
 DeleteManagedUser workspaces:manage
 DeleteManagedWorkspace workspaces:manage
 DeleteNotificationSettings -
@@ -139,6 +140,7 @@ ListIdentities -
 ListIdentityProviders admin:users
 ListInvites admin:users
 ListMCPTools -
+ListManagedConnections workspaces:manage
 ListManagedWorkspaces workspaces:manage
 ListManagingAppKeys workspaces:manage
 ListMyApps -

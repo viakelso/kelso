@@ -23,7 +23,7 @@ const destroyer = core.PrincipalID("svc_kelsodestroyeraaaaaaaaaaaa")
 const orderLate = time.Hour
 
 // SendOrders sends the store of a workspace every order to destroy a credential that it hasn't confirmed at its pool's present
-// connection (37 Destroying a credential), and reports whether one is left. A store that hasn't caught up gets none: it hears all of
+// connection (37 Destroying a credential), and reports whether one is left. A store that hasn't caught up gets none: it hears
 // them before it is used. One that is away is no error. An order waits while what kelso keeps with its connection is still to be
 // deleted at the service, which needs the credential.
 func (a *Admin) SendOrders(ctx context.Context, wsp core.WorkspaceID) (left bool, err error) {

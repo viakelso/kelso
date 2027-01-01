@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +81,113 @@ func TestAConfirmationCountsAtOneConnection(t *testing.T) {
 	c.catchUp(ref)
 	if o := p.open(workspace); len(o) != 0 {
 		t.Errorf("open after it caught up again: %+v", o)
+	}
+}
+
+// hears is what the store hears before it is used.
+func (c *poolClient) hears(ref *brokerv1.StoreRef) *brokerv1.StoreWord {
+	c.t.Helper()
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_Standing{Standing: &brokerv1.StoreStanding{Store: ref, Parts: 1}}})
+	return c.word()
+}
+
+func (c *poolClient) word() *brokerv1.StoreWord {
+	c.t.Helper()
+	w := c.next().GetWord()
+	if w == nil {
+		c.t.Fatal("no word")
+	}
+	return w
+}
+
+func (c *poolClient) did(ref *brokerv1.StoreRef, w *brokerv1.StoreWord) {
+	c.t.Helper()
+	c.send(&brokerv1.PoolFrame{Frame: &brokerv1.PoolFrame_CaughtUp{CaughtUp: &brokerv1.StoreCaughtUp{Store: ref, Digest: w.GetDigest()}}})
+}
+
+func (c *poolClient) permitted() {
+	c.t.Helper()
+	if f := c.next(); f.GetPermit() == nil {
+		c.t.Fatalf("%v, want a permit", f)
+	}
+}
+
+func connectionsOf(w *brokerv1.StoreWord) string {
+	var out []string
+	for _, r := range w.GetOrders() {
+		out = append(out, r.GetConnectionId())
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+// A pool that connects while an order waits for scheduled drafts would destroy the credential that deletes them if it heard of the
+// order. It hears the others, and this one counts as unconfirmed until the drafts are done. The first confirmation is kept.
+func TestAnOrderThatWaitsForDraftsIsNotHeard(t *testing.T) {
+	p := newPoolWorld(t, quick)
+	pool, _, wsp, brk := p.inUse(true)
+	ref := refOf(wsp, brk)
+	now := time.Now()
+	p.qIn(wsp, func(q *store.Queries) error {
+		if err := q.KeptPut(p.ctx, store.KeptPutParams{WorkspaceID: string(wsp), ConnectionID: conA, Op: "slack.draft.renew", Item: "Q1", Input: json.RawMessage(`{}`),
+			RenewAt: now.Add(24 * time.Hour), CallID: "call_x", Chain: []string{"usr_x"}, Now: now}); err != nil {
+			return err
+		}
+		_, err := q.ConnectionEnd(p.ctx, now, string(wsp), conA)
+		return err
+	})
+	p.order(wsp, conA)
+	p.order(wsp, conB)
+	draft := func(code string) {
+		t.Helper()
+		if err := storetest.TryAdmin(t, p.db, `UPDATE kept_items SET left_code = `+code); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both := conA + " " + conB
+	if conB < conA {
+		both = conB + " " + conA
+	}
+
+	c := p.connectPool(pool)
+	w := c.hears(ref)
+	if got := connectionsOf(w); got != conB {
+		t.Fatalf("heard of %q, want the order that waits for nothing", got)
+	}
+	c.did(ref, w)
+	c.permitted()
+	if o := p.open(string(wsp)); len(o) != 1 || o[0].Connection != conA {
+		t.Errorf("open: %+v, want the order that waits", o)
+	}
+
+	c = p.connectPool(pool)
+	w = c.hears(ref)
+	draft(`'timeout'`) // given up between the word and the answer
+	c.did(ref, w)
+	if w = c.word(); connectionsOf(w) != both {
+		t.Fatalf("heard of %q once the draft is done, want both", connectionsOf(w))
+	}
+	c.did(ref, w)
+	c.permitted()
+	first, err := p.hub.Orders(p.ctx, wsp)
+	if err != nil || len(p.open(string(wsp))) != 0 || len(first.Destroyed) != 1 || first.Destroyed[conA].IsZero() || !first.Behind.IsZero() {
+		t.Fatalf("%+v %v, want both confirmed, and the ended connection noted", first, err)
+	}
+
+	draft(`NULL`) // whatever comes after a confirmation, the store may be from before it
+	c = p.connectPool(pool)
+	if of, err := p.hub.Orders(p.ctx, wsp); err != nil || of.Behind.IsZero() || !of.Destroyed[conA].Equal(first.Destroyed[conA]) {
+		t.Errorf("before it caught up: %+v %v", of, err)
+	}
+	if w = c.hears(ref); connectionsOf(w) != both {
+		t.Errorf("heard of %q, want the confirmed order again", connectionsOf(w))
+	}
+	c.did(ref, w)
+	c.permitted()
+	p.order(wsp, conA)
+	of, err := p.hub.Orders(p.ctx, wsp)
+	if err != nil || !of.Destroyed[conA].Equal(first.Destroyed[conA]) {
+		t.Errorf("after a repeat: %+v %v, want the first time", of, err)
 	}
 }
 

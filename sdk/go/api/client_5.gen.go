@@ -4710,7 +4710,9 @@ func (c *ClientWithResponses) GetManagedOutcomeWithResponse(ctx context.Context,
 // DeleteManagedUserWithResponse Remove a user and destroy the credentials of their connections.
 //
 // Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
-// The connections go through the states of ManagedConnection.state.
+// The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+// services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+// or after this.
 //
 // When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
 // destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when

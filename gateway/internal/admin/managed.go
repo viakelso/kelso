@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/brokerpools"
@@ -22,6 +23,10 @@ import (
 // eventDestroyOrdered is an order to destroy the credential of a connection that has ended already.
 const eventDestroyOrdered = "connection.destroy_ordered"
 
+// confirmTime is how long a store that is there may leave an order unconfirmed before a connection that it once confirmed counts as
+// not destroyed again: it may have come back from a backup.
+const confirmTime = 10 * time.Minute
+
 // maxManagedPage is the longest page of a list.
 const maxManagedPage = 200
 
@@ -36,21 +41,27 @@ func (a *Admin) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.W
 		return internal(err)
 	}
 	for _, c := range cons {
-		slots := append(a.credentialSlots(c), brokerlocal.SlotDefault)
+		slots := a.credentialSlots(c)
 		for _, p := range places {
 			if p.ConnectionID == c.ID {
 				slots = append(slots, p.Slot)
 			}
 		}
-		slots = slices.DeleteFunc(slots, func(s string) bool { return s == brokerlocal.SlotApp }) // the app's own, of no account
-		slices.Sort(slots)
-		if err := a.cfg.Hub.OrderDestroyed(ctx, q, wsp, c.ID, slices.Compact(slots)); errors.Is(err, brokerpools.ErrUnknown) {
+		if err := a.cfg.Hub.OrderDestroyed(ctx, q, wsp, c.ID, accountSlots(slots)); errors.Is(err, brokerpools.ErrUnknown) {
 			return nil // without a store nobody ever signed in
 		} else if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// accountSlots are those of slots, and the default one, that can hold something of an account. The others are an OAuth app's, which no
+// order can name.
+func accountSlots(slots []string) []string {
+	slots = slices.DeleteFunc(append(slices.Clone(slots), brokerlocal.SlotDefault), brokerlocal.IsAppSlot)
+	slices.Sort(slots)
+	return slices.Compact(slots)
 }
 
 // ManagedConnections lists the connections of the workspace's users, by id.
@@ -101,13 +112,47 @@ func (a *Admin) managedConnections(ctx context.Context, wsp core.WorkspaceID, ar
 		if len(rows) == 1 {
 			one = &rows[0].Connection
 		}
-		hs, err := a.healthSources(ctx, q, wsp, one)
+		hs, err := a.healthSources(ctx, q, wsp, true, one)
 		if err != nil {
 			return err
 		}
+		ids := make([]string, len(rows))
+		for i, r := range rows {
+			ids[i] = r.Connection.ID
+		}
+		left, err := q.ScheduledLeft(ctx, string(wsp), ids, core.MaxScheduledLeft)
+		if err != nil {
+			return internal(err)
+		}
+		scheduled := map[string]core.ScheduledLeft{}
+		for _, l := range left {
+			s := scheduled[l.ConnectionID]
+			s.Count = int(l.Total)
+			s.Items = append(s.Items, core.ScheduledItem{Connection: core.ConnectionID(l.ConnectionID), ActsAt: l.ActsAt})
+			scheduled[l.ConnectionID] = s
+		}
+		// How long the store owes what it hasn't confirmed: with its tunnel up, or connected without having caught up.
+		here := false
+		if of.Epoch != 0 && len(of.Destroyed) > 0 {
+			brks, err := q.BrokerGet(ctx, string(wsp), string(of.Broker))
+			if err != nil {
+				return internal(err)
+			}
+			here = len(brks) == 1 && keeper.ReachOf(brks[0], a.now()) == keeper.Elsewhere
+		}
+		owed := func(o tunnelhub.Order) bool {
+			since := of.Behind
+			if here {
+				since = o.Since
+			}
+			return o.ConfirmedAt == nil && !since.IsZero() && a.now().Sub(since) >= confirmTime
+		}
 		for _, r := range rows {
 			v := a.managedView(r.Connection, orders[r.Connection.ID])
-			v.User = r.ExternalID
+			if at, ok := of.Destroyed[r.Connection.ID]; ok && !slices.ContainsFunc(orders[r.Connection.ID], owed) {
+				v.State, v.Destroyed, v.Ordered = core.ManagedDestroyed, &at, true // the orders go with their store
+			}
+			v.User, v.Scheduled = r.ExternalID, scheduled[r.Connection.ID]
 			switch v.State {
 			case core.ManagedActive:
 				v.Health = string(connectionState(r.Connection, report(hs.input(a, r.Connection, a.now()))))
@@ -127,8 +172,8 @@ func (a *Admin) managedConnections(ctx context.Context, wsp core.WorkspaceID, ar
 	return out, err
 }
 
-// managedView is a connection with what its orders say. A destruction counts once the store has confirmed every one at its pool's
-// present connection: a pool that came back from a backup confirms anew.
+// managedView is a connection with what its orders say, confirmed by the store at its pool's present connection. What it confirmed at an
+// earlier one is for the caller.
 func (a *Admin) managedView(c store.Connection, orders []tunnelhub.Order) core.ManagedConnection {
 	v := core.ManagedConnection{ID: core.ConnectionID(c.ID), Connector: c.Connector, State: core.ManagedActive, AccountID: value(c.AccountID),
 		AccountLabel: value(c.AccountLabel), Created: c.CreatedAt, Ordered: len(orders) > 0}
@@ -156,6 +201,7 @@ func (a *Admin) managedView(c store.Connection, orders []tunnelhub.Order) core.M
 			v.Destroyed = o.ConfirmedAt
 		}
 	}
+	v.Confirmed = true
 	return v
 }
 
@@ -168,7 +214,7 @@ func value(s *string) string {
 
 // EndManaged disconnects an account for the app: in one transaction every use ends and the destruction is ordered, again when it was
 // before. The credential goes once its drafts are deleted at the service, or with now at once: then the drafts that are left post by
-// themselves, and the answer names them.
+// themselves, and the connection says so from then on.
 func (a *Admin) EndManaged(ctx context.Context, wsp core.WorkspaceID, by core.ManagingCaller, id core.ConnectionID, now bool) (core.ManagedConnection, error) {
 	if _, err := a.ManagedConnection(ctx, wsp, id); err != nil {
 		return core.ManagedConnection{}, err
@@ -207,18 +253,16 @@ func (a *Admin) EndManaged(ctx context.Context, wsp core.WorkspaceID, by core.Ma
 	if now {
 		lim.GiveUp = core.KeptDisconnected
 	}
-	drafts, _ := keeper.FollowUp(ctx, keeper.FollowUpTime, a.cfg.Log, func(ctx context.Context) core.KeptEnded {
-		drafts, retrying := a.finishEnding(ctx, wsp, c, lim)
+	keeper.FollowUp(ctx, keeper.FollowUpTime, a.cfg.Log, func(ctx context.Context) struct{} {
+		_, retrying := a.finishEnding(ctx, wsp, c, lim)
 		if !retrying {
 			if _, err := a.sendOrders(ctx, wsp, c.ID); err != nil { // the job goes on
 				a.cfg.Log.Warn("order a disconnected account's credential destroyed", "connection", c.ID, "err", err.Error())
 			}
 		}
-		return drafts
+		return struct{}{}
 	})
-	v, err := a.ManagedConnection(ctx, wsp, id)
-	v.Drafts = drafts
-	return v, err
+	return a.ManagedConnection(ctx, wsp, id)
 }
 
 // DestroyAgain orders the credentials of a removed user's connections destroyed once more.

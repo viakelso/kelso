@@ -753,7 +753,7 @@ type DraftLeft struct {
 	// Channel The conversation it is in.
 	Channel *string `json:"channel,omitempty"`
 
-	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. disconnected: whoever disconnected the account didn't wait for it. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
+	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
 	Code       string `json:"code"`
 	Connection string `json:"connection"`
 
@@ -1189,7 +1189,7 @@ type ListManagedConnectionsParams struct {
 
 // DeleteManagedConnectionParams defines parameters for DeleteManagedConnection.
 type DeleteManagedConnectionParams struct {
-	// Wait none: destroy the credential now. Drafts that are left post by themselves; drafts.left in the answer names them.
+	// Wait none: destroy the credential now. Drafts that are left post by themselves (scheduled_left).
 	Wait *DeleteManagedConnectionParamsWait `form:"wait,omitempty" json:"wait,omitempty"`
 }
 

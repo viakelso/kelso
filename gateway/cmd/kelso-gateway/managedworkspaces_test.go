@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -618,9 +619,9 @@ func TestManagedWorkspaceConnections(t *testing.T) {
 	fix.Exec(`INSERT INTO store_standings (workspace_id, broker_id, ordinary) VALUES ($1, 'brk_a', false)`, wsp)
 	cons := []string{team.NewID("con_"), team.NewID("con_")}
 	slices.Sort(cons)
-	for _, c := range cons {
+	for i, c := range cons { // Google's has a slot for an OAuth app of its own beside the accounts' slots
 		fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, broker_id, status, origin)
-			VALUES ($1, $2, $2, 'github', 1, 'bgr_a', 'brk_a', 'active', 'tunnel')`, wsp, c)
+			VALUES ($1, $2, $2, $3, 1, 'bgr_a', 'brk_a', 'active', 'tunnel')`, wsp, c, []string{"github", "google"}[i])
 		storetest.ConnectFor(t, home.db, wsp, c, "u:1", "acct-"+c)
 	}
 	type connection struct{ ID, User, State, Health string }
@@ -667,11 +668,28 @@ func TestManagedWorkspaceConnections(t *testing.T) {
 	}
 	first.State = "destruction_pending"
 	list("", first, second)
+	fix.Exec(`INSERT INTO scheduled_left (workspace_id, connection_id, acts_at) SELECT $1, $2, CASE WHEN n > 1 THEN timestamptz '2027-03-01Z' + n * interval '1 minute' END
+		FROM generate_series(1, 102) n`, wsp, cons[0])
 	p.send(tok, http.MethodDelete, "/v1/managed-workspaces/"+wsp+"/users/u:1", "").is(t, "remove the user", http.StatusOK, "")
 	second.State = "destruction_pending"
 	list("?user=u:1", first, second)
 	if orders(cons[1]) == 0 {
 		t.Error("no order for the removed user's connection")
+	}
+	var page struct {
+		Items []struct {
+			Left *struct {
+				Count int
+				Items []map[string]string
+			} `json:"scheduled_left"`
+		}
+	}
+	a := p.send(tok, http.MethodGet, path, "") // a removed user's too
+	if err := json.Unmarshal(a.body, &page); err != nil || len(page.Items) != 2 || page.Items[0].Left == nil || page.Items[1].Left != nil {
+		t.Fatalf("what is left at the service: %v %s", err, a.body)
+	}
+	if l := page.Items[0].Left; l.Count != 102 || len(l.Items) != 100 || !maps.Equal(l.Items[0], map[string]string{"connection": cons[0], "acts_at": "2027-03-01T00:02:00Z"}) {
+		t.Errorf("%d left, %d named, first %v", l.Count, len(l.Items), l.Items[0])
 	}
 	if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = 'connection.removed'
 		AND entry || convert_from(content, 'UTF8')::jsonb @> jsonb_build_object('connection', $2::text, 'app', $3::text, 'with_kid', 'm1')`, wsp, cons[0], string(p.app.ID)); n != 1 {

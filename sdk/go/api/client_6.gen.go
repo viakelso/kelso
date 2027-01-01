@@ -2655,9 +2655,14 @@ type ClientInterface interface {
 	// DeleteManagedConnection Disconnect an account and destroy its credential.
 	//
 	// Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
-	// kelso made with it are deleted at the service, which needs it: mostly within seconds, two days at most while the
-	// broker is away, and in a workspace that is suspended or being deleted not before it may be used again. Until then the
-	// state is disabled. wait says not to wait for them.
+	// kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+	// - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+	// - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+	//   weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+	// - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+	//
+	// An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+	// after the waiting, is in scheduled_left, here, in a repeat and in the list.
 	//
 	// The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
 	// with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
@@ -2709,7 +2714,9 @@ type ClientInterface interface {
 	// DeleteManagedUser Remove a user and destroy the credentials of their connections.
 	//
 	// Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
-	// The connections go through the states of ManagedConnection.state.
+	// The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+	// services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+	// or after this.
 	//
 	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
 	// destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when

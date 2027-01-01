@@ -7424,7 +7424,7 @@ type DraftLeft struct {
 	// Channel The conversation it is in.
 	Channel *string `json:"channel,omitempty"`
 
-	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. disconnected: whoever disconnected the account didn't wait for it. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
+	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
 	Code       string `json:"code"`
 	Connection string `json:"connection"`
 
@@ -8148,11 +8148,8 @@ type ManagedConnection struct {
 	Connector  string      `json:"connector"`
 	CreatedAt  Time        `json:"created_at"`
 
-	// DestroyedAt In destroyed.
+	// DestroyedAt In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it.
 	DestroyedAt *Time `json:"destroyed_at,omitempty"`
-
-	// Drafts In the answer to a disconnection that found scheduled drafts.
-	Drafts *ConnectionDrafts `json:"drafts,omitempty"`
 
 	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
 	Health  *ConnectionState `json:"health,omitempty"`
@@ -8162,12 +8159,17 @@ type ManagedConnection struct {
 	// ProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 	ProviderRevocation *ManagedConnectionProviderRevocation `json:"provider_revocation,omitempty"`
 
+	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
 	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
 	// but the credential still has to delete scheduled drafts, or goes with its workspace.
 	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 	// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 	// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-	// of keys the operator made; for backups see backup_days.
+	// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+	// while the broker is away and when you repeat the order. It goes back to destruction_pending only when the broker
+	// is connected and hasn't confirmed the order anew for ten minutes: its store may have come back from a backup.
 	State ManagedConnectionState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -8182,7 +8184,9 @@ type ManagedConnectionProviderRevocation string
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-// of keys the operator made; for backups see backup_days.
+// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only when the broker
+// is connected and hasn't confirmed the order anew for ten minutes: its store may have come back from a backup.
 type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
@@ -9491,6 +9495,21 @@ type RequestPatternMatchGraphqlType string
 
 // RequestPatternMatchHttpMethods defines model for RequestPattern.Match.Http.Methods.
 type RequestPatternMatchHttpMethods string
+
+// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+type ScheduledLeft struct {
+	Count int `json:"count"`
+
+	// Items The first 100, the one that goes out soonest first and those without a time last.
+	Items []ScheduledLeftItem `json:"items"`
+}
+
+// ScheduledLeftItem defines model for ScheduledLeftItem.
+type ScheduledLeftItem struct {
+	// ActsAt Absent when kelso doesn't know it.
+	ActsAt     *Time  `json:"acts_at,omitempty"`
+	Connection string `json:"connection"`
+}
 
 // Screening The screening block (10 The screening block; screen.Screening).
 type Screening struct {
@@ -11460,7 +11479,7 @@ type ListManagedConnectionsParams struct {
 
 // DeleteManagedConnectionParams defines parameters for DeleteManagedConnection.
 type DeleteManagedConnectionParams struct {
-	// Wait none: destroy the credential now. Drafts that are left post by themselves; drafts.left in the answer names them.
+	// Wait none: destroy the credential now. Drafts that are left post by themselves (scheduled_left).
 	Wait *DeleteManagedConnectionParamsWait `form:"wait,omitempty" json:"wait,omitempty"`
 }
 
