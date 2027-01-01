@@ -208,7 +208,11 @@ func (a *app) wire(ctx context.Context) error {
 	if d == nil {
 		d = &netguard.Dialer{AllowPrivate: cfg.OutboundAllowPrivate}
 	}
-	ocfg := outbound.Config{Dialer: d, RootCAs: a.opts.outboundRoots, UserAgent: userAgent()}
+	var apps oauth.HostApps
+	if app := a.st.ManagingApp(); a.in != nil && app != "" {
+		apps = a.in.host.signIn.Of(app)
+	}
+	ocfg := outbound.Config{Dialer: d, RootCAs: a.opts.outboundRoots, UserAgent: userAgent(), Apps: apps}
 	out, err := outbound.New(ocfg, a.st)
 	if err != nil {
 		return err
@@ -243,7 +247,7 @@ func (a *app) wire(ctx context.Context) error {
 		redirect = cfg.OAuthCallback
 	}
 	om, err := oauth.New(oauth.Config{State: s, BrokerID: cfg.BrokerID, RedirectURI: redirect,
-		HTTP: outbound.Client(ocfg), UserAgent: userAgent()})
+		HTTP: outbound.Client(ocfg), UserAgent: userAgent(), Apps: apps})
 	if err != nil {
 		return err
 	}

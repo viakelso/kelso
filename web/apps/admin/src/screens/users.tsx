@@ -95,13 +95,16 @@ export function heldOf(r: unknown): Approval | undefined {
  * name: tokens and devices, personal connections disabled here and then at their brokers, with the services where their credentials
  * should be revoked too, watches and subscriptions, pending approvals reassigned, and what stays.
  */
-export function leaveConsequences(o: { who: string; personal: { label: string; connector: string }[] | undefined; devices?: number; watches?: number }): string[] {
+export function leaveConsequences(o: { who: string; personal: { label: string; connector: string }[] | undefined; devices?: number; watches?: number; leaving?: Schemas["MemberLeaving"] }): string[] {
   const you = o.who === "you";
   const their = you ? "Your" : "Their";
   const out: string[] = [];
   out.push(
     `${their} sign-ins here end at once: web sessions, token families, agents and devices${o.devices !== undefined ? ` (${o.devices} signed-in CLIs and agents)` : ""}.`,
   );
+  const l = o.leaving;
+  if (l?.agents.length) out.push(`${their} agents stop: ${named(l.agents.map((a) => `${a.name} (${a.last_used_at ? `last used ${relative(a.last_used_at)}` : "never used"})`))}.`);
+  if (l?.apps.length) out.push(`Apps ${you ? "you" : "they"} let in lose their access: ${named(l.apps.map((a) => a.name))}.`);
   if (!o.personal) {
     // The list isn't known (still loading, or it failed): say what happens without claiming there is none.
     out.push(`${their} personal connections, if any, are disabled here at once, and at their brokers once the drafts kelso made with them are deleted; revoke ${you ? "your" : "their"} credentials at those services too.`);
@@ -112,10 +115,88 @@ export function leaveConsequences(o: { who: string; personal: { label: string; c
   } else {
     out.push(`${you ? "You have" : `${o.who} has`} no personal connections here.`);
   }
-  out.push(`${their} ${o.watches !== undefined ? `${o.watches} watches` : "watches"} and ${you ? "your" : "their"} subscriptions are deleted with their queued events.`);
+  if (l?.drafts) out.push(`Drafts kelso keeps with ${you ? "your" : "their"} personal connections are deleted: ${l.drafts}.`);
+  const watches = l?.watches ?? o.watches;
+  out.push(`${their} ${watches ? `${watches} ${watches === 1 ? "watch" : "watches"}` : "watches"} and ${you ? "your" : "their"} subscriptions are deleted with their queued events.`);
+  if (l?.requests) out.push(`Requests of ${you ? "yours" : "theirs"} that wait for a decision are cancelled: ${l.requests}.`);
+  if (l?.invites) out.push(`Open invites ${you ? "you" : "they"} made stop working: ${l.invites}.`);
   out.push(`Pending approvals ${you ? "you" : "they"} could decide go to the others who may decide them; decided ones stay in the audit log.`);
   out.push(`The membership stays in the audit log as left. Joining again later is a new membership, and old personal connections stay disabled.${you ? " Your account and its other workspaces stay." : " Their account stays."}`);
   return out;
+}
+
+/** named lists the first ten names and counts the rest. */
+function named(names: string[]): string {
+  return names.length > 10 ? `${names.slice(0, 10).join(", ")} and ${names.length - 10} more` : names.join(", ");
+}
+
+/** SharedAccounts names the shared connections that go on after a removal, or while the member is disabled, and may use their account. */
+function SharedAccounts({ l, who }: { l: Schemas["MemberLeaving"]; who: string }) {
+  if (!l.shared_theirs.length) return null;
+  const you = who === "you";
+  const whose = you ? "your" : `${who}'s`;
+  const other = (c: Schemas["LeavingConnection"], text: string) => (
+    <Link to={`/connections/new?connector=${encodeURIComponent(c.connector)}`} className="underline underline-offset-4">
+      {text}
+    </Link>
+  );
+  return (
+    <Alert variant="warning" data-testid="shared-accounts" className="flex flex-col gap-1 text-sm">
+      <span className="font-medium">Shared connections that may use {whose} account</span>
+      <span>They aren&apos;t switched off: kelso goes on using the account until somebody disables the connection or the service ends the access.</span>
+      <ul className="flex list-disc flex-col gap-1 ps-5">
+        {l.shared_theirs.map((c) => (
+          <li key={c.id}>
+            <SharedName c={c} />.{" "}
+            {c.reason === "same_account" ? (
+              <>
+                This is {whose} account. To use another one, {other(c, "connect it as a new connection")} and disable this one.
+              </>
+            ) : (
+              <>
+                {you ? "You" : who} signed this in. If it is {whose} own account, {other(c, "connect another one")}; a team&apos;s or bot&apos;s account can stay.
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
+/** UnknownAccounts folds the connections of which nobody knows who signed them in, so that they don't hide the ones that are known. */
+function UnknownAccounts({ l }: { l: Schemas["MemberLeaving"] }) {
+  if (!l.shared_unknown.length) return null;
+  return (
+    <details data-testid="shared-unknown" className="text-sm">
+      <summary className="cursor-pointer">Shared connections of which kelso doesn&apos;t know who signed them in: {l.shared_unknown.length}</summary>
+      <p className="pt-1">kelso knows it once somebody signs in to the connection again.</p>
+      <ul className="flex list-disc flex-col gap-1 ps-5 pt-1">
+        {l.shared_unknown.map((c) => (
+          <li key={c.id}>
+            <SharedName c={c} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function SharedName({ c }: { c: Schemas["LeavingConnection"] }) {
+  return (
+    <>
+      <Link to={p`/connections/${c.id}`} className="font-medium underline underline-offset-4">
+        {c.label}
+      </Link>{" "}
+      ({serviceName(c.connector)}
+      {c.account_label ? (
+        <>
+          , <PlainText escaped={c.account_label} max={60} />
+        </>
+      ) : null}
+      )
+    </>
+  );
 }
 
 /** teamError explains the team's refusals; anything else as the other pages do. */
@@ -369,6 +450,18 @@ function Members() {
   );
 }
 
+/** restWhileDisabled says what rests while a member is disabled. */
+export function restWhileDisabled(l: Schemas["MemberLeaving"]): string {
+  const n = (k: number, one: string, more: string) => (k ? [`${k} ${k === 1 ? one : more}`] : []);
+  const parts = [...n(l.agents.length, "agent", "agents"), ...n(l.apps.length, "app", "apps"), ...n(l.personal.length, "personal connection", "personal connections"), ...n(l.watches_active, "watch", "watches")];
+  const more = [
+    l.watches_active ? "Watches stay paused until somebody resumes them." : "",
+    l.requests ? `Requests of theirs (${l.requests}) wait on, but one that is approved meanwhile ends without running.` : "",
+    l.invites ? `Open invites they made (${l.invites}) stop working for good.` : "",
+  ];
+  return `While a member is disabled, their sign-ins${parts.length ? ` and what runs for them (${parts.join(", ")})` : ""} don't work. Enabling brings the sign-ins back.${more.filter(Boolean).map((m) => ` ${m}`).join("")}`;
+}
+
 /** Manage is one member's roles and status, each change a step-up (and perhaps a held approval). */
 function Manage({ u, can, onClose, onChanged, onRemove }: { u: User; can: RoleActions; onClose: () => void; onChanged: () => void; onRemove: () => void }) {
   const { api, me } = useSession();
@@ -386,6 +479,8 @@ function Manage({ u, can, onClose, onChanged, onRemove }: { u: User; can: RoleAc
     else setDone(what);
     onChanged();
   });
+  // Information only: without it the dialog works as it does.
+  const leaving = useLoad(async () => (can.disable || can.remove ? api.getUserLeaving(u.id).catch(() => null) : null), [api, u.id, can.disable, can.remove]);
   const line = [{ label: "Member", value: `${u.display_name} (${u.id})` }];
   const give = (role: string) =>
     act.run(role === "owner" ? `Offered the owner role: ${u.display_name} takes it ${words.own}.` : `Gave ${u.display_name} the role ${role}.`, () =>
@@ -434,6 +529,20 @@ function Manage({ u, can, onClose, onChanged, onRemove }: { u: User; can: RoleAc
         </p>
       ) : null}
       <TeamErrorAlert error={act.error} />
+      {leaving.data ? (
+        <div className="flex flex-col gap-2 border-t pt-3">
+          <SharedAccounts l={leaving.data} who={u.display_name} />
+          {can.disable ? (
+            <details data-testid="disable-effects" className="text-sm">
+              <summary className="cursor-pointer">What disabling does</summary>
+              <div className="flex flex-col gap-2 pt-1">
+                <p className="text-muted-foreground">{restWhileDisabled(leaving.data)}</p>
+                <UnknownAccounts l={leaving.data} />
+              </div>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
       <div className="flex flex-wrap justify-between gap-2 border-t pt-3">
         <div className="flex flex-wrap gap-2">
           {can.disable ? (
@@ -518,6 +627,9 @@ function LeaveDialog({ target, personal, onClose, onDone }: { target?: User; per
     // A count only when the list is whole; otherwise the dialog says "watches" without a number.
     return { devices: devices?.items.length, watches: watches?.complete ? watches.items.filter((w) => w.owner === me?.principal).length : undefined };
   }, [api, self]);
+  const whom = target?.id ?? (me?.roles.some((r) => r === "owner" || r === "admin") ? me.principal : undefined);
+  // Information only: if it can't be read, the dialog says what it knows without it.
+  const leaving = useLoad(async () => (whom ? api.getUserLeaving(whom).catch(() => null) : null), [api, whom]);
   const [held, setHeld] = useState<Approval | undefined>();
   // Drafts that are left post by themselves: the dialog stays, with each named, until it is closed.
   const [left, setLeft] = useState<Schemas["ConnectionDrafts"] | undefined>();
@@ -551,7 +663,7 @@ function LeaveDialog({ target, personal, onClose, onDone }: { target?: User; per
       </Dialog>
     );
   }
-  const lines = leaveConsequences({ who: self ? "you" : target.display_name, personal, ...(self && mine.data?.devices !== undefined ? { devices: mine.data.devices } : {}), ...(self && mine.data?.watches !== undefined ? { watches: mine.data.watches } : {}) });
+  const lines = leaveConsequences({ who: self ? "you" : target.display_name, personal, ...(self && mine.data?.devices !== undefined ? { devices: mine.data.devices } : {}), ...(self && mine.data?.watches !== undefined ? { watches: mine.data.watches } : {}), ...(leaving.data ? { leaving: leaving.data } : {}) });
   return (
     <Dialog open onClose={onClose} title={self ? "Leave this workspace?" : `Remove ${target.display_name}?`} description={self ? `Leaving runs at once, and ${words.asks} first.` : `Removing runs the leave procedure for them at once, and ${words.asks} first.`}>
       <div className="flex flex-col gap-1.5">
@@ -563,6 +675,12 @@ function LeaveDialog({ target, personal, onClose, onDone }: { target?: User; per
           ))}
         </ul>
       </div>
+      {leaving.data ? (
+        <>
+          <SharedAccounts l={leaving.data} who={self ? "you" : target.display_name} />
+          <UnknownAccounts l={leaving.data} />
+        </>
+      ) : null}
       {held ? <Held a={held} what={`removing ${target?.display_name ?? ""}`} /> : null}
       <TeamErrorAlert error={go.error} />
       <div className="flex flex-wrap justify-end gap-2">

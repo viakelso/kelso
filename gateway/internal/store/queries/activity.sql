@@ -56,12 +56,17 @@ ON CONFLICT (workspace_id, connection_id) DO NOTHING;
 
 -- name: ConnectionActivityCredential :exec
 -- A credential was set through the gateway (put, rotate, OAuth completion) or checked: how, and its reported expiry.
--- An empty source (a check) keeps the one recorded.
-INSERT INTO connection_activity (workspace_id, connection_id, credential_source, credential_expires_at)
-VALUES (@workspace_id, @connection_id, @source, sqlc.narg(expires_at)::timestamptz)
+-- An empty source (a check) keeps the one recorded, and who set it. @set_by is the principal that set it: a user, or a user's device.
+-- Anybody else, such as the broker for a sign-in begun on its host, is recorded as nobody known.
+INSERT INTO connection_activity (workspace_id, connection_id, credential_source, credential_expires_at, credential_set_by)
+VALUES (@workspace_id, @connection_id, @source, sqlc.narg(expires_at)::timestamptz,
+  CASE WHEN @source::text = '' THEN NULL WHEN @set_by::text LIKE 'usr\_%' THEN @set_by::text
+       ELSE (SELECT d.user_id FROM devices d WHERE d.workspace_id = @workspace_id AND d.id = @set_by::text) END)
 ON CONFLICT (workspace_id, connection_id) DO UPDATE SET
   credential_source = CASE WHEN excluded.credential_source = '' THEN connection_activity.credential_source
                            ELSE excluded.credential_source END,
+  credential_set_by = CASE WHEN excluded.credential_source = '' THEN connection_activity.credential_set_by
+                           ELSE excluded.credential_set_by END,
   credential_expires_at = excluded.credential_expires_at;
 
 -- name: ConnectionActivityList :many

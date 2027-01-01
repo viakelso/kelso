@@ -134,6 +134,46 @@ func (s *Server) GetUser(ctx context.Context, req gen.GetUserRequestObject) (gen
 	return gen.GetUser200JSONResponse(genTeamUser(u)), nil
 }
 
+// GetUserLeaving is what removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+func (s *Server) GetUserLeaving(ctx context.Context, req gen.GetUserLeavingRequestObject) (gen.GetUserLeavingResponseObject, error) {
+	t, err := s.team()
+	if err != nil {
+		return nil, err
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l, err := t.Leaving(ctx, p, core.UserID(req.User))
+	if err != nil {
+		return nil, err
+	}
+	out := gen.GetUserLeaving200JSONResponse{SharedTheirs: leavingConnections(l.Theirs), SharedUnknown: leavingConnections(l.Unknown),
+		Personal: leavingConnections(l.Personal), Agents: make([]gen.LeavingAgent, len(l.Agents)), Apps: make([]gen.LeavingApp, len(l.Apps)),
+		Watches: l.Watches, WatchesActive: l.WatchesActive, Drafts: l.Drafts, Requests: l.Requests, Invites: l.Invites}
+	for i, a := range l.Agents {
+		out.Agents[i] = gen.LeavingAgent{Id: a.ID, Name: a.Name}
+		if !a.LastUsed.IsZero() {
+			out.Agents[i].LastUsedAt = &a.LastUsed
+		}
+	}
+	for i, a := range l.Apps {
+		out.Apps[i] = gen.LeavingApp{Id: a.ID, Name: a.Name}
+	}
+	return out, nil
+}
+
+func leavingConnections(cs []team.LeavingConnection) []gen.LeavingConnection {
+	out := make([]gen.LeavingConnection, len(cs))
+	for i, c := range cs {
+		out[i] = gen.LeavingConnection{Id: c.ID, Label: c.Label, Connector: c.Connector, AccountLabel: nonEmpty(c.AccountLabel)}
+		if c.Reason != "" {
+			out[i].Reason = new(gen.LeavingConnectionReason(c.Reason))
+		}
+	}
+	return out
+}
+
 // UpdateUser changes a user's display name or status. Step-up.
 func (s *Server) UpdateUser(ctx context.Context, req gen.UpdateUserRequestObject) (gen.UpdateUserResponseObject, error) {
 	t, err := s.team()

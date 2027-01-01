@@ -183,8 +183,9 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, r
 		return Left{}, s.hold(ctx, p, held)
 	}
 	// The membership has ended: a failure in a step is logged, and each step's own sweep finishes it (the reconcile for the
-	// index, the keeper for drafts and brokers, the watch service's loop). They go on though the caller has gone, and the
-	// answer waits for all of them together no longer than keeper.FollowUpTime.
+	// index, the keeper for drafts and brokers, the watch service's loop). Except for the requests: one that couldn't be
+	// cancelled stays until it expires, and can't run, because its chain has ended. The steps go on though the caller has
+	// gone, and the answer waits for all of them together no longer than keeper.FollowUpTime.
 	since := time.Now()
 	ended, _ := keeper.FollowUp(ctx, keeper.FollowUpTime, s.cfg.Log, func(ctx context.Context) stopped {
 		s.step(ctx, func(ctx context.Context) { s.dropLocators(ctx, p.Workspace, invites) })
@@ -281,12 +282,30 @@ func (s *Service) endConnections(ctx context.Context, wsp core.WorkspaceID, id c
 	return out
 }
 
-// endRest reassigns the pending approvals of a member who left, and ends their subscriptions and watches.
+// withdrawRequests cancels the requests of a member who left: their chains are revoked (08 State machine).
+func (s *Service) withdrawRequests(ctx context.Context, wsp core.WorkspaceID, id core.UserID) error {
+	var waiting []string
+	if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
+		waiting, err = q.MemberWaitingRequests(ctx, string(wsp), string(id), s.now())
+		return err
+	}); err != nil {
+		return err
+	}
+	return s.cfg.Reassigner.WithdrawAll(ctx, wsp, waiting, "system", "the person who asked, or whose agent or app did, has left the workspace")
+}
+
+// endRest cancels the requests of a member who left, reassigns the pending approvals they could decide, and ends their
+// subscriptions and watches.
 func (s *Service) endRest(ctx context.Context, wsp core.WorkspaceID, id core.UserID) {
 	if s.cfg.CatalogChanged != nil {
 		s.cfg.CatalogChanged()
 	}
 	if s.cfg.Reassigner != nil {
+		s.step(ctx, func(ctx context.Context) {
+			if err := s.withdrawRequests(ctx, wsp, id); err != nil {
+				s.cfg.Log.Warn("leave: withdraw requests", "user", string(id), "err", err.Error())
+			}
+		})
 		s.step(ctx, func(ctx context.Context) {
 			if err := s.cfg.Reassigner.ReassignFor(ctx, wsp, id); err != nil {
 				s.cfg.Log.Warn("leave: reassign approvals", "user", string(id), "err", err.Error())

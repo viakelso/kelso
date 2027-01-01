@@ -71,6 +71,8 @@ type Config struct {
 	Log *slog.Logger
 	// Now is the clock that a rule of the service begins by (state.ProviderRule); default time.Now.
 	Now func() time.Time
+	// Apps are the host's OAuth apps, as oauth.Config.Apps: their secrets are removed from answers like the connection's own.
+	Apps oauth.HostApps
 }
 
 func (c Config) userAgent() string {
@@ -199,7 +201,7 @@ func credentialFailure(err error) error {
 	}
 	var rr *state.RenewRefused
 	if errors.As(err, &rr) {
-		return fail(rr.Code, false, "the service refused to renew the credential")
+		return fail(rr.Code, false, "the credential can't be renewed")
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		return fail(grant.RefusalCredentialMissing, false, "no credential in the slot")

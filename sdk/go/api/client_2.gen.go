@@ -1061,6 +1061,40 @@ func NewGetUserRequest(server string, user UserPath) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetUserLeavingRequest constructs an http.Request for the GetUserLeaving method
+func NewGetUserLeavingRequest(server string, user UserPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "user", user, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/users/" + pathParam0 + "/leaving"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewUpdateWorkspaceSettingsRequest calls the generic UpdateWorkspaceSettings builder with application/json body
 func NewUpdateWorkspaceSettingsRequest(server string, params *UpdateWorkspaceSettingsParams, body UpdateWorkspaceSettingsJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -2518,6 +2552,13 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/admin/browser-hosts/{host} (the `GetBrowserHost` operationId).
 	GetBrowserHostWithResponse(ctx context.Context, host string, reqEditors ...RequestEditorFn) (*GetBrowserHostResponse, error)
 
+	// GiveUpBrowserHostWithResponse Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+	GiveUpBrowserHostWithResponse(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*GiveUpBrowserHostResponse, error)
+
 	// PauseBrowserHostWithResponse Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -3697,6 +3738,21 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PATCH /v1/admin/users/{user} (the `UpdateUser` operationId).
 	UpdateUserWithResponse(ctx context.Context, user UserPath, params *UpdateUserParams, body UpdateUserJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateUserResponse, error)
+
+	// GetUserLeavingWithResponse What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+	//
+	// For whoever may remove the member. It changes nothing and refuses nothing: removing and disabling don't need it.
+	// After a removal what it lists under agents, apps, personal, watches, drafts, requests and invites has ended. While
+	// a member is disabled, their agents, apps and personal connections can't be used and go on when they are enabled. The
+	// watches are paused, and stay so until somebody resumes them. The requests wait on, but one that is approved
+	// meanwhile ends without running. The invites are revoked for good. The shared connections go on in both cases, until
+	// somebody disables them or the service ends the access. A connection keeps its account, so another account is
+	// connected as a connection of its own.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/admin/users/{user}/leaving (the `GetUserLeaving` operationId).
+	GetUserLeavingWithResponse(ctx context.Context, user UserPath, reqEditors ...RequestEditorFn) (*GetUserLeavingResponse, error)
 
 	// RevokeUserRoleWithResponse Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	//
@@ -6261,6 +6317,19 @@ func (r GetUserResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// GetBody returns the raw response body bytes
+func (r GetUserLeavingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetUserLeavingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 // GetJSON202 returns the response for an HTTP 202 `application/json` response
 func (r RevokeUserRoleResponse) GetJSON202() *Approval {
 	return r.JSON202
@@ -7214,6 +7283,19 @@ func (c *ClientWithResponses) GetBrowserHostWithResponse(ctx context.Context, ho
 		return nil, err
 	}
 	return ParseGetBrowserHostResponse(rsp)
+}
+
+// GiveUpBrowserHostWithResponse Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/give-up (the `GiveUpBrowserHost` operationId).
+func (c *ClientWithResponses) GiveUpBrowserHostWithResponse(ctx context.Context, host string, params *GiveUpBrowserHostParams, reqEditors ...RequestEditorFn) (*GiveUpBrowserHostResponse, error) {
+	rsp, err := c.GiveUpBrowserHost(ctx, host, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGiveUpBrowserHostResponse(rsp)
 }
 
 // ProposeChangeSetWithBodyWithResponse Propose a set of admin changes for the owner to confirm with one touch (admin:propose).

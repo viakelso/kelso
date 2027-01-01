@@ -224,6 +224,25 @@ func allowChangesCommand(id string) string {
 	return "kelso-broker ceiling apply --connection " + id + " --allow-changes"
 }
 
+// Account is the server that a connection's account ids are unique on, where that matters, and the account's kind: person, bot or ""
+// when nobody knows.
+func (a *Admin) Account(c store.Connection) (host, kind string) {
+	if c.AccountKind != nil {
+		kind = *c.AccountKind
+	}
+	m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
+	if !ok || m.Account == nil {
+		return "", kind
+	}
+	if config, _ := connectionConfig(c); config != nil {
+		host = manifest.AccountHost(*m, *config)
+	}
+	if k := m.Account.Kind.Fixed(); k != "" {
+		kind = k // every account of the connector is of this kind
+	}
+	return host, kind
+}
+
 func (a *Admin) connectionView(c store.Connection) gen.Connection {
 	v := gen.Connection{
 		Id: c.ID, Label: c.Label, Connector: c.Connector, ConnectorMajor: int(c.ConnectorMajor), BrokerGroup: optional(c.BrokerGroupID),
@@ -238,13 +257,12 @@ func (a *Admin) connectionView(c store.Connection) gen.Connection {
 		LocalEnableCommand:     ptr("kelso-broker connection enable " + c.ID),
 	}
 	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok && m.Account != nil {
-		if config, _ := connectionConfig(c); config != nil {
-			if h := manifest.AccountHost(*m, *config); h != "" {
-				v.AccountHost = &h
-			}
+		host, kind := a.Account(c)
+		if host != "" {
+			v.AccountHost = &host
 		}
-		if k := m.Account.Kind.Fixed(); k != "" {
-			v.AccountKind = (*gen.ConnectionAccountKind)(&k) // every account of the connector is of this kind
+		if kind != "" {
+			v.AccountKind = (*gen.ConnectionAccountKind)(&kind)
 		}
 		v.AccountIdSteady = accountIDSteady(m.Account, c)
 	}

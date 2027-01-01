@@ -230,9 +230,33 @@ ends that one membership, and the account's other workspaces are untouched
    (default 30 days). With broker-verified approvals, a change statement from the broker's `configure` approvers can
    do it remotely ([06](06-broker-protocol-and-grants.md#who-can-change-it)). kelso lists the services where the
    credential should also be revoked.
-3. Reassign their pending approvals' approver slots. Their decided approvals stay in the log.
+3. Cancel the requests of theirs, their agents and their apps that wait for a decision
+   ([08](08-approvals.md#state-machine)), and reassign their approver slots in the others. Decided approvals stay in the log.
 4. Remove them from connection memberships (and, once broker-verified approvals exist, as pinned approvers at
    brokers). Brokers get a narrowing ceiling proposal, which applies at once.
+
+**What it does to others is shown before.** `GET /v1/admin/users/{user}/leaving`, the page's dialogs for disabling and
+removing, and `kelso team leaving` name:
+
+- the shared connections that may use the member's account at the service, each with its reason: it is the account of one of
+  their personal connections, or they last signed it in or pasted its credential. The second says who signed in and not whose
+  account it is, so a team's or bot's account can stay. Shared connections aren't switched off, because
+  colleagues work with them: kelso goes on using the account until somebody disables the connection or the service ends the
+  access. A connection keeps its account ([06](06-broker-protocol-and-grants.md#account-pin-and-the-account-index)), so
+  another account is connected as a new connection;
+- apart from those, the shared connections of which kelso knows neither whose account it is nor who signed it in. A bot's
+  account is in neither list where the connector tells a bot, nor is one that somebody else signed in;
+- what ends: their agents with their last use, the apps they let in, their personal connections, and how many watches, drafts,
+  waiting requests and open invites.
+
+While a member is disabled, their agents, apps and personal connections rest, and go on when they are enabled. Their watches
+are paused until somebody resumes them. Their requests wait on, but one that is approved meanwhile ends without running. Their
+open invites are revoked for good.
+
+The gateway records the person with the credential of a connection's default slot (`connection_activity.credential_set_by`).
+A renewal by the broker and a check change nothing there. A sign-in begun on the broker's host names nobody. A credential
+typed in on that host isn't reported, so whoever was recorded before stays, unless the host reports another account. It is information: nothing is refused because
+of it, and no confirmation is added.
 
 ## Later: provisioning from the identity provider
 

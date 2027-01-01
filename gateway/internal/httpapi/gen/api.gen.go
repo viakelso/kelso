@@ -2892,6 +2892,24 @@ func (e LatencyClass) Valid() bool {
 	}
 }
 
+// Defines values for LeavingConnectionReason.
+const (
+	SameAccount LeavingConnectionReason = "same_account"
+	SignedIn    LeavingConnectionReason = "signed_in"
+)
+
+// Valid indicates whether the value is a known member of the LeavingConnectionReason enum.
+func (e LeavingConnectionReason) Valid() bool {
+	switch e {
+	case SameAccount:
+		return true
+	case SignedIn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Level.
 const (
 	Reviewer Level = "reviewer"
@@ -7873,6 +7891,36 @@ type KeptSettings struct {
 // LatencyClass api/schemas/latency-classes.json.
 type LatencyClass string
 
+// LeavingAgent defines model for LeavingAgent.
+type LeavingAgent struct {
+	Id string `json:"id"`
+
+	// LastUsedAt Absent when it was never used.
+	LastUsedAt *Time  `json:"last_used_at,omitempty"`
+	Name       string `json:"name"`
+}
+
+// LeavingApp defines model for LeavingApp.
+type LeavingApp struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// LeavingConnection defines model for LeavingConnection.
+type LeavingConnection struct {
+	// AccountLabel Display-escaped.
+	AccountLabel *string `json:"account_label,omitempty"`
+	Connector    string  `json:"connector"`
+	Id           string  `json:"id"`
+	Label        string  `json:"label"`
+
+	// Reason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+	Reason *LeavingConnectionReason `json:"reason,omitempty"`
+}
+
+// LeavingConnectionReason In shared_theirs only. same_account - it is the account of one of the member's personal connections. signed_in - they last signed it in or pasted its credential; kelso doesn't know whether the account is theirs.
+type LeavingConnectionReason string
+
 // Level defines model for Level.
 type Level string
 
@@ -8354,6 +8402,39 @@ type Me struct {
 
 // MeKind defines model for Me.Kind.
 type MeKind string
+
+// MemberLeaving defines model for MemberLeaving.
+type MemberLeaving struct {
+	// Agents The member's agents that can still work, the last used first.
+	Agents []LeavingAgent `json:"agents"`
+
+	// Apps The apps that the member let in and that still have access.
+	Apps []LeavingApp `json:"apps"`
+
+	// Drafts The drafts kelso keeps at services with their personal connections; a removal deletes them.
+	Drafts int `json:"drafts"`
+
+	// Invites The open invites the member made; they stop working.
+	Invites int `json:"invites"`
+
+	// Personal The member's personal connections that are in use.
+	Personal []LeavingConnection `json:"personal"`
+
+	// Requests The requests of the member, their agents and their apps that wait for a decision; a removal cancels them.
+	Requests int `json:"requests"`
+
+	// SharedTheirs Shared connections in use whose account may be this member's; reason says why each is listed. A bot's account isn't listed where the connector tells a bot from a person.
+	SharedTheirs []LeavingConnection `json:"shared_theirs"`
+
+	// SharedUnknown Shared connections in use of which kelso knows neither whose account it is nor who signed it in, for example because the credential was set on the broker's host. One that somebody else signed in isn't listed.
+	SharedUnknown []LeavingConnection `json:"shared_unknown"`
+
+	// Watches The watches of the member, their agents and their apps, the paused ones too; a removal deletes them.
+	Watches int `json:"watches"`
+
+	// WatchesActive Those of the watches that aren't paused; disabling pauses them.
+	WatchesActive int `json:"watches_active"`
+}
 
 // MembershipEnded defines model for MembershipEnded.
 type MembershipEnded struct {
@@ -10516,6 +10597,12 @@ type ListBrowserHostsParams struct {
 	IncludeRemoved *bool `form:"include_removed,omitempty" json:"include_removed,omitempty"`
 }
 
+// GiveUpBrowserHostParams defines parameters for GiveUpBrowserHost.
+type GiveUpBrowserHostParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // PauseBrowserHostParams defines parameters for PauseBrowserHost.
 type PauseBrowserHostParams struct {
 	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
@@ -12366,6 +12453,9 @@ type ServerInterface interface {
 	// GetBrowserHost One browser host, for whoever may manage it.
 	// (GET /v1/admin/browser-hosts/{host})
 	GetBrowserHost(w http.ResponseWriter, r *http.Request, host string)
+	// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	// (POST /v1/admin/browser-hosts/{host}/give-up)
+	GiveUpBrowserHost(w http.ResponseWriter, r *http.Request, host string, params GiveUpBrowserHostParams)
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	// (POST /v1/admin/browser-hosts/{host}/pause)
 	PauseBrowserHost(w http.ResponseWriter, r *http.Request, host string, params PauseBrowserHostParams)
@@ -12582,6 +12672,9 @@ type ServerInterface interface {
 	// UpdateUser Change a user's display name or status (disable or enable; step-up).
 	// (PATCH /v1/admin/users/{user})
 	UpdateUser(w http.ResponseWriter, r *http.Request, user UserPath, params UpdateUserParams)
+	// GetUserLeaving What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+	// (GET /v1/admin/users/{user}/leaving)
+	GetUserLeaving(w http.ResponseWriter, r *http.Request, user UserPath)
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(w http.ResponseWriter, r *http.Request, user UserPath, role string, params RevokeUserRoleParams)
@@ -14296,6 +14389,56 @@ func (siw *ServerInterfaceWrapper) GetBrowserHost(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBrowserHost(w, r, host)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GiveUpBrowserHost operation middleware
+func (siw *ServerInterfaceWrapper) GiveUpBrowserHost(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "host" -------------
+	var host string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "host", r.PathValue("host"), &host, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GiveUpBrowserHostParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GiveUpBrowserHost(w, r, host, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -17057,6 +17200,32 @@ func (siw *ServerInterfaceWrapper) UpdateUser(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateUser(w, r, user, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetUserLeaving operation middleware
+func (siw *ServerInterfaceWrapper) GetUserLeaving(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "user" -------------
+	var user UserPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", r.PathValue("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetUserLeaving(w, r, user)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -21976,6 +22145,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/pause", wrapper.PauseBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/resume", wrapper.ResumeBrowserHost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/withdraw", wrapper.WithdrawBrowserHost)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/admin/browser-hosts/{host}/give-up", wrapper.GiveUpBrowserHost)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit/entries", wrapper.ListAuditEntries)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/audit/entries/{seq}/erase", wrapper.EraseAuditEntry)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/audit/checkpoints/latest", wrapper.GetLatestCheckpoint)
@@ -22043,6 +22213,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.RemoveUser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.GetUser)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/admin/users/{user}", wrapper.UpdateUser)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/users/{user}/leaving", wrapper.GetUserLeaving)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/admin/users/{user}/roles/{role}", wrapper.RevokeUserRole)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/admin/users/{user}/roles/{role}", wrapper.GrantUserRole)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/admin/invites", wrapper.ListInvites)
@@ -23314,6 +23485,46 @@ type GetBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitGetBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GiveUpBrowserHostRequestObject struct {
+	Host   string `json:"host"`
+	Params GiveUpBrowserHostParams
+}
+
+type GiveUpBrowserHostResponseObject interface {
+	VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error
+}
+
+type GiveUpBrowserHost200JSONResponse BrowserHostCut
+
+func (response GiveUpBrowserHost200JSONResponse) VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GiveUpBrowserHostdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GiveUpBrowserHostdefaultApplicationProblemPlusJSONResponse) VisitGiveUpBrowserHostResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -26459,6 +26670,45 @@ type UpdateUserdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response UpdateUserdefaultApplicationProblemPlusJSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUserLeavingRequestObject struct {
+	User UserPath `json:"user"`
+}
+
+type GetUserLeavingResponseObject interface {
+	VisitGetUserLeavingResponse(w http.ResponseWriter) error
+}
+
+type GetUserLeaving200JSONResponse MemberLeaving
+
+func (response GetUserLeaving200JSONResponse) VisitGetUserLeavingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetUserLeavingdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetUserLeavingdefaultApplicationProblemPlusJSONResponse) VisitGetUserLeavingResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -32197,6 +32447,9 @@ type StrictServerInterface interface {
 	// GetBrowserHost One browser host, for whoever may manage it.
 	// (GET /v1/admin/browser-hosts/{host})
 	GetBrowserHost(ctx context.Context, request GetBrowserHostRequestObject) (GetBrowserHostResponseObject, error)
+	// GiveUpBrowserHost Say that a browser host doesn't come back (step-up), because its machine or its key is lost. It is final: its key is never let in again, also not to come back, and nothing starts in its profiles any more. Their data may stay on that machine; signing out at the services is the only sure way. The step-up names the personal profiles of other people on it. Whoever may withdraw the host may do this; then its connection is cut on every gateway process, as with a withdrawal.
+	// (POST /v1/admin/browser-hosts/{host}/give-up)
+	GiveUpBrowserHost(ctx context.Context, request GiveUpBrowserHostRequestObject) (GiveUpBrowserHostResponseObject, error)
 	// PauseBrowserHost Pause a browser host (step-up): it is let in no more until it is resumed. Its certificate, its profiles and their sign-ins stay. The record is changed first; then its connection is cut on every gateway process, and the answer names those that didn't say so in time.
 	// (POST /v1/admin/browser-hosts/{host}/pause)
 	PauseBrowserHost(ctx context.Context, request PauseBrowserHostRequestObject) (PauseBrowserHostResponseObject, error)
@@ -32413,6 +32666,9 @@ type StrictServerInterface interface {
 	// UpdateUser Change a user's display name or status (disable or enable; step-up).
 	// (PATCH /v1/admin/users/{user})
 	UpdateUser(ctx context.Context, request UpdateUserRequestObject) (UpdateUserResponseObject, error)
+	// GetUserLeaving What removing or disabling a member stops, and which shared connections go on with an account that may be theirs.
+	// (GET /v1/admin/users/{user}/leaving)
+	GetUserLeaving(ctx context.Context, request GetUserLeavingRequestObject) (GetUserLeavingResponseObject, error)
 	// RevokeUserRole Take a role from a user (step-up; last_owner for the last owner; held when it takes owner or admin from another member while two_person holds).
 	// (DELETE /v1/admin/users/{user}/roles/{role})
 	RevokeUserRole(ctx context.Context, request RevokeUserRoleRequestObject) (RevokeUserRoleResponseObject, error)
@@ -33759,6 +34015,33 @@ func (sh *strictHandler) GetBrowserHost(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBrowserHostResponseObject); ok {
 		if err := validResponse.VisitGetBrowserHostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GiveUpBrowserHost operation middleware
+func (sh *strictHandler) GiveUpBrowserHost(w http.ResponseWriter, r *http.Request, host string, params GiveUpBrowserHostParams) {
+	var request GiveUpBrowserHostRequestObject
+
+	request.Host = host
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GiveUpBrowserHost(ctx, request.(GiveUpBrowserHostRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GiveUpBrowserHost")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GiveUpBrowserHostResponseObject); ok {
+		if err := validResponse.VisitGiveUpBrowserHostResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -35898,6 +36181,32 @@ func (sh *strictHandler) UpdateUser(w http.ResponseWriter, r *http.Request, user
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateUserResponseObject); ok {
 		if err := validResponse.VisitUpdateUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetUserLeaving operation middleware
+func (sh *strictHandler) GetUserLeaving(w http.ResponseWriter, r *http.Request, user UserPath) {
+	var request GetUserLeavingRequestObject
+
+	request.User = user
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetUserLeaving(ctx, request.(GetUserLeavingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetUserLeaving")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetUserLeavingResponseObject); ok {
+		if err := validResponse.VisitGetUserLeavingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

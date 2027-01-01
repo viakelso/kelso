@@ -174,7 +174,7 @@ type RenewRefused struct {
 }
 
 func (e *RenewRefused) Error() string {
-	return "state: the service refused to renew the credential: " + e.Code
+	return "state: the credential can't be renewed: " + e.Code
 }
 func (e *RenewRefused) Unwrap() error { return e.Err }
 

@@ -94,6 +94,8 @@ func TestWhoReadsSecrets(t *testing.T) {
 			"internal/oauth.OwnClient",      // says whose client a sign-in has
 			"internal/oauth.Refresh",        // reads the refresh token, which goes to the token endpoint in the fence
 			"internal/oauth.expiring",       // looks for a refresh token
+			"internal/oauth.withApp",        // withheld from the names of scopes
+			"internal/outbound.hostSecrets", // removed from an answer
 			"internal/outbound.slotSecrets", // removed from an answer
 			"internal/store.Seal",           // encrypts it
 			"internal/store.SecretFor",
