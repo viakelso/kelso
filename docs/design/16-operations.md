@@ -219,6 +219,10 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), into which no gateway
   store, or were replaced. `kelso-gateway admin broker-pools stores` shows it. Look first for a newer copy of the pool's files.
   If there is none, `kelso-gateway admin broker-pools settle --workspace ID --yes` takes this one store for gone. The pool and its
   other stores go on.
+- **To change the secret of an OAuth app** that people sign in with, make a second one at the service and give it to
+  `kelso-broker pool oauth-app set CONNECTOR --client-id ID`, on standard input. All stores use it at once and try the old one when
+  the service refuses the new one. When sign-ins and renewals work, end the old one at the service and run
+  `pool oauth-app forget-previous`. `pool oauth-app list` shows which apps still have an old one.
 - **Never run a copy of the whole pool.** It has the same identity. The gateway then admits only the one that connected
   last, ends the tunnels of the other within minutes, and counts nothing that the other says it destroyed. But the copy has the credentials too and can use them at the services. Revoke
   the pool then (`kelso-gateway admin broker-pools revoke`), and have the accounts connected again.

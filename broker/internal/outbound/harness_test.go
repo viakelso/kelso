@@ -27,6 +27,7 @@ import (
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/grant/cose"
+	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 	"viakelso.com/kelso/pkg/netguard"
 )
@@ -36,6 +37,8 @@ const (
 	group     = "bgr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	usrA      = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	agent     = "agt_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	// managingApp manages the workspace of newWorldHost.
+	managingApp = "app_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	// redirectURI is the gateway callback the test apps use.
 	redirectURI = "https://kelso.example.org/oauth/callback"
 )
@@ -119,6 +122,13 @@ func newWorldClock(t *testing.T, ms *state.Manifests, now func() time.Time, opts
 // newWorldStore is newWorldClock with the store of a broker pool, if managed.
 func newWorldStore(t *testing.T, ms *state.Manifests, now func() time.Time, managed bool, opts ...option) *world {
 	t.Helper()
+	return newWorldHost(t, ms, now, managed, nil, opts...)
+}
+
+// newWorldHost is newWorldStore for a workspace that the app managingApp manages, whose host keeps the OAuth apps that host makes
+// with the keys of the pool.
+func newWorldHost(t *testing.T, ms *state.Manifests, now func() time.Time, managed bool, host func(keywrap.KeyWrapper) oauth.HostApps, opts ...option) *world {
+	t.Helper()
 	ctx := context.Background()
 	env := fakes.Start(t)
 	dir := t.TempDir()
@@ -130,13 +140,23 @@ func newWorldStore(t *testing.T, ms *state.Manifests, now func() time.Time, mana
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(ctx, store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace,
-		BrokerGroup: group, Managed: managed})
+	so := store.Options{Path: filepath.Join(dir, "state.db"), KeyWrapper: kr, Workspace: workspace, BrokerGroup: group, Managed: managed}
+	var apps oauth.HostApps
+	if host != nil {
+		apps = host(kr)
+		so.Create, so.Enrolment = true, &store.Enrolment{ID: "enr_1", Pool: "brk_pool", Broker: "brk_store", App: managingApp, KeySpace: store.NewKeySpace()}
+	}
+	st, err := store.Open(ctx, so)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	cfg := outbound.Config{Dialer: dialer(env, nil), RootCAs: env.CA.Pool, UserAgent: "kelso-broker/test", Now: now}
+	if host != nil {
+		if err := st.CatchUp(ctx, store.Standing{}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := outbound.Config{Dialer: dialer(env, nil), RootCAs: env.CA.Pool, UserAgent: "kelso-broker/test", Now: now, Apps: apps}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -154,7 +174,7 @@ func newWorldStore(t *testing.T, ms *state.Manifests, now func() time.Time, mana
 		t.Fatal(err)
 	}
 	om, err := oauth.New(oauth.Config{State: s, BrokerID: brk, RedirectURI: redirectURI, HTTP: outbound.Client(cfg),
-		UserAgent: cfg.UserAgent, Now: now})
+		UserAgent: cfg.UserAgent, Now: now, Apps: apps})
 	if err != nil {
 		t.Fatal(err)
 	}

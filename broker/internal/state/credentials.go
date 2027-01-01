@@ -182,6 +182,10 @@ func (s *State) commit(ctx context.Context, c Commit) (Committed, error) {
 		if !brokerlocal.IsAppSlot(c.Slot) || c.Kind != store.KindApp || c.ClientID == "" {
 			return Committed{}, refuse(brokerlocal.CodeInvalidObject, "app credential")
 		}
+		if s.st.ManagingApp() != "" {
+			return Committed{}, refuse(brokerlocal.CodeAppSecretLocalOnly, "a workspace that an app manages signs in with the OAuth apps "+
+				"of the pool's host (kelso-broker pool oauth-app)")
+		}
 		// An app the local operator set on the host stays theirs: over the tunnel a gateway could otherwise swap in
 		// its own client and receive the next sign-in's code (06 OAuth apps). The host replaces or deletes it.
 		if local && c.Source != SourceLocal {
