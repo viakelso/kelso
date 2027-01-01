@@ -347,7 +347,8 @@ func (r *Runner) find(ctx context.Context, l *lane) {
 	}
 }
 
-// lane is one job with its workspaces, the one whose round comes first on top.
+// lane is one job with its workspaces. Those something woke wait in a queue of their own, so that they don't stand behind every
+// first round of a gateway that starts with very many workspaces.
 type lane struct {
 	job  Job
 	home ids.WorkspaceID
@@ -356,7 +357,9 @@ type lane struct {
 
 	mu        sync.Mutex
 	items     map[ids.WorkspaceID]*item
-	order     order
+	order     order // the one whose round comes first on top, as in woken
+	woken     order
+	yield     bool // the next round is one of order, if one is due there: the last was one of woken
 	busy      int
 	searching state // of Find
 }
@@ -400,13 +403,44 @@ func (s *state) done(l *lane, wsp ids.WorkspaceID, err error) time.Duration {
 type item struct {
 	wsp     ids.WorkspaceID
 	at      time.Time // of its next round
-	pos     int       // in order, -1 while its round runs
+	pos     int       // in its queue, -1 while its round runs
+	ahead   bool      // its queue is lane.woken
 	woken   bool      // while its round ran
 	added   time.Time
 	served  bool // it had a round without an error
 	left    int  // rounds in a row that left something due
 	removed bool
 	state
+}
+
+// queue is where it waits.
+func (l *lane) queue(it *item) *order {
+	if it.ahead {
+		return &l.woken
+	}
+	return &l.order
+}
+
+// due takes the item whose round is next off its queue, or returns how long until there is one. While both queues have one that is
+// due, they take turns: constant waking leaves every second round to the others.
+func (l *lane) due() (*item, time.Duration) {
+	first, second := &l.woken, &l.order
+	if l.yield {
+		first, second = second, first
+	}
+	wait := Idle
+	for _, q := range []*order{first, second} {
+		if len(*q) == 0 {
+			continue
+		}
+		in := time.Until((*q)[0].at)
+		if in <= 0 {
+			l.yield = q == &l.woken
+			return heap.Pop(q).(*item), 0
+		}
+		wait = min(wait, in)
+	}
+	return nil, wait
 }
 
 // serve starts each round when its time has come, at most Limit at once.
@@ -416,11 +450,11 @@ func (l *lane) serve(ctx context.Context) {
 	for ctx.Err() == nil {
 		wait := Idle
 		l.mu.Lock()
-		for l.busy < l.job.Limit && len(l.order) > 0 {
-			if wait = time.Until(l.order[0].at); wait > 0 {
+		for l.busy < l.job.Limit {
+			var it *item
+			if it, wait = l.due(); it == nil {
 				break
 			}
-			it := heap.Pop(&l.order).(*item)
 			it.woken = false
 			l.busy++
 			wg.Go(func() { l.round(ctx, it) })
@@ -455,6 +489,7 @@ func (l *lane) round(ctx context.Context, it *item) {
 		return
 	}
 	var p *Partly
+	it.ahead = false
 	switch pause := it.done(l, it.wsp, err); {
 	case err != nil && !errors.As(err, &p):
 		next = pause // however often it is woken
@@ -478,11 +513,11 @@ func (l *lane) round(ctx context.Context, it *item) {
 			next = min(next, pause)
 		}
 		if it.woken {
-			next = l.job.Delay
+			next, it.ahead = l.job.Delay, true
 		}
 	}
 	it.at = time.Now().Add(next)
-	heap.Push(&l.order, it)
+	heap.Push(l.queue(it), it)
 }
 
 // share is wsp's own time within d, so that workspaces are spread over it.
@@ -547,13 +582,14 @@ func (l *lane) remove(wsp ids.WorkspaceID) {
 	if it := l.items[wsp]; it != nil {
 		it.removed = true
 		if it.pos >= 0 {
-			heap.Remove(&l.order, it.pos)
+			heap.Remove(l.queue(it), it.pos)
 		}
 		delete(l.items, wsp)
 	}
 }
 
-// wake brings wsp's next round forward, unless it waits after a failure of the whole round. It reports whether the lane knows wsp.
+// wake brings wsp's next round forward, and ahead of those nothing woke, unless it waits after a failure of the whole round. It
+// reports whether the lane knows wsp.
 func (l *lane) wake(wsp ids.WorkspaceID) bool {
 	if l.passes(wsp) {
 		return true
@@ -567,11 +603,17 @@ func (l *lane) wake(wsp ids.WorkspaceID) bool {
 	case it.pos < 0:
 		it.woken = true
 	case it.fails == 0 || it.partly:
-		if at := time.Now().Add(l.job.Delay); at.Before(it.at) {
+		at := time.Now().Add(l.job.Delay)
+		if it.ahead && !at.Before(it.at) {
+			break
+		}
+		heap.Remove(l.queue(it), it.pos)
+		it.ahead = true
+		if at.Before(it.at) {
 			it.at = at
-			if heap.Fix(&l.order, it.pos); it.pos == 0 {
-				signal(l.kick)
-			}
+		}
+		if heap.Push(&l.woken, it); it.pos == 0 {
+			signal(l.kick)
 		}
 	}
 	return true

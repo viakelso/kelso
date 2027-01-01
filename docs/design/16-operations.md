@@ -657,6 +657,9 @@ ended.
   over at most a minute; with very many workspaces they take longer ([measured](#background-work-with-many-workspaces)).
 - **Being late only delays tidying.** Everything that ends (a token, an approval, a file, a dead letter) is refused or
   left out from its end on by whoever is asked for it, whether or not a job has removed it yet.
+- **What happened goes first.** A workspace where something happened doesn't wait behind those that only have their first or hourly
+  round to come, as all do when a gateway starts: with very many of them, a watch whose access was taken away would otherwise
+  be paused minutes late. While both kinds wait they take turns, so constant work leaves every second round to the others.
 - **Failures stay where they are.** A job that fails or panics in one workspace, or is stopped because it took too long,
   is tried again there after a pause that grows with each failure, and the others go on. A job that doesn't stop when it
   is told to can't be ended from outside: it gives up its place, so that other workspaces are served, but its own

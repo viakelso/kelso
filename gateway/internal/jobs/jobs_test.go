@@ -540,6 +540,82 @@ func TestFind(t *testing.T) {
 	})
 }
 
+// crowd is a gateway that starts with n workspaces, a job that serves one of them at a time, for a second, and that looks at what
+// happened within 15 s. It returns them without the home workspace.
+func crowd(t *testing.T, n int) (w *rounds, r *jobs.Runner, wsps []ids.WorkspaceID) {
+	t.Helper()
+	for i := range n {
+		wsps = append(wsps, ids.WorkspaceID(fmt.Sprintf("wsp_%04d", i)))
+	}
+	d := &directory{}
+	d.set(wsps...)
+	w = &rounds{do: func(context.Context, ids.WorkspaceID) (time.Duration, error) { time.Sleep(time.Second); return 0, nil }}
+	return w, start(t, d, nil, jobs.Job{Name: "a", Active: true, Delay: 15 * time.Second, Limit: 1, Run: w.run}), wsps
+}
+
+// Access that was taken away ends in time also while a gateway starts and has many workspaces to go through, whether this one
+// had its first round or still waits for it.
+func TestAWokenWorkspaceGoesAheadOfTheFirstRounds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, r, wsps := crowd(t, 1000)
+		time.Sleep(time.Minute)
+		var served, waiting ids.WorkspaceID
+		for _, wsp := range wsps {
+			if w.of(wsp) == 0 {
+				waiting = wsp
+			} else {
+				served = wsp
+			}
+		}
+		if served == "" || waiting == "" {
+			t.Fatalf("served %q, waiting %q", served, waiting)
+		}
+		r.Happened(served)
+		r.Happened(waiting)
+		time.Sleep(20 * time.Second) // the delay, and the rounds that go on or take turns with them
+		synctest.Wait()
+		if w.of(served) != 2 || w.of(waiting) != 1 {
+			t.Errorf("rounds within 20 s: %d of the one that had its first, want 2; %d of the other, want 1", w.of(served), w.of(waiting))
+		}
+	})
+}
+
+// However much is woken, the others have their first round and the hourly ones.
+func TestConstantWakingLeavesTheOthersTheirTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const busy = 30 // more than can be served every 15 s
+		w, r, wsps := crowd(t, 200)
+		least := func() int {
+			n := w.of(wsps[busy])
+			for _, wsp := range wsps[busy:] {
+				n = min(n, w.of(wsp))
+			}
+			return n
+		}
+		wake := func(d time.Duration) {
+			for range d / time.Second {
+				for _, wsp := range wsps[:busy] {
+					r.Happened(wsp)
+				}
+				time.Sleep(time.Second)
+			}
+		}
+		wake(8 * time.Minute)
+		if n := least(); n != 1 {
+			t.Errorf("a quiet workspace had %d rounds after the start, want 1", n)
+		}
+		wake(70 * time.Minute)
+		if n := least(); n < 2 {
+			t.Errorf("a quiet workspace had %d rounds after more than an hour, want 2", n)
+		}
+		for _, wsp := range wsps[:busy] {
+			if n := w.of(wsp); n < 30 {
+				t.Errorf("%s was woken all the time and had %d rounds", wsp, n)
+			}
+		}
+	})
+}
+
 // BenchmarkWake is what the wake-up adds to a commit.
 func BenchmarkWake(b *testing.B) {
 	d := &directory{}
