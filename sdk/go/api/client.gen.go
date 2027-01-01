@@ -737,13 +737,28 @@ func (c *Client) ReleaseBrowserProfile(ctx context.Context, profile string, para
 	return c.Client.Do(req)
 }
 
-// UpdateBrowserProfileWithBody Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+// UpdateBrowserProfileWithBody Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 //
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
 func (c *Client) UpdateBrowserProfileWithBody(ctx context.Context, profile string, params *UpdateBrowserProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateBrowserProfileRequestWithBody(c.Server, profile, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
+//
+// Corresponds with GET /v1/browser-profiles/{profile}/uncertain (the `GetBrowserProfileUncertain` operationId).
+func (c *Client) GetBrowserProfileUncertain(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBrowserProfileUncertainRequest(c.Server, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -3811,6 +3826,11 @@ func (r ReleaseBrowserProfileResponse) Status() string {
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r UpdateBrowserProfileResponse) GetJSON200() *BrowserProfile {
+	return r.JSON200
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBrowserProfileUncertainResponse) GetJSON200() *BrowserProfileReleaseReview {
 	return r.JSON200
 }
 

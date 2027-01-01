@@ -9,7 +9,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - Browser profiles have a page and `kelso browser profiles` commands for creating, listing, renaming, pausing, resuming,
   changing sites and deleting them. A sole eligible worker is selected automatically; all public sites and existing
   connection permissions are the defaults. Deletion removes access immediately and reports worker data deletion as
-  unconfirmed until the worker explicitly answers. Uncertain provider runs can be reviewed and released after a warning.
+  unconfirmed until the worker explicitly answers. Confirmed deletions leave the list; a manager can put an unconfirmed
+  removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
+  warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept

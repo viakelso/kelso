@@ -2,6 +2,7 @@ import { ApiError, type Schemas } from "@kelso/sdk-ts";
 import { Button, Card, CardContent, CardHeader, CardTitle, Field, Input, PlainText, Select, Textarea, useStepUp } from "@kelso/ui";
 import { useState } from "react";
 
+import { mayRead } from "../lib/home";
 import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { BackLink, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
@@ -10,34 +11,40 @@ import { useAction, useLoad, usePoll } from "../lib/use-async";
 type Profile = Schemas["BrowserProfile"];
 
 export function BrowserProfiles() {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const { navigate } = useRouter();
   const stepUp = useStepUp();
   const profiles = useLoad(() => api.listBrowserProfiles(), [api]);
   const [label, setLabel] = useState("");
   const [worker, setWorker] = useState("");
+  const [shared, setShared] = useState(false);
+  const mayShare = mayRead(me?.scopes, "sharedConnections") && me?.roles.some((r) => r === "owner" || r === "admin") && profiles.data?.workers.some((w) => w.scope === "shared");
+  const workers = (profiles.data?.workers ?? []).filter((w) => !shared || w.scope === "shared");
+  const chosen = workers.find((h) => h.id === worker) ?? (workers.length === 1 ? workers[0] : undefined);
   const create = useAction(async () => {
-    const body = { label, shared: false, ...(worker ? { worker } : {}) };
+    if (!chosen) throw new Error("Choose a worker");
+    const body = { label, shared, worker: chosen.id };
     const made = await api.createBrowserProfile(body, stepUp({
       title: "Create a browser profile",
       lines: [
         { label: "Name", value: label },
+        { label: "Worker", value: chosen.name },
+        ...(chosen.operator ? [{ label: "Recorded worker operator", value: chosen.operator }] : []),
         { label: "Sites", value: "All public sites" },
+        { label: "Who it belongs to", value: shared ? "The workspace" : "You" },
         { label: "Agent access", value: "Your existing connection permissions apply" },
       ],
     }));
     navigate(p`/browser-profiles/${made.id}`);
   });
-  const workers = profiles.data?.workers ?? [];
-  const chosen = workers.find((h) => h.id === worker) ?? (workers.length === 1 ? workers[0] : undefined);
   return (
-    <Page title="Browser profiles" description="A profile keeps a browser's cookies and sign-ins on its worker. Agents use it with your existing connection permissions.">
+    <Page title="Browser profiles" description="Your saved browsers, ready for your agents.">
       <ErrorAlert error={profiles.error ?? create.error} />
       {profiles.loading && !profiles.data ? <Loading what="browser profiles" /> : null}
       <ul className="flex flex-col gap-3">
         {profiles.data?.items.map((v) => (
           <li key={v.id}>
-            <Link to={p`/browser-profiles/${v.id}`}>{v.label}</Link> · {v.status}
+            <Link to={p`/browser-profiles/${v.id}`}>{v.label}</Link> · {profileState(v.status)}
             {v.deletion_requested_at && !v.deleted_at ? " · data deletion unconfirmed" : ""}
           </li>
         ))}
@@ -48,6 +55,14 @@ export function BrowserProfiles() {
           <Field label="Name" htmlFor="profile-name">
             <Input id="profile-name" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="personal" />
           </Field>
+          {mayShare ? (
+            <Field label="Who it belongs to" htmlFor="profile-scope">
+              <Select id="profile-scope" value={shared ? "shared" : "personal"} onChange={(e) => { setShared(e.target.value === "shared"); setWorker(""); }}>
+                <option value="personal">You</option>
+                <option value="shared">The workspace</option>
+              </Select>
+            </Field>
+          ) : null}
           {workers.length > 1 ? (
             <Field label="Worker" htmlFor="profile-worker">
               <Select id="profile-worker" value={worker} onChange={(e) => setWorker(e.target.value)}>
@@ -57,7 +72,7 @@ export function BrowserProfiles() {
             </Field>
           ) : workers.length === 1 ? <p>Worker: {workers[0]!.name}</p> : <Command label="Set up a worker on a machine you control:" command="kelso browser setup" />}
           {chosen?.operator ? <p>Recorded worker operator: <PlainText text={chosen.operator} /></p> : null}
-          <p>All public sites are allowed. An empty profile can browse public pages straight away. Whoever may open it can act as its signed-in accounts. With Full access your agents can open it without asking; your existing rules still apply.</p>
+          <p>Sign-ins stay on that machine. An agent that may open this profile can act as whoever is signed in there.</p>
           <Button disabled={create.busy || !label.trim() || workers.length === 0 || workers.length > 1 && !worker} onClick={() => void create.run()}>Create profile</Button>
         </CardContent>
       </Card>
@@ -67,28 +82,59 @@ export function BrowserProfiles() {
 
 export function BrowserProfileDetail({ id }: { id: string }) {
   const { api } = useSession();
-  const profile = useLoad(({ background }) => (background ? api.background : api).getBrowserProfile(id), [api, id]);
+  const profile = useLoad(async ({ background }): Promise<{ profile?: Profile; review?: Schemas["BrowserProfileReleaseReview"] }> => {
+    const client = background ? api.background : api;
+    try {
+      return { profile: await client.getBrowserProfile(id) };
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "not_found")) throw e;
+      return { review: await client.getBrowserProfileUncertain(id) };
+    }
+  }, [api, id]);
+  const v = profile.data?.profile;
   usePoll(() => {
-    if (profile.data?.deletion_requested_at && !profile.data.deleted_at) profile.reload({ background: true });
+    if (v?.deletion_requested_at && !v.deleted_at) profile.reload({ background: true });
   }, 5_000);
   return (
-    <Page title={profile.data?.label ?? "Browser profile"}>
+    <Page title={v?.label ?? (profile.data?.review ? "Review uncertain browser" : "Browser profile")}>
       <BackLink to="/browser-profiles">Browser profiles</BackLink>
       <ErrorAlert error={profile.error} />
-      {profile.data ? <ProfilePage key={`${profile.data.label}:${profile.data.status}:${profile.data.hosts.join(",")}`} v={profile.data} reload={profile.reload} /> : profile.loading ? <Loading what="browser profile" /> : null}
+      {v ? <ProfilePage key={`${v.label}:${v.status}:${v.hosts.join(",")}`} v={v} reload={profile.reload} /> : profile.data?.review ? <ReleaseOnly id={id} review={profile.data.review} reload={profile.reload} /> : profile.loading ? <Loading what="browser profile" /> : null}
     </Page>
   );
 }
 
-function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
+function ReleaseOnly({ id, review, reload }: { id: string; review: Schemas["BrowserProfileReleaseReview"]; reload: () => void }) {
   const { api } = useSession();
+  const stepUp = useStepUp();
+  const release = useAction(async (run: string) => {
+    await api.releaseBrowserProfile(id, run, stepUp({
+      title: "Release uncertain browser profile",
+      lines: [
+        { label: "Run", value: run },
+        { label: "Risk", value: "The old browser may still run. Two browsers can overwrite or mix the profile's state. Release only if you accept this risk." },
+      ],
+    }));
+    reload();
+  });
+  return <>
+    <ErrorAlert error={release.error} />
+    {review.uncertain.length === 0 ? <p>No uncertain runs need a manual release.</p> : null}
+    {review.uncertain.map((u) => <Card key={u.run || "worker"}><CardContent className="flex flex-col gap-3">
+      <p>Run <PlainText text={u.run || "awaiting its worker"} />. End unconfirmed since {when(u.since)}: {u.reason}.</p>
+      {u.released_by ? <p>Already released by <PlainText text={u.released_by} />; the gateway still asks the old browser to end.</p> : u.run ? <Button variant="outline" disabled={release.busy} onClick={() => void release.run(u.run)}>Release uncertain browser</Button> : <p>The profile waits for its worker.</p>}
+    </CardContent></Card>)}
+  </>;
+}
+
+function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
+  const { api, me } = useSession();
+  const { navigate } = useRouter();
   const stepUp = useStepUp();
   const [label, setLabel] = useState(v.label);
   const [sites, setSites] = useState(v.hosts.join("\n"));
   const [all, setAll] = useState(v.hosts.includes("*"));
-  const [deleting, setDeleting] = useState(false);
-  const [releaseRun, setReleaseRun] = useState("");
-  const action = useAction(async (change: { label?: string; hosts?: string[]; paused?: boolean }) => {
+  const action = useAction(async (change: { label?: string; hosts?: string[]; paused?: boolean; dismiss?: boolean }) => {
     try {
       await api.updateBrowserProfile(v.id, change);
     } catch (e) {
@@ -101,35 +147,37 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
         ],
       }));
     }
-    reload();
+    if (change.dismiss) navigate("/browser-profiles");
+    else reload();
   });
   const remove = useAction(async () => {
     await api.deleteBrowserProfile(v.id, stepUp({
       title: "Delete browser profile",
       lines: [
         { label: "Profile", value: v.label },
-        { label: "Destroy", value: "Cookies and site storage on its worker; deletion remains unconfirmed until the worker answers" },
+        { label: "Remove", value: "Access ends and sessions close. This cannot be undone." },
+        { label: "Destroy", value: "Cookies and site storage on its worker. Deletion remains unconfirmed until the worker answers; it can be retried if the worker is unavailable or fails." },
+        { label: "Keep", value: "Audit records and reserved names stay. Copies, snapshots and backups may remain. Data at a provider is kept there." },
       ],
     }));
-    setDeleting(false);
     reload();
   });
-  const release = useAction(async () => {
-    await api.releaseBrowserProfile(v.id, releaseRun, stepUp({
+  const release = useAction(async (run: string) => {
+    await api.releaseBrowserProfile(v.id, run, stepUp({
       title: "Release uncertain browser profile",
       lines: [
         { label: "Profile", value: v.label },
+        { label: "Run", value: run },
         { label: "Risk", value: "The old browser may still run. Two browsers can overwrite or mix the profile's state." },
       ],
     }));
-    setReleaseRun("");
     reload();
   });
   return (
     <>
       <ErrorAlert error={action.error ?? remove.error ?? release.error} />
-      <p>{v.scope} · {v.status} · worker {v.worker_name || v.worker || "at provider"}</p>
-      {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : v.worker ? <p>The worker operator is not recorded.</p> : null}
+      <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v.status)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
+      {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
       {v.status !== "removed" ? <Command label="Open a browser for an agent:" command={`kelso browser open ${v.label} --purpose "browse"`} /> : null}
       {v.deletion_requested_at ? (
         <p role="status">
@@ -141,19 +189,10 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
         <Card key={u.run || "worker"}>
           <CardContent className="flex flex-col gap-3">
             <p>End unconfirmed since {when(u.since)}: {u.reason}. {u.until ? `The provider's guarantee ends ${when(u.until)}.` : "The profile waits for a confirmed end."}</p>
-            {u.released_by ? <p>Already released by <PlainText text={u.released_by} />; the gateway still asks the old browser to end.</p> : u.run && v.can_release ? <Button variant="outline" onClick={() => setReleaseRun(u.run)}>Review manual release</Button> : <p>The profile stays with its worker. Ask its operator to reconnect it, or delete the profile.</p>}
+            {u.released_by ? <p>Already released by <PlainText text={u.released_by} />; the gateway still asks the old browser to end.</p> : u.run && v.can_release ? <Button variant="outline" disabled={release.busy} onClick={() => void release.run(u.run)}>Release uncertain browser</Button> : <p>The profile stays with its worker. Ask its operator to reconnect it, or delete the profile.</p>}
           </CardContent>
         </Card>
       ))}
-      {releaseRun ? (
-        <Card>
-          <CardContent className="flex flex-col gap-3">
-            <p>The old browser may still run. Two browsers can overwrite or mix the profile's state. Release only if you accept this risk.</p>
-            <Button disabled={release.busy} onClick={() => void release.run()}>Accept risk and release</Button>
-            <Button variant="outline" onClick={() => setReleaseRun("")}>Cancel</Button>
-          </CardContent>
-        </Card>
-      ) : null}
       {v.can_manage && v.status !== "removed" ? (
         <Card>
           <CardHeader><CardTitle>Settings</CardTitle></CardHeader>
@@ -186,15 +225,21 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
           </CardContent>
         </Card>
       ) : null}
-      {v.can_manage && !v.deleted_at ? deleting ? (
-        <Card>
-          <CardContent className="flex flex-col gap-3">
-            <p>Remove access and end sessions. On an own worker this destroys the profile's cookies and site storage when the worker confirms deletion. If it is unavailable or fails, its data remains unconfirmed. This cannot be undone. Data at a provider is kept there.</p>
-            <Button disabled={remove.busy} onClick={() => void remove.run()}>Delete profile and request data removal</Button>
-            <Button variant="outline" onClick={() => setDeleting(false)}>Cancel</Button>
-          </CardContent>
-        </Card>
-      ) : <Button variant="outline" onClick={() => setDeleting(true)}>{v.deletion_requested_at ? "Retry data deletion" : "Delete profile"}</Button> : null}
+      {v.dismissed_at ? <p>This removed profile was put away. Its record stays; this does not confirm data deletion.</p> : null}
+      {v.can_manage && !v.deleted_at ? <Button variant="outline" disabled={remove.busy} onClick={() => void remove.run()}>{v.deletion_requested_at ? "Retry data deletion" : "Delete profile"}</Button> : null}
+      {v.can_manage && v.status === "removed" && !v.deleted_at && !v.dismissed_at ? (
+        <div className="flex flex-col gap-3">
+          <p>Data deletion is unconfirmed. You can put this profile away from the list; its record stays without claiming that the data was destroyed.</p>
+          <Button variant="outline" disabled={action.busy} onClick={() => void action.run({ dismiss: true })}>Put away this removed profile</Button>
+        </div>
+      ) : null}
     </>
   );
+}
+
+function profileState(status: string) {
+  if (status === "active") return "Ready to use";
+  if (status === "disabled") return "Paused";
+  if (status === "removed") return "Removed";
+  return "Not ready to use";
 }

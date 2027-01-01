@@ -35,6 +35,7 @@ type ProfileView struct {
 	DeletionRequestedAt *time.Time  `json:"deletion_requested_at,omitempty"`
 	DeletedAt           *time.Time  `json:"deleted_at,omitempty"`
 	DeletionFailed      bool        `json:"deletion_failed"`
+	DismissedAt         *time.Time  `json:"dismissed_at,omitempty"`
 }
 
 // ProfileWorker is a worker a person can choose for a new personal profile.
@@ -65,6 +66,9 @@ func (s *Service) ProfileWorkers(ctx context.Context, by core.Principal) (out []
 		rows, err := q.BrowserProfileWorkers(ctx, string(s.cfg.Workspace), string(by.ID), true)
 		for _, h := range rows {
 			operator := optional(h.OperatorName)
+			if h.Scope != "shared" || deref(h.ApprovedBy) == string(by.ID) {
+				operator = nil
+			}
 			out = append(out, ProfileWorker{ID: h.ID, Name: h.Name, Scope: h.Scope, Operator: operator})
 		}
 		return err
@@ -100,7 +104,7 @@ func (s *Service) MakeProfile(ctx context.Context, by core.Principal, in Profile
 	return s.CreateProfile(ctx, by, in)
 }
 
-// Profiles lists visible metadata, including a removed profile while its deletion is unconfirmed.
+// Profiles lists visible metadata, including unconfirmed deletions until their manager puts them away.
 func (s *Service) Profiles(ctx context.Context, by core.Principal) (out []ProfileView, err error) {
 	if err = s.profilePerson(by); err != nil {
 		return nil, err
@@ -134,30 +138,24 @@ func (s *Service) GetProfile(ctx context.Context, by core.Principal, ref string)
 	row, err := s.profileFor(ctx, by, ref)
 	if kelso.CodeOf(err) == problem.NotFound {
 		row, err = s.decidedBy(ctx, by, ref)
+		if err == nil && !manages(by, row.Connection) {
+			return out, notFound("browser profile")
+		}
 	}
 	if err != nil {
 		return out, err
 	}
 	err = s.change(ctx, row.Connection.ID, func(p *profile) error {
 		can := manages(by, p.con)
-		release := can
-		if !release && administers(by) {
-			if p.con.Status == "removed" {
-				release = true
-			} else if p.con.OwnerUserID != nil {
-				n, err := p.q.BrowserProfileOwnerThere(p.ctx, p.row.WorkspaceID, *p.con.OwnerUserID)
-				if err != nil {
-					return err
-				}
-				release = n == 0
-			}
+		if p.con.OwnerUserID != nil && *p.con.OwnerUserID != string(by.ID) {
+			return notFound("browser profile")
 		}
-		if p.con.Status == "removed" && !release {
+		if p.con.Status == "removed" && !can {
 			return notFound("browser profile")
 		}
 		out = ProfileView{ID: p.con.ID, Label: p.con.Label, Scope: p.con.Scope, Owner: p.con.OwnerUserID, Worker: deref(p.con.BrowserHostID), Status: p.con.Status,
-			Hosts: p.row.Hosts, CanManage: can, CanRelease: release, Uncertain: []Uncertain{}, DeletionRequestedAt: p.row.DeletionRequestedAt,
-			DeletedAt: p.row.DeletedAt, DeletionFailed: p.row.DeletionFailed}
+			Hosts: p.row.Hosts, CanManage: can, CanRelease: can, Uncertain: []Uncertain{}, DeletionRequestedAt: p.row.DeletionRequestedAt,
+			DeletedAt: p.row.DeletedAt, DeletionFailed: p.row.DeletionFailed, DismissedAt: p.row.DismissedAt}
 		if out.Worker != "" {
 			hosts, err := p.q.BrowserHostGet(p.ctx, p.row.WorkspaceID, out.Worker)
 			if err != nil {
@@ -169,7 +167,7 @@ func (s *Service) GetProfile(ctx context.Context, by core.Principal, ref string)
 				if operator == nil {
 					operator = hosts[0].ApprovedBy
 				}
-				if operator != nil {
+				if operator != nil && hosts[0].Scope == "shared" && *operator != string(by.ID) {
 					people, err := p.q.TeamGetUser(p.ctx, p.row.WorkspaceID, *operator)
 					if err != nil {
 						return err
@@ -186,7 +184,7 @@ func (s *Service) GetProfile(ctx context.Context, by core.Principal, ref string)
 				}
 			}
 		}
-		if release {
+		if can {
 			u, err := p.uncertain()
 			if err != nil {
 				return err
@@ -213,9 +211,10 @@ func (s *Service) GetProfile(ctx context.Context, by core.Principal, ref string)
 
 // ProfileSettings changes the fields that can be changed without moving a profile's sign-ins.
 type ProfileSettings struct {
-	Hosts  *[]string
-	Paused *bool
-	Label  *string
+	Hosts   *[]string
+	Paused  *bool
+	Label   *string
+	Dismiss *bool
 }
 
 // UpdateProfile changes its label, pauses/resumes it, or changes the sites for its next session.
@@ -228,6 +227,18 @@ func (s *Service) UpdateProfile(ctx context.Context, by core.Principal, ref stri
 	}
 	var approvals []string
 	err := s.profileChange(ctx, by, ref, func(p *profile) error {
+		if in.Dismiss != nil {
+			if !*in.Dismiss || in.Label != nil || in.Paused != nil || in.Hosts != nil {
+				return kelso.New(problem.InvalidInput, "putting a profile away is a separate change")
+			}
+			if p.con.Status != "removed" {
+				return kelso.New(problem.Conflict, "only a removed profile can be put away")
+			}
+			if err := p.q.BrowserProfileDismiss(p.ctx, p.now, p.row.WorkspaceID, p.con.ID); err != nil {
+				return err
+			}
+			return s.audit(p.ctx, p.q, core.AuditAdmin, "browser.profile_dismissed", map[string]any{"connection": p.con.ID, "actor": string(by.ID), "deletion_confirmed": p.row.DeletedAt != nil})
+		}
 		if p.con.Status == "removed" {
 			return kelso.New(problem.Conflict, "the browser profile was removed")
 		}
@@ -348,7 +359,7 @@ func (p *profile) endAll(reason string, approvals *[]string) error {
 		return err
 	}
 	for i := range rows {
-		if rows[i].ApprovalID != nil && rows[i].State == stateAsked {
+		if rows[i].ApprovalID != nil && (rows[i].State == stateAsked || rows[i].State == stateEnded) {
 			*approvals = append(*approvals, *rows[i].ApprovalID)
 		}
 		if err := p.end(&rows[i], reason); err != nil {
@@ -372,7 +383,7 @@ func (s *Service) DeleteProfile(ctx context.Context, by core.Principal, ref stri
 			return kelso.New(problem.PolicyDenied, "only the profile's manager deletes it")
 		}
 		if p.row.DeletedAt != nil {
-			return nil
+			return p.endAll("profile_removed", &approvals)
 		}
 		if _, err := p.q.ConnectionEnd(p.ctx, p.now, p.row.WorkspaceID, p.con.ID); err != nil {
 			return err

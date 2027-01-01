@@ -1,9 +1,13 @@
 package browsers
 
 import (
+	"context"
+	"errors"
 	"net"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +15,7 @@ import (
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -142,6 +147,10 @@ func TestProfileDeletionNeedsItsNumberAndExplicitConfirmation(t *testing.T) {
 	view, _ = w.s().GetProfile(w.ctx, w.owner, con)
 	if view.DeletedAt == nil || view.DeletionFailed {
 		t.Fatalf("%+v", view)
+	}
+	list, err := w.s().Profiles(w.ctx, w.owner)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("confirmed deletion still listed: %+v, %v", list, err)
 	}
 	saved := *view.DeletedAt
 	w.clock.Advance(time.Minute)
@@ -356,4 +365,281 @@ func FuzzProfileSite(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Putting an unavailable worker's removed profile away preserves the unconfirmed destruction record and ownership boundary.
+func TestProfilePutAwayPreservesDeletionEvidence(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	w.refused(w.s().UpdateProfile(w.ctx, w.owner, con, ProfileSettings{Dismiss: new(true)}), problem.Conflict)
+	if err := w.s().DeleteProfile(w.ctx, w.owner, con); err != nil {
+		t.Fatal(err)
+	}
+	list, err := w.s().Profiles(w.ctx, w.owner)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("unconfirmed deletion not listed: %+v, %v", list, err)
+	}
+	bob := w.owner
+	bob.ID = w.member("bob")
+	bob.Chain = core.Chain{IDs: []core.PrincipalID{bob.ID}}
+	bob.Roles = []string{"member"}
+	w.refused(w.s().UpdateProfile(w.ctx, bob, con, ProfileSettings{Dismiss: new(true)}), problem.NotFound)
+	for range 2 {
+		if err := w.s().UpdateProfile(w.ctx, w.owner, con, ProfileSettings{Dismiss: new(true)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err = w.s().Profiles(w.ctx, w.owner)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("put-away deletion still listed: %+v, %v", list, err)
+	}
+	view, err := w.s().GetProfile(w.ctx, w.owner, con)
+	if err != nil || view.DismissedAt == nil || view.DeletedAt != nil || view.DeletionRequestedAt == nil || view.Status != "removed" {
+		t.Fatalf("lost deletion evidence: %+v, %v", view, err)
+	}
+	f, err := w.s().connected(w.ctx, w.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().reached(w.ctx, f, &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number), DataDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = w.s().GetProfile(w.ctx, w.owner, con)
+	if err != nil || view.DismissedAt == nil || view.DeletedAt == nil {
+		t.Fatalf("lost late confirmation: %+v, %v", view, err)
+	}
+}
+
+// Own-worker metadata avoids an operator warning for oneself and identifies the recorded approver of somebody else's shared worker.
+func TestProfileOperatorNamesOnlySomebodyElsesSharedWorker(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	w.exec("UPDATE browser_hosts SET scope='shared',approved_by='%s' WHERE id='%s'", w.owner.ID, w.host)
+	view, err := w.s().GetProfile(w.ctx, w.owner, con)
+	if err != nil || view.Operator != nil {
+		t.Fatalf("own operator: %+v, %v", view, err)
+	}
+	bob := w.member("bob")
+	w.exec("UPDATE browser_hosts SET approved_by='%s' WHERE id='%s'", bob, w.host)
+	view, err = w.s().GetProfile(w.ctx, w.owner, con)
+	if err != nil || view.Operator == nil {
+		t.Fatalf("shared operator missing: %+v, %v", view, err)
+	}
+	workers, err := w.s().ProfileWorkers(w.ctx, w.owner)
+	if err != nil || len(workers) != 1 || workers[0].Operator == nil || *workers[0].Operator != *view.Operator {
+		t.Fatalf("worker selection operator: %+v, %v", workers, err)
+	}
+}
+
+type profileWithdrawalFailure struct {
+	*approvals.Service
+	fail bool
+}
+
+func (a *profileWithdrawalFailure) Withdraw(ctx context.Context, wsp core.WorkspaceID, id core.ApprovalID, by, reason string) (core.Approval, error) {
+	if a.fail {
+		a.fail = false
+		return core.Approval{}, errors.New("temporary withdrawal failure")
+	}
+	return a.Service.Withdraw(ctx, wsp, id, by, reason)
+}
+
+// A retry after the profile committed but approval withdrawal failed still clears the pending approval, even after worker confirmation.
+func TestProfileRetrySettlesAnEarlierApprovalWithdrawal(t *testing.T) {
+	for _, action := range []string{"pause", "delete", "confirmed"} {
+		t.Run(action, func(t *testing.T) {
+			w := testWorld(t)
+			con := w.profile("shop")
+			opened, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request(con))
+			if err != nil || opened.Approval == nil {
+				t.Fatalf("%+v, %v", opened, err)
+			}
+			w.s().cfg.Approvals = &profileWithdrawalFailure{Service: w.apr, fail: true}
+			change := func() error {
+				if action == "pause" {
+					return w.s().UpdateProfile(w.ctx, w.owner, con, ProfileSettings{Paused: new(true)})
+				}
+				return w.s().DeleteProfile(w.ctx, w.owner, con)
+			}
+			if err := change(); err == nil {
+				t.Fatal("missed withdrawal failure")
+			}
+			if action == "confirmed" {
+				f, err := w.s().connected(w.ctx, w.host)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := w.s().reached(w.ctx, f, &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number), DataDeleted: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := change(); err != nil {
+				t.Fatal(err)
+			}
+			a, err := w.apr.Get(w.ctx, w.wsp, opened.Approval.ID)
+			if err != nil || a.Status != core.ApprovalCancelled {
+				t.Fatalf("approval stayed pending after retry: %v, %v", a.Status, err)
+			}
+		})
+	}
+}
+
+// Removal of a personal profile never makes its name or sites visible to another still-current admin.
+func TestProfileDeletionKeepsPersonalSettingsHiddenFromAdmins(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("private-health")
+	w.exec("UPDATE connections SET scope='personal',owner_user_id='%s' WHERE id='%s'", w.owner.ID, con)
+	bob := w.owner
+	bob.ID = w.member("bob")
+	bob.Chain = core.Chain{IDs: []core.PrincipalID{bob.ID}}
+	bob.Roles = []string{store.RoleAdmin}
+	w.exec("INSERT INTO role_bindings (workspace_id,id,user_id,role_id,scope) SELECT workspace_id,'%s','%s',id,'workspace' FROM roles WHERE workspace_id='%s' AND name='admin'", ids.New(ids.PrefixRoleBinding), bob.ID, w.wsp)
+	for _, removed := range []bool{false, true} {
+		if removed {
+			if err := w.s().DeleteProfile(w.ctx, w.owner, con); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, ref := range []string{con, "private-health"} {
+			_, err := w.s().GetProfile(w.ctx, bob, ref)
+			w.refused(err, problem.NotFound)
+			_, err = w.s().Uncertain(w.ctx, bob, ref)
+			w.refused(err, problem.NotFound)
+		}
+		list, err := w.s().Profiles(w.ctx, bob)
+		if err != nil || len(list) != 0 {
+			t.Fatalf("personal settings became visible: %+v, %v", list, err)
+		}
+	}
+}
+
+// A release authenticated before withdrawal or demotion cannot free a shared profile afterwards.
+func TestProfileReleaseRechecksCurrentMembership(t *testing.T) {
+	for _, withdraw := range []bool{false, true} {
+		t.Run(strconv.FormatBool(withdraw), func(t *testing.T) {
+			w, f, con := provided(t)
+			f.longest = 0
+			f.start = func(Run) (bool, error) { return false, errLost }
+			w.open(w.agent(w.owner.ID))
+			shown := w.shown("shop")
+			if withdraw {
+				w.exec("UPDATE users SET status='disabled' WHERE id='%s'", w.owner.ID)
+			} else {
+				w.exec("DELETE FROM role_bindings WHERE user_id='%s'", w.owner.ID)
+			}
+			w.refused(w.s().Free(w.ctx, w.owner, con, shown), problem.PolicyDenied)
+			w.has(con, "unclear held")
+		})
+	}
+}
+
+// A profile put away or confirmed individually still leaves the worker's memory and journal for workspace-wide deletion.
+func TestProfileTombstonesStillNeedWorkspaceDeletion(t *testing.T) {
+	w := testWorld(t)
+	gone, away := w.profile("gone"), w.profile("put-away")
+	f, err := w.s().connected(w.ctx, w.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, con := range []string{gone, away} {
+		if err := w.s().DeleteProfile(w.ctx, w.owner, con); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.s().reached(w.ctx, f, &v1.Reached{ProfileId: gone, Number: uint64(w.wanted(gone).Number), DataDeleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().UpdateProfile(w.ctx, w.owner, away, ProfileSettings{Dismiss: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	remaining := func() []store.BrowserHostsLeftRow {
+		var hosts []store.BrowserHostsLeftRow
+		w.tx(func(q *store.Queries) (err error) { hosts, err = q.BrowserHostsLeft(w.ctx, string(w.wsp)); return err })
+		return hosts
+	}
+	hosts := remaining()
+	if len(hosts) != 1 || !strings.Contains(hosts[0].Profiles, "gone") || !strings.Contains(hosts[0].Profiles, "put-away") {
+		t.Fatalf("workspace lost profile tombstones: %+v", hosts)
+	}
+	w.close(3)
+	if err := w.s().deleted(w.ctx, w.host, 3); err != nil {
+		t.Fatal(err)
+	}
+	if hosts := remaining(); len(hosts) != 0 {
+		t.Fatalf("worker-wide deletion not recorded: %+v", hosts)
+	}
+}
+
+// A release waits for an in-progress membership change and reads its committed result before touching the profile.
+func TestProfileReleaseWaitsForMembershipChangeCommit(t *testing.T) {
+	for _, withdraw := range []bool{false, true} {
+		t.Run(strconv.FormatBool(withdraw), func(t *testing.T) {
+			w, f, con := provided(t)
+			f.longest = 0
+			f.start = func(Run) (bool, error) { return false, errLost }
+			w.open(w.agent(w.owner.ID))
+			shown := w.shown("shop")
+			held, commit := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			finish := func() { once.Do(func() { close(commit) }) }
+			t.Cleanup(finish)
+			changed := make(chan error, 1)
+			go func() {
+				changed <- w.s().tx(w.ctx, func(q *store.Queries) error {
+					if _, err := q.TeamLockUser(w.ctx, string(w.wsp), string(w.owner.ID)); err != nil {
+						return err
+					}
+					var err error
+					if withdraw {
+						_, err = q.TeamSetUserStatus(w.ctx, "disabled", w.clock.Now(), string(w.wsp), string(w.owner.ID))
+					} else {
+						_, err = q.DeleteUserRoleBindings(w.ctx, string(w.wsp), string(w.owner.ID))
+					}
+					if err != nil {
+						return err
+					}
+					close(held)
+					<-commit
+					return nil
+				})
+			}()
+			select {
+			case <-held:
+			case err := <-changed:
+				t.Fatalf("membership change did not reach its barrier: %v", err)
+			}
+			released := make(chan error, 1)
+			go func() { released <- w.s().Free(w.ctx, w.owner, con, shown) }()
+			w.waits()
+			finish()
+			if err := <-changed; err != nil {
+				t.Fatal(err)
+			}
+			w.refused(<-released, problem.PolicyDenied)
+			w.has(con, "unclear held")
+		})
+	}
+}
+
+// Exceptional review of a departed person's provider run survives the private-metadata boundary and still permits its release.
+func TestProfileOrphanedProviderHasOnlyAnExceptionalRunReview(t *testing.T) {
+	w, f, con := provided(t)
+	f.longest = 0
+	f.start = func(Run) (bool, error) { return false, errLost }
+	w.open(w.agent(w.owner.ID))
+	for range 5 {
+		w.round(longestPause)
+	}
+	bob := w.member("bob")
+	w.exec("UPDATE connections SET scope='personal',owner_user_id='%s' WHERE id='%s'", bob, con)
+	w.exec("UPDATE users SET status='left' WHERE id='%s'", bob)
+	_, err := w.s().GetProfile(w.ctx, w.owner, con)
+	w.refused(err, problem.NotFound)
+	review, err := w.s().Uncertain(w.ctx, w.owner, con)
+	if err != nil || len(review) != 1 || review[0].Run == "" || review[0].Reason == "" {
+		t.Fatalf("exceptional review: %+v, %v", review, err)
+	}
+	if err := w.s().Free(w.ctx, w.owner, con, review[0].Run); err != nil {
+		t.Fatal(err)
+	}
 }

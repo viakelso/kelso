@@ -315,7 +315,11 @@ func apply(ctx context.Context, admin *pgxpool.Pool, migrations fs.FS, asOwner b
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, upSection(string(b))); err != nil {
+		up, err := upSection(string(b))
+		if err != nil {
+			return fmt.Errorf("%s: %w", n, err)
+		}
+		if _, err := tx.Exec(ctx, up); err != nil {
 			return fmt.Errorf("%s: %w", n, err)
 		}
 	}
@@ -358,15 +362,27 @@ func sortMigrations(names []string) {
 	})
 }
 
-// upSection returns the text between "-- +goose Up" and "-- +goose Down" (the whole file without markers).
-func upSection(s string) string {
-	if i := strings.Index(s, "-- +goose Up"); i >= 0 {
-		s = s[i+len("-- +goose Up"):]
+// upSection requires the same Up section marker as the production runner; accepting an unmarked file hides broken migrations.
+func upSection(s string) (string, error) {
+	lines := strings.Split(s, "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "-- +goose Up" {
+			start = i + 1
+			break
+		}
 	}
-	if i := strings.Index(s, "-- +goose Down"); i >= 0 {
-		s = s[:i]
+	if start < 0 {
+		return "", fmt.Errorf("no \"-- +goose Up\" section")
 	}
-	return s
+	end := len(lines)
+	for i := start; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "-- +goose Down" {
+			end = i
+			break
+		}
+	}
+	return strings.Join(lines[start:end], "\n"), nil
 }
 
 func pool(ctx context.Context, dsn, schema string) (*pgxpool.Pool, error) {

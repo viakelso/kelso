@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
@@ -55,6 +56,9 @@ func (b *profileAdmin) DeleteProfile(context.Context, core.Principal, string) er
 	b.changes++
 	return nil
 }
+func (b *profileAdmin) Uncertain(context.Context, core.Principal, string) ([]browsers.Uncertain, error) {
+	return b.v.Uncertain, nil
+}
 func (b *profileAdmin) Free(_ context.Context, _ core.Principal, _ string, run string) error {
 	b.changes++
 	b.freed = run
@@ -82,6 +86,7 @@ func TestBrowserProfileRoutesRequireAPerson(t *testing.T) {
 		body         any
 	}{
 		{"GET", "/v1/browser-profiles", nil}, {"GET", "/v1/browser-profiles/shop", nil},
+		{"GET", "/v1/browser-profiles/shop/uncertain", nil},
 		{"POST", "/v1/browser-profiles", map[string]any{"label": "shop"}},
 		{"POST", "/v1/browser-profiles/shop/settings", map[string]any{"paused": true}},
 		{"DELETE", "/v1/browser-profiles/shop", nil},
@@ -143,5 +148,27 @@ func TestBrowserProfileRenameReturnsTheSameProfile(t *testing.T) {
 	r := w.send(w.principal(core.ScopeAdminPersonalConnections), "POST", "/v1/browser-profiles/shop/settings", map[string]any{"label": "store"})
 	if r.code != http.StatusOK || b.v.Label != "store" {
 		t.Fatalf("rename: %d %s", r.code, r.body)
+	}
+}
+
+// Exceptional release review returns run information without turning it into ordinary private profile metadata.
+func TestBrowserProfileReleaseReviewHasNoPersonalSettings(t *testing.T) {
+	b := &profileAdmin{v: browsers.ProfileView{ID: "con_one", Label: "private-health", Scope: "personal", Hosts: []string{"private.example"}, Uncertain: []browsers.Uncertain{{Run: "run_one", Reason: "provider did not answer"}}}}
+	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Profiles = b })
+	p := w.principal(core.ScopeAdminConnections)
+	for _, path := range []string{"/v1/browser-profiles/con_one/uncertain", "/v1/browser-profiles/con_one/release"} {
+		method := "GET"
+		var body any
+		if strings.HasSuffix(path, "/release") {
+			method = "POST"
+			body = map[string]any{"run": "run_one", "accept_risk": true}
+		}
+		r := w.send(p, method, path, body, "Kelso-Step-Up", stepUpHeader())
+		if r.code != http.StatusOK || strings.Contains(string(r.body), "private.example") || strings.Contains(string(r.body), "private-health") {
+			t.Fatalf("review: %d %s", r.code, r.body)
+		}
+		if !strings.Contains(string(r.body), "run_one") {
+			t.Fatal("review omitted the run")
+		}
 	}
 }

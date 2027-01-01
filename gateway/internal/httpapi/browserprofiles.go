@@ -20,6 +20,7 @@ type BrowserProfiles interface {
 	UpdateProfile(context.Context, core.Principal, string, browsers.ProfileSettings) error
 	DeleteProfile(context.Context, core.Principal, string) error
 	Free(context.Context, core.Principal, string, string) error
+	Uncertain(context.Context, core.Principal, string) ([]browsers.Uncertain, error)
 }
 
 func (s *Server) browserProfiles(ctx context.Context, change bool, header *string) (context.Context, BrowserProfiles, core.Principal, error) {
@@ -118,7 +119,7 @@ func (s *Server) UpdateBrowserProfile(ctx context.Context, r gen.UpdateBrowserPr
 	if err != nil {
 		return nil, err
 	}
-	if err = b.UpdateProfile(ctx, p, id, browsers.ProfileSettings{Hosts: r.Body.Hosts, Paused: r.Body.Paused, Label: r.Body.Label}); err != nil {
+	if err = b.UpdateProfile(ctx, p, id, browsers.ProfileSettings{Hosts: r.Body.Hosts, Paused: r.Body.Paused, Label: r.Body.Label, Dismiss: r.Body.Dismiss}); err != nil {
 		return nil, err
 	}
 	v, err := b.GetProfile(ctx, p, id)
@@ -145,14 +146,29 @@ func (s *Server) DeleteBrowserProfile(ctx context.Context, r gen.DeleteBrowserPr
 	}
 	return gen.DeleteBrowserProfile200JSONResponse(genBrowserProfile(v)), nil
 }
+func (s *Server) GetBrowserProfileUncertain(ctx context.Context, r gen.GetBrowserProfileUncertainRequestObject) (gen.GetBrowserProfileUncertainResponseObject, error) {
+	ctx, b, p, err := s.browserProfiles(ctx, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := b.Uncertain(ctx, p, r.Profile)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetBrowserProfileUncertain200JSONResponse(genProfileReleaseReview(runs)), nil
+}
+
 func (s *Server) ReleaseBrowserProfile(ctx context.Context, r gen.ReleaseBrowserProfileRequestObject) (gen.ReleaseBrowserProfileResponseObject, error) {
 	ctx, b, p, err := s.browserProfiles(ctx, true, r.Params.KelsoStepUp)
 	if err != nil {
 		return nil, err
 	}
-	id, err := profileSharedScope(ctx, b, p, r.Profile)
-	if err != nil {
-		return nil, err
+	id := r.Profile
+	if !p.HasScope(core.ScopeAdminConnections) {
+		id, err = profileSharedScope(ctx, b, p, r.Profile)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if !r.Body.AcceptRisk {
 		return nil, kelso.New(problem.InvalidInput, browsers.FreeRisk)
@@ -160,15 +176,24 @@ func (s *Server) ReleaseBrowserProfile(ctx context.Context, r gen.ReleaseBrowser
 	if err = b.Free(ctx, p, id, r.Body.Run); err != nil {
 		return nil, err
 	}
-	v, err := b.GetProfile(ctx, p, id)
+	runs, err := b.Uncertain(ctx, p, id)
 	if err != nil {
 		return nil, err
 	}
-	return gen.ReleaseBrowserProfile200JSONResponse(genBrowserProfile(v)), nil
+	return gen.ReleaseBrowserProfile200JSONResponse(genProfileReleaseReview(runs)), nil
 }
+
+func genProfileReleaseReview(runs []browsers.Uncertain) gen.BrowserProfileReleaseReview {
+	out := gen.BrowserProfileReleaseReview{Uncertain: []gen.BrowserProfileUncertain{}}
+	for _, u := range runs {
+		out.Uncertain = append(out.Uncertain, gen.BrowserProfileUncertain{Run: u.Run, ReleasedBy: nonEmpty(string(u.ReleasedBy)), Since: u.Since, Reason: u.Reason, Until: u.Until})
+	}
+	return out
+}
+
 func genBrowserProfile(v browsers.ProfileView) gen.BrowserProfile {
 	out := gen.BrowserProfile{Id: v.ID, Label: v.Label, Scope: v.Scope, Owner: v.Owner, Worker: v.Worker, WorkerName: v.WorkerName, Operator: v.Operator, Status: v.Status, Hosts: v.Hosts,
-		CanManage: v.CanManage, CanRelease: v.CanRelease, Uncertain: []gen.BrowserProfileUncertain{}, DeletionRequestedAt: v.DeletionRequestedAt, DeletedAt: v.DeletedAt, DeletionFailed: v.DeletionFailed}
+		CanManage: v.CanManage, CanRelease: v.CanRelease, Uncertain: []gen.BrowserProfileUncertain{}, DeletionRequestedAt: v.DeletionRequestedAt, DeletedAt: v.DeletedAt, DeletionFailed: v.DeletionFailed, DismissedAt: v.DismissedAt}
 	for _, u := range v.Uncertain {
 		out.Uncertain = append(out.Uncertain, gen.BrowserProfileUncertain{Run: u.Run, ReleasedBy: nonEmpty(string(u.ReleasedBy)), Since: u.Since, Reason: u.Reason, Until: u.Until})
 	}

@@ -2283,19 +2283,24 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/browser-profiles/{profile}/release (the `ReleaseBrowserProfile` operationId).
 	ReleaseBrowserProfile(ctx context.Context, profile string, params *ReleaseBrowserProfileParams, body ReleaseBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateBrowserProfileWithBody Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+	// UpdateBrowserProfileWithBody Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
 	UpdateBrowserProfileWithBody(ctx context.Context, profile string, params *UpdateBrowserProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateBrowserProfile Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+	// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
 	UpdateBrowserProfile(ctx context.Context, profile string, params *UpdateBrowserProfileParams, body UpdateBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
+	//
+	// Corresponds with GET /v1/browser-profiles/{profile}/uncertain (the `GetBrowserProfileUncertain` operationId).
+	GetBrowserProfileUncertain(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// OpenBrowserSessionWithBody Open a browser profile for the agent that asks, or ask a person whether it may.
 	//

@@ -3614,6 +3614,14 @@ func (r UpdateBrowserProfileResponse) StatusCode() int {
 	return 0
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBrowserProfileUncertainResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CloseBrowserSessionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
@@ -4795,7 +4803,7 @@ func (c *ClientWithResponses) ReleaseBrowserProfileWithResponse(ctx context.Cont
 	return ParseReleaseBrowserProfileResponse(rsp)
 }
 
-// UpdateBrowserProfileWithBodyWithResponse Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+// UpdateBrowserProfileWithBodyWithResponse Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -4806,6 +4814,19 @@ func (c *ClientWithResponses) UpdateBrowserProfileWithBodyWithResponse(ctx conte
 		return nil, err
 	}
 	return ParseUpdateBrowserProfileResponse(rsp)
+}
+
+// GetBrowserProfileUncertainWithResponse Review only the runs that a person may release, without a personal profile's settings.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/browser-profiles/{profile}/uncertain (the `GetBrowserProfileUncertain` operationId).
+func (c *ClientWithResponses) GetBrowserProfileUncertainWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*GetBrowserProfileUncertainResponse, error) {
+	rsp, err := c.GetBrowserProfileUncertain(ctx, profile, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBrowserProfileUncertainResponse(rsp)
 }
 
 // OpenBrowserSessionWithBodyWithResponse Open a browser profile for the agent that asks, or ask a person whether it may.
@@ -6090,7 +6111,40 @@ func ParseReleaseBrowserProfileResponse(rsp *http.Response) (*ReleaseBrowserProf
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BrowserProfile
+		var dest BrowserProfileReleaseReview
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBrowserProfileUncertainResponse parses an HTTP response from a GetBrowserProfileUncertainWithResponse call
+func ParseGetBrowserProfileUncertainResponse(rsp *http.Response) (*GetBrowserProfileUncertainResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBrowserProfileUncertainResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserProfileReleaseReview
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

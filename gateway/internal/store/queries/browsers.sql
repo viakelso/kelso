@@ -402,8 +402,9 @@ SELECT coalesce(c.owner_user_id, c.adopted_by,
 FROM connections c WHERE c.workspace_id = @workspace_id AND c.id = @id;
 
 -- name: BrowserProfilesList :many
-SELECT c.id FROM connections c
+SELECT c.id FROM connections c JOIN browser_profiles p ON p.workspace_id=c.workspace_id AND p.connection_id=c.id
 WHERE c.workspace_id = @workspace_id AND c.connector = 'browser' AND c.status <> 'pending'
+  AND p.deleted_at IS NULL AND p.dismissed_at IS NULL
   AND NOT (c.status='removed' AND c.label=c.id)
 ORDER BY c.label;
 
@@ -434,6 +435,12 @@ WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND deleti
 
 -- name: BrowserSessionsToEnd :many
 -- Pending approvals are ended under the profile lock; their approvals are withdrawn after this transaction commits.
-SELECT * FROM browser_sessions
-WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND state IN ('asked','waiting')
-ORDER BY created_at,id;
+-- An ended request with a pending approval retries a withdrawal that failed after the earlier commit.
+SELECT b.* FROM browser_sessions b LEFT JOIN approvals a ON a.workspace_id=b.workspace_id AND a.id=b.approval_id
+WHERE b.workspace_id = @workspace_id AND b.connection_id = @connection_id
+  AND (b.state IN ('asked','waiting') OR b.state='ended' AND b.end_reason IN ('profile_changed','profile_removed') AND a.status='pending')
+ORDER BY b.created_at,b.id;
+
+-- name: BrowserProfileDismiss :exec
+UPDATE browser_profiles SET dismissed_at = coalesce(dismissed_at, @now::timestamptz)
+WHERE workspace_id = @workspace_id AND connection_id = @connection_id;

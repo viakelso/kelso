@@ -492,11 +492,13 @@ session. Diagnostic masking treats only the address's scheme and host as public;
 
 Profile management admits only people: the owner of a personal profile or an owner/admin for a shared one. Active
 membership and current roles are held before the profile lock for mutations, including activation after policy creation.
-Worker selection never borrows another person's personal worker. Metadata lists ask nobody for approval. Create, delete,
+Worker selection never borrows another person's personal worker. Removal never publishes personal settings to other
+admins: exceptional run review is a separate, minimal projection outside the ordinary list. Manual release holds current
+membership and roles before the profile and preserves only the existing orphaned/removed-run exception. Metadata lists ask nobody for approval. Create, delete,
 resume, wider sites and explicit uncertain-provider release require a touch; existing connection permissions still govern
 agents. Site settings are snapshots for each session, not a way to alter a browser already running. A numbered deletion
 state stops that browser first, deletes only its profile and retains a tombstone. The gateway records destruction only
-on an explicit successful answer at the current number, not on a stopped browser or a delayed older answer. Providers,
+on an explicit successful answer at the current number, not on a stopped browser or a delayed older answer. A manager can dismiss the removed record without turning that into a destruction confirmation. Providers,
 backups and an unavailable worker can retain data; the page and CLI name what is unconfirmed.
 
 ### Upstream confirmations

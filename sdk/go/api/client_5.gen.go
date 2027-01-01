@@ -604,7 +604,7 @@ func (c *Client) ReleaseBrowserProfileWithBody(ctx context.Context, profile stri
 	return c.Client.Do(req)
 }
 
-// UpdateBrowserProfile Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3684,7 +3684,7 @@ type ReleaseBrowserProfileResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *BrowserProfile
+	JSON200 *BrowserProfileReleaseReview
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
 }
@@ -3696,6 +3696,16 @@ func (r UpdateBrowserProfileResponse) GetApplicationproblemJSONDefault() *Proble
 
 // GetBody returns the raw response body bytes
 func (r UpdateBrowserProfileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetBrowserProfileUncertainResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBrowserProfileUncertainResponse) GetBody() []byte {
 	return r.Body
 }
 

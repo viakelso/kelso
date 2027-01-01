@@ -2862,6 +2862,10 @@ type UpdateBrowserProfileRequestObject struct {
 	Body    *UpdateBrowserProfileJSONRequestBody
 }
 
+type GetBrowserProfileUncertainRequestObject struct {
+	Profile string `json:"profile"`
+}
+
 type OpenBrowserSessionResponseObject interface {
 	VisitOpenBrowserSessionResponse(w http.ResponseWriter) error
 }

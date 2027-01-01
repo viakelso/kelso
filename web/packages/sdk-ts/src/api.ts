@@ -79,6 +79,7 @@ export const routes = {
   getBrowserProfile: ["GET", "/v1/browser-profiles/{profile}"],
   updateBrowserProfile: ["POST", "/v1/browser-profiles/{profile}/settings"],
   deleteBrowserProfile: ["DELETE", "/v1/browser-profiles/{profile}"],
+  getBrowserProfileUncertain: ["GET", "/v1/browser-profiles/{profile}/uncertain"],
   releaseBrowserProfile: ["POST", "/v1/browser-profiles/{profile}/release"],
   listConnections: ["GET", "/v1/connections"],
   getConnection: ["GET", "/v1/connections/{connection}"],
@@ -426,7 +427,8 @@ export class Api {
   updateBrowserProfile = (profile: string, body: { label?: string; hosts?: string[]; paused?: boolean }, stepUp?: StepUpSigner) =>
     this.data<Schemas["BrowserProfile"]>("updateBrowserProfile", { params: { profile }, body: j(body), ...(stepUp ? { stepUp } : {}) });
   deleteBrowserProfile = (profile: string, stepUp: StepUpSigner) => this.data<Schemas["BrowserProfile"]>("deleteBrowserProfile", { params: { profile }, stepUp });
-  releaseBrowserProfile = (profile: string, run: string, stepUp: StepUpSigner) => this.data<Schemas["BrowserProfile"]>("releaseBrowserProfile", { params: { profile }, body: { run, accept_risk: true }, stepUp });
+  getBrowserProfileUncertain = (profile: string) => this.data<Schemas["BrowserProfileReleaseReview"]>("getBrowserProfileUncertain", { params: { profile } });
+  releaseBrowserProfile = (profile: string, run: string, stepUp: StepUpSigner) => this.data<Schemas["BrowserProfileReleaseReview"]>("releaseBrowserProfile", { params: { profile }, body: { run, accept_risk: true }, stepUp });
   listConnections = (q: { status?: Schemas["ConnectionStatus"]; cursor?: string } = {}) =>
     this.data<Schemas["ConnectionPage"]>("listConnections", { query: { status: q.status, cursor: q.cursor } });
   getConnection = (connection: string) => this.op<Schemas["Connection"]>("getConnection", { params: { connection } });

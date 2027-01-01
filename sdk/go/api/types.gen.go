@@ -6010,11 +6010,12 @@ type BrowserProfile struct {
 	DeletedAt           *Time    `json:"deleted_at,omitempty"`
 	DeletionFailed      bool     `json:"deletion_failed"`
 	DeletionRequestedAt *Time    `json:"deletion_requested_at,omitempty"`
+	DismissedAt         *Time    `json:"dismissed_at,omitempty"`
 	Hosts               []string `json:"hosts"`
 	Id                  string   `json:"id"`
 	Label               string   `json:"label"`
 
-	// Operator The recorded owner or approver of the worker, when known.
+	// Operator The other person who approved a shared worker, when known.
 	Operator   *string                   `json:"operator,omitempty"`
 	Owner      *string                   `json:"owner,omitempty"`
 	Scope      string                    `json:"scope"`
@@ -6026,7 +6027,7 @@ type BrowserProfile struct {
 
 // BrowserProfileCreate defines model for BrowserProfileCreate.
 type BrowserProfileCreate struct {
-	// Hosts Default ["*"]: all public sites on ports 80 and 443. Explicit hosts are narrower.
+	// Hosts Default ["*"]: all public sites on ports 80 and 443. Explicit hosts choose named sites; reaching private addresses also requires the worker operator to allow them.
 	Hosts *[]string `json:"hosts,omitempty"`
 	Label string    `json:"label"`
 
@@ -6041,6 +6042,11 @@ type BrowserProfileCreate struct {
 type BrowserProfilePage struct {
 	Items   []BrowserProfile       `json:"items"`
 	Workers []BrowserProfileWorker `json:"workers"`
+}
+
+// BrowserProfileReleaseReview defines model for BrowserProfileReleaseReview.
+type BrowserProfileReleaseReview struct {
+	Uncertain []BrowserProfileUncertain `json:"uncertain"`
 }
 
 // BrowserProfileUncertain defines model for BrowserProfileUncertain.
@@ -6059,7 +6065,7 @@ type BrowserProfileWorker struct {
 	Id   string `json:"id"`
 	Name string `json:"name"`
 
-	// Operator The recorded owner, or the person who approved a shared worker; not an attestation of its physical operator.
+	// Operator The other person who approved a shared worker, when known; not an attestation of its physical operator.
 	Operator *string `json:"operator,omitempty"`
 	Scope    string  `json:"scope"`
 }
@@ -11957,9 +11963,11 @@ type ReleaseBrowserProfileJSONBodyAcceptRisk bool
 
 // UpdateBrowserProfileJSONBody defines body for UpdateBrowserProfile for application/json ContentType.
 type UpdateBrowserProfileJSONBody struct {
-	Hosts  *[]string `json:"hosts,omitempty"`
-	Label  *string   `json:"label,omitempty"`
-	Paused *bool     `json:"paused,omitempty"`
+	// Dismiss True puts an already removed profile away from the list without confirming data deletion. Cannot be combined with other settings.
+	Dismiss *bool     `json:"dismiss,omitempty"`
+	Hosts   *[]string `json:"hosts,omitempty"`
+	Label   *string   `json:"label,omitempty"`
+	Paused  *bool     `json:"paused,omitempty"`
 }
 
 // UpdateBrowserProfileParams defines parameters for UpdateBrowserProfile.

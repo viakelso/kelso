@@ -3351,6 +3351,14 @@ func (r UpdateBrowserProfileResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// Status returns HTTPResponse.Status
+func (r GetBrowserProfileUncertainResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 type OpenBrowserSessionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response

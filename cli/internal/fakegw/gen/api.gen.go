@@ -824,11 +824,12 @@ type BrowserProfile struct {
 	DeletedAt           *Time    `json:"deleted_at,omitempty"`
 	DeletionFailed      bool     `json:"deletion_failed"`
 	DeletionRequestedAt *Time    `json:"deletion_requested_at,omitempty"`
+	DismissedAt         *Time    `json:"dismissed_at,omitempty"`
 	Hosts               []string `json:"hosts"`
 	Id                  string   `json:"id"`
 	Label               string   `json:"label"`
 
-	// Operator The recorded owner or approver of the worker, when known.
+	// Operator The other person who approved a shared worker, when known.
 	Operator   *string                   `json:"operator,omitempty"`
 	Owner      *string                   `json:"owner,omitempty"`
 	Scope      string                    `json:"scope"`
@@ -4412,6 +4413,18 @@ type ReleaseBrowserProfiledefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ReleaseBrowserProfiledefaultApplicationProblemPlusJSONResponse) VisitReleaseBrowserProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response GetBrowserProfileUncertaindefaultApplicationProblemPlusJSONResponse) VisitGetBrowserProfileUncertainResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {

@@ -862,7 +862,7 @@ type BrowserProfileWorker struct {
 	Id   string `json:"id"`
 	Name string `json:"name"`
 
-	// Operator The recorded owner, or the person who approved a shared worker; not an attestation of its physical operator.
+	// Operator The other person who approved a shared worker, when known; not an attestation of its physical operator.
 	Operator *string `json:"operator,omitempty"`
 	Scope    string  `json:"scope"`
 }
@@ -4106,7 +4106,7 @@ func (response GetBrowserProfile200JSONResponse) VisitGetBrowserProfileResponse(
 	return err
 }
 
-type ReleaseBrowserProfile200JSONResponse BrowserProfile
+type ReleaseBrowserProfile200JSONResponse BrowserProfileReleaseReview
 
 func (response ReleaseBrowserProfile200JSONResponse) VisitReleaseBrowserProfileResponse(w http.ResponseWriter) error {
 
@@ -5299,9 +5299,12 @@ type StrictServerInterface interface {
 	// ReleaseBrowserProfile Release an uncertain provider profile after acknowledging the risk (person and step-up).
 	// (POST /v1/browser-profiles/{profile}/release)
 	ReleaseBrowserProfile(ctx context.Context, request ReleaseBrowserProfileRequestObject) (ReleaseBrowserProfileResponseObject, error)
-	// UpdateBrowserProfile Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+	// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 	// (POST /v1/browser-profiles/{profile}/settings)
 	UpdateBrowserProfile(ctx context.Context, request UpdateBrowserProfileRequestObject) (UpdateBrowserProfileResponseObject, error)
+	// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
+	// (GET /v1/browser-profiles/{profile}/uncertain)
+	GetBrowserProfileUncertain(ctx context.Context, request GetBrowserProfileUncertainRequestObject) (GetBrowserProfileUncertainResponseObject, error)
 	// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
 	// (POST /v1/browser-sessions)
 	OpenBrowserSession(ctx context.Context, request OpenBrowserSessionRequestObject) (OpenBrowserSessionResponseObject, error)

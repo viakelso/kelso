@@ -284,6 +284,7 @@ type Querier interface {
 	BrowserProfileConnection(ctx context.Context, workspaceID string, ref string) ([]BrowserProfileConnectionRow, error)
 	BrowserProfileDelete(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	BrowserProfileDeleted(ctx context.Context, confirmed bool, now time.Time, workspaceID string, connectionID string) error
+	BrowserProfileDismiss(ctx context.Context, now time.Time, workspaceID string, connectionID string) error
 	BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error)
 	BrowserProfileInsert(ctx context.Context, workspaceID string, connectionID string, hosts []string, maxFileBytes int64) error
 	BrowserProfileInsertAtProvider(ctx context.Context, arg BrowserProfileInsertAtProviderParams) error
@@ -368,6 +369,7 @@ type Querier interface {
 	// How many in the queue are of the person who is at the root of a token family, with any of their agents.
 	BrowserSessionsQueuedBy(ctx context.Context, workspaceID string, connectionID string, familyID string) (int64, error)
 	// Pending approvals are ended under the profile lock; their approvals are withdrawn after this transaction commits.
+	// An ended request with a pending approval retries a withdrawal that failed after the earlier commit.
 	BrowserSessionsToEnd(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error)
 	// What an unclear start does to the profile: its own choice, else the workspace's.
 	BrowserUnclearStart(ctx context.Context, workspaceID string, connectionID string) (string, error)

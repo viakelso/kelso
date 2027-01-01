@@ -1051,8 +1051,18 @@ func (q *Queries) BrowserProfileDeleted(ctx context.Context, confirmed bool, now
 	return err
 }
 
+const browserProfileDismiss = `-- name: BrowserProfileDismiss :exec
+UPDATE browser_profiles SET dismissed_at = coalesce(dismissed_at, $1::timestamptz)
+WHERE workspace_id = $2 AND connection_id = $3
+`
+
+func (q *Queries) BrowserProfileDismiss(ctx context.Context, now time.Time, workspaceID string, connectionID string) error {
+	_, err := q.db.Exec(ctx, browserProfileDismiss, now, workspaceID, connectionID)
+	return err
+}
+
 const browserProfileGet = `-- name: BrowserProfileGet :many
-SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since, deletion_requested_at, deleted_at, deletion_failed FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2
+SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since, deletion_requested_at, deleted_at, deletion_failed, dismissed_at FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2
 `
 
 func (q *Queries) BrowserProfileGet(ctx context.Context, workspaceID string, connectionID string) ([]BrowserProfile, error) {
@@ -1083,6 +1093,7 @@ func (q *Queries) BrowserProfileGet(ctx context.Context, workspaceID string, con
 			&i.DeletionRequestedAt,
 			&i.DeletedAt,
 			&i.DeletionFailed,
+			&i.DismissedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1166,7 +1177,7 @@ func (q *Queries) BrowserProfileLabels(ctx context.Context, workspaceID string) 
 
 const browserProfileLock = `-- name: BrowserProfileLock :many
 
-SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since, deletion_requested_at, deleted_at, deletion_failed FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE
+SELECT workspace_id, connection_id, hosts, max_file_bytes, number, want, session_id, lease_end, provider, provider_account, provider_profile, every_site, unclear_start, released_at, uncertain_since, deletion_requested_at, deleted_at, deletion_failed, dismissed_at FROM browser_profiles WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE
 `
 
 // Browser sessions (gateway/internal/browsers; docs/design/38-browser-sessions.md). Whoever changes a profile's session or
@@ -1199,6 +1210,7 @@ func (q *Queries) BrowserProfileLock(ctx context.Context, workspaceID string, co
 			&i.DeletionRequestedAt,
 			&i.DeletedAt,
 			&i.DeletionFailed,
+			&i.DismissedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1510,8 +1522,9 @@ func (q *Queries) BrowserProfilesLeft(ctx context.Context, arg BrowserProfilesLe
 }
 
 const browserProfilesList = `-- name: BrowserProfilesList :many
-SELECT c.id FROM connections c
+SELECT c.id FROM connections c JOIN browser_profiles p ON p.workspace_id=c.workspace_id AND p.connection_id=c.id
 WHERE c.workspace_id = $1 AND c.connector = 'browser' AND c.status <> 'pending'
+  AND p.deleted_at IS NULL AND p.dismissed_at IS NULL
   AND NOT (c.status='removed' AND c.label=c.id)
 ORDER BY c.label
 `
@@ -2471,12 +2484,14 @@ func (q *Queries) BrowserSessionsQueuedBy(ctx context.Context, workspaceID strin
 }
 
 const browserSessionsToEnd = `-- name: BrowserSessionsToEnd :many
-SELECT workspace_id, id, connection_id, place, family_id, work_session_id, approval_id, purpose, start_url, length_s, state, end_reason, created_at, queued_at, turn_at, active_at, person_since, person_ms, ended_at, agent_token, agent_number FROM browser_sessions
-WHERE workspace_id = $1 AND connection_id = $2 AND state IN ('asked','waiting')
-ORDER BY created_at,id
+SELECT b.workspace_id, b.id, b.connection_id, b.place, b.family_id, b.work_session_id, b.approval_id, b.purpose, b.start_url, b.length_s, b.state, b.end_reason, b.created_at, b.queued_at, b.turn_at, b.active_at, b.person_since, b.person_ms, b.ended_at, b.agent_token, b.agent_number FROM browser_sessions b LEFT JOIN approvals a ON a.workspace_id=b.workspace_id AND a.id=b.approval_id
+WHERE b.workspace_id = $1 AND b.connection_id = $2
+  AND (b.state IN ('asked','waiting') OR b.state='ended' AND b.end_reason IN ('profile_changed','profile_removed') AND a.status='pending')
+ORDER BY b.created_at,b.id
 `
 
 // Pending approvals are ended under the profile lock; their approvals are withdrawn after this transaction commits.
+// An ended request with a pending approval retries a withdrawal that failed after the earlier commit.
 func (q *Queries) BrowserSessionsToEnd(ctx context.Context, workspaceID string, connectionID string) ([]BrowserSession, error) {
 	rows, err := q.db.Query(ctx, browserSessionsToEnd, workspaceID, connectionID)
 	if err != nil {

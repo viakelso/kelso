@@ -4650,7 +4650,7 @@ func (c *ClientWithResponses) ReleaseBrowserProfileWithBodyWithResponse(ctx cont
 	return ParseReleaseBrowserProfileResponse(rsp)
 }
 
-// UpdateBrowserProfileWithResponse Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+// UpdateBrowserProfileWithResponse Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

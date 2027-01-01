@@ -2788,6 +2788,32 @@ func (siw *ServerInterfaceWrapper) UpdateBrowserProfile(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// GetBrowserProfileUncertain operation middleware
+func (siw *ServerInterfaceWrapper) GetBrowserProfileUncertain(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "profile" -------------
+	var profile string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "profile", r.PathValue("profile"), &profile, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBrowserProfileUncertain(w, r, profile)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // OpenBrowserSession operation middleware
 func (siw *ServerInterfaceWrapper) OpenBrowserSession(w http.ResponseWriter, r *http.Request) {
 
@@ -4555,6 +4581,23 @@ type UpdateBrowserProfiledefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+func (response GetBrowserProfileUncertain200JSONResponse) VisitGetBrowserProfileUncertainResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBrowserProfileUncertaindefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
 func (response OpenBrowserSession200JSONResponse) VisitOpenBrowserSessionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -6186,6 +6229,32 @@ func (sh *strictHandler) UpdateBrowserProfile(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateBrowserProfileResponseObject); ok {
 		if err := validResponse.VisitUpdateBrowserProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBrowserProfileUncertain operation middleware
+func (sh *strictHandler) GetBrowserProfileUncertain(w http.ResponseWriter, r *http.Request, profile string) {
+	var request GetBrowserProfileUncertainRequestObject
+
+	request.Profile = profile
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBrowserProfileUncertain(ctx, request.(GetBrowserProfileUncertainRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBrowserProfileUncertain")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBrowserProfileUncertainResponseObject); ok {
+		if err := validResponse.VisitGetBrowserProfileUncertainResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

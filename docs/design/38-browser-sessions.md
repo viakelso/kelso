@@ -62,15 +62,24 @@ approved it, not who physically operates the machine today.
 
 A profile's owner manages it; owners and admins manage shared profiles. Agents can open sessions but cannot use these
 management operations. Listing metadata and eligible workers asks nobody for approval and needs no passkey touch.
-Personal profiles are hidden from other members, including managers of unrelated workers. An admin can review and
-release an orphaned provider session under the existing uncertain-end rules without gaining the departed person's
-ordinary profile settings.
+Personal profiles stay hidden from other members after removal too, including other admins. The ordinary list and
+detail never become an exceptional-release view. `GET /v1/browser-profiles/{profile}/uncertain` and
+`kelso browser profiles uncertain PROFILE` return only the run, since when, why, and any earlier release. An admin may
+use that separate review for an orphaned or removed provider run under the existing uncertain-end rules; no personal
+name, sites, owner or worker settings come with it. Manual release returns the same minimal review. The page uses that
+review when its normal profile view is unavailable.
 
-Create, delete and manual release need a passkey touch. Rename, pause and removal of allowed sites do not. Resume and
-newly allowed sites do: they restore or extend what agents can reach. The profile's manager can change these settings.
+Like ordinary connection creation ([CreateConnection](../../gateway/internal/httpapi/admin.go)), creating even an empty
+profile needs a passkey touch: it creates a connection and its policy entry. Delete and manual release also need a touch.
+The one passkey review contains the destructive warning or the release risk; the page and CLI ask for no separate yes
+before it. Renaming, pausing and removing allowed sites need no touch. Resuming and newly allowed sites do: they restore
+or extend what agents can reach. The profile's manager can change these settings. Manual release holds the acting member
+and re-reads current status and roles before locking the profile, while keeping the exception for a removed profile or
+one whose owner has left.
 Sites take effect **on the next session**; pause ends current, waiting and approval-pending sessions immediately. A
 running session keeps its original site and file limits through changes of control. Approval withdrawal happens after
-the profile transaction, respecting the approval-before-profile lock order.
+the profile transaction, respecting the approval-before-profile lock order. If withdrawal fails after the profile was
+committed, repeating pause or deletion retries it, including after worker data-deletion confirmation.
 
 All public sites excludes private addresses. An explicitly named host may also resolve privately when the worker
 operator allows private addresses. Therefore changing from all public sites to a newly named host still needs a touch.
@@ -86,10 +95,15 @@ successful data-deleted answer for the current number records confirmation; a st
 Until then the page and CLI say **unconfirmed**, offer retry, and retain the record. An unavailable or withdrawn worker
 cannot confirm deletion through the gateway; its operator can remove the data on the machine. Copies, snapshots and
 backups may remain even after confirmation. A provider profile loses gateway access but its data stays at the provider;
-remove it there. Labels and audit/deletion records remain reserved, not reusable for a different profile.
+remove it there. As for other connections ([ConnectionEnd](../../gateway/internal/store/queries/connections.sql) and
+[labelTaken](../../gateway/internal/admin/connections.go)), labels remain reserved: policy entries and agent configurations
+name them, so a different profile must not inherit that access. Audit and deletion records remain.
+Confirmed deletions disappear from the list automatically. A manager can put a removed, unconfirmed profile away from
+the list without a touch; its dismissal time stays separate from its data-deletion confirmation, and the record stays
+available by id. A later worker confirmation can still record destruction without putting it back in the list.
 
 An uncertain provider run can be released only after the person reviews the warning about two browsers overwriting or
-mixing saved state and explicitly accepts that risk. The selected run is bound into the touched request. With an own
+mixing saved state and explicitly accepts that risk in the single passkey review. A CLI script additionally supplies `--accept-risk`. The selected run is bound into the touched request. With an own
 worker there is no replacement worker: reconnect it, request deletion, or use the existing permanent worker-withdrawal
 procedure. Its profile is not offered a misleading manual release.
 

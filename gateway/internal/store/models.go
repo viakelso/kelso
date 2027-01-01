@@ -491,6 +491,7 @@ type BrowserProfile struct {
 	DeletionRequestedAt *time.Time
 	DeletedAt           *time.Time
 	DeletionFailed      bool
+	DismissedAt         *time.Time
 }
 
 type BrowserRun struct {

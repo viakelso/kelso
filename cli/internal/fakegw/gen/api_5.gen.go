@@ -920,7 +920,7 @@ type BrokerGroupPage struct {
 
 // BrowserProfileCreate defines model for BrowserProfileCreate.
 type BrowserProfileCreate struct {
-	// Hosts Default ["*"]: all public sites on ports 80 and 443. Explicit hosts are narrower.
+	// Hosts Default ["*"]: all public sites on ports 80 and 443. Explicit hosts choose named sites; reaching private addresses also requires the worker operator to allow them.
 	Hosts *[]string `json:"hosts,omitempty"`
 	Label string    `json:"label"`
 
@@ -4191,6 +4191,8 @@ func (response UpdateBrowserProfiledefaultApplicationProblemPlusJSONResponse) Vi
 	_, err := buf.WriteTo(w)
 	return err
 }
+
+type GetBrowserProfileUncertain200JSONResponse BrowserProfileReleaseReview
 
 func (response OpenBrowserSessiondefaultApplicationProblemPlusJSONResponse) VisitOpenBrowserSessionResponse(w http.ResponseWriter) error {
 

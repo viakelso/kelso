@@ -21,7 +21,13 @@ func (g *Gateway) profile(ref string) *gen.BrowserProfile {
 func (g *Gateway) ListBrowserProfiles(context.Context, gen.ListBrowserProfilesRequestObject) (gen.ListBrowserProfilesResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return gen.ListBrowserProfiles200JSONResponse{Items: append([]gen.BrowserProfile{}, g.Profiles...), Workers: append([]gen.BrowserProfileWorker{}, g.ProfileWorkers...)}, nil
+	items := []gen.BrowserProfile{}
+	for _, v := range g.Profiles {
+		if v.DeletedAt == nil && v.DismissedAt == nil {
+			items = append(items, v)
+		}
+	}
+	return gen.ListBrowserProfiles200JSONResponse{Items: items, Workers: append([]gen.BrowserProfileWorker{}, g.ProfileWorkers...)}, nil
 }
 func (g *Gateway) GetBrowserProfile(_ context.Context, r gen.GetBrowserProfileRequestObject) (gen.GetBrowserProfileResponseObject, error) {
 	g.mu.Lock()
@@ -88,6 +94,9 @@ func (g *Gateway) UpdateBrowserProfile(_ context.Context, r gen.UpdateBrowserPro
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	v = g.profile(r.Profile)
+	if r.Body.Dismiss != nil && *r.Body.Dismiss {
+		v.DismissedAt = new(g.now())
+	}
 	if r.Body.Label != nil {
 		v.Label = *r.Body.Label
 	}
@@ -127,9 +136,18 @@ func (g *Gateway) ReleaseBrowserProfile(_ context.Context, r gen.ReleaseBrowserP
 		for i := range v.Uncertain {
 			if r.Body.AcceptRisk && v.Uncertain[i].Run == r.Body.Run {
 				v.Uncertain[i].ReleasedBy = new("usr_ownerownerownerownerowner")
-				return gen.ReleaseBrowserProfile200JSONResponse(*v), nil
+				return gen.ReleaseBrowserProfile200JSONResponse{Uncertain: append([]gen.BrowserProfileUncertain{}, v.Uncertain...)}, nil
 			}
 		}
 	}
 	return gen.ReleaseBrowserProfiledefaultApplicationProblemPlusJSONResponse{Body: Prob("conflict", 409, "uncertain browser changed"), StatusCode: 409}, nil
+}
+
+func (g *Gateway) GetBrowserProfileUncertain(_ context.Context, r gen.GetBrowserProfileUncertainRequestObject) (gen.GetBrowserProfileUncertainResponseObject, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if v := g.profile(r.Profile); v != nil {
+		return gen.GetBrowserProfileUncertain200JSONResponse{Uncertain: append([]gen.BrowserProfileUncertain{}, v.Uncertain...)}, nil
+	}
+	return gen.GetBrowserProfileUncertaindefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, "browser profile"), StatusCode: 404}, nil
 }

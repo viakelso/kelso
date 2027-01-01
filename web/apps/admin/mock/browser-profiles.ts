@@ -11,7 +11,7 @@ export class BrowserProfilesWorld {
   workers: Schemas["BrowserProfileWorker"][] = [];
   seed() {
     this.items.clear();
-    this.workers = [{ id: "brh_homehomehomehomehomehomeho", name: "home", scope: "personal", operator: "You" }];
+    this.workers = [{ id: "brh_homehomehomehomehomehomeho", name: "home", scope: "personal" }];
   }
 }
 
@@ -22,7 +22,7 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
     if (!v) throw new MockError(404, "not_found", "browser profile");
     return v;
   };
-  route("GET", "/v1/browser-profiles", {}, () => ({ items: [...w.items.values()], workers: w.workers }));
+  route("GET", "/v1/browser-profiles", {}, () => ({ items: [...w.items.values()].filter((v) => !v.deleted_at && !v.dismissed_at), workers: w.workers }));
   route("GET", "/v1/browser-profiles/{profile}", {}, (c) => get(c.params.profile!));
   route("POST", "/v1/browser-profiles", { stepUp: true, status: 201 }, (c) => {
     const b = c.body as Schemas["BrowserProfileCreate"];
@@ -40,8 +40,13 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
     return b.paused !== false && (!b.hosts || b.hosts.every((h) => v.hosts.includes(h)));
   } }, (c) => {
     const v = get(c.params.profile!);
-    const b = c.body as { label?: string; paused?: boolean; hosts?: string[] };
+    const b = c.body as { label?: string; paused?: boolean; hosts?: string[]; dismiss?: boolean };
     if (!v.can_manage) throw new MockError(403, "policy_denied");
+    if (b.dismiss) {
+      if (v.status !== "removed") throw new MockError(409, "conflict");
+      v.dismissed_at ??= new Date().toISOString();
+      return v;
+    }
     if (v.status === "removed") throw new MockError(409, "conflict");
     if (b.label) v.label = b.label;
     if (b.hosts) v.hosts = b.hosts;
@@ -55,6 +60,7 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
     if (v.worker) v.deletion_requested_at ??= new Date().toISOString();
     return v;
   });
+  route("GET", "/v1/browser-profiles/{profile}/uncertain", {}, (c) => ({ uncertain: get(c.params.profile!).uncertain }));
   route("POST", "/v1/browser-profiles/{profile}/release", { stepUp: true }, (c) => {
     const v = get(c.params.profile!);
     const b = c.body as { run: string; accept_risk: boolean };
@@ -63,6 +69,6 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
     const u = v.uncertain.find((u) => u.run && u.run === b.run && !u.released_by);
     if (!u) throw new MockError(409, "conflict", "the uncertain run changed");
     u.released_by = user();
-    return v;
+    return { uncertain: v.uncertain };
   });
 }

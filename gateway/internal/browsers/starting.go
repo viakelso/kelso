@@ -492,8 +492,8 @@ type Uncertain struct {
 	Run string `json:"run"`
 	// ReleasedBy is who has freed the profile from it. Empty for the one that keeps the profile from everybody.
 	ReleasedBy core.PrincipalID `json:"released_by,omitempty"`
-	Since      time.Time `json:"since"`
-	Reason     string `json:"reason"`
+	Since      time.Time        `json:"since"`
+	Reason     string           `json:"reason"`
 	// Until is when it is over by itself, nil if only the provider's word or a person says so.
 	Until *time.Time `json:"until,omitempty"`
 }
@@ -571,6 +571,9 @@ func (s *Service) Uncertain(ctx context.Context, by core.Principal, ref string) 
 			}
 			out = append(out, *u)
 		}
+		if p.con.OwnerUserID != nil && *p.con.OwnerUserID != string(by.ID) && (!p.atProvider() || len(out) == 0) {
+			return notFound("browser profile")
+		}
 		return nil
 	})
 	return out, err
@@ -585,7 +588,44 @@ func (s *Service) managed(ctx context.Context, by core.Principal, ref string, fn
 	if err != nil {
 		return err
 	}
-	return s.change(ctx, row.Connection.ID, fn)
+	return s.tx(ctx, func(q *store.Queries) error {
+		users, err := q.UserHoldForReading(ctx, string(s.cfg.Workspace), string(by.ID))
+		if err != nil {
+			return err
+		}
+		if len(users) != 1 || users[0] != "active" {
+			return kelso.New(problem.PolicyDenied, "profile management needs an active member")
+		}
+		roles, err := q.TeamGetUser(ctx, string(s.cfg.Workspace), string(by.ID))
+		if err != nil {
+			return err
+		}
+		if len(roles) != 1 {
+			return notFound("browser profile")
+		}
+		fresh := by
+		fresh.Roles = roles[0].Roles
+		return s.changeIn(ctx, q, row.Connection.ID, func(p *profile) error {
+			if !manages(fresh, p.con) {
+				if !administers(fresh) {
+					return kelso.New(problem.PolicyDenied, "only a current profile manager may do this")
+				}
+				if p.con.Status != "removed" {
+					if p.con.OwnerUserID == nil {
+						return kelso.New(problem.PolicyDenied, "only a current profile manager may do this")
+					}
+					n, err := p.q.BrowserProfileOwnerThere(p.ctx, p.row.WorkspaceID, *p.con.OwnerUserID)
+					if err != nil {
+						return err
+					}
+					if n != 0 {
+						return notFound("browser profile")
+					}
+				}
+			}
+			return fn(p)
+		})
+	})
 }
 
 // decidedBy finds a profile whose browser by may give up. A removed one, by its id, or one whose owner has left would otherwise stay

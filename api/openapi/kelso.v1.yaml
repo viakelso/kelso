@@ -4189,7 +4189,7 @@ paths:
       description: Cookies and site storage are deleted only once deleted_at is present. Worker tombstones and audit records stay. Backups and copies are not erased. Retrying requests deletion again if it was not confirmed.
       x-kelso-stability: alpha
       x-kelso-step-up:
-        summary: "Delete browser profile {profile}"
+        summary: "Delete browser profile {profile}: remove access and end sessions. Its worker destroys cookies and site storage; deletion stays unconfirmed until it answers. Audit records and reserved names stay. Copies, snapshots and backups may remain. Data at a provider is kept there. This cannot be undone."
       parameters:
         - { name: profile, in: path, required: true, schema: { type: string } }
         - { $ref: "#/components/parameters/StepUpHeader" }
@@ -4206,11 +4206,11 @@ paths:
       operationId: updateBrowserProfile
       x-kelso-workspace: home
       x-kelso-scopes: []
-      summary: Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+      summary: Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
       x-kelso-stability: alpha
       x-kelso-step-up:
         summary: "Change browser profile {profile}"
-        fields: [label, paused, hosts]
+        fields: [label, paused, hosts, dismiss]
       parameters:
         - { name: profile, in: path, required: true, schema: { type: string } }
         - { $ref: "#/components/parameters/StepUpHeader" }
@@ -4223,6 +4223,7 @@ paths:
               properties:
                 label: { type: string, minLength: 1, maxLength: 64 }
                 paused: { type: boolean }
+                dismiss: { type: boolean, description: "True puts an already removed profile away from the list without confirming data deletion. Cannot be combined with other settings." }
                 hosts: { type: array, items: { type: string }, minItems: 1, maxItems: 100 }
       responses:
         "200":
@@ -4230,6 +4231,23 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BrowserProfile" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/browser-profiles/{profile}/uncertain:
+    get:
+      tags: [browser-sessions]
+      operationId: getBrowserProfileUncertain
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Review only the runs that a person may release, without a personal profile's settings.
+      x-kelso-stability: alpha
+      parameters:
+        - { name: profile, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The run, since when, why, and any earlier release; no profile name or sites.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserProfileReleaseReview" }
         default: { $ref: "#/components/responses/Problem" }
   /v1/browser-profiles/{profile}/release:
     post:
@@ -4240,7 +4258,7 @@ paths:
       summary: Release an uncertain provider profile after acknowledging the risk (person and step-up).
       x-kelso-stability: alpha
       x-kelso-step-up:
-        summary: "Release browser profile {profile}: the old browser may still run and overwrite its state"
+        summary: "Release browser profile {profile}: the old browser may still run. Two browsers can overwrite or mix the profile state. Release only if you accept this risk."
         fields: [run, accept_risk]
       parameters:
         - { name: profile, in: path, required: true, schema: { type: string } }
@@ -4260,7 +4278,7 @@ paths:
           description: Released; the gateway continues asking the old browser to end.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/BrowserProfile" }
+              schema: { $ref: "#/components/schemas/BrowserProfileReleaseReview" }
         default: { $ref: "#/components/responses/Problem" }
 
   /v1/browser-sessions:
@@ -11566,7 +11584,7 @@ components:
         label: { type: string, minLength: 1, maxLength: 64 }
         worker: { type: string, description: "An active worker id or name. Chosen automatically when only one is available." }
         shared: { type: boolean, default: false, description: "An owner or admin may make a shared profile." }
-        hosts: { type: array, items: { type: string }, minItems: 1, maxItems: 100, description: 'Default ["*"]: all public sites on ports 80 and 443. Explicit hosts are narrower.' }
+        hosts: { type: array, items: { type: string }, minItems: 1, maxItems: 100, description: 'Default ["*"]: all public sites on ports 80 and 443. Explicit hosts choose named sites; reaching private addresses also requires the worker operator to allow them.' }
     BrowserProfileWorker:
       type: object
       required: [id, name, scope]
@@ -11574,7 +11592,7 @@ components:
         id: { type: string }
         name: { type: string }
         scope: { type: string }
-        operator: { type: string, description: "The recorded owner, or the person who approved a shared worker; not an attestation of its physical operator." }
+        operator: { type: string, description: "The other person who approved a shared worker, when known; not an attestation of its physical operator." }
     BrowserProfileUncertain:
       type: object
       required: [run, since, reason]
@@ -11594,7 +11612,7 @@ components:
         owner: { type: string }
         worker: { type: string }
         worker_name: { type: string }
-        operator: { type: string, description: "The recorded owner or approver of the worker, when known." }
+        operator: { type: string, description: "The other person who approved a shared worker, when known." }
         status: { type: string }
         hosts: { type: array, items: { type: string } }
         can_manage: { type: boolean }
@@ -11603,6 +11621,12 @@ components:
         deletion_requested_at: { $ref: "#/components/schemas/Time" }
         deleted_at: { $ref: "#/components/schemas/Time" }
         deletion_failed: { type: boolean }
+        dismissed_at: { $ref: "#/components/schemas/Time" }
+    BrowserProfileReleaseReview:
+      type: object
+      required: [uncertain]
+      properties:
+        uncertain: { type: array, items: { $ref: "#/components/schemas/BrowserProfileUncertain" } }
     BrowserProfilePage:
       type: object
       required: [items, workers]

@@ -564,6 +564,11 @@ type BrowserHost struct {
 // BrowserHostTokenRequestScope A personal host is the caller's own.
 type BrowserHostTokenRequestScope string
 
+// BrowserProfileReleaseReview defines model for BrowserProfileReleaseReview.
+type BrowserProfileReleaseReview struct {
+	Uncertain []BrowserProfileUncertain `json:"uncertain"`
+}
+
 // BrowserSession defines model for BrowserSession.
 type BrowserSession struct {
 	// Approval The approval it waits for, while it is asked.
@@ -2139,9 +2144,12 @@ type ServerInterface interface {
 	// ReleaseBrowserProfile Release an uncertain provider profile after acknowledging the risk (person and step-up).
 	// (POST /v1/browser-profiles/{profile}/release)
 	ReleaseBrowserProfile(w http.ResponseWriter, r *http.Request, profile string, params ReleaseBrowserProfileParams)
-	// UpdateBrowserProfile Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+	// UpdateBrowserProfile Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 	// (POST /v1/browser-profiles/{profile}/settings)
 	UpdateBrowserProfile(w http.ResponseWriter, r *http.Request, profile string, params UpdateBrowserProfileParams)
+	// GetBrowserProfileUncertain Review only the runs that a person may release, without a personal profile's settings.
+	// (GET /v1/browser-profiles/{profile}/uncertain)
+	GetBrowserProfileUncertain(w http.ResponseWriter, r *http.Request, profile string)
 	// OpenBrowserSession Open a browser profile for the agent that asks, or ask a person whether it may.
 	// (POST /v1/browser-sessions)
 	OpenBrowserSession(w http.ResponseWriter, r *http.Request)
@@ -4463,6 +4471,10 @@ type GetBrowserProfile200JSONResponse BrowserProfile
 
 type UpdateBrowserProfileResponseObject interface {
 	VisitUpdateBrowserProfileResponse(w http.ResponseWriter) error
+}
+
+type GetBrowserProfileUncertainResponseObject interface {
+	VisitGetBrowserProfileUncertainResponse(w http.ResponseWriter) error
 }
 
 type OpenBrowserSessionRequestObject struct {

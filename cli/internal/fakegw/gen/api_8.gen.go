@@ -1611,9 +1611,11 @@ type ExtendSetupModeParams struct {
 
 // UpdateBrowserProfileJSONBody defines body for UpdateBrowserProfile for application/json ContentType.
 type UpdateBrowserProfileJSONBody struct {
-	Hosts  *[]string `json:"hosts,omitempty"`
-	Label  *string   `json:"label,omitempty"`
-	Paused *bool     `json:"paused,omitempty"`
+	// Dismiss True puts an already removed profile away from the list without confirming data deletion. Cannot be combined with other settings.
+	Dismiss *bool     `json:"dismiss,omitempty"`
+	Hosts   *[]string `json:"hosts,omitempty"`
+	Label   *string   `json:"label,omitempty"`
+	Paused  *bool     `json:"paused,omitempty"`
 }
 
 // UpdateBrowserProfileParams defines parameters for UpdateBrowserProfile.
@@ -2985,6 +2987,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/browser-profiles/{profile}", wrapper.DeleteBrowserProfile)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-profiles/{profile}", wrapper.GetBrowserProfile)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/settings", wrapper.UpdateBrowserProfile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-profiles/{profile}/uncertain", wrapper.GetBrowserProfileUncertain)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-profiles/{profile}/release", wrapper.ReleaseBrowserProfile)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/browser-sessions", wrapper.OpenBrowserSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser-sessions/{session}", wrapper.GetBrowserSession)

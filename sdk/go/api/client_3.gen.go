@@ -2254,6 +2254,40 @@ func NewUpdateBrowserProfileRequestWithBody(server string, profile string, param
 	return req, nil
 }
 
+// NewGetBrowserProfileUncertainRequest constructs an http.Request for the GetBrowserProfileUncertain method
+func NewGetBrowserProfileUncertainRequest(server string, profile string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "profile", profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-profiles/" + pathParam0 + "/uncertain"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewConfirmWithPasskeyRequest calls the generic ConfirmWithPasskey builder with application/json body
 func NewConfirmWithPasskeyRequest(server string, challengeId string, body ConfirmWithPasskeyJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -4006,7 +4040,7 @@ func (r GetBrowserProfileResponse) ContentType() string {
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ReleaseBrowserProfileResponse) GetJSON200() *BrowserProfile {
+func (r ReleaseBrowserProfileResponse) GetJSON200() *BrowserProfileReleaseReview {
 	return r.JSON200
 }
 
@@ -4015,6 +4049,15 @@ type UpdateBrowserProfileResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *BrowserProfile
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type GetBrowserProfileUncertainResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserProfileReleaseReview
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
 	ApplicationproblemJSONDefault *Problem
 }

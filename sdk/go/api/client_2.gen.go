@@ -4892,19 +4892,26 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/browser-profiles/{profile}/release (the `ReleaseBrowserProfile` operationId).
 	ReleaseBrowserProfileWithResponse(ctx context.Context, profile string, params *ReleaseBrowserProfileParams, body ReleaseBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseBrowserProfileResponse, error)
 
-	// UpdateBrowserProfileWithBodyWithResponse Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+	// UpdateBrowserProfileWithBodyWithResponse Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
 	UpdateBrowserProfileWithBodyWithResponse(ctx context.Context, profile string, params *UpdateBrowserProfileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateBrowserProfileResponse, error)
 
-	// UpdateBrowserProfileWithResponse Rename, pause, resume or change sites. Loosening needs a touch; tightening does not.
+	// UpdateBrowserProfileWithResponse Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
 	UpdateBrowserProfileWithResponse(ctx context.Context, profile string, params *UpdateBrowserProfileParams, body UpdateBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBrowserProfileResponse, error)
+
+	// GetBrowserProfileUncertainWithResponse Review only the runs that a person may release, without a personal profile's settings.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/browser-profiles/{profile}/uncertain (the `GetBrowserProfileUncertain` operationId).
+	GetBrowserProfileUncertainWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*GetBrowserProfileUncertainResponse, error)
 
 	// OpenBrowserSessionWithBodyWithResponse Open a browser profile for the agent that asks, or ask a person whether it may.
 	//
@@ -7354,6 +7361,14 @@ type GetBrowserProfileResponse struct {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r UpdateBrowserProfileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBrowserProfileUncertainResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}

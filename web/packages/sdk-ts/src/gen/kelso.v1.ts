@@ -2862,8 +2862,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rename, pause, resume or change sites. Loosening needs a touch; tightening does not. */
+        /** Rename, pause, resume, change sites or put a removed profile away. Loosening needs a touch; tightening does not. */
         post: operations["updateBrowserProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/browser-profiles/{profile}/uncertain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review only the runs that a person may release, without a personal profile's settings. */
+        get: operations["getBrowserProfileUncertain"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7902,14 +7919,14 @@ export interface components {
              * @default false
              */
             shared: boolean;
-            /** @description Default ["*"]: all public sites on ports 80 and 443. Explicit hosts are narrower. */
+            /** @description Default ["*"]: all public sites on ports 80 and 443. Explicit hosts choose named sites; reaching private addresses also requires the worker operator to allow them. */
             hosts?: string[];
         };
         BrowserProfileWorker: {
             id: string;
             name: string;
             scope: string;
-            /** @description The recorded owner, or the person who approved a shared worker; not an attestation of its physical operator. */
+            /** @description The other person who approved a shared worker, when known; not an attestation of its physical operator. */
             operator?: string;
         };
         BrowserProfileUncertain: {
@@ -7927,7 +7944,7 @@ export interface components {
             owner?: string;
             worker: string;
             worker_name: string;
-            /** @description The recorded owner or approver of the worker, when known. */
+            /** @description The other person who approved a shared worker, when known. */
             operator?: string;
             status: string;
             hosts: string[];
@@ -7937,6 +7954,10 @@ export interface components {
             deletion_requested_at?: components["schemas"]["Time"];
             deleted_at?: components["schemas"]["Time"];
             deletion_failed: boolean;
+            dismissed_at?: components["schemas"]["Time"];
+        };
+        BrowserProfileReleaseReview: {
+            uncertain: components["schemas"]["BrowserProfileUncertain"][];
         };
         BrowserProfilePage: {
             items: components["schemas"]["BrowserProfile"][];
@@ -13364,6 +13385,8 @@ export interface operations {
                 "application/json": {
                     label?: string;
                     paused?: boolean;
+                    /** @description True puts an already removed profile away from the list without confirming data deletion. Cannot be combined with other settings. */
+                    dismiss?: boolean;
                     hosts?: string[];
                 };
             };
@@ -13376,6 +13399,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrowserProfile"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBrowserProfileUncertain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, since when, why, and any earlier release; no profile name or sites. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserProfileReleaseReview"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -13412,7 +13458,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BrowserProfile"];
+                    "application/json": components["schemas"]["BrowserProfileReleaseReview"];
                 };
             };
             default: components["responses"]["Problem"];

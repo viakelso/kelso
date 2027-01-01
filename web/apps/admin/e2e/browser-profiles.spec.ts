@@ -4,7 +4,7 @@ test("make a profile with one worker, manage it and see unconfirmed deletion", a
   await go(page, "/browser-profiles");
   await page.getByLabel("Name", { exact: true }).fill("shop");
   await expect(page.getByText("Worker: home")).toBeVisible();
-  await expect(page.getByText(/With Full access your agents can open it without asking/)).toBeVisible();
+  await expect(page.getByText(/Sign-ins stay on that machine/)).toBeVisible();
   await axe(page, "new browser profile");
   await page.getByRole("button", { name: "Create profile", exact: true }).click();
   await confirmStepUp(page, "Create a browser profile");
@@ -12,7 +12,7 @@ test("make a profile with one worker, manage it and see unconfirmed deletion", a
   await expect(page.getByText(/kelso browser open shop --purpose/)).toBeVisible();
   let log = await mockLog();
   const made = log.log.find((r) => r.method === "POST" && r.path === "/v1/browser-profiles" && r.status === 201);
-  expect(JSON.parse(made!.requestBody)).toEqual({ label: "shop", shared: false });
+  expect(JSON.parse(made!.requestBody)).toEqual({ label: "shop", shared: false, worker: "brh_homehomehomehomehomehomeho" });
   expect(JSON.parse(made!.responseBody).hosts).toEqual(["*"]);
   const touches = log.stepUps.length;
   await page.getByRole("button", { name: "Pause", exact: true }).click();
@@ -27,12 +27,12 @@ test("make a profile with one worker, manage it and see unconfirmed deletion", a
   await page.setViewportSize({ width: 390, height: 844 });
   await axe(page, "browser profile on a phone");
   await page.getByRole("button", { name: "Delete profile", exact: true }).click();
-  await expect(page.getByText(/This cannot be undone/)).toBeVisible();
+  await expect(page.getByTestId("step-up-review")).toContainText("This cannot be undone");
+  await expect(page.getByTestId("step-up-review")).toContainText("Cookies and site storage");
   log = await mockLog();
   expect(log.log.filter((r) => r.method === "DELETE" && r.path.startsWith("/v1/browser-profiles/"))).toHaveLength(0);
-  await page.getByRole("button", { name: "Delete profile and request data removal", exact: true }).click();
   await confirmStepUp(page, "Delete browser profile");
-  await expect(page.getByRole("status")).toContainText("Data deletion is unconfirmed");
+  await expect(page.getByRole("status").filter({ hasText: "Data deletion is unconfirmed" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry data deletion", exact: true })).toBeVisible();
 });
 
@@ -49,12 +49,48 @@ test("an uncertain provider browser requires the shown run and a warning before 
   const id = "con_uncertainuncertainuncertai";
   await page.request.post("/__mock/browser-profiles", { data: { items: [{ id, label: "shop", scope: "personal", worker: "", worker_name: "", status: "active", hosts: [], can_manage: true, can_release: true, deletion_failed: false, uncertain: [{ run: "run_one", since: "2027-01-01T00:00:00Z", reason: "provider did not answer" }] }] } });
   await go(page, `/browser-profiles/${id}`);
-  await page.getByRole("button", { name: "Review manual release", exact: true }).click();
-  await expect(page.getByText(/Two browsers can overwrite or mix/)).toBeVisible();
-  expect((await mockLog()).stepUps).toHaveLength(0);
-  await page.getByRole("button", { name: "Accept risk and release", exact: true }).click();
+  await page.getByRole("button", { name: "Release uncertain browser", exact: true }).click();
+  await expect(page.getByTestId("step-up-review")).toContainText("Two browsers can overwrite or mix");
+  expect((await mockLog()).log.some((r) => r.path.endsWith("/release"))).toBe(false);
   await confirmStepUp(page, "Release uncertain browser profile");
   await expect(page.getByText(/Already released by/)).toBeVisible();
   const r = (await mockLog()).log.find((r) => r.path.endsWith("/release") && r.status === 200);
   expect(JSON.parse(r!.requestBody)).toEqual({ run: "run_one", accept_risk: true });
+});
+
+
+test("an owner can create a shared profile on the shared worker from the same short form", async ({ signedIn: page, mockLog }) => {
+  await page.request.post("/__mock/browser-profiles", { data: { workers: [
+    { id: "brh_home", name: "home", scope: "personal" },
+    { id: "brh_team", name: "team machine", scope: "shared", operator: "Other owner" },
+  ] } });
+  await go(page, "/browser-profiles");
+  await page.getByLabel("Name", { exact: true }).fill("team-browser");
+  await page.getByLabel("Who it belongs to", { exact: true }).selectOption("shared");
+  await expect(page.getByText("Worker: team machine")).toBeVisible();
+  await expect(page.getByText("Other owner", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await confirmStepUp(page, "Create a browser profile");
+  await expect(page.getByRole("heading", { level: 1, name: "team-browser" })).toBeVisible();
+  await expect(page.getByText(/Shared with your workspace. Ready to use. Runs on team machine/)).toBeVisible();
+  const r = (await mockLog()).log.find((r) => r.method === "POST" && r.path === "/v1/browser-profiles" && r.status === 201);
+  expect(JSON.parse(r!.requestBody)).toEqual({ label: "team-browser", shared: true, worker: "brh_team" });
+});
+
+test("putting away unconfirmed deletion hides the profile without confirming destruction", async ({ signedIn: page, mockLog }) => {
+  const id = "con_putawayputawayputawayputa";
+  await page.request.post("/__mock/browser-profiles", { data: { items: [{ id, label: "old-browser", scope: "personal", worker: "brh_home", worker_name: "home", status: "removed", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, deletion_requested_at: "2027-01-01T00:00:00Z", uncertain: [] }] } });
+  await go(page, `/browser-profiles/${id}`);
+  const before = (await mockLog()).stepUps.length;
+  await page.getByRole("button", { name: "Put away this removed profile", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Browser profiles", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "old-browser", exact: true })).toHaveCount(0);
+  const log = await mockLog();
+  expect(log.stepUps).toHaveLength(before);
+  const r = log.log.find((r) => r.method === "POST" && r.path.endsWith("/settings"));
+  expect(JSON.parse(r!.responseBody).dismissed_at).toBeTruthy();
+  expect(JSON.parse(r!.responseBody).deleted_at).toBeUndefined();
+  await go(page, `/browser-profiles/${id}`);
+  await expect(page.getByText(/This removed profile was put away/)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Data deletion is unconfirmed" })).toBeVisible();
 });
