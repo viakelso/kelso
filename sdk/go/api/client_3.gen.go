@@ -2991,6 +2991,19 @@ func (r ListBrowserHostsResponse) StatusCode() int {
 	return 0
 }
 
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateBrowserHostTokenResponse) GetJSON201() *BrowserHostToken {
+	return r.JSON201
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateBrowserHostTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetBrowserHostResponse) GetJSON200() *BrowserHost {
 	return r.JSON200
@@ -4294,6 +4307,19 @@ func (c *ClientWithResponses) CreateJoinTokenWithResponse(ctx context.Context, g
 	return ParseCreateJoinTokenResponse(rsp)
 }
 
+// ApproveBrowserHostWithBodyWithResponse Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+func (c *ClientWithResponses) ApproveBrowserHostWithBodyWithResponse(ctx context.Context, host string, params *ApproveBrowserHostParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveBrowserHostResponse, error) {
+	rsp, err := c.ApproveBrowserHostWithBody(ctx, host, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveBrowserHostResponse(rsp)
+}
+
 // ListChangeSetsWithResponse Proposed change sets and setup modes' logs (design 30 Agent-driven setup), newest first.
 //
 // An admin sees every set of the workspace; a token with admin:propose alone sees the sets its own chain
@@ -4860,6 +4886,39 @@ func ParseGetBrokerResponse(rsp *http.Response) (*GetBrokerResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Broker
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveBrowserHostResponse parses an HTTP response from a ApproveBrowserHostWithResponse call
+func ParseApproveBrowserHostResponse(rsp *http.Response) (*ApproveBrowserHostResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveBrowserHostResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserHost
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

@@ -101,6 +101,40 @@ func (c *Client) ListBrowserHosts(ctx context.Context, params *ListBrowserHostsP
 	return c.Client.Do(req)
 }
 
+// CreateBrowserHostTokenWithBody Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+func (c *Client) CreateBrowserHostTokenWithBody(ctx context.Context, params *CreateBrowserHostTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateBrowserHostTokenRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateBrowserHostToken Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+func (c *Client) CreateBrowserHostToken(ctx context.Context, params *CreateBrowserHostTokenParams, body CreateBrowserHostTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateBrowserHostTokenRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ResumeBrowserHost Let a paused browser host in again (step-up).
 //
 // Corresponds with POST /v1/admin/browser-hosts/{host}/resume (the `ResumeBrowserHost` operationId).
@@ -2522,6 +2556,16 @@ func (r ListBrowserHostsResponse) Status() string {
 		return r.HTTPResponse.Status
 	}
 	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveBrowserHostResponse) GetJSON200() *BrowserHost {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ApproveBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
 }
 
 // StatusCode returns HTTPResponse.StatusCode

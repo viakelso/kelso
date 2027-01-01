@@ -19,6 +19,16 @@ type hostAdmin struct {
 	gone   bool
 }
 
+func (a *hostAdmin) CreateBrowserHostToken(context.Context, gen.CreateBrowserHostTokenRequestObject) (gen.CreateBrowserHostTokenResponseObject, error) {
+	a.calls++
+	return gen.CreateBrowserHostToken201JSONResponse{}, nil
+}
+
+func (a *hostAdmin) ApproveBrowserHost(context.Context, gen.ApproveBrowserHostRequestObject) (gen.ApproveBrowserHostResponseObject, error) {
+	a.calls++
+	return gen.ApproveBrowserHost200JSONResponse{}, nil
+}
+
 func (a *hostAdmin) PauseBrowserHost(context.Context, gen.PauseBrowserHostRequestObject) (gen.PauseBrowserHostResponseObject, error) {
 	a.calls++
 	return gen.PauseBrowserHost200JSONResponse{}, nil
@@ -44,7 +54,8 @@ func (a *hostAdmin) GiveUpBrowserHost(ctx context.Context, _ gen.GiveUpBrowserHo
 	return gen.GiveUpBrowserHost200JSONResponse{}, nil
 }
 
-// Every change of a browser host takes a step-up: a copied web session cuts no machine off and lets none in again.
+// Every change of a browser host takes a step-up: a copied web session enrols no machine, approves none, cuts none off
+// and lets none in again.
 func TestBrowserHostChangesTakeAStepUp(t *testing.T) {
 	adm := &hostAdmin{}
 	w := newWorld(t, func(cfg *httpapi.Config) { cfg.Admin = adm })
@@ -53,6 +64,8 @@ func TestBrowserHostChangesTakeAStepUp(t *testing.T) {
 		path string
 		body any
 	}{
+		{"/v1/admin/browser-hosts/join-tokens", map[string]any{"name": "den", "scope": "shared"}},
+		{"/v1/admin/browser-hosts/brh_x/approve", map[string]any{"code": "ABCDE"}},
 		{"/v1/admin/browser-hosts/brh_x/pause", nil},
 		{"/v1/admin/browser-hosts/brh_x/resume", nil},
 		{"/v1/admin/browser-hosts/brh_x/withdraw", nil},

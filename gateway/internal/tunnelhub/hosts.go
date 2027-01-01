@@ -66,7 +66,9 @@ type HostToken struct {
 }
 
 // NewHostToken creates a single-use join token for a browser host, committing to the workspace's present trust bundle. The
-// caller has checked who may make it and confirmed it with a step-up, naming the machine for a local one.
+// caller has checked who may make it and confirmed it with a step-up, naming the machine for a local one. by is the person
+// who makes it: in the same transaction they must still be a member who may manage such a host, and, for a local token
+// whose key is a host's already, that host.
 func (h *Hub) NewHostToken(ctx context.Context, wsp core.WorkspaceID, by core.PrincipalID, t HostToken, ttl time.Duration) (IssuedJoinToken, error) {
 	if !hostName.MatchString(t.Name) {
 		return IssuedJoinToken{}, kelso.New(problem.InvalidInput, "a browser host's name is lower-case letters, digits and dashes")
@@ -95,10 +97,30 @@ func (h *Hub) NewHostToken(ctx context.Context, wsp core.WorkspaceID, by core.Pr
 		local, key = ptr(t.Local), ptr(string(t.Key))
 	}
 	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		if ok, err := mayManageNow(ctx, q, wsp, string(by), scope, owner); err != nil {
+			return err
+		} else if !ok {
+			return errMayNot
+		}
+		if t.Key != "" {
+			known, err := q.BrowserHostByKey(ctx, string(wsp), string(t.Key))
+			if err != nil {
+				return err
+			}
+			if len(known) == 1 {
+				if ok, err := mayManageNow(ctx, q, wsp, string(by), known[0].Scope, known[0].OwnerUserID); err != nil {
+					return err
+				} else if !ok {
+					return kelso.New(problem.Conflict, "this key is a browser host's that you may not manage")
+				}
+			}
+		}
 		return q.HostJoinTokenInsert(ctx, store.HostJoinTokenInsertParams{WorkspaceID: string(wsp), ID: out.ID, HostName: &t.Name,
 			HostScope: &scope, HostOwner: owner, LocalMachine: local, LocalKey: key, SecretHash: secretHash, TrustBundleHash: bundleHash,
 			CreatedBy: string(by), ExpiresAt: out.ExpiresAt, Now: now})
-	}); err != nil {
+	}); kelso.CodeOf(err) != problem.Internal {
+		return IssuedJoinToken{}, err
+	} else if err != nil {
 		return IssuedJoinToken{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	if err := h.cfg.Locators.AddLocator(ctx, store.LocatorJoinToken, out.ID, wsp, &out.ExpiresAt); err != nil {
@@ -108,6 +130,20 @@ func (h *Hub) NewHostToken(ctx context.Context, wsp core.WorkspaceID, by core.Pr
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// errMayNot refuses a person who may not manage the host, as the workspace records them now.
+var errMayNot = kelso.New(problem.LevelRequired, "whoever makes a browser host's token or approves it must still be a member who may manage it: an owner or admin for a shared host, the owner for a personal one")
+
+// mayManageNow reports whether user may manage a host of scope and owner at this moment, by what the workspace records
+// of them in q's transaction: an active member with brokers.manage for a shared host or another person's, or with
+// connections.personal (or connections.manage) for their own personal one. What a token's scopes or a step-up said
+// earlier doesn't count: a right taken away since must not let a machine in.
+func mayManageNow(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, user, scope string, owner *string) (bool, error) {
+	if scope == "personal" && owner != nil && *owner == user {
+		return store.HoldsNow(ctx, q, string(wsp), user, store.PermBrokersManage, store.PermConnectionPersonal, store.PermConnectionsManage)
+	}
+	return store.HoldsNow(ctx, q, string(wsp), user, store.PermBrokersManage)
+}
 
 // The audit events of browser hosts.
 const (
@@ -172,11 +208,22 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 	var row store.BrowserHost
 	var replaced *string // the token of a host that came with a new one
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		// The maker's row is held before the token and the host are locked (store.HoldMember).
+		maker, err := q.JoinTokenMaker(ctx, string(wsp), tok.ID)
+		if err != nil {
+			return err
+		}
+		if len(maker) != 1 {
+			return denied
+		}
+		if _, err := store.HoldMember(ctx, q, string(wsp), maker[0]); err != nil {
+			return err
+		}
 		toks, err := q.JoinTokenGetForUpdate(ctx, string(wsp), tok.ID)
 		if err != nil {
 			return err
 		}
-		if len(toks) != 1 || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 {
+		if len(toks) != 1 || subtle.ConstantTimeCompare(toks[0].SecretHash, SecretHash(tok.Secret)) != 1 || toks[0].CreatedBy != maker[0] {
 			return denied
 		}
 		t := toks[0]
@@ -186,16 +233,32 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 		if err := hostTokenFits(t, key, now, bundleHash); err != nil {
 			return err
 		}
+		// Who made the token must still be allowed to: it lets a machine in, and takes over the host of its key.
+		if ok, err := mayManageNow(ctx, q, wsp, t.CreatedBy, *t.HostScope, t.HostOwner); err != nil {
+			return err
+		} else if !ok {
+			return denied
+		}
 		// A key is a broker's or a host's, never both.
 		if bs, err := q.BrokerGet(ctx, string(wsp), string(key)); err != nil || len(bs) != 0 {
 			return errors.Join(err, denied)
 		}
-		hs, err := q.BrowserHostByKey(ctx, string(wsp), string(key))
+		// Locked before it is checked: a change of its owner or scope that commits meanwhile is what is checked.
+		hs, err := q.BrowserHostByKeyForUpdate(ctx, string(wsp), string(key))
 		if err != nil {
 			return err
 		}
 		if len(hs) == 1 && claim.Record != "" && hs[0].ID != claim.Record {
 			return denied
+		}
+		// The host of this key is found by the key, not by the name the token asks for: its maker must be allowed to
+		// manage that host too, or a copy of its key and a token for a new name would take it over.
+		if len(hs) == 1 {
+			if ok, err := mayManageNow(ctx, q, wsp, t.CreatedBy, hs[0].Scope, hs[0].OwnerUserID); err != nil {
+				return err
+			} else if !ok {
+				return denied
+			}
 		}
 		if len(hs) == 0 && claim.Record == "" {
 			return denied // it had a record when the token was checked
@@ -312,7 +375,7 @@ func (h *Hub) registerHost(ctx context.Context, req *connect.Request[brokerv1.Re
 }
 
 // issueHost signs a host's certificate with the workspace's CA, which must still be the one the caller checked. also runs
-// in the transaction that records it; optional.
+// in the transaction that records it, before the host's row is written; optional.
 func (h *Hub) issueHost(ctx context.Context, wsp core.WorkspaceID, by *x509.Certificate, row store.BrowserHost, csr []byte,
 	also func(q *store.Queries) error) ([]byte, error) {
 	c, err := h.trust.sameCA(ctx, wsp, by)
@@ -324,10 +387,13 @@ func (h *Hub) issueHost(ctx context.Context, wsp core.WorkspaceID, by *x509.Cert
 		return nil, err
 	}
 	if err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
-		if err := q.BrowserHostCertificateIssued(ctx, notAfter, string(wsp), row.ID); err != nil || also == nil {
-			return err
+		// also first: it takes the token, and a registration locks the token before the host, as the host is then.
+		if also != nil {
+			if err := also(q); err != nil {
+				return err
+			}
 		}
-		return also(q)
+		return q.BrowserHostCertificateIssued(ctx, notAfter, string(wsp), row.ID)
 	}); err != nil {
 		if errors.Is(err, errTokenSpent) {
 			return nil, err
@@ -444,6 +510,11 @@ func (h *Hub) ApproveHost(ctx context.Context, wsp core.WorkspaceID, id, code st
 		if row.Status == HostPending && !sas.Equal(row.Sas, code) {
 			return nil, kelso.New(problem.InvalidInput, "the code isn't the one that the browser host shows; don't approve it")
 		}
+		if ok, err := mayManageNow(ctx, q, wsp, string(by), row.Scope, row.OwnerUserID); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, errMayNot
+		}
 		return q.BrowserHostApprove(ctx, store.BrowserHostApproveParams{By: string(by), Now: h.cfg.Clock.Now(), WorkspaceID: string(wsp),
 			ID: id, Sas: row.Sas})
 	})
@@ -507,6 +578,10 @@ func (h *Hub) changeHost(ctx context.Context, wsp core.WorkspaceID, id string, b
 	change func(q *store.Queries, locked store.BrowserHost) ([]store.BrowserHost, error)) (store.BrowserHost, error) {
 	var row store.BrowserHost
 	err := h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		// Whoever changes it is held before the host, for a change that reads their rights (store.HoldMember).
+		if _, err := store.HoldMember(ctx, q, string(wsp), string(by)); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
 		hs, err := q.BrowserHostLock(ctx, string(wsp), id)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")

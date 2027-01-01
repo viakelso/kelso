@@ -3,16 +3,20 @@ package admin
 import (
 	"context"
 	"errors"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
 // BrowserHosts enrols and changes browser hosts (tunnelhub.Hub; 38 Enrolment). Each change writes its own audit entry.
 type BrowserHosts interface {
+	NewHostToken(ctx context.Context, wsp core.WorkspaceID, by core.PrincipalID, t tunnelhub.HostToken, ttl time.Duration) (tunnelhub.IssuedJoinToken, error)
+	ApproveHost(ctx context.Context, wsp core.WorkspaceID, id, code string, by core.PrincipalID) (store.BrowserHost, error)
 	PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pause bool, by core.PrincipalID) (store.BrowserHost, error)
 	WithdrawHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID) (store.BrowserHost, error)
 	GiveUpHost(ctx context.Context, wsp core.WorkspaceID, id string, by core.PrincipalID, shown func(*store.Queries) error) (store.BrowserHost, error)
@@ -30,6 +34,64 @@ func (a *Admin) hosts() (BrowserHosts, error) {
 		return nil, kelso.Wrap(problem.Internal, errors.New("admin: browser hosts are not available in this build"), "")
 	}
 	return a.cfg.Hosts, nil
+}
+
+// CreateBrowserHostToken makes a join token for a browser host (step-up, checked by the caller). A token that names a
+// host there is lets that host register anew, so only whoever may manage that host makes it.
+func (a *Admin) CreateBrowserHostToken(ctx context.Context, req gen.CreateBrowserHostTokenRequestObject) (gen.CreateBrowserHostTokenResponseObject, error) {
+	p, err := a.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hs, err := a.hosts()
+	if err != nil {
+		return nil, err
+	}
+	if req.Body == nil || !req.Body.Scope.Valid() {
+		return nil, kelso.New(problem.InvalidInput, "name and scope")
+	}
+	t := tunnelhub.HostToken{Name: req.Body.Name}
+	if req.Body.Machine != nil {
+		t.Local = *req.Body.Machine
+	}
+	if req.Body.Key != nil {
+		t.Key = core.BrokerID(*req.Body.Key)
+	}
+	var owner *string
+	if req.Body.Scope == gen.BrowserHostTokenRequestScopePersonal {
+		t.Owner, owner = core.UserID(p.Root()), ptr(string(p.Root()))
+	}
+	if !mayManageHost(p, string(req.Body.Scope), owner) {
+		return nil, kelso.New(problem.LevelRequired, "an owner or admin enrols a shared browser host; a member only their own personal one")
+	}
+	if err := a.tx(ctx, func(q *store.Queries) error {
+		there, err := q.BrowserHostByName(ctx, string(a.cfg.Workspace), t.Name)
+		if err != nil {
+			return internal(err)
+		}
+		if len(there) == 1 && !mayManageHost(p, there[0].Scope, there[0].OwnerUserID) {
+			return kelso.New(problem.Conflict, "a browser host with this name is enrolled already")
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	tok, err := hs.NewHostToken(ctx, a.cfg.Workspace, p.Root(), t, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.tx(ctx, func(q *store.Queries) error {
+		return a.audit(ctx, q, "browser.host_token_created", p.ID, map[string]any{"join_token": tok.ID, "name": t.Name,
+			"scope": string(req.Body.Scope), "machine": t.Local, "expires_at": tok.ExpiresAt.UTC().Format(time.RFC3339)})
+	}); err != nil {
+		return nil, err
+	}
+	gw := a.cfg.Origin
+	if a.cfg.TunnelOrigin != "" {
+		gw = a.cfg.TunnelOrigin
+	}
+	return gen.CreateBrowserHostToken201JSONResponse{Id: tok.ID, Token: tok.Token, ExpiresAt: tok.ExpiresAt.UTC(), GatewayUrl: gw,
+		GatewayIdentity: b64.EncodeToString(a.cfg.GID), TrustBundleHash: b64.EncodeToString(tok.TrustBundleHash), Local: t.Local != ""}, nil
 }
 
 // maxHostsListed bounds the list of hosts. There is no paging yet: the answer says when it was cut.
@@ -66,6 +128,20 @@ func (a *Admin) GetBrowserHost(ctx context.Context, req gen.GetBrowserHostReques
 		return nil, err
 	}
 	return gen.GetBrowserHost200JSONResponse(h), nil
+}
+
+// ApproveBrowserHost approves a waiting host with the code that it shows (step-up, checked by the caller).
+func (a *Admin) ApproveBrowserHost(ctx context.Context, req gen.ApproveBrowserHostRequestObject) (gen.ApproveBrowserHostResponseObject, error) {
+	if req.Body == nil {
+		return nil, kelso.New(problem.InvalidInput, "code")
+	}
+	h, _, err := a.changeHost(ctx, req.Host, func(hs BrowserHosts, p core.Principal) (store.BrowserHost, error) {
+		return hs.ApproveHost(ctx, a.cfg.Workspace, req.Host, req.Body.Code, p.Root())
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.ApproveBrowserHost200JSONResponse(h), nil
 }
 
 // PauseBrowserHost pauses a host and cuts its connection on every gateway process (step-up, checked by the caller).

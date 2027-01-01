@@ -2435,6 +2435,22 @@ type GetBrowserHostResponse struct {
 	ApplicationproblemJSONDefault *Problem
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveBrowserHostResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveBrowserHostResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GiveUpBrowserHostResponse) GetJSON200() *BrowserHostCut {
 	return r.JSON200
@@ -3839,6 +3855,32 @@ func (c *ClientWithResponses) ListBrowserHostsWithResponse(ctx context.Context, 
 	return ParseListBrowserHostsResponse(rsp)
 }
 
+// CreateBrowserHostTokenWithBodyWithResponse Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+func (c *ClientWithResponses) CreateBrowserHostTokenWithBodyWithResponse(ctx context.Context, params *CreateBrowserHostTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBrowserHostTokenResponse, error) {
+	rsp, err := c.CreateBrowserHostTokenWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBrowserHostTokenResponse(rsp)
+}
+
+// CreateBrowserHostTokenWithResponse Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own personal profiles. A token that names the host of an existing record lets that host register anew. A local token names the machine and the key that the host made there: only that key can use it, and the host is active at once. Any other token is pasted on another machine, and its host waits until a person types the code it shows (approveBrowserHost).
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/join-tokens (the `CreateBrowserHostToken` operationId).
+func (c *ClientWithResponses) CreateBrowserHostTokenWithResponse(ctx context.Context, params *CreateBrowserHostTokenParams, body CreateBrowserHostTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBrowserHostTokenResponse, error) {
+	rsp, err := c.CreateBrowserHostToken(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateBrowserHostTokenResponse(rsp)
+}
+
 // ResumeBrowserHostWithResponse Let a paused browser host in again (step-up).
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4582,6 +4624,39 @@ func ParseListBrowserHostsResponse(rsp *http.Response) (*ListBrowserHostsRespons
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateBrowserHostTokenResponse parses an HTTP response from a CreateBrowserHostTokenWithResponse call
+func ParseCreateBrowserHostTokenResponse(rsp *http.Response) (*CreateBrowserHostTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateBrowserHostTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest BrowserHostToken
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

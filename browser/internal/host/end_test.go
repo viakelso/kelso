@@ -68,7 +68,8 @@ func TestTheEndOfAWorkspace(t *testing.T) {
 	}
 }
 
-// A browser that doesn't end means no confirmation, and nothing is deleted. Nothing starts meanwhile.
+// A browser that doesn't end means no confirmation, and nothing is deleted. Nothing starts meanwhile, and a wanted state
+// that comes once the deletion has begun is not written down.
 func TestAnEndWithABrowserThatStays(t *testing.T) {
 	was := endWait
 	endWait = 300 * time.Millisecond
@@ -79,13 +80,14 @@ func TestAnEndWithABrowserThatStays(t *testing.T) {
 	w.hung = true
 	w.mu.Unlock()
 	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_DeleteProfiles{DeleteProfiles: &v1.DeleteProfiles{RequestId: 7}}})
+	w.begun()
 	w.tell(want("prf_c", 1, "ses_c"))
 	w.reached("prf_c", 1, v1.Failure_FAILURE_GONE)
 	a := w.next("the answer to the end", func(f *v1.HostFrame) bool { return f.GetProfilesDeleted() != nil }).GetProfilesDeleted()
 	if !slices.Equal(a.GetFailed(), []v1.ProfilesDeleted_Part{v1.ProfilesDeleted_PART_BROWSER}) {
 		t.Errorf("the answer %v", a)
 	}
-	if data, records, lines := w.left(); len(data) != 1 || len(records) != 2 || len(lines) != 1 {
+	if data, records, lines := w.left(); len(data) != 1 || !slices.Equal(records, []string{"prf_a"}) || len(lines) != 1 {
 		t.Errorf("left: %v, %v, %v", data, records, lines)
 	}
 }
@@ -111,6 +113,21 @@ func (w *wire) pause() (cleared <-chan struct{}, goOn func()) {
 		<-on
 	}
 	return at, func() { on <- struct{}{} }
+}
+
+// begun waits until an end of the workspace is under way: from then on nothing is written until it answers.
+func (w *wire) begun() {
+	w.Helper()
+	for range 500 {
+		w.h.mu.Lock()
+		n := w.h.closing
+		w.h.mu.Unlock()
+		if n > 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	w.Fatal("the end of the workspace never begins")
 }
 
 // ended waits until no end of the workspace is under way.

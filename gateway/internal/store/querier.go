@@ -238,6 +238,8 @@ type Querier interface {
 	BrowserHostApprove(ctx context.Context, arg BrowserHostApproveParams) ([]BrowserHost, error)
 	// The host whose present key this is. An older key of a host that came back finds nothing.
 	BrowserHostByKey(ctx context.Context, workspaceID string, keyID string) ([]BrowserHost, error)
+	// BrowserHostByKey, locked until the transaction ends: a registration checks who may manage the host that it changes.
+	BrowserHostByKeyForUpdate(ctx context.Context, workspaceID string, keyID string) ([]BrowserHost, error)
 	BrowserHostByName(ctx context.Context, workspaceID string, name string) ([]BrowserHost, error)
 	BrowserHostCertificateIssued(ctx context.Context, certNotAfter time.Time, workspaceID string, iD string) error
 	// A new connection's number, for an active host only. A pause or a withdrawal raises the number under the same row
@@ -945,6 +947,9 @@ type Querier interface {
 	// Locks the token: registrations with one token are serialised (the first binds it to its identity key).
 	JoinTokenGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]BrokerJoinToken, error)
 	JoinTokenInsert(ctx context.Context, arg JoinTokenInsertParams) error
+	// Who made a token, read before its lock, so that the maker's row is held first (UserHoldForReading): created_by never
+	// changes.
+	JoinTokenMaker(ctx context.Context, workspaceID string, iD string) ([]string, error)
 	// Uses a token up once: of two that ask at once, one gets a row.
 	JoinTokenUse(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error)
 	// The tokens a broker can still join with: unused ones until they expire, and one that is bound to a broker waiting for
@@ -1784,6 +1789,9 @@ type Querier interface {
 	// Holds users' rows as an insert that refers to them does, but before the connections (11 Workspace isolation, Order of
 	// locks).
 	UserHoldAll(ctx context.Context, workspaceID string, ids []string) ([]string, error)
+	// A user row, held until the transaction ends for what is read of the user's rights: a change of their roles or status
+	// (TeamLockUser) waits for it, and it waits for one under way.
+	UserHoldForReading(ctx context.Context, workspaceID string, iD string) ([]string, error)
 	// The hash of the workspace's active policy version.
 	WatchActivePolicyHash(ctx context.Context, workspaceID string) ([][]byte, error)
 	// The connection, kind and JSON arguments of a source, read from any of its watches (a source's watches share one

@@ -4019,6 +4019,38 @@ paths:
               schema: { $ref: "#/components/schemas/Broker" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /v1/admin/browser-hosts/join-tokens:
+    post:
+      tags: [browser-hosts]
+      operationId: createBrowserHostToken
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: >-
+        Create a single-use join token for a browser host (38 Enrolment), for 10 minutes (step-up). The secret is shown
+        once. A shared host takes an owner or admin; any member may enrol a personal host, which holds only their own
+        personal profiles. A token that names the host of an existing record lets that host register anew. A local
+        token names the machine and the key that the host made there: only that key can use it, and the host is active
+        at once. Any other token is pasted on another machine, and its host waits until a person types the code it
+        shows (approveBrowserHost).
+      x-kelso-stability: beta
+      x-kelso-step-up:
+        summary: "Create a join token for a browser host"
+        fields: [name, scope, machine]
+      parameters:
+        - $ref: "#/components/parameters/StepUpHeader"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BrowserHostTokenRequest" }
+      responses:
+        "201":
+          description: The token, with what a host needs to know the gateway.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHostToken" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/admin/browser-hosts:
     get:
       tags: [browser-hosts]
@@ -4056,6 +4088,38 @@ paths:
       responses:
         "200":
           description: Host.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BrowserHost" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/browser-hosts/{host}/approve:
+    post:
+      tags: [browser-hosts]
+      operationId: approveBrowserHost
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:brokers, admin:personal_connections]
+      summary: >-
+        Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The
+        approval is of that code: a host that registered with another token since has another one, and isn't approved.
+      x-kelso-stability: beta
+      x-kelso-step-up:
+        summary: "Approve browser host {host}"
+        fields: [code]
+      parameters:
+        - { name: host, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, maxLength: 64, description: The code the host shows. }
+      responses:
+        "200":
+          description: Approved.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BrowserHost" }
@@ -10753,6 +10817,34 @@ components:
             The gateway processes, seen alive, that didn't say within 5 seconds that the host's connection is cut there.
             What that connection says counts for nothing already, and it ends there within 30 seconds.
             "*" stands for every other process, when the cut couldn't be sent.
+    BrowserHostTokenRequest:
+      type: object
+      required: [name, scope]
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }
+        scope:
+          type: string
+          enum: [personal, shared]
+          description: A personal host is the caller's own.
+        machine:
+          type: string
+          maxLength: 255
+          description: For a local token, the machine on which the caller starts the host with it.
+        key:
+          type: string
+          description: For a local token, the key id (brk_…) of the key that the host made on that machine.
+    BrowserHostToken:
+      type: object
+      required: [id, token, gateway_url, gateway_identity, trust_bundle_hash, expires_at, local]
+      properties:
+        id: { type: string }
+        token: { type: string, readOnly: true, description: As JoinToken.token. Shown once. }
+        gateway_url: { type: string }
+        gateway_identity: { $ref: "#/components/schemas/Hash" }
+        trust_bundle_hash: { $ref: "#/components/schemas/Hash" }
+        expires_at: { $ref: "#/components/schemas/Time" }
+        local: { type: boolean }
+
     AuditKind:
       type: string
       enum: [call, refusal, approval, content, admin, auth, config, staff, system]

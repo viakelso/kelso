@@ -16,11 +16,22 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/tunnelhub"
 )
 
-// hostRecords stands in for the hub: it changes the records with the hub's queries.
+// hostRecords stands in for the hub: it changes the records with the hub's queries and remembers the tokens asked for.
 type hostRecords struct {
-	w *world
+	w      *world
+	tokens []tunnelhub.HostToken
+}
+
+func (h *hostRecords) NewHostToken(_ context.Context, _ core.WorkspaceID, _ core.PrincipalID, t tunnelhub.HostToken, _ time.Duration) (tunnelhub.IssuedJoinToken, error) {
+	h.tokens = append(h.tokens, t)
+	return tunnelhub.IssuedJoinToken{ID: "join_x", Token: "kelso_join_x_test", ExpiresAt: time.Now().Add(time.Minute)}, nil
+}
+
+func (h *hostRecords) ApproveHost(context.Context, core.WorkspaceID, string, string, core.PrincipalID) (store.BrowserHost, error) {
+	return store.BrowserHost{}, kelso.New(problem.Conflict, "not here")
 }
 
 func (h *hostRecords) PauseHost(ctx context.Context, wsp core.WorkspaceID, id string, pause bool, _ core.PrincipalID) (row store.BrowserHost, err error) {
@@ -115,12 +126,39 @@ func (w *world) asMember(id core.PrincipalID) context.Context {
 		Scopes: roleScopes("member"), Chain: core.Chain{IDs: []core.PrincipalID{id}}})
 }
 
-// An owner or admin manages every browser host; a member only their own personal ones, and learns nothing of the others.
-// The code that a waiting host shows is in no answer.
+// An owner or admin manages every browser host; a member enrols and manages only their own personal ones, and learns
+// nothing of the others. The code that a waiting host shows is in no answer.
 func TestWhoManagesABrowserHost(t *testing.T) {
 	w := newHostsWorld(t)
 	ann, bob := w.join("ann"), w.join("bob")
 	office, den, attic := w.addHost("office", ""), w.addHost("den", ann), w.addHost("attic", bob)
+	token := func(ctx context.Context, name string, scope gen.BrowserHostTokenRequestScope) error {
+		_, err := w.admin.CreateBrowserHostToken(ctx, gen.CreateBrowserHostTokenRequestObject{Body: &gen.BrowserHostTokenRequest{Name: name, Scope: scope}})
+		return err
+	}
+	if err := token(w.asMember(ann), "lab", gen.BrowserHostTokenRequestScopeShared); kelso.CodeOf(err) != problem.LevelRequired {
+		t.Errorf("a member's shared host: %v", err)
+	}
+	if err := token(w.asMember(ann), "office", gen.BrowserHostTokenRequestScopePersonal); kelso.CodeOf(err) != problem.Conflict {
+		t.Errorf("a member's token for the shared host: %v", err)
+	}
+	if err := token(w.asMember(ann), "den", gen.BrowserHostTokenRequestScopePersonal); err != nil {
+		t.Errorf("a member's token for her own host: %v", err)
+	}
+	if err := token(w.as(), "office", gen.BrowserHostTokenRequestScopeShared); err != nil {
+		t.Errorf("the owner's token for the shared host: %v", err)
+	}
+	machine, key := "laptop", "brk_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	res, err := w.admin.CreateBrowserHostToken(w.asMember(ann), gen.CreateBrowserHostTokenRequestObject{Body: &gen.BrowserHostTokenRequest{
+		Name: "study", Scope: gen.BrowserHostTokenRequestScopePersonal, Machine: &machine, Key: &key}})
+	if err != nil || !res.(gen.CreateBrowserHostToken201JSONResponse).Local {
+		t.Errorf("a member's local token: %v, %v", res, err)
+	}
+	if got := w.hosts.tokens; len(got) != 3 || got[0].Owner != core.UserID(ann) || got[1].Owner != "" ||
+		got[2].Local != machine || got[2].Key != core.BrokerID(key) {
+		t.Errorf("tokens %+v", got)
+	}
+
 	list := func(ctx context.Context) (names []string) {
 		res, err := w.admin.ListBrowserHosts(ctx, gen.ListBrowserHostsRequestObject{})
 		if err != nil {
@@ -147,6 +185,10 @@ func TestWhoManagesABrowserHost(t *testing.T) {
 		}
 		if _, err := w.admin.GetBrowserHost(w.asMember(ann), gen.GetBrowserHostRequestObject{Host: id}); kelso.CodeOf(err) != problem.NotFound {
 			t.Errorf("ann looks at another's host: %v", err)
+		}
+		approve := gen.ApproveBrowserHostRequestObject{Host: id, Body: &gen.ApproveBrowserHostJSONRequestBody{Code: "the-code-of-attic"}}
+		if _, err := w.admin.ApproveBrowserHost(w.asMember(ann), approve); kelso.CodeOf(err) != problem.NotFound {
+			t.Errorf("ann approves another's host: %v", err)
 		}
 	}
 	if len(w.cut) != 0 {

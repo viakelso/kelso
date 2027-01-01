@@ -33,6 +33,11 @@ SELECT u.id, u.handle, u.display_name, u.status, u.account_id, u.created_at, u.l
 FROM users u
 WHERE u.workspace_id = @workspace_id AND u.id = @id;
 
+-- name: UserHoldForReading :many
+-- A user row, held until the transaction ends for what is read of the user's rights: a change of their roles or status
+-- (TeamLockUser) waits for it, and it waits for one under way.
+SELECT status FROM users WHERE workspace_id = @workspace_id AND id = @id FOR SHARE;
+
 -- name: TeamLockUser :many
 -- A user row, locked until the transaction ends: two changes of one user (a role and a removal) serialise. FOR UPDATE, not
 -- FOR NO KEY UPDATE: it waits for a transaction that adds something of the user (a personal connection, a device), whose

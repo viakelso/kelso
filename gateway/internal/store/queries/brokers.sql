@@ -25,6 +25,11 @@ INSERT INTO broker_join_tokens (workspace_id, id, kind, host_name, host_scope, h
 VALUES (@workspace_id, @id, 'browser_host', @host_name, @host_scope, sqlc.narg(host_owner), sqlc.narg(local_machine),
         sqlc.narg(local_key), @secret_hash, @trust_bundle_hash, @created_by, @expires_at, @now);
 
+-- name: JoinTokenMaker :many
+-- Who made a token, read before its lock, so that the maker's row is held first (UserHoldForReading): created_by never
+-- changes.
+SELECT created_by FROM broker_join_tokens WHERE workspace_id = @workspace_id AND id = @id;
+
 -- name: JoinTokenGetForUpdate :many
 -- Locks the token: registrations with one token are serialised (the first binds it to its identity key).
 SELECT * FROM broker_join_tokens WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;

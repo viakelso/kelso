@@ -393,8 +393,8 @@ func TestAnActiveHostWithANewToken(t *testing.T) {
 	}
 }
 
-// Of two registrations that come for the certificate with one token at the same time, one gets it. Both have passed
-// every look at the token, and wait to record their certificate.
+// Of two registrations that come for the certificate with one token at the same time, one gets it. The first waits
+// for the host's row, which a registration locks before it checks the host, and the second for the token's.
 func TestATokenGivesOneCertificate(t *testing.T) {
 	w := newHostWorld(t)
 	b := newBroker(t)
@@ -424,7 +424,8 @@ func TestATokenGivesOneCertificate(t *testing.T) {
 			answers <- answer{r.Msg, nil}
 		}()
 	}
-	w.waitFor("browser_hosts", 2)
+	w.waitFor("browser_hosts")
+	w.waitFor("broker_join_tokens")
 	release()
 	certs := 0
 	for range 2 {

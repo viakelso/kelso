@@ -100,6 +100,10 @@ UPDATE browser_hosts SET events_stored = @events_stored WHERE workspace_id = @wo
 -- The host whose present key this is. An older key of a host that came back finds nothing.
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND key_id = @key_id::text;
 
+-- name: BrowserHostByKeyForUpdate :many
+-- BrowserHostByKey, locked until the transaction ends: a registration checks who may manage the host that it changes.
+SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND key_id = @key_id::text FOR UPDATE;
+
 -- name: BrowserHostByName :many
 SELECT * FROM browser_hosts WHERE workspace_id = @workspace_id AND name = @name AND status <> 'gone';
 

@@ -7,7 +7,7 @@ import (
 )
 
 // The browser hosts' routes delegate to Admin. Each one that changes a host takes a step-up: a copied web session must not
-// cut a machine off, or let one in again.
+// enrol a machine, approve one, or cut one off.
 
 // stepped returns the caller's Admin once the request's step-up is verified, and the context to call it with: it holds
 // what the step-up showed (steppedUp), which a change compares under its lock. Without it the comparison finds nothing
@@ -27,6 +27,15 @@ func (s *Server) stepped(ctx context.Context, header *gen.StepUpHeader) (context
 	return ctx, s.cfg.Admin, nil
 }
 
+// CreateBrowserHostToken delegates to Admin after the step-up.
+func (s *Server) CreateBrowserHostToken(ctx context.Context, req gen.CreateBrowserHostTokenRequestObject) (gen.CreateBrowserHostTokenResponseObject, error) {
+	ctx, a, err := s.stepped(ctx, req.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	return a.CreateBrowserHostToken(ctx, req)
+}
+
 // ListBrowserHosts delegates to Admin.
 func (s *Server) ListBrowserHosts(ctx context.Context, req gen.ListBrowserHostsRequestObject) (gen.ListBrowserHostsResponseObject, error) {
 	if s.cfg.Admin == nil {
@@ -41,6 +50,15 @@ func (s *Server) GetBrowserHost(ctx context.Context, req gen.GetBrowserHostReque
 		return nil, unavailable("administration")
 	}
 	return s.cfg.Admin.GetBrowserHost(ctx, req)
+}
+
+// ApproveBrowserHost delegates to Admin after the step-up.
+func (s *Server) ApproveBrowserHost(ctx context.Context, req gen.ApproveBrowserHostRequestObject) (gen.ApproveBrowserHostResponseObject, error) {
+	ctx, a, err := s.stepped(ctx, req.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	return a.ApproveBrowserHost(ctx, req)
 }
 
 // PauseBrowserHost delegates to Admin after the step-up.

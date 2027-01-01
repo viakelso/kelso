@@ -2326,6 +2326,14 @@ func (r ListBrowserHostsResponse) ContentType() string {
 	return ""
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateBrowserHostTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r GetBrowserHostResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
@@ -3645,6 +3653,19 @@ func (c *ClientWithResponses) GetBrokerWithResponse(ctx context.Context, broker 
 		return nil, err
 	}
 	return ParseGetBrokerResponse(rsp)
+}
+
+// ApproveBrowserHostWithResponse Approve a waiting browser host with the code that it shows, typed by whoever may manage it (step-up). The approval is of that code: a host that registered with another token since has another one, and isn't approved.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/browser-hosts/{host}/approve (the `ApproveBrowserHost` operationId).
+func (c *ClientWithResponses) ApproveBrowserHostWithResponse(ctx context.Context, host string, params *ApproveBrowserHostParams, body ApproveBrowserHostJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveBrowserHostResponse, error) {
+	rsp, err := c.ApproveBrowserHost(ctx, host, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveBrowserHostResponse(rsp)
 }
 
 // NarrowChangeSetWithBodyWithResponse Keep only some items of a proposed set (the owner unticked the rest) as a new set to confirm.

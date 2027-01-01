@@ -99,8 +99,8 @@ are kept apart in every text, each with one sentence about what stays:
 let in no more; a withdrawal also ends its certificate. Whoever doesn't want to wait does it at once. The page then says that what still runs ends with its
 lease, and names the profiles that stay uncertain until the worker is back.
 
-**Through the API** (`/v1/admin/browser-hosts`, a step-up for every change) there are the list and one worker, pause and
-resume, and withdraw. A pause or a withdrawal changes the record first,
+**Through the API** (`/v1/admin/browser-hosts`, a step-up for every change) there are the join token, the list and one
+worker, the approval of the typed code, pause and resume, and withdraw. A pause or a withdrawal changes the record first,
 which also raises the number of the worker's connection, so that nothing the connection says counts any more on any
 gateway. A connection gets its number only from an active worker, in one statement, so one that was let in just before
 the change gets none. Then every gateway process on the database is told to cut the connections numbered below the new
@@ -475,6 +475,15 @@ broker CA that lasts 24 hours, renews itself and is kept on the worker's own vol
 **What a key may do follows from the records:** a worker's key opens only the link of browser workers, a broker's or a
 pool's key never opens it, and no key is both: whichever registers a key first has it for good, also when two do at once.
 A key that isn't in the records, or is there as something else, is refused on every link, and tests try each way.
+**Who may let a worker in is read when it counts:** when the token is made, when a worker is approved, and when the key
+registers, the gateway reads in that same transaction whether the person who made the token, or who approves, is still
+an active member who may manage such a worker (an owner or admin for a shared one, the owner for a personal one). It
+reads that under a hold on the person's row, which a change of their roles or status waits for and which waits for such a
+change under way, and it checks a worker only with the worker's row locked. A
+token's session or an earlier step-up doesn't count. A worker is found by its key, not by the name the token asks for:
+a token takes over the worker of its key only if its maker may manage that worker, so a copy of somebody else's key
+and a token for a new name take nothing over. Running the setup again on one's own worker, also under another name,
+stays one touch.
 
 Two things don't carry over from a broker, and one does:
 
