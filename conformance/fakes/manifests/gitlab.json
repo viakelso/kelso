@@ -377,6 +377,17 @@
       "version": 1
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "iid",
+          "project_id",
+          "state",
+          "updated_at",
+          "url"
+        ],
+        "op": "gitlab.issue.get"
+      },
       "bind": [
         "project"
       ],
@@ -1350,6 +1361,13 @@
       "version": 1
     },
     {
+      "answers_with": {
+        "keep": [
+          "changed",
+          "user_has_approved"
+        ],
+        "op": "gitlab.mr.approvals.get"
+      },
       "bind": [
         "project",
         "iid",
@@ -1382,6 +1400,13 @@
       "wire": "multi"
     },
     {
+      "answers_with": {
+        "keep": [
+          "changed",
+          "user_has_approved"
+        ],
+        "op": "gitlab.mr.approvals.get"
+      },
       "bind": [
         "project",
         "iid"
@@ -2393,7 +2418,7 @@
     ]
   },
   "title": "GitLab",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "watches": {
     "gitlab.issue.changed": {
       "cadence": {
