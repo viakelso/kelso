@@ -1557,6 +1557,21 @@ For each connector a managing app offers, kelso uses the first that exists:
 2. the host's app, if the operator allows it for this managing app;
 3. none: the connector isn't offered, and `GET …/connectors` says why.
 
+The pool reports these offers through the existing `StateReport.consents`, also before a store has any connection.
+Its optional `sign_ins` message contains `SignInOffers.offers`: one `SignInOffer` per installed connector OAuth
+authorization with an identity probe, with `connector`, `major`, `authorization` (the manifest variant id), `app` and
+`reason`. An offered row has `app: product` or `shared` and no reason; otherwise `app` is empty and `reason` is
+`no_oauth_app`. There is no client id, product name or secret. App choice is the same as sign-in; the selected app must
+be allowed for the immutable enrolment's managing app, which the host's list must name as a product, and entered for
+the listed token server. Connectors whose per-app limits a pool cannot keep apart are not offered.
+
+Absent `sign_ins` means unknown (an older broker or an unreadable host registry); a present empty message is a known
+snapshot with no authorizations. The existing `ConsentReport.number` and `Hello.run` order it. The initial state
+report includes it; host app commands notify every open store, and the health-driven report digest includes offers
+so later changes are reported too. Host-list changes use their existing notification. These rows describe sign-in
+availability; the slot consents and [abilities](40-oauth-app-use.md#permitted-use) still decide permitted use.
+The gateway's public Connect routes are not opened by this report.
+
 Which app may be used for whom, and what a shared app is closed to, is in [40](40-oauth-app-use.md#permitted-use): for some
 services the host's app isn't available to outside products unless the operator permits it.
 

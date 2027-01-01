@@ -1,0 +1,131 @@
+package pool
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/manifest"
+)
+
+func TestSignInOffersUseTheSameHostAppChoiceWithoutSecrets(t *testing.T) {
+	s, _, _ := newApps(t)
+	m, err := fakes.Manifest("github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range m.Auth.Variants {
+		if o := m.Auth.Variants[i].OAuth; o != nil {
+			o.TokenURL = tokenServer + "/token"
+		}
+	}
+	m.Fence[brokerlocal.SlotOAuth] = []string{tokenServer + "/token"}
+	variants := []manifest.Manifest{m}
+	if _, err := s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "first-product", ManagingApp: app1}, {ID: "second-product", ManagingApp: app2}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	read := func(app, want string) {
+		t.Helper()
+		offers, err := s.Of(app).SignIns(variants)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(offers.Offers) == 0 {
+			t.Fatal("no OAuth authorizations reported")
+		}
+		for _, o := range offers.Offers {
+			if o.Connector != "github" || o.Major != 1 || o.Authorization == "" {
+				t.Fatalf("authorization: %s", o)
+			}
+			if want == "" {
+				if o.App != "" || o.Reason != "no_oauth_app" {
+					t.Fatalf("unavailable: %s", o)
+				}
+			} else if o.App != want || o.Reason != "" {
+				t.Fatalf("want %s: %s", want, o)
+			}
+		}
+		raw, _ := proto.Marshal(offers)
+		canary.AssertAbsent(t, "sign-in offers", raw)
+		for _, private := range []string{"first-product", "second-product", "client-shared", "client-own"} {
+			if strings.Contains(string(raw), private) {
+				t.Fatalf("reported private app metadata %q", private)
+			}
+		}
+	}
+	read(app1, "")
+	enter(t, s, "client-shared", "", canary.ClientSecret("offer-shared"))
+	if err := s.Allow("github", "client-shared", app1, true); err != nil {
+		t.Fatal(err)
+	}
+	read(app1, "shared")
+	read(app2, "")
+	enter(t, s, "client-own", app1, canary.ClientSecret("offer-own"))
+	read(app1, "product")
+	read(app2, "")
+	if err := s.Remove(context.Background(), "github", "client-own"); err != nil {
+		t.Fatal(err)
+	}
+	read(app1, "shared")
+	if err := s.Allow("github", "client-shared", app1, false); err != nil {
+		t.Fatal(err)
+	}
+	read(app1, "")
+	if err := s.Allow("github", "client-shared", app1, true); err != nil {
+		t.Fatal(err)
+	}
+	// The chosen app has the right permission but its secret was entered for another destination.
+	for i := range m.Auth.Variants {
+		if o := m.Auth.Variants[i].OAuth; o != nil {
+			o.TokenURL = "https://elsewhere.invalid/token"
+		}
+	}
+	m.Fence[brokerlocal.SlotOAuth] = []string{"https://elsewhere.invalid/token"}
+	variants = []manifest.Manifest{m}
+	read(app1, "")
+	// An unlisted managing app has no product to sign in for, even if an app was permitted earlier.
+	if _, err := s.r.SetHostList(brokerlocal.HostList{}, 1); err != nil {
+		t.Fatal(err)
+	}
+	read(app1, "")
+}
+
+func TestSignInOffersAreUnknownWhenTheRegistryCannotBeRead(t *testing.T) {
+	s, _, _ := newApps(t)
+	if err := s.r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.Of(app1).SignIns(nil); err == nil || out != nil {
+		t.Fatal("unreadable registry gave a known snapshot")
+	}
+}
+
+func TestBuildingSignInOffersNeverOpensAnAppSecret(t *testing.T) {
+	s, _, _ := newApps(t)
+	if _, err := s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "test-product", ManagingApp: app1}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	m, err := fakes.Manifest("github")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range m.Auth.Variants {
+		if o := m.Auth.Variants[i].OAuth; o != nil {
+			o.TokenURL = tokenServer + "/token"
+		}
+	}
+	m.Fence[brokerlocal.SlotOAuth] = []string{tokenServer + "/token"}
+	enter(t, s, "shared", "", canary.ClientSecret("metadata-only"))
+	if err := s.Allow("github", "shared", app1, true); err != nil {
+		t.Fatal(err)
+	}
+	s.kw = &changingKeys{KeyWrapper: s.kw, meanwhile: func() { t.Fatal("building offers opened a secret") }}
+	offers, err := s.Of(app1).SignIns([]manifest.Manifest{m})
+	if err != nil || len(offers.GetOffers()) == 0 || offers.Offers[0].App != "shared" {
+		t.Fatalf("metadata offer: %s, %v", offers, err)
+	}
+}

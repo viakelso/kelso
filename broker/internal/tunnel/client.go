@@ -762,7 +762,7 @@ func credentialsDigest(cs []*brokerv1.CredentialSlotState, consents *brokerv1.Co
 		add(c)
 	}
 	if consents != nil {
-		add(&brokerv1.ConsentReport{Slots: consents.GetSlots()})
+		add(&brokerv1.ConsentReport{Slots: consents.GetSlots(), SignIns: consents.GetSignIns()})
 	}
 	var out [32]byte
 	h.Sum(out[:0])

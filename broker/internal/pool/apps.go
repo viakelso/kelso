@@ -271,7 +271,11 @@ func (s *Apps) ForSignIn(connector, managingApp string) (OAuthApp, error) {
 	if err != nil {
 		return OAuthApp{}, err
 	}
-	all = slices.DeleteFunc(all, func(a OAuthApp) bool { return a.Connector != connector || !a.MayUse(managingApp) })
+	return signInApp(all, connector, managingApp)
+}
+
+func signInApp(all []OAuthApp, connector, managingApp string) (OAuthApp, error) {
+	all = slices.DeleteFunc(slices.Clone(all), func(a OAuthApp) bool { return a.Connector != connector || !a.MayUse(managingApp) })
 	if len(all) == 0 {
 		return OAuthApp{}, ErrNoApp
 	}
