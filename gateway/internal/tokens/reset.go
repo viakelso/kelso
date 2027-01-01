@@ -313,7 +313,7 @@ func (s *Service) bindFamilies(ctx context.Context, q *store.Queries, wsp ids.Wo
 				return nil, kelso.Wrap(problem.Internal, err, "")
 			}
 			at[access] = len(out)
-			out = append(out, core.AgentLogin{Agent: agentView(a), Scopes: l.leaf().Scopes, Connections: cs.Connections,
+			out = append(out, core.AgentLogin{Agent: agentView(a), Scopes: l.leaf().Scopes, Connections: cs.Connections, May: cs.May,
 				Session: core.SessionID(deref(f.Wsid)), ExpiresAt: f.NotAfter, UntilEnded: f.IdleLifted, RefreshTokens: map[string]string{}})
 		}
 		if i, ok := at[access]; ok {

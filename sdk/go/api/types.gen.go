@@ -53,6 +53,30 @@ func (e AccessEndLimitedBy) Valid() bool {
 	}
 }
 
+// Defines values for ActionCategory.
+const (
+	ActionCategoryHighRisk ActionCategory = "high_risk"
+	ActionCategoryOutward  ActionCategory = "outward"
+	ActionCategoryRead     ActionCategory = "read"
+	ActionCategoryWrite    ActionCategory = "write"
+)
+
+// Valid indicates whether the value is a known member of the ActionCategory enum.
+func (e ActionCategory) Valid() bool {
+	switch e {
+	case ActionCategoryHighRisk:
+		return true
+	case ActionCategoryOutward:
+		return true
+	case ActionCategoryRead:
+		return true
+	case ActionCategoryWrite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AppStatus.
 const (
 	AppStatusActive   AppStatus = "active"
@@ -4807,6 +4831,9 @@ type ActingUser struct {
 	StatedBy string `json:"stated_by"`
 }
 
+// ActionCategory A category of actions (design 30). An action can be in several.
+type ActionCategory string
+
 // Agent defines model for Agent.
 type Agent struct {
 	CreatedAt Time   `json:"created_at"`
@@ -4832,6 +4859,9 @@ type AgentLogin struct {
 
 	// ExpiresAt The chosen end; absent when none was.
 	ExpiresAt *Time `json:"expires_at,omitempty"`
+
+	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
+	May *ConnectionRights `json:"may,omitempty"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
 	RefreshTokens map[string]string `json:"refresh_tokens"`
@@ -6816,6 +6846,9 @@ type ConnectionRename struct {
 	// Label The new label; neither in use nor held by any connection before.
 	Label string `json:"label"`
 }
+
+// ConnectionRights By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
+type ConnectionRights map[string][]ActionCategory
 
 // ConnectionSlotCheck Only in the answer of a check of a slot that isn't the connection's own credential: the MCP server's, or a stream's app-level token. Nothing of it is recorded.
 type ConnectionSlotCheck struct {
@@ -9383,6 +9416,12 @@ type SignedInDevice struct {
 	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
 	Level       Level   `json:"level"`
 
+	// LimitsUnreadable True when this gateway can't read the limits stored for one of its families, or for one that family was lent from, for example because a newer version wrote them. It refuses that family until it is updated; `connections` and `may` are about the others. Absent otherwise.
+	LimitsUnreadable *bool `json:"limits_unreadable,omitempty"`
+
+	// May What its families, together, may do on some of these connections.
+	May *ConnectionRights `json:"may,omitempty"`
+
 	// Name The name given at approval (device) or registration (agent). Display-escaped.
 	Name string `json:"name"`
 
@@ -9701,20 +9740,23 @@ type Time = time.Time
 type TokenFamily struct {
 	ClientId *string `json:"client_id,omitempty"`
 
-	// Constraints The family's own limits. Its parents' limits always apply too, so with a parent an absent list means the parent's, not no limit.
+	// Constraints The family's own limits; `may` in them is a ConnectionRights. Its parents' limits always apply too, so with a parent an absent list means the parent's, not no limit.
 	Constraints *JSONObject `json:"constraints,omitempty"`
 	CreatedAt   Time        `json:"created_at"`
 	Dpop        *bool       `json:"dpop,omitempty"`
 
 	// ExpiresAt When it ends if nobody uses or renews it. Left out if it never ends.
-	ExpiresAt *Time    `json:"expires_at,omitempty"`
-	Id        string   `json:"id"`
-	Level     Level    `json:"level"`
-	Parent    *string  `json:"parent,omitempty"`
-	Principal string   `json:"principal"`
-	RevokedAt *Time    `json:"revoked_at,omitempty"`
-	Scopes    []string `json:"scopes"`
-	Session   *string  `json:"session,omitempty"`
+	ExpiresAt *Time  `json:"expires_at,omitempty"`
+	Id        string `json:"id"`
+	Level     Level  `json:"level"`
+
+	// LimitsUnreadable True when this gateway can't read the limits stored for the family, for example because a newer version wrote them. It refuses the family until it is updated; `constraints` then allow nothing. Absent otherwise.
+	LimitsUnreadable *bool    `json:"limits_unreadable,omitempty"`
+	Parent           *string  `json:"parent,omitempty"`
+	Principal        string   `json:"principal"`
+	RevokedAt        *Time    `json:"revoked_at,omitempty"`
+	Scopes           []string `json:"scopes"`
+	Session          *string  `json:"session,omitempty"`
 }
 
 // TokenFamilyPage defines model for TokenFamilyPage.
@@ -9741,7 +9783,7 @@ type TokenForm struct {
 	DeviceCode          *string `json:"device_code,omitempty"`
 	GrantType           string  `json:"grant_type"`
 
-	// KelsoConstraints JSON constraints (connections, ops, ttl). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused.
+	// KelsoConstraints JSON constraints (connections, may, ops, ttl, ip_allow). Connections are named by id or label; the token keeps the ids, and one the caller can't use is refused. may says what may be done on some of these connections, as ConnectionRights; it can only take away from what the caller may do.
 	KelsoConstraints *string `json:"kelso_constraints,omitempty"`
 
 	// KelsoSession "new" or a ws_ id to join within the lineage (neither for an app, whose own token stays in its session), or (scope agents:mint) "child": a child of the actor's family session, tainted by kelso_taint_from and the app's mint_taint_floor.
@@ -10721,6 +10763,9 @@ type BindAgentKeyParams struct {
 type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
 	Connections *[]string `json:"connections,omitempty"`
+
+	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`.
+	May *ConnectionRights `json:"may,omitempty"`
 
 	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
 	Ops *[]string `json:"ops,omitempty"`

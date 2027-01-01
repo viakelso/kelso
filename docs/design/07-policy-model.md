@@ -244,7 +244,8 @@ flowchart TD
 4. **Floor** (below) may raise the outcome.
 5. **Taint gate** (below) may raise the outcome.
 6. **Hard invariants**, in code, may only lower to `deny`: connection `access: read` refuses writes; personal
-   connections refuse chains rooted elsewhere; the token's level and constraints.
+   connections refuse chains rooted elsewhere; the token's level and constraints, among them what it may do on the
+   connection ([05](05-identity-and-tokens.md#act-chains)).
 7. The rules, the permission settings and the taint gate decide the call as every op it [covers](#covered-ops) too; the
    strictest decision stands.
 8. The result carries the deciding rule ids, the policy version hash and human-readable reasons. These go into the

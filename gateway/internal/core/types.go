@@ -8,6 +8,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -112,10 +113,42 @@ func (c Chain) Contains(id PrincipalID) bool {
 // Constraints are the narrowing constraints of a token family (05 Act chains); the effective constraints are the
 // intersection along the chain.
 type Constraints struct {
-	Connections []string      `json:"connections,omitempty"` // ids; empty = all visible
-	Ops         []string      `json:"ops,omitempty"`         // op globs; empty = all
-	TTL         time.Duration `json:"ttl,omitempty"`
-	IPAllow     []string      `json:"ip_allow,omitempty"`
+	Connections []string `json:"connections,omitempty"` // ids; empty = all visible
+	// May is what may be done on a connection of the list, by its id: action categories (30). One it doesn't name has no
+	// such limit; one it names with an empty list allows nothing.
+	May     map[string][]string `json:"may,omitempty"`
+	Ops     []string            `json:"ops,omitempty"` // op globs; empty = all
+	TTL     time.Duration       `json:"ttl,omitempty"`
+	IPAllow []string            `json:"ip_allow,omitempty"`
+}
+
+// LeavesOut is the first of the categories that c doesn't allow on connection con, "" when it allows them all.
+func (c Constraints) LeavesOut(con ConnectionID, categories []string) string {
+	may, limited := c.May[string(con)]
+	if !limited {
+		return ""
+	}
+	if len(categories) == 0 { // nobody knows what it does
+		categories = manifest.Categories
+	}
+	for _, cat := range categories {
+		if !slices.Contains(may, cat) {
+			return cat
+		}
+	}
+	return ""
+}
+
+// LimitCategories are the categories a login needs on the connection for a call of the categories cats. Whoever opens a
+// browser may do everything its signed-in accounts can do. Withheld content is content to read, whatever its risk.
+func LimitCategories(d *Descriptor, cats []string) []string {
+	switch {
+	case d.Op != nil && d.Op.ID == OpBrowserOpen().ID:
+		return manifest.Categories
+	case d.Action == ActionRelease || d.Action == ActionDetokenize:
+		return []string{manifest.CategoryRead}
+	}
+	return cats
 }
 
 // Principal is an authenticated caller after step 1 of the pipeline.
@@ -639,6 +672,7 @@ func SameAccess(a, b Principal) bool {
 	return a.Level == b.Level && a.App == b.App && a.Family == b.Family && a.Session == b.Session &&
 		slices.Equal(a.Chain.IDs, b.Chain.IDs) && slices.Equal(a.Roles, b.Roles) && slices.Equal(a.Scopes, b.Scopes) &&
 		slices.Equal(a.Constraints.Connections, b.Constraints.Connections) && slices.Equal(a.Constraints.Ops, b.Constraints.Ops) &&
+		maps.EqualFunc(a.Constraints.May, b.Constraints.May, slices.Equal) &&
 		slices.Equal(a.Constraints.IPAllow, b.Constraints.IPAllow)
 }
 

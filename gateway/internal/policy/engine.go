@@ -672,6 +672,7 @@ func evaluate(p *Policy, d core.Descriptor, dc core.DecisionContext, side decide
 		outcome = filesGate(p, &d, outcome, dec, &x.Explanation) // files.go: types, max_bytes and binary before any byte
 	}
 	outcome = ceilingGate(&d, cats, outcome, dec, &x.Explanation) // ceiling.go
+	outcome = mayGate(&d, cats, outcome, dec, &x.Explanation)     // may.go
 	// A high-risk call the settings allowed and a gate made ask is still a person's to decide.
 	humanOnly()
 
