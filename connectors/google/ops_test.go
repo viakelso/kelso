@@ -184,7 +184,7 @@ func TestCursorBoundToArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := out.(kit.Page[google.MessageSummary]).Next
+	next := out.(google.MailPage).Next
 	if next == "" {
 		t.Fatal("no next page")
 	}
@@ -231,7 +231,7 @@ func TestHostileListResponses(t *testing.T) {
 			t.Errorf("id %q: %v", id, err)
 			continue
 		}
-		if p := out.(kit.Page[google.MessageSummary]); len(p.Items) != 0 || p.Omitted != 1 || p.Complete || !slices.Equal(p.Incomplete, kit.Incomplete{kit.IncompleteWithheld}) {
+		if p := out.(google.MailPage); len(p.Items) != 0 || p.Omitted != 1 || p.Complete || !slices.Equal(p.Incomplete, kit.Incomplete{kit.IncompleteWithheld}) {
 			t.Errorf("id %q: %+v", id, p)
 		}
 		if len(rt.seen) != 1 {
@@ -258,7 +258,7 @@ func TestHostileListResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := out.(kit.Page[google.MessageSummary])
+	page := out.(google.MailPage)
 	if len(rt.seen) != 1+3 || len(page.Items) != 3 {
 		t.Fatalf("%d requests, %d items; want 1+3", len(rt.seen), len(page.Items))
 	}
@@ -283,7 +283,7 @@ func TestHostileListResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := out.(kit.Page[google.MessageSummary]); len(p.Items) != 2 || p.Items[0].ID != "m1" || p.Items[1].ID != "m2" || p.Omitted != 1 || p.Complete {
+	if p := out.(google.MailPage); len(p.Items) != 2 || p.Items[0].ID != "m1" || p.Items[1].ID != "m2" || p.Omitted != 1 || p.Complete {
 		t.Fatalf("odd message: %+v", p)
 	}
 	// A 2xx answer that isn't JSON is an upstream error, not a crash.
@@ -427,7 +427,7 @@ func TestLabelsUpdateIsNatural(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range list.(kit.Page[google.MessageSummary]).Items {
+	for _, m := range list.(google.MailPage).Items {
 		if m.ID == fakes.GmailSignInCode {
 			t.Error("an archived message is still in the inbox")
 		}

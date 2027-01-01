@@ -547,10 +547,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
 			return g.keeper.EndAll(ctx, wsp, last)
 		},
-		// No deletion ends before all of these are there. The pull request that brings the last one takes this out, with a test
-		// of a whole deletion from the request to the removed rows (#138):
-		//   - the notice about drafts that nobody could delete;
-		//   - the operator's commands for the pin of the audit log.
+		// All parts of a deletion are there. The pull request that takes this out brings a test of a whole deletion, from the
+		// request to the removed rows (#138).
 		Hold: true,
 		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
 		Log:  log}); err != nil {
@@ -770,7 +768,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	var screenReads *pipeline.Pipeline // declared reads are screened and decided by the pipeline, built below
 	rt, err := opruntime.New(opruntime.Config{Registry: reg, Connections: conns, Router: hub, Signer: signer,
 		Approvals: apr, Brokers: brokerKeys{tx: st.WithWorkspace}, Cursors: g.cursors, Values: g.values, ContentTags: g.tags, Clock: clock, Issuer: cfg.Origin,
-		Usage: g.mcpUsage,
+		Usage: g.mcpUsage, Sensitive: engine,
 		HostsApp: func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
 			return g.admin.HostsApp(ctx, wsp, con) // set below, before anything is served
 		},

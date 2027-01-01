@@ -192,9 +192,14 @@ func TestToolRouteRefused(t *testing.T) {
 		m := Manifest{ID: "x", Version: "1.0.0", MCP: MCPServers{{ID: "files", URL: "https://x.example/mcp"}}, Ops: []Op{op}}
 		return m, &m.Ops[0]
 	}
-	m, _ := base()
+	m, op := base()
 	if _, err := NewRouter(m); err != nil {
 		t.Fatal(err)
+	}
+	// Tools may draw on another budget than the operation's requests to the API.
+	op.RateGroup, op.RateCost, op.Routes[0].RateGroup, op.Routes[0].RateCost = "api", 30, "tools", 2
+	if _, err := NewRouter(m); err != nil || m.CallRateGroup(*op, op.Routes[0]) != "tools" || CallRateCost(*op, op.Routes[0]) != 2 {
+		t.Errorf("a budget of its own: %v", err)
 	}
 	for name, edit := range map[string]func(*Op){
 		"another server":   func(o *Op) { o.Routes[0].Tool.Name = "mail/search" },

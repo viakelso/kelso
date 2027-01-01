@@ -325,7 +325,7 @@ func enrolledHere(h *harness, m *fakeMachine, status gen.BrowserHostStatus, cont
 		m.memory["kelso-browserd-den"] = 256 << 20
 	}
 	h.g.BrowserHosts = append(h.g.BrowserHosts, gen.BrowserHost{Id: "brh_den", Name: "den", Status: status, Scope: "personal",
-		Machine: ptrTo("Den.example"), CreatedAt: time.Now()})
+		Owner: ptrTo("usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"), Machine: ptrTo("Den.example"), CreatedAt: time.Now()})
 }
 
 // testCA is a CA certificate as PEM.
@@ -542,8 +542,22 @@ func TestBrowserSetupLeavesOthersWorkersAlone(t *testing.T) {
 		}, "enrolled with another workspace"},
 		{"another gateway", func(h *harness, m *fakeMachine) {
 			m.gateway = strings.Replace(m.gateway, base64.RawURLEncoding.EncodeToString(h.g.BrowserHostGID()), "b3RoZXI", 1)
+			m.containers["kelso-browserd-den-enrol"] = [2]string{"den", ""}
 		}, "enrolled with another gateway"},
 		{"another person's", func(h *harness, m *fakeMachine) { h.g.BrowserHosts = nil }, "isn't yours"},
+		{"another person's listed to an admin", func(h *harness, m *fakeMachine) {
+			h.g.BrowserHosts[0].Owner = ptrTo("usr_other")
+			m.containers["kelso-browserd-den-enrol"] = [2]string{"den", ""}
+		}, "personal to usr_other"},
+		{"another person's name without local state", func(h *harness, m *fakeMachine) {
+			h.g.BrowserHosts[0].Owner = ptrTo("usr_other")
+			delete(m.volumes, "kelso-browserd-den-state")
+			delete(m.containers, "kelso-browserd-den")
+			m.gateway = ""
+		}, "personal to usr_other"},
+		{"a personal worker without an owner", func(h *harness, m *fakeMachine) {
+			h.g.BrowserHosts[0].Owner = nil
+		}, "personal to an unknown owner"},
 		{"another machine's name", func(h *harness, m *fakeMachine) {
 			delete(m.volumes, "kelso-browserd-den-state")
 			delete(m.containers, "kelso-browserd-den")

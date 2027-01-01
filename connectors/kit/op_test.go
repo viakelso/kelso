@@ -751,6 +751,30 @@ func TestPaginationSealedCursors(t *testing.T) {
 	}
 }
 
+// wayCtx goes by the op's tool or by the API.
+type wayCtx struct {
+	sealingCtx
+	byTool bool
+}
+
+func (c wayCtx) ByTool() bool { return c.byTool }
+
+// A service cursor means something only to the way that gave it, so the other one refuses it and says what to do.
+func TestCursorOfTheOtherWay(t *testing.T) {
+	for _, byTool := range []bool{false, true} {
+		ctx := wayCtx{sealingCtx{newCtx(mThingList, pagedThings(5)), newSealer(t)}, byTool}
+		in := `{"owner":"acme","cursor":"` + list(t, ctx, `{"owner":"acme"}`).Next + `"}`
+		list(t, ctx, in)
+		sent := len(ctx.asked)
+		ctx.byTool = !byTool
+		_, err := thingList.Invoke(ctx, json.RawMessage(in))
+		wantCode(t, err, "cursor_invalid")
+		if !strings.Contains(err.Error(), "begin the read again") || len(ctx.asked) != sent {
+			t.Errorf("from a page by tool %v: %v, %d sent", byTool, err, len(ctx.asked)-sent)
+		}
+	}
+}
+
 func withVersion(op kit.Op[listIn, kit.Page[thing]], v int) kit.Op[listIn, kit.Page[thing]] {
 	op.Version = v
 	return op
