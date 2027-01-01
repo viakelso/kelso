@@ -824,27 +824,105 @@ func TestTheDatabaseLooksForTheStore(t *testing.T) {
 	}
 }
 
-// The profiles on a browser host of the workspace's own are on its disk, and kelso can't have them deleted there yet. So the
-// deletion stops, with the host's name, until somebody has said that the host is gone for good. The credentials are gone by then.
-func TestProfilesOnABrowserHostHoldTheDeletion(t *testing.T) {
+// workers gives the workspace two browser hosts with a profile on each.
+func (w *world) workers(wsp core.WorkspaceID) {
+	w.t.Helper()
+	for host, con := range map[string]string{"brh_a": "con_active", "brh_b": "con_disabled"} {
+		w.fix.Exec(`INSERT INTO browser_hosts SELECT (jsonb_populate_record(NULL::browser_hosts, jsonb_build_object('workspace_id', $1::text, 'id', $2::text, 'name', $2::text,
+			'status', 'active', 'scope', 'shared', 'key_id', 'brk_' || $2::text, 'identity_pub', '\x' || repeat('00', 32), 'join_token_id', 'join_b', 'join_gid', '\x00', 'sas', 's', 'version', 'v',
+			'registered_from', '', 'connection', 0, 'events_stored', 0, 'created_at', now()))).*`, string(wsp), host)
+		w.fix.Exec(`UPDATE connections SET broker_group_id = NULL, connector = 'browser', browser_host_id = $2 WHERE workspace_id = $1 AND id = $3`, string(wsp), host, con)
+		w.fix.Exec(`INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes) VALUES ($1, $2, '{example.test}', 0)`, string(wsp), con)
+	}
+}
+
+// Every browser host gets the order to delete the workspace's profiles once the deletion is final, and the deletion waits for the word
+// of each. One that is away holds up neither the other nor the store in the pool, and the error says what helps. One that confirmed
+// isn't asked again, so it may be switched off.
+func TestTheDeletionWaitsForTheBrowserHosts(t *testing.T) {
 	w := newWorld(t)
 	a := w.workspace("alice")
 	w.used(a)
-	w.fix.Exec(`INSERT INTO browser_hosts SELECT (jsonb_populate_record(NULL::browser_hosts, jsonb_build_object('workspace_id', $1::text, 'id', 'brh_a', 'name', 'a',
-		'status', 'active', 'scope', 'shared', 'key_id', 'brk_host', 'identity_pub', '\x' || repeat('00', 32), 'join_token_id', 'join_b', 'join_gid', '\x00', 'sas', 's', 'version', 'v', 'registered_from', '',
-		'connection', 0, 'events_stored', 0, 'created_at', now()))).*`, string(a))
-	w.fix.Exec(`UPDATE connections SET broker_group_id = NULL, connector = 'browser', browser_host_id = 'brh_a' WHERE workspace_id = $1 AND id = 'con_active'`, string(a))
-	w.fix.Exec(`INSERT INTO browser_profiles (workspace_id, connection_id, hosts, max_file_bytes) VALUES ($1, 'con_active', '{example.test}', 0)`, string(a))
-	w.begin(a, 0)
-	if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "1 browser profiles are on hosts of its own, the first is brh_a") {
+	w.workers(a)
+	w.begin(a, time.Hour)
+	w.round(time.Minute, time.Hour) // w.host is nil: no order during the grace period
+
+	var mu sync.Mutex
+	var asked []string
+	away := true
+	w.host = func(id string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, id)
+		if id == "brh_b" && away {
+			return errors.New("no answer")
+		}
+		return nil
+	}
+	w.due(a, "rows")
+	_, err := w.remover().Round(t.Context())
+	if err == nil || strings.Contains(err.Error(), "brh_a") || !strings.Contains(err.Error(), "brh_b hasn't confirmed that it deleted its 1 profiles (no answer)") ||
+		!strings.Contains(err.Error(), "admin browser-gone --workspace "+string(a)+" --worker brh_b") {
 		t.Fatalf("the round said %v", err)
 	}
 	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("pool_stores")+` WHERE workspace_id = $1 AND state = 'removed'`, string(a)); n != 1 || !strings.HasPrefix(w.says(a), "closed/1 closed/1") {
 		t.Errorf("%d stores removed, %s", n, w.says(a))
 	}
-	w.fix.Exec(`UPDATE browser_hosts SET status = 'gone', withdrawn_by = 'Olga', withdrawn_at = now()`)
+	slices.Sort(asked)
+	if !slices.Equal(asked, []string{"brh_a", "brh_b"}) {
+		t.Errorf("asked %v", asked)
+	}
+	asked, away = nil, false
+	before := time.Now()
+	w.round(week-time.Hour, week)
+	if !slices.Equal(asked, []string{"brh_b"}) {
+		t.Errorf("then asked %v", asked)
+	}
+	if got := w.credentials(a); got != "destroyed/true/0/0" {
+		t.Errorf("the record and the home log say %s", got)
+	}
+	// The pool confirmed in the round before.
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND credentials_destroyed_at >= $2`, string(a), before); n != 1 {
+		t.Error("the record has a time before the last host confirmed")
+	}
+}
+
+// A host that isn't let in can't get the order, and only the word that it doesn't come back ends the wait. Then the record doesn't say
+// that the credentials are gone, and the home log counts the profiles of that host alone.
+func TestABrowserHostThatIsGoneIsNotAConfirmation(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	w.workers(a)
+	w.fix.Exec(`UPDATE browser_hosts SET status = 'removed', withdrawn_by = 'Olga', withdrawn_at = now() WHERE id = 'brh_b'`)
+	w.host = func(id string) error {
+		if id != "brh_a" {
+			t.Errorf("%s was asked", id)
+		}
+		return nil
+	}
+	w.begin(a, 0)
+	if _, err := w.remover().Round(t.Context()); err == nil || !strings.Contains(err.Error(), "brh_b hasn't confirmed that it deleted its 1 profiles (it is removed") {
+		t.Fatalf("the round said %v", err)
+	}
+	w.fix.Exec(`UPDATE browser_hosts SET status = 'gone'`) // also the one that confirmed
 	w.round(week-time.Hour, week)
 	if got := w.credentials(a); got != "not_confirmed/false/0/0/1" {
+		t.Errorf("the record and the home log say %s", got)
+	}
+}
+
+// Sign-ins in browser profiles are credentials: where a browser host had the only ones, they were destroyed and not "none".
+func TestProfilesAloneAreCredentialsToo(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.used(a)
+	w.workers(a)
+	w.fix.Exec(`DELETE FROM `+w.fix.Ident("pool_stores")+` WHERE workspace_id = $1`, string(a))
+	w.host = func(string) error { return nil }
+	w.begin(a, 0)
+	w.round(week-time.Hour, week)
+	if got := w.credentials(a); got != "destroyed/true/0/0" {
 		t.Errorf("the record and the home log say %s", got)
 	}
 }

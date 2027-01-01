@@ -44,6 +44,7 @@ CreateStage ops:write
 CreateSubscription events:read
 CreateUser admin:users
 CreateWatch events:watch
+CreateWorkspaceAgent admin:users
 DecideApproval approvals:decide
 DecideApprovalBatch approvals:decide
 DecideApprovalByClient approvals:decide
@@ -66,6 +67,7 @@ DisableConnection admin:connections admin:personal_connections
 DraftPolicyRule admin:policy
 DropHeldMail admin:connections admin:personal_connections
 EndSetupMode -
+EndWorkspaceAgent admin:users
 EraseAuditEntry admin:audit
 ExplainPolicy admin:policy ops:read
 ExtendSetupMode -
@@ -154,6 +156,7 @@ ListTokenFamilies -
 ListUsers admin:users
 ListWatchKinds events:watch admin:connections
 ListWatches events:watch events:read admin:connections
+ListWorkspaceAgents admin:users
 MoveBroker admin:brokers
 NarrowBrokerSettings admin:brokers
 NarrowChangeSet -
@@ -167,6 +170,7 @@ PolicyCoverage admin:policy
 PrepareConnectionConfirmation -
 PrepareConnectionRefreshConfirmation admin:connections admin:personal_connections
 PreviewAccessLimits admin:policy
+PreviewAgentRules admin:policy
 PreviewPermissions admin:policy
 ProposeChangeSet admin:propose
 PutAccessLimits admin:policy
@@ -192,6 +196,7 @@ RenameBroker admin:brokers
 RenameConnection admin:connections admin:personal_connections
 RequestContentRelease content:release
 ResetAgentKey -
+ResetWorkspaceAgentKey admin:users
 RestoreManagedWorkspace workspaces:manage
 ResumeBrowserHost admin:brokers admin:personal_connections
 ResumeManagedWorkspace workspaces:manage
@@ -205,6 +210,7 @@ RevokeTokenFamily -
 RevokeUserRole admin:users
 SeeEndedAccess -
 SetRecoveryKey admin:users
+SetWorkspaceAgentConnections admin:users
 SignOut -
 StageNotificationDestination -
 StartRemoteSignIn -

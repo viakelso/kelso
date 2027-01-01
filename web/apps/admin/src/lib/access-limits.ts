@@ -39,7 +39,7 @@ const en = {
   tooLong: (max: number) => `At most ${spanText(max)}: that is what whoever runs this kelso allows`,
   effects: "What this does",
   reaches: "Stops within 7 days",
-  told: "Its person is told.",
+  told: "Its person is told, and the owners and admins for an agent of the workspace.",
   helps: {
     idle: "Using it keeps it.",
     age: "Using it doesn't help: its person has to connect it again.",
@@ -49,6 +49,7 @@ const en = {
   more: (n: number) => `${n} more`,
   member: (name: string, n: number) => `${name}: ${accesses(n)}`,
   others: (n: number, people: number) => `${accesses(n)} of ${people === 1 ? "1 other member" : `${people} other members`}`,
+  ofWorkspace: (n: number) => `${n} ${n === 1 ? "agent" : "agents"} of the workspace`,
   nobody: "This ends no access within the next 7 days.",
   weekend: "An agent, app or device that rests over a weekend can lose its access, and its person has to give it again.",
   oftenEnough: (s: number) => `One use isn't enough from then on: each has to be used at least every ${every(s)}.`,
@@ -109,6 +110,7 @@ export function reachedLine(t: LimitsText, p: Schemas["AccessLimitsPreview"], na
   const rest = p.others.filter((o) => !known.includes(o));
   for (const o of known) parts.push(t.member(names.get(o.user)!, o.count));
   if (rest.length) parts.push(t.others(rest.reduce((n, o) => n + o.count, 0), rest.length));
+  if (p.workspace_agents) parts.push(t.ofWorkspace(p.workspace_agents));
   return parts.length ? parts.join("; ") : undefined;
 }
 

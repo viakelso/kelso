@@ -391,7 +391,7 @@ func (s *Service) hold(ctx context.Context, d core.Descriptor, dec core.Decision
 	}
 	return s.cfg.Approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, Decision: dec, DH: [32]byte(dh),
 		Bind: map[string]string{"session": b.ID}, N: 1, Summary: "Open a browser session of " + length, Input: in,
-		Preview: kit.Preview{Text: text, RiskNotes: []string{openRisk}}})
+		Preview: kit.Preview{Text: text, RiskNotes: []string{openRisk}}, Origin: core.OfNoService()})
 }
 
 // Execute implements core.InternalOp for kelso.browser.open@1. It puts the approved session in the profile's queue, in

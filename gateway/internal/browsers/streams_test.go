@@ -437,7 +437,7 @@ func TestUnreadStreamsLeaveRoomForControl(t *testing.T) {
 	w, con, session := browsing(t)
 	r := w.remote(con, nil)
 	var sent atomic.Int64
-	data := bytes.Repeat([]byte("x"), piece)
+	data := bytes.Repeat([]byte("x"), piece/16) // as easy to compress as can be
 	for range maxStreams {
 		st, c := r.stream()
 		go func() {
@@ -455,6 +455,10 @@ func TestUnreadStreamsLeaveRoomForControl(t *testing.T) {
 		if n := sent.Load(); n != last {
 			last, since = n, time.Now()
 		}
+	}
+	// A compressed stream takes a thousand times as much before its window is full, and as much of the gateway's time.
+	if n := sent.Load(); n > 2*maxStreams*(streamWindow/int64(len(data))+2) {
+		t.Errorf("%d streams took %d pieces of %d bytes, more than their windows hold", maxStreams, n, len(data))
 	}
 	number := uint64(w.wanted(con).Number)
 	r.say(&v1.HostFrame{Frame: &v1.HostFrame_Renew{Renew: &v1.Renew{RequestId: 7, Idle: durationpb.New(0),

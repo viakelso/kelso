@@ -30,7 +30,7 @@ func (w *world) screened(p core.Principal, op screen.Op, fm screen.FieldMap, doc
 	}
 	w.tx(func(q *store.Queries) error {
 		return w.svc.Put(w.ctx, q, w.wsp, core.WithheldOwner{Session: p.Session, Call: core.CallID(ids.New(ids.PrefixCall)),
-			Connection: w.con.Ref.ID}, f.Withheld)
+			Connection: w.con.Ref.ID}, core.CameBy(w.con.Ref.ID, ""), f.Withheld)
 	})
 	var out2 []core.WithheldID
 	for _, v := range f.Withheld {

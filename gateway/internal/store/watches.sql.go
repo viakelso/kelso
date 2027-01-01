@@ -913,6 +913,7 @@ func (q *Queries) WatchActivePolicyHash(ctx context.Context, workspaceID string)
 
 const watchArgsOfSource = `-- name: WatchArgsOfSource :many
 SELECT connection_id, kind, args,
+       (SELECT s.consumer FROM sources s WHERE s.workspace_id = $1 AND s.id = $2)::text AS consumer,
        EXISTS (SELECT 1 FROM watches o WHERE o.workspace_id = $1 AND o.source_id = $2
                AND o.subscription_id = $3) AS watched,
        coalesce((SELECT bool_and(o.status = 'paused' AND o.paused_reason = 'policy') FROM watches o WHERE o.workspace_id = $1
@@ -925,6 +926,7 @@ type WatchArgsOfSourceRow struct {
 	ConnectionID string
 	Kind         string
 	Args         json.RawMessage
+	Consumer     string
 	Watched      bool
 	Held         bool
 }
@@ -945,6 +947,7 @@ func (q *Queries) WatchArgsOfSource(ctx context.Context, workspaceID string, sou
 			&i.ConnectionID,
 			&i.Kind,
 			&i.Args,
+			&i.Consumer,
 			&i.Watched,
 			&i.Held,
 		); err != nil {

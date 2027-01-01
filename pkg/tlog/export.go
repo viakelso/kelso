@@ -115,7 +115,7 @@ func decodeLine(raw []byte) (any, error) {
 		v, allowed = &startLine{}, []string{"type", "seq", "chain", "frontier"}
 	case LineEntry:
 		v, allowed = &entryLine{}, []string{"type", "seq", "kind", "time", "entry", "salt", "commit", "leaf", "prev", "state", "redacted",
-			"content", "content_salt"}
+			"withheld", "content", "content_salt"}
 	case LineCheckpoint:
 		v, allowed = &checkpointLine{}, []string{"type", "signed_note", "cosignatures"}
 	default:

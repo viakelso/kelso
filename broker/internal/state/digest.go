@@ -6,6 +6,7 @@ import (
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
@@ -181,6 +182,9 @@ func (s *State) Report() (*brokerv1.StateReport, error) {
 	}
 	s.outcomes = held
 	s.mu.Unlock()
+	// Before the objects: a connection that is deleted in between is then named here and not there. The other way round it would
+	// look as if it were there and nobody had withdrawn.
+	consents := s.ConsentReport(context.Background())
 	d, objs, revision, err := s.digest()
 	if err != nil {
 		s.Requeue(changes)
@@ -202,7 +206,60 @@ func (s *State) Report() (*brokerv1.StateReport, error) {
 		rep.Objects = append(rep.Objects, &brokerv1.ObjectDigest{Kind: o.Kind, Id: o.ID, Sha256: slices.Clone(o.SHA256[:])})
 	}
 	rep.Credentials = s.CredentialStates()
+	rep.Consents = consents
 	return rep, nil
+}
+
+// ConsentReport is what the gateway is told of the consents, nil when it can't be told now.
+func (s *State) ConsentReport(ctx context.Context) *brokerv1.ConsentReport {
+	s.consentMu.Lock() // a later number is a later look
+	defer s.consentMu.Unlock()
+	type at struct{ con, slot string }
+	var slots []at
+	if err := s.st.View(func(tx *store.Tx) error {
+		recs, err := tx.Records()
+		if err != nil {
+			return err
+		}
+		for _, r := range recs {
+			for _, slot := range slotsOf(tx, r) {
+				slots = append(slots, at{r.ID, slot})
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil
+	}
+	rep := &brokerv1.ConsentReport{}
+	for _, x := range slots {
+		out := &brokerv1.SlotConsents{ConnectionId: x.con, Slot: x.slot, Unreadable: true}
+		if c, err := s.slotCredential(ctx, x.con, x.slot); err == nil {
+			slot, err := s.slotOf(c)
+			switch {
+			case err != nil:
+			case slot.NoList:
+				return nil
+			case !slot.Occupied && len(slot.Entries) == 0:
+				continue
+			default:
+				out = slotReport(x.con, x.slot, slot)
+			}
+		}
+		rep.Slots = append(rep.Slots, out)
+	}
+	s.consentReports++
+	rep.Number = s.consentReports
+	return rep
+}
+
+func slotReport(con, name string, s appuse.Slot) *brokerv1.SlotConsents {
+	out := &brokerv1.SlotConsents{ConnectionId: con, Slot: name, Occupied: s.Occupied, Pasted: s.Pasted, Caller: string(s.Caller),
+		Scopes: s.Scopes, NoScopes: brokerlocal.NoScopes(s.Scopes), Standalone: s.Mode == appuse.Standalone}
+	for _, e := range s.Entries {
+		out.Consents = append(out.Consents, &brokerv1.SlotConsent{Workspace: e.Workspace, Sole: e.Sole, Apps: e.Apps,
+			Scopes: e.Scopes, NoScopes: brokerlocal.NoScopes(e.Scopes), Withdrawn: e.Withdrawn, Earlier: e.Earlier})
+	}
+	return out
 }
 
 // RecordObject returns the encoded record of connection id as it is now, for a RecordAnswer, and up to which write

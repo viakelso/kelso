@@ -1079,7 +1079,7 @@ func TestTheEndOfAStore(t *testing.T) {
 	// The same after the deletion has recorded that the credentials are destroyed, and has sealed the workspace.
 	word := ""
 	note := func(credentials string) (store.HomeEntry, error) { word = credentials; return store.HomeEntry{}, nil }
-	if err := errors.Join(p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}), p.idn.NoteOutside(p.ctx, wsp, 1, false, note)); err != nil || word != "destroyed" {
+	if err := errors.Join(p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}), p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, note)); err != nil || word != "destroyed" {
 		t.Fatalf("the record says %q, %v", word, err)
 	}
 	fix := team.New(t, p.db)

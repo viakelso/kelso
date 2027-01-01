@@ -234,7 +234,10 @@ type State struct {
 	renewer atomic.Pointer[Renewer] // renews OAuth credentials before a check probes them (SetRenewer)
 
 	useMu sync.Mutex
-	uses  map[string]store.Credential // PermitSlot, without their secrets
+	uses  map[string]store.Credential // slotCredential, without their secrets
+
+	consentMu      sync.Mutex
+	consentReports uint64 // ConsentReport.number of the last one of this run
 
 	withdrawn func() // a test's: after WithdrawConsent stored the withdrawal and before it reads the credential
 

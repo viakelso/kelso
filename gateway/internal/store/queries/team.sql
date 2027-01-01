@@ -57,6 +57,11 @@ SELECT id FROM users WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[
 -- Users that count towards users_per_workspace: every membership that hasn't left.
 SELECT count(*) FROM users WHERE workspace_id = @workspace_id AND status IN ('active', 'disabled');
 
+-- name: TeamHasOthers :one
+-- Whether another person is an active member, in a workspace that no app manages. A user without an account is no person.
+SELECT (EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = @workspace_id AND u.id <> @id AND u.status = 'active' AND u.account_id IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM workspace_manager m WHERE m.workspace_id = @workspace_id))::bool;
+
 -- name: TeamHandleTaken :one
 SELECT EXISTS (SELECT 1 FROM users WHERE workspace_id = @workspace_id AND handle = @handle)::bool;
 

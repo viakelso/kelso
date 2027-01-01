@@ -2,7 +2,6 @@ package browsers
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"strconv"
@@ -10,36 +9,42 @@ import (
 	"time"
 
 	v1 "viakelso.com/kelso/api/gen/kelso/browserhost/v1"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
-// endWait is how long the process that has a host's connection waits for the host to delete its profiles. The host
-// waits up to 2 minutes for its browsers to end before it answers.
-const endWait = 3 * time.Minute
+// recordWait is how long the process that got a host's answer tries to record it, and then to pass it on.
+const recordWait = time.Minute
 
 // ErrNoAnswer says that no gateway process got the host's answer: it may not be connected, or its connection ended,
 // or the caller's context ended, also while the order was being given.
 var ErrNoAnswer = errors.New("browsers: the browser host hasn't answered; it may not be connected")
 
-// DeleteProfiles orders a host to delete everything it has of the workspace, in the final step of the workspace's deletion
-// (38 The end of a workspace), and waits for its answer until ctx ends. The gateway process that has the host's
-// connection gives the order (CutChannel). It returns how many profiles went, and an error unless the host has confirmed
-// that nothing of the workspace is left: then the order has to be given again. deletion is the number of the deletion,
-// which the host keeps.
-func (s *Service) DeleteProfiles(ctx context.Context, host string, deletion int64) (profiles int, err error) {
-	req := rand.Text()
-	answer := make(chan string, 1)
+// DeleteProfiles orders a host of a workspace to delete everything it has of it, in the final step of the workspace's deletion
+// (38 The end of a workspace), and waits for its answer until ctx ends. The workspace needn't be this Service's: the gateway
+// process that has the host's connection gives the order (CutChannel), and records the host's confirmation before it passes it
+// on, so one that comes too late for this call counts too (browser_hosts.profiles_deleted_at). It returns how many profiles
+// went, and an error unless the host has confirmed that nothing of the workspace is left: then the order has to be given again,
+// unless a confirmation is recorded by then. deletion is the number of the deletion, which the host keeps.
+func (s *Service) DeleteProfiles(ctx context.Context, wsp core.WorkspaceID, host string, deletion int64) (profiles int, err error) {
+	order := host + " " + strconv.FormatInt(deletion, 10)
+	key, answer := string(wsp)+" "+order, make(chan string, 1)
 	s.mu.Lock()
-	s.deletes[req] = answer
+	if s.deletes[key] == nil {
+		s.deletes[key] = map[chan string]bool{}
+	}
+	s.deletes[key][answer] = true
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.deletes, req)
-		s.mu.Unlock()
+		defer s.mu.Unlock()
+		if delete(s.deletes[key], answer); len(s.deletes[key]) == 0 {
+			delete(s.deletes, key)
+		}
 	}()
-	if err := s.tx(ctx, func(q *store.Queries) error {
-		return q.BrowserHostCutNotify(ctx, "delete", string(s.cfg.Workspace), host+" "+req+" "+strconv.FormatInt(deletion, 10))
-	}); err != nil {
+	if err := asKelso(s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		return q.BrowserHostCutNotify(ctx, "delete", string(wsp), order)
+	})); err != nil {
 		if ctx.Err() != nil {
 			// The order may have gone out all the same, with the commit: nobody knows what the host did.
 			return 0, ErrNoAnswer
@@ -59,28 +64,92 @@ func (s *Service) DeleteProfiles(ctx context.Context, host string, deletion int6
 	}
 }
 
-// deleteHere gives a host the order of DeleteProfiles if this process has its connection, and says the answer on
-// CutChannel.
-func (s *Service) deleteHere(host, req string, deletion int64) {
-	ctx, cancel := context.WithTimeout(context.Background(), endWait)
+// deleteHere gives a host the order of DeleteProfiles if this process has its connection, and says the answer once on CutChannel,
+// for whoever waits for it then. The host works on one order after the other, so a second one for the same deletion goes out only
+// when the first has its answer or its connection ended: a slow host would get them faster than it carries them out. The wait has
+// no limit of its own, because the host's begins only when it starts with the order.
+func (s *Service) deleteHere(host string, deletion int64) {
+	order := host + " " + strconv.FormatInt(deletion, 10)
+	s.mu.Lock()
+	underWay := s.ordered[order]
+	s.ordered[order] = true
+	s.mu.Unlock()
+	if underWay {
+		return
+	}
+	said, answered := s.orderHere(host, deletion)
+	// Before the answer is said: who asks after that needs an order of its own.
+	s.mu.Lock()
+	delete(s.ordered, order)
+	s.mu.Unlock()
+	if !answered {
+		return // the order is given again
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), recordWait)
 	defer cancel()
-	a, err := s.line(host).end(ctx, &v1.DeleteProfiles{WorkspaceId: string(s.cfg.Workspace), Deletion: uint64(deletion)}) //nolint:gosec // a deletion's number is positive
+	if err := s.tx(ctx, func(q *store.Queries) error {
+		return q.BrowserHostCutNotify(ctx, "deleted", string(s.cfg.Workspace), order+" "+said)
+	}); err != nil {
+		s.cfg.Log.Warn("browser host: the answer to the end of the workspace can't be passed on", "host", host, "err", err.Error())
+	}
+}
+
+// orderHere gives the order, waits for the host's answer and records a confirmation. It returns what is said of the answer on
+// CutChannel, and answered only if there is one that counts.
+func (s *Service) orderHere(host string, deletion int64) (said string, answered bool) {
+	a, err := s.line(host).end(context.Background(), &v1.DeleteProfiles{WorkspaceId: string(s.cfg.Workspace), Deletion: uint64(deletion)}) //nolint:gosec // a deletion's number is positive
 	if err != nil {
-		return // another process has the connection, or it ended: the order is given again
+		return "", false // another process has the connection, or it ended
 	}
 	failed := make([]string, 0, len(a.GetFailed()))
 	for _, p := range a.GetFailed() {
 		failed = append(failed, strings.ToLower(strings.TrimPrefix(p.String(), "PART_")))
 	}
-	said := "-"
+	left := "-"
 	if len(failed) > 0 {
-		said = strings.Join(failed, ",")
+		left = strings.Join(failed, ",")
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), recordWait)
+		defer cancel()
+		if err := s.deleted(ctx, host, deletion); err != nil {
+			s.cfg.Log.Warn("browser host: its word that it deleted the workspace's profiles can't be recorded", "host", host, "err", err.Error())
+			return "", false
+		}
 	}
+	return strconv.FormatUint(uint64(a.GetProfiles()), 10) + " " + left, true
+}
+
+// deleted records a host's confirmation, only while the workspace is closed for that deletion. None of its browsers runs any
+// more, so what the gateway still held of them is over too: it would keep the workspace from being sealed.
+func (s *Service) deleted(ctx context.Context, host string, deletion int64) error {
+	wsp := string(s.cfg.Workspace)
+	var cons []string
 	if err := s.tx(ctx, func(q *store.Queries) error {
-		return q.BrowserHostCutNotify(ctx, "deleted", string(s.cfg.Workspace), req+" "+strconv.FormatUint(uint64(a.GetProfiles()), 10)+" "+said)
+		if err := q.FenceHold(ctx, wsp); err != nil {
+			return err
+		}
+		if is, err := q.FenceClosedAt(ctx, wsp, deletion); err != nil {
+			return err
+		} else if !is {
+			return errors.New("browsers: the workspace isn't closed for this deletion")
+		}
+		var err error
+		cons, err = q.BrowserProfilesOfHost(ctx, wsp, host)
+		return err
 	}); err != nil {
-		s.cfg.Log.Warn("browser host: the answer to the end of the workspace can't be passed on", "host", host, "err", err.Error())
+		return err
 	}
+	for _, con := range cons {
+		if err := s.change(ctx, con, func(p *profile) error {
+			if p.cur == nil && !p.uncertainHere() {
+				return nil
+			}
+			return p.finish("browser_gone")
+		}); err != nil {
+			return err
+		}
+	}
+	return s.tx(ctx, func(q *store.Queries) error { return q.BrowserHostProfilesDeleted(ctx, s.now(), wsp, host) })
 }
 
 var errNoConnection = errors.New("browsers: no connection here")

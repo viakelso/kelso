@@ -459,6 +459,14 @@ type AccessLimitsPreview struct {
 
 	// Own The caller's own, the nearest end first.
 	Own []EndingAccess `json:"own"`
+
+	// WorkspaceAgents How many agents of the workspace, which are no member's.
+	WorkspaceAgents int `json:"workspace_agents"`
+}
+
+// AgentRules defines model for AgentRules.
+type AgentRules struct {
+	Rules []AgentRule `json:"rules"`
 }
 
 // ApprovalDecisionInputVerdict defines model for ApprovalDecisionInput.Verdict.
@@ -837,6 +845,9 @@ type EndedAccess struct {
 
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
+
+	// OfWorkspace As for EndingAccess. Seen by one owner or admin, it is seen for all.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
 
 	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 	Reason EndedAccessReason `json:"reason"`
@@ -1363,6 +1374,12 @@ type UpstreamCallbackParams struct {
 	ErrorDescription *string `form:"error_description,omitempty" json:"error_description,omitempty"`
 }
 
+// CreateWorkspaceAgentParams defines parameters for CreateWorkspaceAgent.
+type CreateWorkspaceAgentParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // RegisterAppParams defines parameters for RegisterApp.
 type RegisterAppParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
@@ -1410,7 +1427,7 @@ type CreateAgentLoginJSONBody struct {
 	// Follow Access bundles the login follows: it reaches what is in them, from the next request after each change of theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't ask for this.
 	Follow *[]FollowBundle `json:"follow,omitempty"`
 
-	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
+	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
@@ -1622,6 +1639,24 @@ type ServerInterface interface {
 	// GetReadiness The gateway can serve (database, keys, audit sequencer). A status only.
 	// (GET /readyz)
 	GetReadiness(w http.ResponseWriter, r *http.Request)
+	// ListWorkspaceAgents The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+	// (GET /v1/admin/agents)
+	ListWorkspaceAgents(w http.ResponseWriter, r *http.Request)
+	// CreateWorkspaceAgent Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+	// (POST /v1/admin/agents)
+	CreateWorkspaceAgent(w http.ResponseWriter, r *http.Request, params CreateWorkspaceAgentParams)
+	// PreviewAgentRules The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+	// (POST /v1/admin/agents/rules)
+	PreviewAgentRules(w http.ResponseWriter, r *http.Request)
+	// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
+	// (DELETE /v1/admin/agents/{agent})
+	EndWorkspaceAgent(w http.ResponseWriter, r *http.Request, agent string)
+	// SetWorkspaceAgentConnections Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+	// (PUT /v1/admin/agents/{agent}/connections)
+	SetWorkspaceAgentConnections(w http.ResponseWriter, r *http.Request, agent string, params SetWorkspaceAgentConnectionsParams)
+	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+	// (POST /v1/admin/agents/{agent}/reset)
+	ResetWorkspaceAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetWorkspaceAgentKeyParams)
 	// ListApps Registered apps (scope admin:apps).
 	// (GET /v1/admin/apps)
 	ListApps(w http.ResponseWriter, r *http.Request, params ListAppsParams)
@@ -2173,7 +2208,7 @@ type ServerInterface interface {
 	CreateAccessBundle(w http.ResponseWriter, r *http.Request, params CreateAccessBundleParams)
 	// DeleteAccessBundle Delete an access bundle.
 	// (DELETE /v1/me/access-bundles/{bundle})
-	DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)
+	DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath, params DeleteAccessBundleParams)
 	// GetAccessBundle One of the caller's access bundles.
 	// (GET /v1/me/access-bundles/{bundle})
 	GetAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath)
@@ -2346,6 +2381,56 @@ func (siw *ServerInterfaceWrapper) GetAuthorizationServerMetadata(w http.Respons
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAuthorizationServerMetadata(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetWorkspaceAgentConnections operation middleware
+func (siw *ServerInterfaceWrapper) SetWorkspaceAgentConnections(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetWorkspaceAgentConnectionsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetWorkspaceAgentConnections(w, r, agent, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3998,6 +4083,16 @@ type OauthToken500JSONResponse OAuthError
 type GetReadinessRequestObject struct {
 }
 
+type EndWorkspaceAgentdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type ResetWorkspaceAgentKeyRequestObject struct {
+	Agent  string `json:"agent"`
+	Params ResetWorkspaceAgentKeyParams
+}
+
 type ListAppsResponseObject interface {
 	VisitListAppsResponse(w http.ResponseWriter) error
 }
@@ -4536,6 +4631,40 @@ func (sh *strictHandler) GetAuthorizationServerMetadata(w http.ResponseWriter, r
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAuthorizationServerMetadataResponseObject); ok {
 		if err := validResponse.VisitGetAuthorizationServerMetadataResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetWorkspaceAgentConnections operation middleware
+func (sh *strictHandler) SetWorkspaceAgentConnections(w http.ResponseWriter, r *http.Request, agent string, params SetWorkspaceAgentConnectionsParams) {
+	var request SetWorkspaceAgentConnectionsRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	var body SetWorkspaceAgentConnectionsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetWorkspaceAgentConnections(ctx, request.(SetWorkspaceAgentConnectionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetWorkspaceAgentConnections")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetWorkspaceAgentConnectionsResponseObject); ok {
+		if err := validResponse.VisitSetWorkspaceAgentConnectionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -87,6 +87,7 @@ type wireEntry struct {
 	Prev        *string         `json:"prev"`
 	State       string          `json:"state"`
 	Redacted    bool            `json:"redacted"`
+	Withheld    *tlog.Withheld  `json:"withheld"`
 	Inclusion   *wireProof      `json:"inclusion"`
 }
 
@@ -143,7 +144,7 @@ func (w *wireEntry) record() (AuditRecord, error) {
 		return r, auditErr("entry seq")
 	}
 	r.Seq, r.Kind, r.Time, r.State = w.Seq, w.Kind, w.Time, tlog.State(w.State)
-	r.Redacted = w.Redacted
+	r.Redacted, r.Withheld = w.Redacted, w.Withheld
 	if r.State == "" {
 		r.State = tlog.StatePresent
 	}

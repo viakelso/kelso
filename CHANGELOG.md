@@ -79,6 +79,7 @@ This will be the first public release. **There is no upgrade path from an instal
   sign-in of its own; no call takes that way yet.
 - A raw read with a `/` too many at the end of an operation's path now counts as that operation too, besides being a request
   kelso doesn't recognise: a rule on the operation holds for it. Write the path without the `/`, and it needs the operation alone.
+  One that waits for an approval during the update has to be asked for again.
 - `kelso-gateway serve --raw-off <connector>` (`KELSO_RAW_OFF`) switches a service's raw requests off on the whole
   gateway.
 - Scopes a service reports are shown only if the connector knows them; `others` stands for the rest.
@@ -121,6 +122,12 @@ This will be the first public release. **There is no upgrade path from an instal
 - `kelso-broker consent list` shows for whom people agreed to the use of each credential, and `consent withdraw` ends
   that for one product or for the workspace. The service isn't told and the credential stays. After a restore from an
   older copy, withdraw again: the command prints how.
+- What the gateway has already follows a withdrawn consent too: results that wait, previews, withheld values, queued events
+  and the log's content came by the connection's credential, and aren't handed out once whoever they came for withdrew
+  from it. It isn't erased, and comes back when they agree again; only queued events are dropped, and a `subscription.gap` with
+  the reason `use_not_permitted` says so. An approval and a log entry have `withheld` with the `reason` and who can change
+  it, and nobody is asked to approve a call that the broker would refuse. `kelso audit reconcile` lists such entries in
+  `withheld_receipts` with the `reason`. An export on the gateway's host holds everything.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of
@@ -278,9 +285,10 @@ This will be the first public release. **There is no upgrade path from an instal
     do the notifications in GitHub and Linear and the to-do list in GitLab, which show the titles of issues, pull
     requests and merge requests.
 - A change that answers with the item it changed, such as closing an issue, keeps the item's text to itself when your
-  rules don't allow reading it. The answer still has the id, the state and, where it holds no title, the link. Each
-  field left out has a marker, and the answer names the rule. This holds in GitHub, GitLab, Linear, Google
-  Calendar, Confluence, Notion and Mattermost. Of a raw request that changes something, and of such a call of a remote
+  rules don't allow reading it. So do its other labels and flags, the status it had before, and the name of the chat a
+  message went to. The answer still has the id, the state and, where it holds no title, the link. Each field left out has
+  a marker in its place, also where a list was, and the answer names the rule. This holds in GitHub, GitLab, Linear, Jira,
+  Confluence, Notion, Mattermost, Telegram, Gmail, Google Calendar and mail. Of a raw request that changes something, and of such a call of a remote
   server's tool, the answer then has only the outcome ([Covered ops](docs/design/07-policy-model.md#covered-ops)).
   The same holds for a few raw requests, some of them reads, whose answer from GitLab, Jira, Slack or Telegram shows an
   item that kelso's own operation leaves out.
@@ -340,12 +348,20 @@ This will be the first public release. **There is no upgrade path from an instal
   calling go on with names. Update the CLI together with the gateway.
 - In a policy condition `connection.label` is gone; use `connection.id`.
 - A policy rule, a data rule and a condition can name whose the caller is with `principal.of`: `person`, or `workspace` for an
-  agent that belongs to the workspace and has no person behind it. Nothing makes such an agent yet. It has no role: a rule about
-  roles that refuses or asks will hold for it, and one that allows won't. Add `of: person` to a rule that is meant for people
-  ([An agent of the workspace has no role](docs/design/07-policy-model.md#no-role)).
+  agent that belongs to the workspace and has no person behind it. It has no role: a rule about roles that refuses or asks holds
+  for it, and one that allows doesn't. Add `of: person` to a rule that is meant for people
+  ([An agent of the workspace has no role](docs/design/07-policy-model.md#no-role)). `kelso policy explain --as-workspace-agent`
+  explains a call as such an agent's.
 
 ### People and apps
 
+- An agent can belong to the workspace instead of a person, for automation that has to go on when people leave. An owner or
+  admin makes it, on the Team page or with `kelso team agent add`, and chooses its shared connections, or all of them. Its
+  requests go to whoever the rule names, and news of its access to the owners and admins. It can have no watches or
+  subscriptions yet. Giving it more takes a passkey; taking connections away and ending it don't. If its access ends because
+  nothing used it, a new key brings it back. A connection's member list can name it (`agents`, `kelso connections members
+  --agents`). **Update all gateways of an installation together** before you make one: an older gateway doesn't know such an
+  agent.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where
@@ -431,8 +447,8 @@ This will be the first public release. **There is no upgrade path from an instal
   authorize it again.
 - **A login can be limited to reading on one connection and do more on another.** `may`, beside `connections`, names what may be
   done there: `{"connections":["slack-a","slack-b"],"may":{"slack-a":["read"]}}`, in `kelso_constraints` and in
-  `POST /v1/agents/{agent}/login`. The values are `read`, `write`, `outward` and `high_risk`; `read` has to be among them. It
-  holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. On
+  `POST /v1/agents/{agent}/login`. The values are `read`, `write`, `outward` and `high_risk`. Without `read` the login changes things
+  there and gets only the outcome of each; a few changes still need `read` and say so. It holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. On
   "Connect a CLI or agent" it is chosen beside each connection, and `kelso agent token --connections slack-a:read,slack-b` gives
   it in the CLI, also beside `--bundle` and with `--lent`. Devices and `kelso devices list` name it with the connection. A login
   without `may` works as before.
@@ -451,9 +467,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - **Access bundles:** save the connections you often give together under a name, on the Devices page or with `kelso bundle`, and
   choose them at once when you give an agent a login (`kelso agent token --bundle work`). The agent gets the connections the
   bundle holds then; a later change of the bundle reaches no agent.
-- **A login can also follow access bundles** (`follow` in `POST /v1/agents/{agent}/login`, for now in the API only): what you add to
-  such a bundle later reaches every login that follows it at once, with the rights each has, and what you take out is gone at
-  once. Adding asks for your passkey and names the logins. Until you choose it, a login keeps getting a copy.
+- **A login can also follow access bundles** (*Follows its bundle* on the page, `kelso agent token --bundle work
+  --follow`, `follow` in the API): what you add to such a bundle later reaches every login that follows it at once, with
+  the rights each has, and what you take out is gone at once, unless the login also has it from elsewhere. Adding asks for
+  your passkey and names the logins. Until you choose it, a login keeps getting a copy.
 - Every login says what it reaches (`reach` in the API): `fixed`, the connections named, or `all`, also those you add later. A
   login from before the update gets the word for what it already has.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody

@@ -391,7 +391,6 @@ func TestAnAgentsLimitsAreReplacedAsAWhole(t *testing.T) {
 		"an unknown one":          {Connections: []string{"con_zzzzzzzzzzzzzzzzzzzzzzzzzz"}},
 		"a limit without a list":  {May: onlyRead},
 		"a limit for another one": {Connections: []string{"slack-b"}, May: onlyRead},
-		"writing without reading": {Connections: both, May: map[string][]string{"slack-a": {"write"}}},
 		"an unknown kind":         {Connections: both, May: map[string][]string{"slack-a": {"read", "fly"}}},
 	} {
 		if err := l.set(want, true); code(err) != problem.InvalidInput {
@@ -510,7 +509,7 @@ func TestLimitsOfALoginThatFollowsABundle(t *testing.T) {
 	// With its bundle deleted and nothing of its own it reaches nothing. Shown as no list, that would read as everything.
 	gone := e.bundle(web, "gone", in)
 	_, _, q := e.follower("idle", followed(gone))
-	if err := e.svc.DeleteBundle(e.ctx, web, gone.ID); err != nil {
+	if err := e.svc.DeleteBundle(e.ctx, web, gone.ID, e.shown(web, gone.ID)); err != nil {
 		t.Fatal(err)
 	}
 	if l, err := e.svc.AgentLimits(e.ctx, web, core.AgentID(q.ID)); err != nil || l.Connections == nil || len(l.Connections) != 0 {
@@ -559,7 +558,7 @@ func TestAFollowerWhoseBundleIsGoneStaysOne(t *testing.T) {
 	web := e.web(e.owner)
 	b := e.bundle(web, "work", in)
 	tok, k, p := e.follower("worker", core.AgentLoginRequest{Connections: []string{own}, Follow: []core.FollowBundle{{Bundle: b.ID, Version: b.Version}}})
-	if err := e.svc.DeleteBundle(e.ctx, web, b.ID); err != nil {
+	if err := e.svc.DeleteBundle(e.ctx, web, b.ID, e.shown(web, b.ID)); err != nil {
 		t.Fatal(err)
 	}
 	agent := core.AgentID(p.ID)

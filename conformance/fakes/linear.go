@@ -771,7 +771,7 @@ func (l *Linear) issueJSON(is *LinearIssue) map[string]any {
 	}
 	return map[string]any{
 		"id": is.ID, "identifier": l.identifier(is), "title": is.Title, "description": is.Description,
-		"url":      "https://linear.app/kelso-test/issue/" + strings.ToLower(l.identifier(is)),
+		"url":      l.issueURL(is),
 		"priority": is.Priority, "dueDate": due, "createdAt": linearTime(is.Created), "updatedAt": linearTime(is.Updated),
 		"completedAt": linearTime(is.Completed), "canceledAt": linearTime(is.Canceled), "archivedAt": linearTime(is.Archived),
 		"trashed": is.Trashed, "team": map[string]any{"id": t.ID, "key": t.Key},
@@ -781,6 +781,12 @@ func (l *Linear) issueJSON(is *LinearIssue) map[string]any {
 		"history": map[string]any{"nodes": hist},
 		"parent":  l.parentJSON(is),
 	}
+}
+
+// issueURL is an issue's link, which ends in its title, as Linear's do.
+func (l *Linear) issueURL(is *LinearIssue) string {
+	words := strings.FieldsFunc(strings.ToLower(is.Title), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') })
+	return "https://linear.app/kelso-test/issue/" + strings.ToLower(l.identifier(is)) + "/" + strings.Join(words, "-")
 }
 
 // parentJSON is an issue's parent as Linear answers it (null for a top-level issue or a trashed parent).
@@ -798,7 +804,7 @@ func (l *Linear) commentJSON(c *LinearComment) map[string]any {
 	t := l.team(is.Team)
 	return map[string]any{
 		"id": c.ID, "body": c.Body, "createdAt": linearTime(c.Created), "updatedAt": linearTime(c.Updated),
-		"url":  "https://linear.app/kelso-test/issue/" + strings.ToLower(l.identifier(is)) + "#comment-" + c.ID[len(c.ID)-8:],
+		"url":  l.issueURL(is) + "#comment-" + c.ID[len(c.ID)-8:],
 		"user": l.userRef(c.User),
 		"issue": map[string]any{"id": is.ID, "identifier": l.identifier(is), "title": is.Title,
 			"team": map[string]any{"id": t.ID, "key": t.Key}},
@@ -1004,7 +1010,7 @@ func (l *Linear) notifJSON(n *LinearNotification) map[string]any {
 		out["__typename"] = "IssueNotification"
 		out["reactionEmoji"] = linearNil(n.Emoji)
 		out["issue"] = map[string]any{"id": is.ID, "identifier": l.identifier(is), "title": is.Title,
-			"url":  "https://linear.app/kelso-test/issue/" + strings.ToLower(l.identifier(is)),
+			"url":  l.issueURL(is),
 			"team": map[string]any{"id": t.ID, "key": t.Key}, "creator": l.userRef(is.Creator)}
 		out["comment"] = nil
 		if c := l.comment(n.Comment); c != nil {

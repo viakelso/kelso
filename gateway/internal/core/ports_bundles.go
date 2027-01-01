@@ -18,8 +18,9 @@ type Bundles interface {
 	UpdateBundle(ctx context.Context, p Principal, id string, w BundleWrite) (Bundle, error)
 	// BundleStepUpDetails is what a person confirms of that change, nil when it widens nothing.
 	BundleStepUpDetails(ctx context.Context, p Principal, id string, w BundleWrite) ([]string, error)
-	// DeleteBundle deletes a bundle. The agents authorized from it keep what they have; a login that follows it loses it.
-	DeleteBundle(ctx context.Context, p Principal, id string) error
+	// DeleteBundle deletes a bundle. The agents authorized from it keep what they have; a login that follows it loses it. Conflict
+	// if that hits somebody harder than the person was shown.
+	DeleteBundle(ctx context.Context, p Principal, id string, shown ShownFollowers) error
 }
 
 // BundleWrite is what a person saves. Connections are ids or labels.
@@ -46,8 +47,16 @@ type Bundle struct {
 // Follower is an agent, or a device, with a living login that follows a bundle.
 type Follower struct {
 	Named
-	OnlyThis bool     // without the bundle, its logins that follow it reach nothing
-	Lost     []string // connections that were taken from each of these logins, so the bundle gives them to none
+	OnlyThis bool // without the bundle, its logins that follow it reach nothing
+	// Loses is what they lose with the bundle: what they can use of it and have from nowhere else.
+	Loses []ConnectionID
+	Lost  []string // connections that were taken from each of these logins, so the bundle gives them to none
+}
+
+// ShownFollowers is what a person was shown before they delete a bundle, by ids. The zero value says that nobody follows it.
+type ShownFollowers struct {
+	All      []string
+	OnlyThis []string // those of them who then reach nothing
 }
 
 // FollowBundle is a bundle that a new login is to follow, at the version its person was shown.

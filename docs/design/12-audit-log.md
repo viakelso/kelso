@@ -280,6 +280,10 @@ included, a decision's entry and its evidence leave out the `statement` and what
 `client_decision`), whole, whatever the entry's age; a batch's statement when one of its items is such an approval.
 The personal-connection rule holds for the approval's evidence too: for anyone but the connection's owner a decision
 about it has a metadata-only entry, no statement, evidence or credential, and no passkey or app-key entries.
+An entry whose content came for somebody who [withdrew from the connection's credential that brought
+it](40-oauth-app-use.md#where-it-is-decided) is shown to nobody with that content, and a decision about such a
+call without its statement and evidence. The entry keeps [what stays](#what-stays) and has `withheld` with the `reason`
+and, in `detail`, who can change it; it is shown whole again once they agree again.
 In each of these cases `verify-approval` reports `audit_withheld` (exit 4), not `audit_invalid`, and points to an export. When the
 gateway can't look up whose connection an entry is on, the request fails; it never marks such an entry redacted.
 
@@ -445,7 +449,7 @@ execution it wants hidden by listing its grant on another entry, such as an earl
 | `batch_without_receipt` | a `watch.batch` entry names a receipt the broker doesn't have |
 | `summary_mismatch` | a `watch.polls` entry's poll count or receipts hash isn't the broker's receipts in its range, or another summary covers them already |
 | `src_mismatch` | a `watch.batch` entry names another source than its receipt |
-| `redacted_not_personal` | the entry is redacted for you although the receipt's connection is shared or your own: the gateway withholds what it has no reason to. |
+| `redacted_not_personal` | the entry is redacted for you although the receipt's connection is shared or your own: the gateway withholds what it has no reason to. Not for an entry with [`withheld`](#verification) |
 
 **What the entry says ran.** A receipt `v: 2` names the grant's op (`github.issue.get@1`; the tier name `http`,
 `graphql` or `mcp` for raw and MCP calls; the action for credential grants, `put` … `oauth.complete`) and its
@@ -567,7 +571,10 @@ only the gateway says the entry is redacted. Running again doesn't change that; 
 calls are theirs. The CLI compares the connections with those `GET /v1/connections` shows you: one that is shared or
 your own makes the receipt a `redacted_not_personal` finding. That list is the gateway's too, so this only catches a
 gateway that contradicts itself; what it can't change is the connection in the receipt, so check yourself that you
-don't know a listed connection as shared or your own. A `v: 1` receipt names no connection. A receipt without any entry
+don't know a listed connection as shared or your own. An entry with `withheld` is redacted for everybody, so its receipt
+is no such finding, but is listed with the `reason` and leaves the result `incomplete`: that the consent is withdrawn is
+the gateway's word too. On the broker's host `kelso-broker consent list` says whether it is, and an export holds the
+entry whole. A `v: 1` receipt names no connection. A receipt without any entry
 stays a finding.
 
 Whoever runs the broker can run reconciliation, since the broker log stays on their host.

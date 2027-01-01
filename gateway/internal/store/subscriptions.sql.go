@@ -385,7 +385,8 @@ func (q *Queries) EventHandOut(ctx context.Context, arg EventHandOutParams) ([]i
 }
 
 const eventHeldSources = `-- name: EventHeldSources :many
-SELECT source_id::text AS source_id, count(*)::integer AS n FROM event_queue
+SELECT source_id::text AS source_id, count(*)::integer AS n, min(created_at)::timestamptz AS first_at, max(created_at)::timestamptz AS last_at
+FROM event_queue
 WHERE workspace_id = $1 AND subscription_id = $2 AND held AND source_id IS NOT NULL
 GROUP BY source_id ORDER BY source_id
 `
@@ -393,6 +394,8 @@ GROUP BY source_id ORDER BY source_id
 type EventHeldSourcesRow struct {
 	SourceID string
 	N        int32
+	FirstAt  time.Time
+	LastAt   time.Time
 }
 
 // The sources of a subscription's events that are held back.
@@ -405,7 +408,12 @@ func (q *Queries) EventHeldSources(ctx context.Context, workspaceID string, subs
 	items := []EventHeldSourcesRow{}
 	for rows.Next() {
 		var i EventHeldSourcesRow
-		if err := rows.Scan(&i.SourceID, &i.N); err != nil {
+		if err := rows.Scan(
+			&i.SourceID,
+			&i.N,
+			&i.FirstAt,
+			&i.LastAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -501,9 +509,9 @@ func (q *Queries) EventLargestBacklog(ctx context.Context, workspaceID string, b
 }
 
 const eventPage = `-- name: EventPage :many
-SELECT e.position, e.event_id, e.type, e.source_id, e.taint, e.body_enc, e.body_bytes, e.deliveries, e.visibility_scope
+SELECT e.position, e.event_id, e.type, e.source_id, e.taint, e.body_enc, e.body_bytes, e.deliveries, e.visibility_scope, e.created_at
 FROM (
-  SELECT q.position, q.event_id, q.type, q.source_id, q.taint, q.body_enc, q.body_bytes, q.deliveries, q.visibility_scope,
+  SELECT q.position, q.event_id, q.type, q.source_id, q.taint, q.body_enc, q.body_bytes, q.deliveries, q.visibility_scope, q.created_at,
          sum(q.body_bytes) OVER (ORDER BY q.position) - q.body_bytes AS bytes_before
   FROM event_queue q
   WHERE q.workspace_id = $1 AND q.subscription_id = $2 AND q.position > $3::bigint
@@ -537,6 +545,7 @@ type EventPageRow struct {
 	BodyBytes       int32
 	Deliveries      int32
 	VisibilityScope *string
+	CreatedAt       time.Time
 }
 
 // Up to @lim deliverable events after position @after, oldest first, cut where the plaintext bytes before an event
@@ -571,6 +580,7 @@ func (q *Queries) EventPage(ctx context.Context, arg EventPageParams) ([]EventPa
 			&i.BodyBytes,
 			&i.Deliveries,
 			&i.VisibilityScope,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

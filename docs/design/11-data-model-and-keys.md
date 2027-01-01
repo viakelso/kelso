@@ -28,6 +28,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | Brokers | `broker_groups` | name, labels, auto_approve, required assurance | — |
 | | `brokers` | group_id, identity_pub, sealing_pub, status (pending/active/revoked), assurance, version, last_seen, runs (the number of its newest run) | — |
 | | `broker_runs` | broker_id, run_id (what the run named itself), run (its number), seen_at; the newest 100 per broker, and older ones while they are connected | — |
+| | `broker_consents` | broker_id, run, number: the last report that `credential_consents` comes from, so that an earlier one that arrives late changes nothing | — |
 | | `broker_join_tokens` | group_id, secret_hash, expires_at, used_at | — |
 | | `broker_sessions` | broker_id, gateway_instance, connected_at, heartbeat_at | — |
 | | `store_standings` | broker_id, ordinary, highest (the newest number of a sign-in that is known), permit and the epoch it was made for: only for a store in a [broker pool](37-managed-workspaces.md#pool-and-gateway) | — |
@@ -38,6 +39,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `destroyed_connections` | connection_id, destroyed_at: when the store of a [broker pool](37-managed-workspaces.md#destroying-a-credential) first confirmed that everything of an ended connection is destroyed. It stays when a later connection of the pool, a repeat or the next store makes the confirmation in `credential_orders` count no more, and goes with the workspace | — |
 | Connections | `connections` | label (unique per workspace), connector, connector_version, scope (shared/personal), owner_user_id, broker_group_id, browser_host_id or browser_provider_id (exactly one), config (jsonb, non-secret), fence (jsonb), env, status, for a browser provider how many browsers there kelso can't tell to be its own ([38](38-browser-sessions.md#finding-forgotten-browsers)) | — |
 | | `connection_members` | connection_id, principal or role, access | — |
+| | `credential_consents` | connection_id, slot, consents (jsonb): for whom people agreed to the credential and who withdrew, as its broker [last reported](40-oauth-app-use.md#where-it-is-decided) | — |
 | | `credentials_sealed` | connection_id, slot, ciphertext, wrapped_dek, key_ref, aad_version, version (only in `gateway-sealed` broker mode; opaque to the gateway) | the whole row is broker-encrypted |
 | | `connection_activity` | connection_id, last_ok_at (moved at most once a minute), the last failed call (at, error code, refusal, op, call id, the problem's safe detail as the caller got it, at most 200 characters; a failure of the same code within 5 seconds isn't rewritten), rate_limited_until, how the credential was set (`pasted`/`oauth`), by which user (`credential_set_by`, empty when nobody knows) and its expiry when the broker reports one; written in the call's audit transaction, read by the health view ([22](22-user-interfaces.md)) | — |
 | | `mcp_usage` | the calls to a service's MCP server with a [daily limit](09-connectors.md#a-daily-limit): connection_id, server, day, consumer, used; an estimate, kept for 35 days | — |
@@ -53,7 +55,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | Approvals | `approvals` | call_id, requester chain, connection_id, op, dh, rh, bind, summary, preview (jsonb, masked), status, expires_at | `input_sealed` |
 | | `approval_decisions` | approval_id, by, level, verdict, evidence (bytes), at | — |
 | Content | `pseudonyms` | domain, session_id, type, n, value_mac, first_seen, expires_at | `value_enc` |
-| | `withheld_items` | connection_id, what it was withheld from (session_id and call_id, or subscription_id and event_id), path, reason, expires_at, shredded_at | `value_enc` (workspace data key, a DEK per value; AAD binds workspace, id, connection, owner and path) |
+| | `withheld_items` | connection_id, origin (for whom and by which credential it came), what it was withheld from (session_id and call_id, or subscription_id and event_id), path, reason, expires_at, shredded_at | `value_enc` (workspace data key, a DEK per value; AAD binds workspace, id, connection, owner and path) |
 | | `content_releases` | approval_id, withheld_id, receiving session | — |
 | Events | `watches` | owner chain, connection, kind, canonical args, status | — |
 | | `sources` | connection, kind, args hash, chain root, cadence, latency cap, `exp`, status (the gateway's mirror of the broker's source records) | — |
@@ -360,11 +362,12 @@ can't, so a pool's store doesn't open with it.
     no approval from after a restore.
   - One job takes each deletion from its beginning to the last row, from the record in `workspace_removals`, and finishes a
     restore. It writes down each step when it is done, so after a crash it repeats at most one, and every step can be repeated.
-    Each deletion has a turn of one minute in a round. One that hangs is stopped then, and goes behind the others the next
-    time, so it doesn't hold them up. One that fails is tried again after pauses that grow up to 5 minutes, and the others go on
-    meanwhile. The job begins within a minute of an order, also of one from another process. The gateway's log names a deletion
-    that hangs or fails with the step, and so it does with a deletion that waits
-    for brokers and browser hosts to confirm.
+    Each deletion has a turn of one minute in a round. One that hangs is stopped then, and goes behind the others the
+    next time, so it doesn't hold them up. A new one begins at the end of that queue, so new ones don't hold up the
+    older either. One that fails is tried again after pauses that grow up to 5 minutes, and the others go on
+    meanwhile. The job begins within a minute of an order, also of one from another process. The gateway's log names a
+    deletion that hangs or fails with the step, and so it does with a deletion that waits for brokers and browser
+    hosts to confirm.
     **Today no deletion gets past its grace period:** the gateway holds each one before the first of these steps and says so once
     in its log, because parts that a deletion needs aren't built yet ([#138](https://github.com/viakelso/kelso/issues/138)). Such a
     workspace stays closed, and can't be restored any more: a restore goes by the grace period alone. The steps after it are:
@@ -393,10 +396,12 @@ can't, so a pool's store doesn't open with it.
        after the deletion began.
     6. **What people keep themselves:** a broker that people run takes no order to destroy, because a gateway that was taken over
        could use one, so nothing waits for it and whoever runs it deletes the credentials there. Browser profiles on a
-       [browser host](38-browser-sessions.md) of the workspace's own hold the deletion up, and it names the host, until it is
-       recorded that the host is gone for good. Such a host takes the order to delete them and confirms it
-       ([38, annex](38-browser-host.md#setting-up), The end of a workspace); the deletion doesn't give it yet.
-       The record then says of the credentials what kelso knows: `destroyed`, with the time, when pools confirmed all of them;
+       [browser host](38-browser-sessions.md) of the workspace's own are different: every such host gets the order to delete them
+       and confirms it ([38, annex](38-browser-host.md#setting-up), The end of a workspace). The order goes out before the one to
+       the pool, so that neither keeps the other's credentials when it is away. A host that is away holds the deletion up, and the
+       gateway's log names it, until it confirms or somebody says that it doesn't come back.
+       The record then says of the credentials what kelso knows: `destroyed`, with the time, when pools and browser hosts
+       confirmed all of them;
        `not_confirmed`, without a time, when somebody else had some, when the operator settled a store or gave up a pool that had
        one, or when a browser host is gone with its profiles; `none` when nobody had any. The home workspace's log has an entry
        with that word and with how many connections had their authorization ended at the service: none yet.

@@ -372,7 +372,7 @@ export function accessLimitRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, 
     const l = wanted(c.body);
     const reaches = l.idle_max_s > 0 && l.idle_max_s < 10 * 86400 && longer(pw.limits.idle_max_s, l.idle_max_s);
     const access: S["AccessEnd"] = { ends_at: new Date(Date.now() + 7 * 86400e3).toISOString(), unless_used: true, soon: true, until_ended: false, limited_by: "workspace", idle_limit_s: l.idle_max_s };
-    return { loosens: loosens(l), own: reaches ? [{ holder: "agt_quarterlyquarterlyquarterl", name: "quarterly", access }] : [], others: reaches ? [{ user: other(), count: 2 }] : [] } satisfies S["AccessLimitsPreview"];
+    return { loosens: loosens(l), own: reaches ? [{ holder: "agt_quarterlyquarterlyquarterl", name: "quarterly", access }] : [], others: reaches ? [{ user: other(), count: 2 }] : [], workspace_agents: 0 } satisfies S["AccessLimitsPreview"];
   });
   route("PUT", "/v1/admin/settings/access-limits", {}, async (c) => {
     const l = wanted(c.body);

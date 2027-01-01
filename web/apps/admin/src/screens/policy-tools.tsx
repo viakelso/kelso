@@ -86,13 +86,14 @@ export function Explain({ api, labels, apps, draft }: { api: Api; labels: string
       <ErrorAlert error={ops.error} />
       <fieldset className="flex flex-col gap-3 rounded-md border p-3">
         <legend className="px-1 text-sm font-medium">Caller</legend>
-        <p className="text-xs text-muted-foreground">Empty fields are yours. A consented app calls as its user (kind user, with the app); an app&apos;s agents are kind agent, with the app.</p>
+        <p className="text-xs text-muted-foreground">Empty fields are yours. A consented app calls as its user (kind user, with the app); an app&apos;s agents are kind agent, with the app. An agent of the workspace has no role and no app.</p>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Kind" htmlFor="explain-kind">
             <Select id="explain-kind" value={who.kind} onChange={(e) => setWho({ ...who, kind: e.target.value as WhatIf["kind"] })}>
               <option value="">As me</option>
               <option value="user">user</option>
               <option value="agent">agent</option>
+              <option value="workspace">agent of the workspace</option>
               <option value="device">device</option>
               <option value="service">service</option>
             </Select>
@@ -106,7 +107,7 @@ export function Explain({ api, labels, apps, draft }: { api: Api; labels: string
             </Select>
           </Field>
           <Field label="Through app" htmlFor="explain-app">
-            <Select id="explain-app" value={who.app} onChange={(e) => setWho({ ...who, app: e.target.value })}>
+            <Select id="explain-app" value={who.kind === "workspace" ? "" : who.app} disabled={who.kind === "workspace"} onChange={(e) => setWho({ ...who, app: e.target.value })}>
               <option value="">No app</option>
               {apps.map((a) => (
                 <option key={a.id} value={a.id}>

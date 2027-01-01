@@ -27,11 +27,12 @@ SELECT id, scope, owner_user_id, status FROM connections
 WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: MemberListConnectionMembers :many
--- The members of a connection: users (principal_id, with the user's status) and roles (role_id, with the role's
--- name).
-SELECT m.principal_id, u.status AS user_status, r.name AS role_name
+-- The members of a connection: users (principal_id, with the user's status), agents of the workspace (principal_id, with the
+-- agent's status) and roles (role_id, with the role's name).
+SELECT m.principal_id, u.status AS user_status, a.status AS agent_status, r.name AS role_name
 FROM connection_members m LEFT JOIN roles r ON r.workspace_id = m.workspace_id AND r.id = m.role_id
      LEFT JOIN users u ON u.workspace_id = m.workspace_id AND u.id = m.principal_id
+     LEFT JOIN agents a ON a.workspace_id = m.workspace_id AND a.id = m.principal_id
 WHERE m.workspace_id = @workspace_id AND m.connection_id = @connection_id
 ORDER BY m.principal_id, r.name;
 
@@ -45,6 +46,11 @@ VALUES (@workspace_id, @id, @connection_id, @principal_id, 'read_write');
 -- name: MemberActiveUsers :many
 -- The ids among @ids of users that are active members of the workspace.
 SELECT id FROM users WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) AND status = 'active';
+
+-- name: MemberActiveAgents :many
+-- The ids among @ids of active agents that belong to the workspace itself.
+SELECT id FROM agents WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) AND status = 'active'
+  AND owner_user_id IS NULL AND parent_id = @workspace_id;
 
 -- name: MemberAlone :one
 -- Whether the user is the workspace's only active member.

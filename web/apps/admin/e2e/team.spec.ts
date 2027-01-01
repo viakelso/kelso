@@ -547,6 +547,131 @@ test("who may use a shared connection: narrowing needs no step-up, widening does
   ]);
 });
 
+const nightly = "agt_nightlynightlynightlynight";
+
+test("an owner makes an agent of the workspace, sees which rules about roles hold for it, changes what it reaches and ends it", async ({ signedIn: page, mockLog }) => {
+  await team(page, { roleRule: "no-merge-for-members" });
+  await go(page, "/team");
+  await page.getByRole("navigation", { name: "Team" }).getByRole("link", { name: "Agents of the workspace" }).click();
+  await expect(page.getByText("The workspace has no agents of its own.")).toBeVisible();
+  const make = page.getByTestId("make-workspace-agent");
+  await make.getByLabel("Agent name").fill("nightly");
+  // Without a choice of connections nothing can be made, and the page says nothing of rules yet.
+  const button = make.getByRole("button", { name: "Make it with passkey" });
+  await expect(button).toBeDisabled();
+  await expect(page.getByTestId("held-role-rules")).toHaveCount(0);
+  await make.getByRole("checkbox", { name: "work-github", exact: true }).check();
+  await make.getByRole("checkbox", { name: "Read only: work-github" }).check();
+  await expect(make.getByTestId("held-role-rules")).toContainText("no-merge-for-members (refuses) on work-github");
+  await axe(page, "agents of the workspace, making one");
+  await button.click();
+  await confirmStepUp(page, "Make an agent of the workspace");
+  const issued = page.getByTestId("agent-login");
+  await expect(issued).toContainText("This is shown once");
+  await expect(issued).toContainText("work-github (read only)");
+  await issued.getByRole("button", { name: "Done" }).click();
+  const card = page.getByTestId("workspace-agent");
+  await expect(card).toContainText("work-github (read only)");
+  await expect(page.getByTestId("held-role-rules").first()).toContainText("for nightly");
+  await axe(page, "agents of the workspace");
+
+  await card.getByRole("button", { name: "Connections of nightly" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connections of nightly" });
+  await expect(dialog.getByRole("checkbox", { name: "Read only: work-github" })).toBeChecked();
+  await dialog.getByRole("radio", { name: /Every shared connection/ }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await confirmStepUp(page, "Give an agent more connections or rights");
+  await expect(card).toContainText("every shared one, also those made later");
+
+  // Taking away asks for no passkey: a second step-up would stand in front of the card.
+  await card.getByRole("button", { name: "Connections of nightly" }).click();
+  await dialog.getByRole("radio", { name: "Only these" }).check();
+  await dialog.getByRole("checkbox", { name: "work-github", exact: true }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card).not.toContainText("every shared one");
+
+  await card.getByRole("button", { name: "New key for nightly" }).click();
+  await page.getByRole("dialog", { name: "A new key for nightly?" }).getByRole("button", { name: "Take the old key away" }).click();
+  await confirmStepUp(page, "Give an agent a new key");
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await expect(card).toContainText("waits for its new key");
+
+  await card.getByRole("button", { name: "End nightly" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "End agent" }).click();
+  await expect(card).toHaveCount(0);
+
+  const { log } = await mockLog();
+  const sent = log.filter((x) => x.path.startsWith("/v1/admin/agents") && x.method !== "GET" && !x.path.endsWith("/rules") && x.status < 300).map((x) => [x.method, x.requestBody ? (JSON.parse(x.requestBody) as unknown) : undefined]);
+  expect(sent).toHaveLength(5);
+  expect(sent[0]![1]).toMatchObject({ name: "nightly", connections: [github], may: { [github]: ["read"] } });
+  expect(sent[1]![1]).toEqual({ every_shared: true });
+});
+
+test("an agent of the workspace whose access has ended comes back with a new key", async ({ signedIn: page }) => {
+  await team(page, { agent: "quarterly", agentEnded: true, roleRule: "members-only", roleOutcome: "allow" });
+  await go(page, "/team/agents");
+  const card = page.getByTestId("workspace-agent");
+  await expect(card).toContainText("A new key brings it back.");
+  await expect(page.getByTestId("held-role-rules").first()).toContainText("they open nothing for agents of the workspace");
+  await card.getByRole("button", { name: "New key for quarterly" }).click();
+  const dialog = page.getByRole("dialog", { name: "A new key for quarterly?" });
+  await expect(dialog).toContainText("the same connections and rights");
+  await dialog.getByRole("button", { name: "Bring it back" }).click();
+  await confirmStepUp(page, "Give an agent a new key");
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await expect(card).toContainText("waits for its new key");
+});
+
+test("somebody alone in a workspace sees nothing of its own agents, unless there are some", async ({ signedIn: page }) => {
+  await team(page, { alone: true });
+  await page.reload();
+  await go(page, "/connect");
+  await expect(page.getByLabel("Agent name")).toBeVisible();
+  await expect(page.getByTestId("outlasts-hint")).toHaveCount(0);
+  await go(page, "/team");
+  const tabs = page.getByRole("navigation", { name: "Team" });
+  await expect(tabs.getByRole("link", { name: "Invites" })).toBeVisible();
+  await expect(tabs.getByRole("link", { name: "Agents of the workspace" })).toHaveCount(0);
+  await team(page, { agent: "nightly" });
+  await page.reload();
+  await expect(tabs.getByRole("link", { name: "Agents of the workspace" })).toBeVisible();
+});
+
+test("whoever makes an own agent beside colleagues reads what outlasts a person", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  const hint = page.getByTestId("outlasts-hint");
+  await expect(hint.getByRole("link", { name: "Agents of the workspace" })).toBeVisible();
+  // A member can't make one, so the page names who can.
+  await team(page, { viewer: "member", agent: "nightly" });
+  await page.reload();
+  await expect(hint).toContainText("an owner or admin does that");
+  await expect(hint.getByRole("link")).toHaveCount(0);
+  await go(page, "/team/agents");
+  await expect(page.getByText("Owners and admins look after these agents.")).toBeVisible();
+  await expect(page.getByTestId("workspace-agent")).toHaveCount(0);
+});
+
+test("a list of who may use a connection names agents of the workspace, and says which one it leaves out", async ({ signedIn: page, mockLog }) => {
+  await team(page, { agent: "nightly" });
+  await go(page, `/connections/${github}/members`);
+  const form = page.getByTestId("members-form");
+  await form.getByRole("radio", { name: /Only the people chosen/ }).check();
+  await form.getByRole("checkbox", { name: /Owner/ }).check();
+  await expect(form.getByTestId("members-cut")).toContainText("nightly was given this connection");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  await form.getByRole("checkbox", { name: "nightly" }).check();
+  await expect(form.getByTestId("members-cut")).toHaveCount(0);
+  await axe(page, "connection members with an agent");
+  await form.getByRole("button", { name: "Save" }).click();
+  await confirmStepUp(page, /Change who may use/);
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  const { log } = await mockLog();
+  const puts = log.filter((x) => x.method === "PUT" && x.path.endsWith("/members"));
+  expect(puts.map((x) => (JSON.parse(x.requestBody) as { agents: string[] }).agents)).toEqual([[], [nightly]]);
+});
+
 test("a connection shared with others is marked for an owner, not offered to their agents, and hidden from a member", async ({ signedIn: page }) => {
   await team(page, { onlyBobs: github });
   await go(page, "/connections");

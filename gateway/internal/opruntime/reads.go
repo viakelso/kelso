@@ -394,7 +394,7 @@ func (rd *reader) failedWith(ro *manifest.Op, layer string, err error) {
 	}
 	var ke *kelso.Error
 	if errors.As(err, &ke) && (ke.Code == problem.BrokerUpgradeNeeded || ke.Code == problem.WithheldByFilter || ke.Code == problem.ProviderRule ||
-		ke.Code == problem.PolicyDenied && ke.Detail == errWriteReadDenied ||
+		ke.Code == problem.PolicyDenied && (ke.Detail == errWriteReadDenied || ke.Rule == core.RuleMay) ||
 		ke.Code == problem.BrokerRefused && ke.Detail == errReadRouteRefused) {
 		f.final = ke
 	}
@@ -581,11 +581,21 @@ func (rd *reader) authorize(ctx context.Context, ro manifest.Op, input json.RawM
 			return ctx, err
 		}
 	}
+	if con := rd.conn.Ref.ID; rd.purpose == PurposeLookup && rd.op.Kind == manifest.KindWrite && p.Constraints.LeavesOut(con, rd.op.Categories()) == "" {
+		// A login that may make this write and not read here still has to say what it writes to. It learns whether that exists,
+		// and nothing else the lookup answers.
+		p.Constraints = p.Constraints.WithRead(con)
+	}
 	err = rd.rt.cfg.Authorize.AuthorizeRead(ctx, p, rd.conn.Ref.ID, ro.ID, ro.Version, input)
 	if err == nil {
 		return ctx, nil
 	}
 	ke := asError(err)
+	if rd.write != nil && ke.Rule == core.RuleMay { // the caller's own limit, so it may be told what would help
+		return ctx, rd.refuseWith(ctx, &ro, reasonPolicy, ke.Code, ke.Rule, &kelso.Error{Code: problem.PolicyDenied, Rule: core.RuleMay,
+			Layer: ke.Layer, Detail: core.RuleMay + ": this change also reads something else on the connection (" + ro.ID +
+				"), and this login has no right to read there"})
+	}
 	return ctx, rd.refuseWith(ctx, &ro, reasonPolicy, ke.Code, ke.Rule, kelso.New(problem.PolicyDenied, "declared read"))
 }
 
@@ -968,9 +978,10 @@ func (rd *reader) exec(ctx context.Context, ro manifest.Op, a readAction) error 
 	a.ex.ExecId, a.ex.Grant = string(rd.call)+".r"+hex.EncodeToString(gid[:6]), signed
 	a.ex.DeadlineUnixMs = now.Add(cfg.Timeout).UnixMilli()
 	xctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	res, err := cfg.Router.Execute(xctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: a.ex, Body: a.body})
+	req := core.ExecRequest{Workspace: wsp, Broker: brk, Exec: a.ex, Body: a.body, Slots: serverSlots(rd.m, a.ex.GetMcp().GetServer())}
+	res, err := cfg.Router.Execute(xctx, req)
 	cancel()
-	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer}
+	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer, slots: answerSlots(req, res.Result)}
 	sent := int64(1)
 	switch {
 	case err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
@@ -1038,7 +1049,8 @@ type readOutcome struct {
 	consumer string
 	status   string // ok, failed, unknown
 	http     int
-	refusal  string // the broker's code
+	refusal  string   // the broker's code
+	slots    []string // the credential slots that the answer may have come by, none without one
 }
 
 // refuse audits a declared read the runtime refused before sending and returns err.
@@ -1083,6 +1095,9 @@ func (rd *reader) audit(ctx context.Context, ro manifest.Op, out readOutcome, er
 		}
 		f["result"] = map[string]any{"status": out.status, "http": out.http}
 		audit.AddExecution(f, out.consumer, out.openings)
+		if len(out.slots) > 0 {
+			audit.AddSlots(f, core.CameBy("", "", out.slots...).Slots)
+		}
 	}
 	if err != nil {
 		r := map[string]any{"code": string(kelso.CodeOf(err)), "step": "read"}
@@ -1116,6 +1131,9 @@ func (rd *reader) entry(ctx context.Context, kind core.AuditKind, event string, 
 	}
 	if ro != nil {
 		f["op"] = manifest.OpRef(*ro)
+		if byTool, _ := rd.m.ByTool(*ro, string(rd.p.Use()), rd.rt.cfg.Clock.Now()); byTool {
+			audit.AddSlots(f, toolSlots(rd.m, *ro))
+		}
 	}
 	if rd.source != nil {
 		f["actor"] = "system"

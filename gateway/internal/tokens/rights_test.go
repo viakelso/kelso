@@ -173,13 +173,11 @@ func TestRightsThatAreRefused(t *testing.T) {
 	dev, _, dp := e.device("ops:read ops:write")
 	a, ak := e.agent(dp, "a")
 	for name, c := range map[string]struct{ connections, may, want string }{
-		"without a list":           {``, `{"work":["read"]}`, "may: name the connections in connections too"},
-		"outside the list":         {`["work"]`, `{"mail":["read"]}`, "may: it names a connection that connections doesn't"},
-		"twice, by name and id":    {`["work"]`, `{"work":["read"],"` + work + `":["read"]}`, "may: it names a connection twice"},
-		"nothing":                  {`["work"]`, `{"work":[]}`, "may: name at least one category"},
-		"a category nobody knows":  {`["work"]`, `{"work":["read","delete"]}`, "may: the categories are read, write, outward, high_risk"},
-		"changing without reading": {`["work"]`, `{"work":["write"]}`, "isn't possible today"},
-		"sending without reading":  {`["work"]`, `{"work":["write","outward"]}`, "add read"},
+		"without a list":          {``, `{"work":["read"]}`, "may: name the connections in connections too"},
+		"outside the list":        {`["work"]`, `{"mail":["read"]}`, "may: it names a connection that connections doesn't"},
+		"twice, by name and id":   {`["work"]`, `{"work":["read"],"` + work + `":["read"]}`, "may: it names a connection twice"},
+		"nothing":                 {`["work"]`, `{"work":[]}`, "may: name at least one category"},
+		"a category nobody knows": {`["work"]`, `{"work":["read","delete"]}`, "may: the categories are read, write, outward, high_risk"},
 	} {
 		cons := `{"may":` + c.may + `}`
 		if c.connections != "" {
@@ -196,6 +194,11 @@ func TestRightsThatAreRefused(t *testing.T) {
 			!strings.Contains(err.Error(), c.want) {
 			t.Errorf("login, %s: %v", name, err)
 		}
+	}
+	// Changing things without reading can be meant.
+	writer := e.mustExchange(dev.AccessToken, a, ak, exch{constraints: `{"connections":["work"],"may":{"work":["outward","write"]}}`})
+	if got := e.mustVerify(writer.AccessToken, ak).Constraints.May; !sameRights(got, map[string][]string{work: {"write", "outward"}}) {
+		t.Errorf("a login that changes things without reading may do %v", got)
 	}
 	// An agent that may only read there lends no more.
 	reader := e.mustExchange(dev.AccessToken, a, ak, exch{constraints: `{"connections":["work"],"may":{"work":["read"]}}`})

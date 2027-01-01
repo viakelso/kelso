@@ -47,7 +47,7 @@ func (mailFilters) FilterConnection(context.Context, core.Principal, core.OpDef)
 // The metadata read of a mail attachment download (google.message.get) is refused with withheld_by_filter when the
 // message is an auth_mail item, before any file step; other messages pass.
 func TestRefuseFilteredItem(t *testing.T) {
-	p, err := pipeline.New(pipeline.Config{Catalog: mailCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
+	p, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: mailCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
 		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), FieldMaps: mailMap{t}, Filters: mailFilters{},
 		Audit: &fakes.AuditLog{},
 		Tx:    func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
@@ -86,7 +86,7 @@ func (markedFilters) FilterConnection(context.Context, core.Principal, core.OpDe
 
 // Where sensitive text is let through, the attachment of a sign-in mail is no longer refused for being one.
 func TestSignInMailAttachmentLetThrough(t *testing.T) {
-	p, err := pipeline.New(pipeline.Config{Catalog: mailCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
+	p, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: mailCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
 		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), FieldMaps: mailMap{t}, Filters: markedFilters{}, Audit: &fakes.AuditLog{},
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
 	if err != nil {
@@ -110,7 +110,7 @@ func (brokenMap) FieldMap(context.Context, core.WorkspaceID, core.OpDef) (*manif
 
 // A field map that doesn't load refuses the metadata read: without the item map nothing would be classed auth_mail.
 func TestRefuseFilteredItemFailsClosed(t *testing.T) {
-	p, err := pipeline.New(pipeline.Config{Catalog: mailCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
+	p, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: mailCatalog{}, Runtime: stubRuntime{}, Policy: &fakes.PolicyEngine{},
 		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), FieldMaps: brokenMap{}, Filters: mailFilters{},
 		Audit: &fakes.AuditLog{},
 		Tx:    func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})
