@@ -1662,9 +1662,16 @@ allow is refused with that state's code:
   suspended or deleted itself, and can't end the grace period of a deletion that the operator ordered too.
 - **Adding a user** makes a member without an account and with the role `member`. Who added or removed them, the app and its
   key, is in the workspace's log. An app can add users while the workspace is being created.
-- **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving) and destroys the credentials of
-  their personal connections. Removing them again repeats the destruction. The same `external_id` later makes a new
-  user, with a new `usr_…` id and without the old one's connections, approvals or tokens.
+  A workspace has at most 1000 users who weren't removed, its setting `users_per_workspace`; one more is refused with
+  `limit_exceeded`. Nobody can change that number for a managed workspace yet. It will be the operator's setting, because
+  the app's key must not lift a limit.
+- **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving), which stops their personal connections, and
+  destroys the credentials of those. The destruction isn't built yet. Until it is, removing them again changes nothing and answers the one
+  removed last; afterwards it repeats the destruction. The same `external_id` later makes a new
+  user, with a new `usr_…` id and without the old one's connections, approvals or tokens. So a removal whose answer was lost is
+  repeated before the name is added again.
+- **The product's names stay in the workspace.** kelso's logs outside it, the gateway's own and the home workspace's, name a request to
+  these routes by the route, with kelso's own ids and never with an `external_id`, whatever became of the request.
 
 ## API
 

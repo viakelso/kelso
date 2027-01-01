@@ -3,10 +3,14 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"path"
+	"slices"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 )
 
@@ -29,8 +33,40 @@ type callerKey struct {
 	app  string
 }
 
+// managingPaths are what the paths of the management routes begin with, and kelsoNames the parameters in them that are kelso's own
+// ids, by the prefix of those.
+var (
+	managingPaths = []string{"/v1/managed-workspaces", "/v1/managing-app"}
+	kelsoNames    = map[string]ids.Prefix{"ws": ids.PrefixWorkspace}
+)
+
+// logPath is a request's path as a log may keep it. A product's own names for its customers and their users may say something about a
+// person, and the home workspace's log outlives their workspace (37 Lifecycle). So of a management route it is the pattern, with
+// kelso's own ids alone filled in: a parameter that isn't known to be one stays as {name}.
+func (s *Server) logPath(p string) string {
+	clean := path.Clean(p)
+	i := slices.IndexFunc(managingPaths, func(m string) bool { return clean == m || strings.HasPrefix(clean, m+"/") })
+	if i < 0 {
+		return p
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		pattern, params, ok := s.routeOf(method, clean)
+		if !ok {
+			continue
+		}
+		_, out, _ := strings.Cut(pattern, " ")
+		for name, v := range params {
+			if prefix := kelsoNames[name]; prefix != "" && ids.Check(prefix, v) == nil {
+				out = strings.ReplaceAll(out, "{"+name+"}", v)
+			}
+		}
+		return out
+	}
+	return managingPaths[i] + "/…"
+}
+
 // auditRefusal appends a request.refused entry for err. p is the principal when one was authenticated. The entry goes to
-// the principal's workspace, or to the configured one without a principal, with the managing app if one was proven; it names the method, the route path (never the
+// the principal's workspace, or to the configured one without a principal, with the managing app if one was proven; it names the method, the path (logPath, never the
 // query), the client address and the problem code; nothing of the credentials or the body.
 func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 	if s.cfg.Refusals == nil {
@@ -59,7 +95,7 @@ func (s *Server) auditRefusal(r *http.Request, p *core.Principal, err error) {
 	}
 	f := map[string]any{"refusal": map[string]any{"code": string(code), "step": "authenticate"}, "method": r.Method}
 	if r.URL != nil {
-		f["path"] = r.URL.Path
+		f["path"] = s.logPath(r.URL.Path)
 	}
 	if ri.clientAddr.IsValid() {
 		f["client_addr"] = ri.clientAddr.String()

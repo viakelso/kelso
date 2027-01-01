@@ -53,13 +53,23 @@ func (s *Service) External(ctx context.Context, wsp core.WorkspaceID, external s
 	return out, internal(err)
 }
 
-// RemoveExternal runs the leave procedure for a user. Somebody who is gone already stays as they are.
-func (s *Service) RemoveExternal(ctx context.Context, wsp core.WorkspaceID, by core.ManagingCaller, id core.UserID) error {
-	_, err := s.leave(ctx, core.Principal{Workspace: wsp}, id, leaving{removal: true, app: &by})
-	if kelso.CodeOf(err) == problem.NotFound {
-		return nil
+// RemoveExternal runs the leave procedure for a user and answers the one it was for, whoever has the name by then. Somebody who is
+// gone already stays as they are.
+func (s *Service) RemoveExternal(ctx context.Context, wsp core.WorkspaceID, by core.ManagingCaller, u core.ExternalUser) (core.ExternalUser, error) {
+	if _, err := s.leave(ctx, core.Principal{Workspace: wsp}, u.ID, leaving{removal: true, app: &by}); err != nil && kelso.CodeOf(err) != problem.NotFound {
+		return core.ExternalUser{}, err
 	}
-	return err
+	err := s.tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.TeamGetUser(ctx, string(wsp), string(u.ID))
+		if err == nil && len(rows) != 1 {
+			err = kelso.New(problem.UserUnknown, "")
+		}
+		if err == nil {
+			u.Disabled, u.Removed = rows[0].Status == core.UserDisabled, rows[0].LeftAt
+		}
+		return err
+	})
+	return u, internal(err)
 }
 
 func externalUser(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, external string) (core.ExternalUser, error) {

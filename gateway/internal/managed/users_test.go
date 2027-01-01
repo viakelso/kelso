@@ -1,15 +1,18 @@
 package managed_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/team"
 )
 
@@ -161,5 +164,113 @@ func TestUserOfAnUnfinishedWorkspace(t *testing.T) {
 	m.fail = nil
 	if _, created, err := m.ws.AddUser(t.Context(), m.by, w.ID, "u"); err != nil || !created {
 		t.Fatal(created, err)
+	}
+}
+
+// people lets a test act right after the look and right after the removal.
+type people struct {
+	managed.People
+	looked, removed func()
+}
+
+func (p *people) External(ctx context.Context, wsp core.WorkspaceID, external string) (core.ExternalUser, error) {
+	u, err := p.People.External(ctx, wsp, external)
+	if p.looked != nil {
+		p.looked()
+	}
+	return u, err
+}
+
+func (p *people) RemoveExternal(ctx context.Context, wsp core.WorkspaceID, by core.ManagingCaller, u core.ExternalUser) (core.ExternalUser, error) {
+	out, err := p.People.RemoveExternal(ctx, wsp, by, u)
+	if p.removed != nil {
+		p.removed()
+	}
+	return out, err
+}
+
+// An app that is stopped after the first check removes nobody, and the answer is about the user who was removed, also when
+// another one has the name by then.
+func TestRemovalAfterAChange(t *testing.T) {
+	m, w := newPeople(t)
+	ctx := t.Context()
+	svc, err := team.New(team.Config{Store: m.st, Audit: &fakes.AuditLog{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &people{People: svc}
+	m.ws.UsePeople(p)
+	old, _, err := m.ws.AddUser(ctx, m.by, w.ID, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.looked = func() {
+		if _, err := m.reg.Stop(ctx, m.by.App); err != nil {
+			t.Error(err)
+		}
+	}
+	_, err = m.ws.RemoveUser(ctx, m.by, w.ID, "u")
+	refusal(t, "stopped meanwhile", err, problem.AppStopped, "")
+	p.looked = nil
+	if _, err := m.reg.Start(ctx, m.by.App); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := m.ws.User(ctx, m.by, w.ID, "u"); err != nil || u.ID != old.ID {
+		t.Fatalf("removed although the app was stopped: %+v %v", u, err)
+	}
+	p.removed = func() {
+		if _, created, err := m.ws.AddUser(ctx, m.by, w.ID, "u"); err != nil || !created {
+			t.Error(created, err)
+		}
+	}
+	if gone, err := m.ws.RemoveUser(ctx, m.by, w.ID, "u"); err != nil || gone.ID != old.ID || gone.Removed == nil || gone.ExternalID != "u" {
+		t.Errorf("answered %+v %v, want the one who was removed", gone, err)
+	}
+}
+
+// A name that another request takes between the look and the insert answers the user who has it.
+func TestUserAddedMeanwhile(t *testing.T) {
+	m, w := newPeople(t)
+	first, _, err := m.ws.AddUser(t.Context(), m.by, w.ID, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := storetest.RenameUser(t, m.db, string(w.ID), "first", "u")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if u, created, err := m.ws.AddUser(t.Context(), m.by, w.ID, "u"); err != nil || created || u.ID != first.ID {
+			t.Errorf("%+v %v %v, want %s", u, created, err, first.ID)
+		}
+	}()
+	for end := time.Now().Add(20 * time.Second); m.fix.Count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0; {
+		if time.Now().After(end) {
+			t.Error("the second one doesn't wait for the first")
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	commit()
+	<-done
+}
+
+// What the database refuses because a deletion went on since the check is told as that, and nobody is added or removed.
+func TestUserWhileTheWorkspaceIsClosed(t *testing.T) {
+	m, w := newPeople(t)
+	ctx := t.Context()
+	if _, _, err := m.ws.AddUser(ctx, m.by, w.ID, "u"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.CloseWorkspace(ctx, w.ID, 1, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := m.ws.AddUser(ctx, m.by, w.ID, "v")
+	refusal(t, "added before this side says so", err, problem.WorkspaceDeleting, "")
+	m.row(w.ID, "state = 'deleting', deleted_by = 'by_app'")
+	m.fix.Exec(`UPDATE workspace_fences SET state = 'sealed', sealed_at = now() WHERE workspace_id = $1`, string(w.ID))
+	_, err = m.ws.RemoveUser(ctx, m.by, w.ID, "u")
+	refusal(t, "removed while the rows go", err, problem.WorkspaceDeleting, "by_app")
+	if n := m.fix.Count(`SELECT count(*) FROM users WHERE workspace_id = $1 AND status = 'active'`, string(w.ID)); n != 1 {
+		t.Errorf("%d users, want 1", n)
 	}
 }

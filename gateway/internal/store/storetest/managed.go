@@ -81,6 +81,25 @@ func Manage(t testing.TB, db *testkit.DB, wsp, app string) {
 		policy_read, policy_write, policy_outward, policy_high_risk) VALUES ($1, $2, 'customer-' || $1, 'active', now(), now(), 'allow', 'allow', 'ask', 'ask')`, wsp, app)
 }
 
+// RenameUser gives a workspace's user another name of the app's, in a transaction that stays open until commit is called.
+func RenameUser(t testing.TB, db *testkit.DB, wsp, from, to string) (commit func()) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) }) // nothing to do after commit
+	if _, err := tx.Exec(ctx, `UPDATE users SET external_id = $3 WHERE workspace_id = $1 AND external_id = $2`, wsp, from, to); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := tx.Commit(ctx); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 // SetManaged changes the identity side's row of a managed workspace; set is what stands after SET.
 func SetManaged(t testing.TB, db *testkit.DB, wsp, set string) {
 	t.Helper()

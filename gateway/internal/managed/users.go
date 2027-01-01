@@ -9,6 +9,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/identitydb"
 )
 
@@ -16,7 +17,7 @@ import (
 type People interface {
 	AddExternal(ctx context.Context, wsp core.WorkspaceID, by core.ManagingCaller, external string) (u core.ExternalUser, created bool, err error)
 	External(ctx context.Context, wsp core.WorkspaceID, external string) (core.ExternalUser, error)
-	RemoveExternal(ctx context.Context, wsp core.WorkspaceID, by core.ManagingCaller, id core.UserID) error
+	RemoveExternal(ctx context.Context, wsp core.WorkspaceID, by core.ManagingCaller, u core.ExternalUser) (core.ExternalUser, error)
 }
 
 // within makes the live check and answers the history, when the workspace is the app's and in one of the states.
@@ -59,7 +60,20 @@ func (w *Workspaces) AddUser(ctx context.Context, by core.ManagingCaller, id cor
 	if err := w.make(ctx, id, string(by.App)); err != nil { // a creation that broke off has no place for a user yet
 		return u, false, err
 	}
-	return w.people.AddExternal(ctx, id, by, external)
+	u, created, err = w.people.AddExternal(ctx, id, by, external)
+	return u, created, w.deleting(ctx, by, id, err)
+}
+
+// deleting turns the database's refusal to write in a workspace that is being deleted into the app's: the deletion went on since the
+// live check.
+func (w *Workspaces) deleting(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, err error) error {
+	if !store.IsDeleting(err) {
+		return err
+	}
+	if _, now := w.within(ctx, by, id); kelso.CodeOf(now) == problem.WorkspaceDeleting || kelso.CodeOf(now) == problem.WorkspaceDeleted {
+		return now
+	}
+	return kelso.New(problem.WorkspaceDeleting, "") // this side hasn't got it yet
 }
 
 // User answers the user who is there under this name.
@@ -103,11 +117,8 @@ func (w *Workspaces) RemoveUser(ctx context.Context, by core.ManagingCaller, id 
 	if _, err := w.within(ctx, by, id, notDeleted...); err != nil {
 		return core.ExternalUser{}, err
 	}
-	if err := w.people.RemoveExternal(ctx, id, by, u.ID); err != nil {
-		return core.ExternalUser{}, err
-	}
-	u, _, err = w.user(ctx, by, id, external)
-	return u, err
+	u, err = w.people.RemoveExternal(ctx, id, by, u)
+	return u, w.deleting(ctx, by, id, err)
 }
 
 // MayReadOutcome checks that the app may look up what became of a request in the workspace, also when it is suspended or in

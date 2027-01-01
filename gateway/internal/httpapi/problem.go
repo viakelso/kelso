@@ -102,7 +102,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		p.ReachedService = (*gen.ProblemReachedService)(nonEmpty(string(callReached(r, problem.Code(p.Code)))))
 	}
 	if p.Code == gen.ErrorCode(problem.Internal) {
-		s.cfg.Log.ErrorContext(r.Context(), "internal error", "method", r.Method, "path", r.URL.Path, "err", err)
+		s.cfg.Log.ErrorContext(r.Context(), "internal error", "method", r.Method, "path", s.logPath(r.URL.Path), "err", err)
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/problem+json")
@@ -236,7 +236,7 @@ func (s *Server) oauthError(ctx context.Context, err error) (int, gen.OAuthError
 		if r.URL != nil {
 			path = r.URL.Path
 		}
-		s.cfg.Log.ErrorContext(ctx, "internal error", "method", r.Method, "path", path, "err", oe.Err)
+		s.cfg.Log.ErrorContext(ctx, "internal error", "method", r.Method, "path", s.logPath(path), "err", oe.Err)
 	}
 	if errors.Is(oe.Err, store.ErrBusy) {
 		info(ctx).header.Set("Retry-After", strconv.Itoa(int(core.BusyRetryAfter.Seconds())))

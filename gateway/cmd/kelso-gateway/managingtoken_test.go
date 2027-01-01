@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
 )
@@ -369,5 +370,57 @@ func TestRefusalsOfAManagingAppAreItsOwn(t *testing.T) {
 	}
 	if n := refused(id, "m1", "unauthenticated"); n != 0 {
 		t.Errorf("%d entries name an app that wasn't proven", n)
+	}
+}
+
+// The name an app gives a user stays in the user's workspace: no refusal and no error writes it into the home workspace's log or into
+// the gateway's own, which both outlive that workspace.
+func TestNamesOfAnAppsUsersAreInNoLog(t *testing.T) {
+	home, other, _ := newSides(t)
+	p, fix := newProduct(t, home), team.New(t, home.db)
+	wsp, tok, name := string(other.cfg.Workspace), p.token("m1"), "max.mustermann"
+	storetest.Manage(t, home.db, wsp, string(p.app.ID))
+	path := "/v1/managed-workspaces/" + wsp
+	entries := func(logged string) int {
+		return fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = $2
+			AND convert_from(content, 'UTF8')::jsonb->>'path' = $3`, string(home.cfg.Workspace), httpapi.EventRequestRefused, logged)
+	}
+	user, query := path+"/users/"+name, path+"/outcome?user="+name+"&external_id="+name
+
+	home.serve(httptest.NewRequest(http.MethodPut, gwOrigin+user, nil)).is(t, "no token", http.StatusUnauthorized, "unauthenticated")
+	home.serve(httptest.NewRequest(http.MethodGet, gwOrigin+query, nil)).is(t, "no token, in the query", http.StatusUnauthorized, "unauthenticated")
+	bare := p.signed(tok, http.MethodGet, user, "")
+	bare.Header.Set("DPoP", p.dpop.proof(t, http.MethodGet, gwOrigin+user, "", tok))
+	home.serve(bare).is(t, "no nonce", http.StatusUnauthorized, "use_dpop_nonce")
+	home.call(p.dpop, tok, http.MethodGet, user, "Kelso-Workspace", wsp).is(t, "another workspace named", http.StatusForbidden, "workspace_mismatch")
+	if _, err := p.reg.Stop(t.Context(), p.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.send(tok, http.MethodPut, user, "").is(t, "a stopped app", http.StatusForbidden, "app_stopped")
+	if _, err := p.reg.Start(t.Context(), p.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	fix.Exec(`ALTER TABLE users RENAME TO gone`)
+	p.send(tok, http.MethodPut, user, "").is(t, "an internal error", http.StatusInternalServerError, "internal")
+	fix.Exec(`ALTER TABLE gone RENAME TO users`)
+	if err := home.authn.DeliverAudit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := entries(path + "/users/{external_id}"); n < 3 {
+		t.Errorf("%d refusals in the log under the route's pattern", n)
+	}
+	if n := entries(path + "/outcome"); n != 1 {
+		t.Errorf("%d refusals in the log for the one with a query", n)
+	}
+	if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE position($1 in entry::text || convert_from(content, 'UTF8')) > 0`, name); n != 0 {
+		t.Errorf("the name is in %d entries", n)
+	}
+	out := home.logged.String()
+	if !strings.Contains(out, path+"/users/{external_id}") {
+		t.Errorf("the internal error isn't in the gateway's log: %s", out)
+	}
+	if strings.Contains(out, name) {
+		t.Errorf("the name is in the gateway's log: %s", out)
 	}
 }
