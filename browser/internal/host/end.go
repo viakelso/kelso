@@ -13,11 +13,22 @@ import (
 var endWait = 2 * time.Minute
 
 // deleteProfiles carries out DeleteProfiles (38 The end of a workspace): every browser ends, then the data of every
-// profile, also of one that the memory doesn't know, their wanted states and the journal go. Nothing starts meanwhile. It
-// answers only when it is done, and names what is left. One order at a time; another one does it all again.
-func (h *Host) deleteProfiles(d *v1.DeleteProfiles) {
+// profile, also of one that the memory doesn't know, their wanted states and the journal go. From its start to its answer
+// nothing starts and nothing is written to the memory or the journal: a wanted state that comes meanwhile, also one
+// that the gateway says again after a new connection, is answered without a browser and without being written down, or
+// the confirmation would leave a record. It answers only when it is done, names what is left, and only on c: an answer
+// on another connection could confirm another order with the same request id. One order at a time; another one does it
+// all again. An order whose connection ended before its turn came isn't begun; one that was begun goes on to its end.
+func (h *Host) deleteProfiles(c *conn, d *v1.DeleteProfiles) {
 	h.ending.Lock()
 	defer h.ending.Unlock()
+	h.mu.Lock()
+	gone := h.conn != c
+	h.mu.Unlock()
+	if gone {
+		return
+	}
+	h.freeze(true)
 	h.mu.Lock()
 	h.closing++
 	for _, p := range h.profiles {
@@ -31,9 +42,10 @@ func (h *Host) deleteProfiles(d *v1.DeleteProfiles) {
 		h.closing--
 		h.mu.Unlock()
 	}()
+	defer h.freeze(false) // before the end of closing, so that a browser that starts then can write its journal
 	ctx, cancel := context.WithTimeout(h.ctx, endWait)
 	defer cancel()
-	answer := &v1.ProfilesDeleted{RequestId: d.GetRequestId()}
+	answer := &v1.ProfilesDeleted{RequestId: d.GetRequestId(), WorkspaceId: d.GetWorkspaceId(), Deletion: d.GetDeletion()}
 	fail := func(part v1.ProfilesDeleted_Part, err error) {
 		h.cfg.Log.Error("the end of the workspace: something is left", "part", part.String(), "error", err)
 		answer.Failed = append(answer.Failed, part)
@@ -64,6 +76,9 @@ func (h *Host) deleteProfiles(d *v1.DeleteProfiles) {
 			h.held = nil
 			h.mu.Unlock()
 		}
+		if h.cleared != nil {
+			h.cleared()
+		}
 		if err := h.cfg.Journal.Delete(); err != nil {
 			fail(v1.ProfilesDeleted_PART_JOURNAL, err)
 		}
@@ -76,7 +91,22 @@ func (h *Host) deleteProfiles(d *v1.DeleteProfiles) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.say(&v1.HostFrame{Frame: &v1.HostFrame_ProfilesDeleted{ProfilesDeleted: answer}})
+	if h.conn == c {
+		h.say(&v1.HostFrame{Frame: &v1.HostFrame_ProfilesDeleted{ProfilesDeleted: answer}})
+	}
+}
+
+// freeze starts or ends the time in which nothing is written (write). It waits for a change under way to be written.
+// After it, the gateway is asked again whether it has the events, as a confirmation meanwhile was refused.
+func (h *Host) freeze(on bool) {
+	h.frozen.Lock()
+	h.deleting = on
+	h.frozen.Unlock()
+	if !on {
+		h.mu.Lock()
+		h.report()
+		h.mu.Unlock()
+	}
 }
 
 // gone returns once no browser is left, or an error when ctx ends before.

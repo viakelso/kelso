@@ -102,3 +102,101 @@ func TestAnEndThatLeavesData(t *testing.T) {
 		t.Errorf("left: %v, %v", records, lines)
 	}
 }
+
+// pause stops every end of the workspace once the memory is cleared, until the test lets it go on.
+func (w *wire) pause() (cleared <-chan struct{}, goOn func()) {
+	at, on := make(chan struct{}), make(chan struct{})
+	w.h.cleared = func() {
+		at <- struct{}{}
+		<-on
+	}
+	return at, func() { on <- struct{}{} }
+}
+
+// ended waits until no end of the workspace is under way.
+func (w *wire) ended() {
+	w.Helper()
+	for range 500 {
+		w.h.mu.Lock()
+		n := w.h.closing
+		w.h.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.Fatal("the end of the workspace never ends")
+}
+
+// order gives the order to delete the workspace's profiles, and doesn't wait.
+func (w *wire) order(request, deletion uint64) {
+	w.Helper()
+	w.tell(&v1.GatewayFrame{Frame: &v1.GatewayFrame_DeleteProfiles{DeleteProfiles: &v1.DeleteProfiles{RequestId: request,
+		WorkspaceId: "ws_test", Deletion: deletion}}})
+}
+
+// From the start of the end to its answer nothing is written: a running and a stopped wanted state, also after a new
+// connection, are answered without a browser and without a record, and an event is refused. The host takes them again
+// afterwards. The answer goes only to the connection that gave the order: it is gone, so nobody gets one.
+func TestNothingIsWrittenDuringTheEnd(t *testing.T) {
+	w := newWire(t, nil)
+	w.runs("prf_a", 1, "ses_a")
+	w.tell(want("prf_b", 1, ""))
+	w.reached("prf_b", 1, 0)
+	cleared, goOn := w.pause()
+	w.order(7, 3)
+	<-cleared
+
+	w.connect()
+	w.tell(want("prf_a", 2, "ses_a2"))
+	w.reached("prf_a", 2, v1.Failure_FAILURE_GONE)
+	w.tell(want("prf_b", 2, ""))
+	w.reached("prf_b", 2, 0)
+	if err := w.h.Report(&v1.Event{ProfileId: "prf_a"}); !errors.Is(err, errDeleting) {
+		t.Errorf("an event during the end: %v", err)
+	}
+	goOn()
+	w.ended()
+	if data, records, lines := w.left(); len(data)+len(records)+len(lines) != 0 || len(w.h.cfg.Memory.Events()) != 0 {
+		t.Errorf("left: %v, %v, %v, %v", data, records, lines, w.h.cfg.Memory.Events())
+	}
+	for {
+		select {
+		case f := <-w.c.out:
+			if f.GetProfilesDeleted() != nil {
+				t.Errorf("an answer on another connection: %v", f)
+			}
+			continue
+		default:
+		}
+		break
+	}
+	w.h.cleared = nil
+	w.runs("prf_c", 1, "ses_c")
+	if _, records, lines := w.left(); len(records) != 1 || len(lines) != 1 {
+		t.Errorf("after the end: %v, %v", records, lines)
+	}
+}
+
+// An order that waits behind another one isn't begun when its connection has ended meanwhile; the order on the new
+// connection, with the same request id, gets its own answer.
+func TestAnOrderWhoseConnectionEnded(t *testing.T) {
+	w := newWire(t, nil)
+	w.runs("prf_a", 1, "ses_a")
+	cleared, goOn := w.pause()
+	w.order(1, 3)
+	<-cleared
+	w.order(2, 4)
+	w.connect()
+	goOn()
+	w.ended()
+	begun := make(chan struct{}, 2)
+	w.h.cleared = func() { begun <- struct{}{} }
+	a := w.end(2)
+	if a.GetWorkspaceId() != "ws_test" || a.GetDeletion() != 3 || len(a.GetFailed()) != 0 {
+		t.Errorf("the answer %v", a)
+	}
+	if len(begun) != 1 {
+		t.Errorf("%d orders begun after the new connection", len(begun))
+	}
+}

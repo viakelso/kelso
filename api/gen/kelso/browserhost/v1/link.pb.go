@@ -1210,7 +1210,9 @@ func (x *Reached) GetFailure() Failure {
 // and does it all again when the order comes again.
 type DeleteProfiles struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Names the order on this connection; the answer carries it.
+	// Names the order on this connection; the answer carries it, and goes only to this connection. An order whose
+	// connection ended before the worker began it isn't begun; one that was begun goes on to its end, and the next order
+	// gets its own answer.
 	RequestId uint64 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// For the line that the worker keeps: the workspace and the number of its deletion.
 	WorkspaceId   string `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
@@ -1273,11 +1275,15 @@ func (x *DeleteProfiles) GetDeletion() uint64 {
 // ProfilesDeleted answers DeleteProfiles. Without failed, nothing of the workspace is left on the worker but its line.
 // Otherwise the parts in failed may still be there, and the gateway gives the order again.
 type ProfilesDeleted struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RequestId uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// With workspace_id and deletion, those of the order that it answers: the gateway takes only an answer whose three match
+	// what it asked, on the connection on which it asked.
+	RequestId uint64 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// How many profiles went: those the worker knew and those whose data it found.
 	Profiles      uint32                 `protobuf:"varint,2,opt,name=profiles,proto3" json:"profiles,omitempty"`
 	Failed        []ProfilesDeleted_Part `protobuf:"varint,3,rep,packed,name=failed,proto3,enum=kelso.browserhost.v1.ProfilesDeleted_Part" json:"failed,omitempty"`
+	WorkspaceId   string                 `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Deletion      uint64                 `protobuf:"varint,5,opt,name=deletion,proto3" json:"deletion,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1331,6 +1337,20 @@ func (x *ProfilesDeleted) GetFailed() []ProfilesDeleted_Part {
 		return x.Failed
 	}
 	return nil
+}
+
+func (x *ProfilesDeleted) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ProfilesDeleted) GetDeletion() uint64 {
+	if x != nil {
+		return x.Deletion
+	}
+	return 0
 }
 
 // Renew asks whether a browser may go on running, or a viewer go on watching, after a third of the lease (Settings), or of
@@ -3605,12 +3625,14 @@ const file_kelso_browserhost_v1_link_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x1a\n" +
-	"\bdeletion\x18\x03 \x01(\x04R\bdeletion\"\xf2\x01\n" +
+	"\bdeletion\x18\x03 \x01(\x04R\bdeletion\"\xb1\x02\n" +
 	"\x0fProfilesDeleted\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12\x1a\n" +
 	"\bprofiles\x18\x02 \x01(\rR\bprofiles\x12B\n" +
-	"\x06failed\x18\x03 \x03(\x0e2*.kelso.browserhost.v1.ProfilesDeleted.PartR\x06failed\"`\n" +
+	"\x06failed\x18\x03 \x03(\x0e2*.kelso.browserhost.v1.ProfilesDeleted.PartR\x06failed\x12!\n" +
+	"\fworkspace_id\x18\x04 \x01(\tR\vworkspaceId\x12\x1a\n" +
+	"\bdeletion\x18\x05 \x01(\x04R\bdeletion\"`\n" +
 	"\x04Part\x12\x14\n" +
 	"\x10PART_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fPART_BROWSER\x10\x01\x12\r\n" +

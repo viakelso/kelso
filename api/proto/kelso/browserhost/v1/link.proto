@@ -160,7 +160,9 @@ enum Failure {
 // workspace, the order, the time and how many profiles went. It answers with ProfilesDeleted, also when it had nothing,
 // and does it all again when the order comes again.
 message DeleteProfiles {
-  // Names the order on this connection; the answer carries it.
+  // Names the order on this connection; the answer carries it, and goes only to this connection. An order whose
+  // connection ended before the worker began it isn't begun; one that was begun goes on to its end, and the next order
+  // gets its own answer.
   uint64 request_id = 1;
   // For the line that the worker keeps: the workspace and the number of its deletion.
   string workspace_id = 2;
@@ -170,6 +172,8 @@ message DeleteProfiles {
 // ProfilesDeleted answers DeleteProfiles. Without failed, nothing of the workspace is left on the worker but its line.
 // Otherwise the parts in failed may still be there, and the gateway gives the order again.
 message ProfilesDeleted {
+  // With workspace_id and deletion, those of the order that it answers: the gateway takes only an answer whose three match
+  // what it asked, on the connection on which it asked.
   uint64 request_id = 1;
   // How many profiles went: those the worker knew and those whose data it found.
   uint32 profiles = 2;
@@ -182,6 +186,9 @@ message ProfilesDeleted {
     PART_RECORD = 3; // the wanted states
     PART_JOURNAL = 4;
   }
+
+  string workspace_id = 4;
+  uint64 deletion = 5;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

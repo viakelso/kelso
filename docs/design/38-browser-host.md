@@ -138,6 +138,15 @@ ended long ago: it is kept as long as the audit log, and that log goes with the 
 early, and disconnecting one profile leaves it as it is. The worker confirms (`ProfilesDeleted`) only when all of it is
 gone; otherwise it names what is left, and does it all again at the next order. A browser that doesn't end within 2
 minutes means no confirmation, and nothing is deleted. It answers the same way when it had nothing, or is asked again.
+From the start of an order to its answer the worker writes nothing to its memory or its journal: a wanted state that
+comes meanwhile, also one that the gateway says again after a new connection, is answered without a browser and without
+being written down, and an event is refused, or the confirmation would leave a record behind. The worker takes them
+again after the answer. Orders are carried out one after the other, and each belongs to its connection: one whose
+connection has ended before its turn came isn't begun, one under way goes on to its end, since the deletion is final, and
+its answer goes only to the connection that gave it, or to none. The answer names the request, the workspace and the
+number of the deletion, and the gateway takes it only when all three are those it asked for, on the connection on which
+it asked: request numbers are those of one gateway process, and another one may give the same. The next order gets its
+own answer.
 What stays is one line in the worker's own log: the workspace, the number of the deletion, the time and how many profiles
 went. No site, label, person or session. Lines the worker's log has from before name profiles and sessions by their ids,
 and nothing more. A worker that was given up for good ("doesn't come back") gets no order, and the deletion doesn't wait

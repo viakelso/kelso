@@ -80,6 +80,13 @@ func (s *Service) deleteHere(host, req string, deletion int64) {
 
 var errNoConnection = errors.New("browsers: no connection here")
 
+// order is an order of end that waits for its answer.
+type order struct {
+	on     *conn
+	asked  *v1.DeleteProfiles
+	answer chan *v1.ProfilesDeleted
+}
+
 // end sends the order to the host's connection, if it has one here, and waits for its answer.
 func (l *line) end(ctx context.Context, d *v1.DeleteProfiles) (*v1.ProfilesDeleted, error) {
 	answer := make(chan *v1.ProfilesDeleted, 1)
@@ -90,7 +97,7 @@ func (l *line) end(ctx context.Context, d *v1.DeleteProfiles) (*v1.ProfilesDelet
 	}
 	l.asked++
 	id := l.asked
-	l.ends[id] = answer
+	l.ends[id] = &order{on: l.conn, asked: d, answer: answer}
 	d.RequestId = id
 	l.sendLocked(&v1.GatewayFrame{Frame: &v1.GatewayFrame_DeleteProfiles{DeleteProfiles: d}})
 	l.mu.Unlock()
@@ -110,12 +117,16 @@ func (l *line) end(ctx context.Context, d *v1.DeleteProfiles) (*v1.ProfilesDelet
 	}
 }
 
-// ended takes the host's answer to an order of end.
-func (l *line) ended(a *v1.ProfilesDeleted) {
+// ended takes the host's answer to an order of end, if it came on the connection that was given the order and names its
+// workspace and deletion. Request ids are those of one gateway process and one connection: without the other two an
+// answer to an older order, given by another process or on an earlier connection, could confirm this one.
+func (l *line) ended(c *conn, a *v1.ProfilesDeleted) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if answer := l.ends[a.GetRequestId()]; answer != nil {
-		delete(l.ends, a.GetRequestId())
-		answer <- a
+	o := l.ends[a.GetRequestId()]
+	if o == nil || o.on != c || a.GetWorkspaceId() != o.asked.GetWorkspaceId() || a.GetDeletion() != o.asked.GetDeletion() {
+		return
 	}
+	delete(l.ends, a.GetRequestId())
+	o.answer <- a
 }
