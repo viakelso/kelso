@@ -98,6 +98,18 @@ export function Home() {
         </div>
       }
     >
+      {!owner ? (
+        <Card data-testid="home-connect">
+          <CardHeader>
+            <CardTitle>Connect your computer or an agent</CardTitle>
+            <CardDescription>Connect a CLI or agent to use the connections open to you. Team shows the people in your workspace.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            <Button asChild><Link to="/connect">Connect a CLI or agent</Link></Button>
+            <Button asChild variant="outline"><Link to="/team">Team</Link></Button>
+          </CardContent>
+        </Card>
+      ) : null}
       {steps?.steps.some((x) => x.id === "recovery") ? null : <RecoveryKeyPrompt lang={lang} />}
       <EndingSoon lang={lang} />
       <Ended lang={lang} />

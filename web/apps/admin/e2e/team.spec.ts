@@ -33,6 +33,19 @@ test("an owner sees the members with their roles, and the team pages are axe cle
   await axe(page, "connection access");
 });
 
+test("a new member finds Connect and Team from Home", async ({ signedIn: page }) => {
+  await team(page, { viewer: "member" });
+  await page.goto("/");
+  const start = page.getByTestId("home-connect");
+  await expect(start).toBeVisible();
+  await axe(page, "home for a new member");
+  await start.getByRole("link", { name: "Connect a CLI or agent", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Connect a CLI or agent", exact: true })).toBeVisible();
+  await go(page, "/");
+  await start.getByRole("link", { name: "Team", exact: true }).click();
+  await expect(page).toHaveURL(/\/team$/);
+});
+
 test("an invite link is shown once, carries the token in its fragment, and can be revoked", async ({ signedIn: page, mockLog }) => {
   await team(page, { twoPerson: "off" });
   await go(page, "/team/invites");
