@@ -9,6 +9,7 @@ import (
 	"net"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -577,4 +578,68 @@ func TestGitLabSealedEntryCannotTakeTheDefaultOAuthAuthorization(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+func TestGitLabUnavailableTokenMetadataLeavesTimeToStageUnknownRights(t *testing.T) {
+	w := stagedServerWorld(t, "gitlab", nil)
+	a := w.action(t, "cse_optional_metadata")
+	begin := stagedResult(t, w.stagingCall(a), "begun")
+	submit := sealInput(t, w.hostWorld, w.key, a, begin, w.token)
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	w.env.Inject(w.host, fakes.Fault{Path: "/personal_access_tokens/self", Status: 200, Started: started, Release: release})
+	ctx, cancel := context.WithTimeout(w.ctx, 4*time.Second)
+	defer cancel()
+	result, err := w.oauth.ExecStaging(ctx, stagingUnsigned(submit), submit)
+	if err != nil {
+		t.Fatalf("optional metadata prevented staging: %v", err)
+	}
+	select {
+	case <-started:
+	default:
+		t.Fatal("metadata request was never made")
+	}
+	if result.Status != "staged" || result.Account == nil || result.Account.NoScopes || len(result.Account.Scopes) != 0 {
+		t.Fatalf("metadata timeout invented or refused rights: %s", result)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("optional metadata consumed the whole submission deadline")
+	}
+}
+
+func TestGitLabAdmissionWithdrawnDuringOptionalMetadataStillRefusesStaging(t *testing.T) {
+	w := stagedServerWorld(t, "gitlab", nil)
+	a := w.action(t, "cse_optional_withdrawal")
+	begin := stagedResult(t, w.stagingCall(a), "begun")
+	submit := sealInput(t, w.hostWorld, w.key, a, begin, w.token)
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	w.env.Inject(w.host, fakes.Fault{Path: "/personal_access_tokens/self", Status: 200,
+		Body: `{"user_id":7001,"scopes":["api"],"active":true}`, Started: started, Release: release})
+	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+	defer cancel()
+	type answer struct {
+		result *brokerv1.StagingResult
+		err    error
+	}
+	done := make(chan answer, 1)
+	go func() { r, err := w.oauth.ExecStaging(ctx, stagingUnsigned(submit), submit); done <- answer{r, err} }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("metadata request did not start")
+	}
+	w.admission(t, nil)
+	unblock()
+	select {
+	case got := <-done:
+		must(t, got.err)
+		if got.result.Status != "retry" || got.result.Code != "destination_not_admitted" || got.result.Account != nil {
+			t.Fatalf("withdrawn admission was ignored: %s", got.result)
+		}
+	case <-ctx.Done():
+		t.Fatal("staging did not finish after withdrawal")
+	}
 }

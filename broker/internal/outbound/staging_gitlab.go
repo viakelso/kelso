@@ -22,13 +22,18 @@ func (o *Outbound) gitLabTokenFacts(ctx context.Context, req state.ProbeRequest,
 	// that same token unusable on older instances or invent classic scopes for a fine-grained token.
 	optional := req
 	optional.StagedInput = false
-	body, injected, err := o.probeSend(ctx, optional, http.MethodGet, target, nil, "")
-	defer clearAll(injected)
-	if server := o.tokenServer(req.Record.Connector, typedToken(req.Credential.Kind, req.Credential.Variant, req.Credential.Generation), target); server != nil {
-		if err := server.Check(ctx); err != nil {
-			return nil, time.Time{}, &state.ProbeFailure{Code: "destination_not_admitted", Class: "configuration", Sent: true}
-		}
+	budget := 5 * time.Second
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline)/2)
 	}
+	if budget <= 0 {
+		return nil, time.Time{}, nil
+	}
+	// Leave transport time for the unknown-rights fallback and the store's committing admission check.
+	metadata, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	body, injected, err := o.probeSend(metadata, optional, http.MethodGet, target, nil, "")
+	defer clearAll(injected)
 	if err != nil {
 		return nil, time.Time{}, nil
 	}

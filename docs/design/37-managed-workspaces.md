@@ -1061,7 +1061,9 @@ in the existing private `account.scopes`. Known scopes with neither API scope gi
 Ordinary pasted-token entry accepts identity with unknown rights: an unavailable/unreadable self endpoint or
 fine-grained rights outside the classic scope model keep that behavior. Empty scopes with `no_scopes: false`
 mean **rights unknown**, not no rights or an invented permission. The service and kelso's ceiling still decide
-each operation. The form explains that broader token rights remain usable outside kelso and are not reduced by
+each operation. The optional token-metadata request gets at most five seconds and half the remaining probe
+budget, so a slow endpoint leaves time to stage unknown rights. Current admission is still rechecked in the
+committing transaction. The form explains that broader token rights remain usable outside kelso and are not reduced by
 its ceiling; completed access shows verified rights or says they are unknown. Typed GitLab.com uses this same
 adapter with the host fixed to `gitlab.com`; its OAuth authorizations are unchanged.
 
