@@ -645,6 +645,73 @@ func TestAStreamsBufferIsNoDelivery(t *testing.T) {
 	})
 }
 
+// The time for which a prepared event is good can end while its delivery is being committed. The count then stands though nothing
+// went out; the event has to come all the same, counted once, even if that was its last delivery.
+func TestACountThatCommitsTooLateIsTakenBack(t *testing.T) {
+	const recheck = 300 * time.Millisecond
+	for name, read := range map[string]func(w *world, sub core.SubscriptionID) ([]string, error){
+		"stream": func(w *world, sub core.SubscriptionID) ([]string, error) {
+			s, err := w.q.Stream(w.ctx, w.appX, sub, "", false)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = s.Close() }()
+			ctx, cancel := context.WithTimeout(w.ctx, 10*time.Second)
+			defer cancel()
+			d, err := s.Next(ctx)
+			return rawStrings([]json.RawMessage{d.Event}), err
+		},
+		"long-poll": func(w *world, sub core.SubscriptionID) ([]string, error) {
+			p, err := w.q.Read(w.ctx, w.appX, sub, "", 10, 10*time.Second)
+			return rawStrings(p.Events), err
+		},
+	} {
+		for _, most := range []int{1, events.MaxDeliveries} {
+			t.Run(fmt.Sprintf("%s, limit of %d", name, most), func(t *testing.T) {
+				t.Parallel()
+				w := newWorld(t, func(cfg *events.QueueConfig) {
+					cfg.Recheck, cfg.AccessTimeout, cfg.Limits.MaxDeliveries = recheck, 20*time.Second, most
+				})
+				sub := w.create(w.appX, core.SubscriptionRequest{})
+				ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+				w.enqueue(sub.ID, ev)
+				storetest.SlowHandOut(t, w.db, 2*recheck)
+				got, err := read(w, sub.ID)
+				if id := fmtIDs(ev)[0]; err != nil || len(got) != 1 || !strings.Contains(got[0], id) {
+					t.Errorf("got %v, %v, want %s", got, err, id)
+				}
+				if n := w.sdb.Deliveries(w.wsp, string(ev.ID)); n != 1 {
+					t.Errorf("%d deliveries are counted, want 1", n)
+				}
+			})
+		}
+	}
+}
+
+// The same for a token that expires meanwhile: its reader gets nothing, and uses up nothing.
+func TestATokenThatExpiresDuringTheCommitGetsNothing(t *testing.T) {
+	w := newWorld(t, func(cfg *events.QueueConfig) {
+		cfg.Clock, cfg.Recheck, cfg.AccessTimeout = core.SystemClock{}, 10*time.Minute, time.Minute
+	})
+	sub := w.create(w.appX, core.SubscriptionRequest{})
+	ev := w.event(newSource(), "1", "v1", "a", core.TaintNone)
+	w.enqueue(sub.ID, ev)
+	storetest.SlowHandOut(t, w.db, 3*time.Second)
+	p := w.appX
+	p.TokenExpiresAt = time.Now().Add(2 * time.Second)
+	s, err := w.q.Stream(w.ctx, p, sub.ID, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if d, err := s.Next(w.ctx); kelso.CodeOf(err) != problem.Unauthenticated {
+		t.Errorf("%s, %v", d.Event, err)
+	}
+	if n := w.sdb.Deliveries(w.wsp, string(ev.ID)); n != 0 {
+		t.Errorf("%d deliveries are counted, want none", n)
+	}
+}
+
 // One reader has only prepared an event when another asks for it: the other gets it, and nothing is lost. With one delivery
 // allowed the first reader then has nothing to answer, whether it still could or not.
 func TestTwoReadersPrepareTheLastDelivery(t *testing.T) {
