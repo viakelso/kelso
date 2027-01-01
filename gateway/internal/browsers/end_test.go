@@ -134,3 +134,14 @@ func TestAnOldAnswerConfirmsNothing(t *testing.T) {
 		t.Errorf("confirmed %d profiles: %v", r.n, r.err)
 	}
 }
+
+// A context that ends while the order is being given is no answer either: the order may have gone out with the commit.
+func TestTheEndOfTheWorkspaceGivenUpWhileOrdering(t *testing.T) {
+	w := testWorld(t)
+	w.profile("shop")
+	gone, stop := context.WithCancel(w.ctx)
+	stop()
+	if _, err := w.s().DeleteProfiles(gone, w.host, 3); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("a context that ended: %v", err)
+	}
+}
