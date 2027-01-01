@@ -409,6 +409,8 @@ These are tested and release-blocking:
   callback URL and address, the scopes, where the client id and secret are, which token to paste, the broker host's
   commands, each with a copy button, and what the person sees once it worked. Links come from the admin bundle's
   copy of the guides, never from the gateway's string.
+  Before a new connection has an account, its tools panel explains a missing credential as setup still to do. It
+  reloads when the account appears and offers a retry; failures of an existing account and unrelated failures stay errors.
 - **Write-only secret fields:** they are never filled from a read. Their value is kept out of component state, URLs,
   drafts and storage. It is sealed with HPKE to the target broker's key in the browser, for the servers the form shows
   ([06](06-broker-protocol-and-grants.md#a-credential-is-for-one-destination)), cleared on submit, on unmount and when

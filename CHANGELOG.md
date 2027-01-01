@@ -53,6 +53,8 @@ This will be the first public release. **There is no upgrade path from an instal
   limited to certain operations needs those reads for them as well.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
+- A new connection's tools panel asks you to connect the account before listing its tools, instead of treating its
+  missing credential as a failed change. The list reloads when the account appears and can be retried in place.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
   asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
   and kelso sends no answer.
