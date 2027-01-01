@@ -536,6 +536,15 @@ broker's process, store or keys when OS users are separated. A kernel exploit wo
 hold high-value credentials should run tier-2 servers on a separate broker group
 ([06](06-broker-protocol-and-grants.md#tier-2-mcp-servers-next-to-the-broker)).
 
+### First-account permission choice
+
+The first-account form selects Full access as its visible initial draft only for an unset workspace. Saving it still
+requires the permission API's own passkey review. Existing settings remain unless the owner chooses a change; an
+unchanged choice causes no write or confirmation. The connection record's signature cannot authorize that policy
+change or a credential payload. Changing the choice discards a prepared connection review, and a failed create
+leaves a saved policy visible. The credential keeps its separate confirmation, including the receiving broker and
+slot. The page never makes an agent key or handles its login: pairing does that on the agent's machine.
+
 ### A signed-in browser
 
 ([38](38-browser-sessions.md), [ADR-0062](../adr/0062-browser-sessions.md)). An agent that may open a browser

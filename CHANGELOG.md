@@ -578,6 +578,10 @@ This will be the first public release. **There is no upgrade path from an instal
   `authorization_expired`, and the token endpoint names them beside `invalid_grant`: only signing in or connecting again
   helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
   nothing ends for lack of use.
+- An empty workspace with a broker leads from Home through its first account to pairing an agent. The permission
+  choice is on the connection form, with separate confirmations only for changes; a working account shows the pairing
+  and client commands with the agent's own config directory. Personal CLI sign-in remains optional.
+
 - An agent can pair from its own machine with `kelso agent pair`, without a personal CLI sign-in. Its default follows
   all of its person's own accounts, including later ones; workspace and other people's accounts need an explicit
   choice. The browser confirms its name, machine, key and reach with a passkey, and the CLI offers the shown setup
