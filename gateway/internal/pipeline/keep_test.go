@@ -665,6 +665,10 @@ func TestEndKeptDraft(t *testing.T) {
 			if e.Event != "call.completed" || rec["ended"] != true {
 				t.Fatalf("audit %+v", e)
 			}
+			// It looked for the draft under its own grant: after a withdrawal the broker serves no other op.
+			if slices.ContainsFunc(es, func(e core.AuditEntry) bool { return e.Event == opruntime.EventRead }) {
+				t.Error("another op read for the ending")
+			}
 			// Again (the record of a run that was cut off): it is gone.
 			_ = kept.Keep(ctx, nil, store.KeptPutParams{Op: "slack.draft.renew", Item: id, Input: in})
 			if res, err := w.p.End(ctx, rn); !res.Executed || !pipeline.Gone(err) || len(kept.ids()) != 0 {

@@ -282,11 +282,19 @@ type listed struct {
 // scheduled reads all of a conversation's scheduled messages of the account through the declared read
 // slack.draft.list, page by page.
 func scheduled(ctx kit.Ctx, channel string) ([]listed, error) {
+	return listAll(channel, func(in DraftListIn) (page kit.Page[ScheduledItem], err error) {
+		err = kit.ReadOp(ctx, DraftList.ID, in, &page)
+		return page, err
+	})
+}
+
+// listAll reads a conversation's scheduled messages with read, page by page.
+func listAll(channel string, read func(DraftListIn) (kit.Page[ScheduledItem], error)) ([]listed, error) {
 	var out []listed
 	cursor := ""
 	for {
-		var page kit.Page[ScheduledItem]
-		if err := kit.ReadOp(ctx, DraftList.ID, DraftListIn{Channel: channel, PageInput: kit.PageInput{Limit: 100, Cursor: cursor}}, &page); err != nil {
+		page, err := read(DraftListIn{Channel: channel, PageInput: kit.PageInput{Limit: 100, Cursor: cursor}})
+		if err != nil {
 			return nil, err
 		}
 		for _, it := range page.Items {
@@ -670,7 +678,8 @@ func discardDraft(ctx kit.Ctx, in DraftRenewIn) (Discarded, error) {
 			return Discarded{}, err
 		}
 	}
-	items, err := scheduled(ctx, in.Channel)
+	// Under this op's own grant: after a withdrawal the connection serves the end of a draft, and no read.
+	items, err := listAll(in.Channel, func(l DraftListIn) (kit.Page[ScheduledItem], error) { return DraftList.Run(ctx, l) })
 	if err != nil {
 		return Discarded{}, err
 	}

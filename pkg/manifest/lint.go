@@ -963,15 +963,18 @@ func (l *linter) opRawAnswersWith(p string, op Op) {
 // lintRawReads checks raw_reads: every route of a long read has it, it names only reads the op covers, and the routes
 // together name or cover all of them. Another read has it on a route where a raw request can return more than the op does, and
 // names itself among them, unless every read it names has the same route: those say what a request there returns, and the op
-// uses it only on its way. A missing one would let a raw request past a rule on what it returns.
+// uses it only on its way. A write has it only on a GET route, and so that it leaves itself out. A missing one would let a raw
+// request past a rule on what it returns.
 func (l *linter) lintRawReads(p string, op Op) {
 	named := map[string]bool{}
 	for j, rt := range op.Routes {
 		rp := fmt.Sprintf("%s.routes[%d].raw_reads", p, j)
 		switch {
 		case !op.LongRead && len(rt.RawReads) > 0:
-			if op.Kind != KindRead || !slices.Contains(rt.RawReads, op.ID) && !l.allHaveRoute(rt.RawReads, rt) {
-				l.add(rp, "op_raw_reads", "raw_reads are of a read, and name it too or only reads that have the same route")
+			read := op.Kind == KindRead
+			ok := read && slices.Contains(rt.RawReads, op.ID) || (read || rt.Method == "GET") && l.allHaveRoute(rt.RawReads, rt)
+			if !ok {
+				l.add(rp, "op_raw_reads", "raw_reads name the read itself too, or only reads that have the same route (on a write: a GET route)")
 			}
 			for _, id := range rt.RawReads {
 				if !slices.ContainsFunc(l.m.Ops, func(o Op) bool { return o.ID == id && o.Kind == KindRead }) {

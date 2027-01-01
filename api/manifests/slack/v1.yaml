@@ -26,6 +26,7 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.35.0 slack.draft.discard finds the draft itself instead of through slack.draft.list.
 #   1.34.1 A raw GET of auth.test counts as slack.auth.get alone again, not as slack.link.resolve too.
 #   1.34.0 Links (39 Finding a place): slack.link.resolve.
 #   1.33.0 rate_share: the connections of one app share its limits in each workspace, not across workspaces. The app is
@@ -80,7 +81,7 @@
 #   1.1.0  Item identities, users, common writes and the stream, as above.
 #   1.0.0  Conversations and messages: list, read, post.
 id: slack
-version: 1.34.1
+version: 1.35.0
 contract: 1
 title: "Slack"
 auth:
@@ -984,7 +985,8 @@ ops:
       - { method: POST, path: /chat.deleteScheduledMessage }
 
   # Ending a draft the gateway can renew no longer (keep.end above): it and any copy a renewal made are deleted. The
-  # keeper's alone, as renew is: its input is always kelso's record.
+  # keeper's alone, as renew is: its input is always kelso's record. It lists the conversation's scheduled messages itself,
+  # so that it works after a withdrawal too, when slack.draft.list is refused (40 Where it is decided).
   - id: slack.draft.discard
     version: 1
     kind: write
@@ -995,9 +997,9 @@ ops:
     idempotency: natural
     typed_only: true
     bind: [channel]
-    reads: [slack.draft.list]
     unkeep: slack.draft.renew
     routes:
+      - { method: GET, path: /chat.scheduledMessages.list, raw_reads: [slack.draft.list] }
       - { method: POST, path: /chat.deleteScheduledMessage }
 
 # Watch kinds (09 Watch specs, 23 Per connector). slack.message.created (connectors/slack, MessageCreated) polls a

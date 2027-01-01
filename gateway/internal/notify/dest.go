@@ -245,6 +245,8 @@ func (n Notification) Title() string {
 		return "kelso: can't renew a kept item; still trying"
 	case KindKeepReleased:
 		return "kelso: stopped keeping an item"
+	case KindKeepEnded:
+		return "kelso: deleted a kept item it may no longer renew"
 	case KindKeepLeft:
 		return "kelso: could not delete the drafts of a removed connection"
 	case KindEnding:
@@ -310,9 +312,24 @@ func (n Notification) Body() string {
 		}
 	case KindKeepFailing:
 		if k := n.Keep; k != nil {
+			at := ""
+			if !k.ActsAt.IsZero() {
+				at = " at " + k.ActsAt.UTC().Format(time.RFC3339)
+			}
+			if k.Withdrawn {
+				fmt.Fprintf(&b, "Connection %s may no longer be used for %s, so kelso tries to delete it at the service. That has failed "+
+					"%d times since %s (last: %s). kelso keeps trying; if it can't, the service ends the item by itself%s (a Slack draft "+
+					"posts). Delete it there.\n", k.Connection, keptName(k.Item), k.Attempts, k.Since.UTC().Format(time.RFC3339), k.Code, at)
+				break
+			}
 			fmt.Fprintf(&b, "%s of %s on connection %s has failed %d times since %s (last: %s). kelso keeps trying; "+
-				"if it can't, the service ends the item by itself (a Slack draft posts). Check the connection, or delete the item.\n",
-				k.Op, k.Item, k.Connection, k.Attempts, k.Since.UTC().Format(time.RFC3339), k.Code)
+				"if it can't, the service ends the item by itself%s (a Slack draft posts). Check the connection, or delete the item.\n",
+				k.Op, k.Item, k.Connection, k.Attempts, k.Since.UTC().Format(time.RFC3339), k.Code, at)
+		}
+	case KindKeepEnded:
+		if k := n.Keep; k != nil {
+			fmt.Fprintf(&b, "Connection %s may no longer be used for %s, so kelso deleted it at the service instead of renewing it. "+
+				"Nothing was posted.\n", k.Connection, keptName(k.Item))
 		}
 	case KindKeepReleased:
 		if k := n.Keep; k != nil {
@@ -345,6 +362,14 @@ func (n Notification) Body() string {
 		b.WriteString(n.Link)
 	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// keptName names a kept item by its id at the service; a tentative one has none yet.
+func keptName(item string) string {
+	if item == "" {
+		return "a draft whose id kelso never learned"
+	}
+	return item
 }
 
 // maxLeftLines bounds the drafts one notification names; the audit log and the gateway's log name the rest.

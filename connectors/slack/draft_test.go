@@ -677,7 +677,7 @@ func TestDraftDiscard(t *testing.T) {
 			rt := &draftsRT{now: at.Unix(), msgs: append(slices.Clone(c.msgs), own1, own2), refuse: c.rt.refuse, lose: c.rt.lose, listFail: c.rt.listFail}
 			b := &conformance.Backend{Client: &http.Client{Transport: rt}, Credential: fakes.SlackBotToken, Variant: "token"}
 			ctx := conformance.NewCtx(t.Context(), m, m.Ops[i], kit.Connection{ID: "con_test", Label: "work", Connector: "slack"}, b, at)
-			ctx.Ops = slack.Connector().Ops
+			// No other op runs for it: after a withdrawal the connection serves this one alone.
 			out, err := slack.DraftDiscard.Invoke(ctx, json.RawMessage(c.in))
 			switch {
 			case c.code == "" && err != nil, c.code == "any" && (err == nil || isCode(err, problem.NotFound)),

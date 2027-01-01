@@ -85,6 +85,46 @@ func TestNoCallAfterAWithdrawal(t *testing.T) {
 	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
 }
 
+// After a withdrawal the broker still serves the op that ends a kept draft, for the gateway would otherwise have to let it post:
+// its look at the scheduled messages and its delete. It serves neither as another op or a raw request, nor the draft's renewal.
+func TestAKeptDraftEndsAfterAWithdrawal(t *testing.T) {
+	ms, err := state.EmbeddedManifests()
+	must(t, err)
+	w := newWorldManifests(t, ms)
+	con := w.connection("slack", true)
+	if _, err := w.token(con, fakes.SlackBotToken); err != nil {
+		t.Fatal(err)
+	}
+	n, err := w.st.NewConsent()
+	must(t, err)
+	w.withdraw(con, store.Workspace, n)
+	const api = "https://slack.com/api/"
+	list := httpReq{method: http.MethodGet, url: api + "chat.scheduledMessages.list?channel=C0KELSOGEN&limit=100"}
+	post := func(method, body string) httpReq {
+		return httpReq{method: http.MethodPost, url: api + method, header: http.Header{"Content-Type": {"application/json"}}, body: []byte(body)}
+	}
+	del := post("chat.deleteScheduledMessage", `{"channel":"C0KELSOGEN","scheduled_message_id":"Q0KELSO0001"}`)
+	before := len(w.env.Requests(fakes.HostSlack))
+	for what, r := range map[string]verify.Result{
+		"the list":            w.call(con, "slack.draft.list@1", list, "read"),
+		"the raw list":        w.call(con, "http.raw", list, "read"),
+		"a person's deletion": w.call(con, "slack.draft.delete@1", del, "write", grant.EffectDestructive),
+		"a renewal":           w.call(con, "slack.draft.renew@1", del, "write", grant.EffectOutward),
+	} {
+		refusedUse(t, what, r)
+	}
+	if n := len(w.env.Requests(fakes.HostSlack)) - before; n != 0 {
+		t.Errorf("%d requests reached the service", n)
+	}
+	expect(t, w.call(con, "slack.draft.discard@1", list, "write", grant.EffectDestructive), brokerv1.ExecResult_OK, "")
+	expect(t, w.call(con, "slack.draft.discard@1", del, "write", grant.EffectDestructive), brokerv1.ExecResult_OK, "")
+	if n := len(w.env.Requests(fakes.HostSlack)) - before; n != 2 {
+		t.Errorf("%d requests of the ending reached the service", n)
+	}
+	posts := post("chat.postMessage", `{"channel":"C0KELSOGEN","text":"x"}`)
+	expect(t, w.call(con, "slack.draft.discard@1", posts, "write", grant.EffectDestructive), brokerv1.ExecResult_REFUSED, grant.RefusalRouteMismatch)
+}
+
 // The same for file steps, on the service's own host and through a storage host's link, which carries no credential.
 func TestNoFileAfterAWithdrawal(t *testing.T) {
 	w := newFWorld(t)

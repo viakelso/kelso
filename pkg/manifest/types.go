@@ -706,7 +706,8 @@ type Route struct {
 	// RawReads names, on each route of a long read, the reads whose content a request there returns. A raw request on it
 	// counts as all of those (Router.rawRefs), not as the long read, which returns more. A route of another read has it when a raw
 	// request there can return more than the op does (Drive's alt=media beside a file's details); it names the op too. It may leave the
-	// op out where the named reads have the same route: the op asks there only on its way.
+	// op out where the named reads have the same route: the op asks there only on its way. So may a write that looks at something first under
+	// its own grant; its GET route then takes no part in what a raw request is.
 	RawReads []string `json:"raw_reads,omitempty"`
 	// Verb (ADR-0060, additive) makes the route a mail verb of pkg/mailwire instead of an HTTP request: a route has
 	// either a verb or a method and a path. A manifest's routes are all verbs or none.

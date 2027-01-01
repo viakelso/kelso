@@ -568,6 +568,9 @@ func (r *Router) matchRoutes(method, path string, base int) Class {
 			continue
 		}
 		op := r.ops[cr.op]
+		if op.Kind == KindWrite && m == "GET" && len(cr.route.RawReads) > 0 {
+			continue // the write only looks there first: a raw request is one of the reads named, whose own routes match (lintRawReads)
+		}
 		if !c.Known {
 			c.Template = cr.route.Path
 		}
