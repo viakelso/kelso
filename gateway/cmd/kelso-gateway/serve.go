@@ -715,7 +715,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Events: wakingSink{EventSink: g.events, wake: wakeNotify}, Taint: g.taint.Current, Taints: g.taint, Previews: previews, InternalOps: append(append(append(append([]string{content.OpName, core.OpBrowserOpenName}, twoperson.OpNames()...), confirm.OpNames()...), upstream.OpNames()...), append(admin.OpNames(), tokens.LimitOpNames()...)...),
 		RuleOps: ruleOps(), Approvers: approvals.NewResolver(st),
 		MemberRuleOps: confirm.RuleOps(), // a member asks for their own first passkey
-		Brokers:       hub, Audit: alog, Clock: clock, InUse: inUse,
+		Brokers:       hub, Audit: alog, Clock: clock, InUse: inUse, Log: log,
 		Directory: an.Directory(), Sessions: an, // account passkeys, web sessions on the identity side
 		Confirmer: conf, Verifier: conf,
 		Access:    g.events,

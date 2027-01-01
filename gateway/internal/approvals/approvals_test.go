@@ -1530,6 +1530,55 @@ func TestApprovalsThatFailDontKeepTheOthers(t *testing.T) {
 	}
 }
 
+// One approval whose end can't be written down hides none from the people who decide. It is listed as what it is, expired, and
+// nobody can decide it.
+func TestTheListGoesOnWithoutAnExpiry(t *testing.T) {
+	t.Parallel()
+	for name, trouble := range map[string]func(w *world, id core.ApprovalID){
+		"the log takes no entry": func(w *world, _ core.ApprovalID) {
+			w.audit.Fail = func(e core.AuditEntry) error {
+				if e.Event == approvals.EventExpired {
+					return errors.New("no entry")
+				}
+				return nil
+			}
+		},
+		"somebody has locked it": func(w *world, id core.ApprovalID) { storetest.HoldRows(w.t, w.db, "approvals", string(id)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			over := w.hold(w.comment("over")).ID
+			w.clock.Advance(48 * time.Hour)
+			open := w.hold(w.comment("open")).ID
+			trouble(w, over)
+			for _, tc := range []struct {
+				status []core.ApprovalStatus
+				want   []string
+			}{
+				{nil, []string{string(open) + " pending true", string(over) + " expired false"}},
+				{[]core.ApprovalStatus{core.ApprovalPending}, []string{string(open) + " pending true"}},
+				{[]core.ApprovalStatus{core.ApprovalExpired}, []string{string(over) + " expired false"}},
+			} {
+				list, _, err := w.svc.List(w.ctx, w.owner, core.ApprovalFilter{Status: tc.status})
+				if err != nil {
+					t.Fatalf("%v: %v", tc.status, err)
+				}
+				var got []string
+				for _, a := range list {
+					got = append(got, fmt.Sprint(a.Approval.ID, " ", a.Approval.Status, " ", a.CanDecide))
+				}
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("%v: %v, want %v", tc.status, got, tc.want)
+				}
+			}
+			if got := w.row(over).Status; got != string(core.ApprovalPending) {
+				t.Errorf("the one that couldn't end is stored as %s", got)
+			}
+		})
+	}
+}
+
 // due makes n approvals that a sweep ends with event, in the order of their ids.
 func (w *world) due(event string, n int) (due []core.ApprovalID) {
 	w.t.Helper()

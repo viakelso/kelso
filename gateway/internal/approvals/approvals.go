@@ -51,6 +51,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -182,6 +183,7 @@ type Config struct {
 	Lease Lease
 	// InUse gives the numbers of stops and of narrowings of the app that manages a workspace, for Sweep. nil: no app does.
 	InUse core.InUse
+	Log   *slog.Logger // default: slog.Default
 }
 
 // Lease shows that this gateway process runs, and which others do. *store.Lease implements it.
@@ -231,6 +233,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.Clock == nil {
 		cfg.Clock = core.SystemClock{}
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
 	}
 	if cfg.Poll <= 0 {
 		cfg.Poll = DefaultPoll
