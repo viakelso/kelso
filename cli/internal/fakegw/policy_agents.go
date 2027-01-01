@@ -34,6 +34,10 @@ type PolicyState struct {
 	KeyLost     bool              // the answer to a code that was taken doesn't arrive
 	KeyLogins   int               // how many logins it has then; 0: one
 	NoLimits    bool              // makes logins as a gateway that ignores what may be done on single connections
+	// Limits are those of every agent, LimitsVersion their version, and LimitSets what PutAgentLimits was sent and took.
+	Limits        gen.AgentLimitsView
+	LimitsVersion int
+	LimitSets     []gen.AgentLimits
 	// OnTest, when set, runs while a policy test is answered (a file changing between the test and the push).
 	OnTest func()
 	// Check is what a policy check answers (a valid draft without findings when zero); Checked and Drafts record
@@ -549,6 +553,51 @@ func (g *Gateway) RemoveChosenEnd(_ context.Context, req gen.RemoveChosenEndRequ
 		}
 	}
 	return gen.RemoveChosenEnddefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
+}
+
+func (p *PolicyState) limitsETag() *string {
+	tag := strconv.Quote("v" + strconv.Itoa(p.LimitsVersion))
+	return &tag
+}
+
+// GetAgentLimits answers the limits that a test set.
+func (g *Gateway) GetAgentLimits(ctx context.Context, _ gen.GetAgentLimitsRequestObject) (gen.GetAgentLimitsResponseObject, error) {
+	if top, _ := ctx.Value(topKey{}).(bool); !top {
+		return gen.GetAgentLimitsdefaultApplicationProblemPlusJSONResponse{Body: Prob("insufficient_scope", 403, ""), StatusCode: 403}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gen.GetAgentLimits200JSONResponse{Body: g.Policy.Limits, Headers: gen.GetAgentLimits200ResponseHeaders{ETag: g.Policy.limitsETag()}}, nil
+}
+
+// PutAgentLimits replaces them. Here only the two changes for the whole agent count as more: changing things again, and every connection.
+func (g *Gateway) PutAgentLimits(ctx context.Context, req gen.PutAgentLimitsRequestObject) (gen.PutAgentLimitsResponseObject, error) {
+	refuse := func(code string, status int) (gen.PutAgentLimitsResponseObject, error) {
+		return gen.PutAgentLimitsdefaultApplicationProblemPlusJSONResponse{Body: Prob(code, status, ""), StatusCode: status}, nil
+	}
+	if top, _ := ctx.Value(topKey{}).(bool); !top {
+		return refuse("insufficient_scope", 403)
+	}
+	g.mu.Lock()
+	now, etag := g.Policy.Limits, *g.Policy.limitsETag()
+	g.mu.Unlock()
+	if req.Params.IfMatch == nil || *req.Params.IfMatch != etag {
+		return refuse("conflict", 409)
+	}
+	if req.Body.Connections != nil && slices.ContainsFunc(*req.Body.Connections, func(c string) bool { return !strings.HasPrefix(c, "con_") }) {
+		return refuse("invalid_input", 400)
+	}
+	more := now.ReadOnly && !req.Body.ReadOnly || now.Connections != nil && req.Body.Connections == nil
+	if more && !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "PUT", Route: "/v1/agents/{agent}/limits",
+		Params: map[string]string{"agent": req.Agent}, Body: req.Body, ExpectedVersion: etag}) {
+		return refuse("step_up_required", 401)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.Policy.LimitSets = append(g.Policy.LimitSets, *req.Body)
+	g.Policy.Limits = gen.AgentLimitsView{Connections: req.Body.Connections, May: req.Body.May, ReadOnly: req.Body.ReadOnly}
+	g.Policy.LimitsVersion++
+	return gen.PutAgentLimits200JSONResponse{Body: g.Policy.Limits, Headers: gen.PutAgentLimits200ResponseHeaders{ETag: g.Policy.limitsETag()}}, nil
 }
 
 // SeeEndedAccess takes nothing off: the CLI doesn't ask for it.

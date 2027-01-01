@@ -1300,7 +1300,7 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// Scopes The scopes of its live families
@@ -3728,6 +3728,27 @@ func (response BindAgentKey200JSONResponse) VisitBindAgentKeyResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAgentLimitsResponseObject interface {
+	VisitGetAgentLimitsResponse(w http.ResponseWriter) error
+}
+
+type PutAgentLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PutAgentLimitsdefaultApplicationProblemPlusJSONResponse) VisitPutAgentLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
 	_, err := buf.WriteTo(w)
 	return err
 }

@@ -4,7 +4,7 @@
 
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Field, Input, Select, useStepUp } from "@kelso/ui";
 import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { accessEndText, endText, spanText } from "../lib/access-end-i18n";
 import { inEffect } from "../lib/access-limits";
@@ -12,13 +12,12 @@ import { type Choice, keeps, limitOf, limitText, withLimit } from "../lib/agent-
 import { agentKey, loginFile, slug } from "../lib/agent-login";
 import { allConnections } from "../lib/connection-names";
 import { describe } from "../lib/errors";
-import { categories } from "../lib/permissions";
-import { tiers } from "../lib/presets";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useSession } from "../lib/session";
 import { Command, ErrorAlert, Loading, Page, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
+import { ConnectionLimit } from "./agent-limits";
 import { usableIds } from "./bundles";
 
 /** identityOf is the gateway identity fingerprint from discovery's identity public key, or undefined. */
@@ -196,50 +195,6 @@ const endsUnder = (l: ReturnType<typeof inEffect> | undefined) => [
 ] as const satisfies readonly { value: string; title: string; detail: string }[];
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
-
-/** ConnectionLimit chooses what the agent may do on one connection: everything unless the person opens it. */
-function ConnectionLimit({ label, choice, onChange }: { label: string; choice: Choice | undefined; onChange: (c: Choice | undefined) => void }) {
-  const what = `What it may do on ${label}`;
-  const ids = useId();
-  return (
-    <>
-      <Select
-        aria-label={what}
-        className="h-8 w-auto py-1"
-        value={choice === undefined ? "everything" : choice === "read" ? "read" : "choose"}
-        onChange={(e) => onChange(e.target.value === "everything" ? undefined : e.target.value === "read" ? "read" : ["read", "write"])}
-      >
-        <option value="everything">everything</option>
-        <option value="read">only read</option>
-        <option value="choose">choose</option>
-      </Select>
-      {choice !== undefined && choice !== "read" ? (
-        <span role="group" aria-label={what} className="flex basis-full flex-col gap-1">
-          {categories.map((c) => {
-            const t = tiers.find((x) => x.id === c)!;
-            return (
-              <span key={c} className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                <label className="flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    aria-describedby={`${ids}-${c}`}
-                    disabled={c === "read"}
-                    checked={c === "read" || choice.includes(c)}
-                    onChange={(e) => onChange(e.target.checked ? [...choice, c] : choice.filter((x) => x !== c))}
-                  />
-                  {t.name}
-                </label>
-                <span id={`${ids}-${c}`} className="text-xs text-muted-foreground">
-                  {c === "read" ? "stays: most changes read their target first" : t.what}
-                </span>
-              </span>
-            );
-          })}
-        </span>
-      ) : null}
-    </>
-  );
-}
 
 type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
 

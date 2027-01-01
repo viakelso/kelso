@@ -471,6 +471,36 @@ that may only read **everywhere** needs no list: it gets its login without `ops:
 CLI), which holds on connections added later too. A limit for single connections needs the list, so the login is `fixed`
 ([below](#what-a-login-reaches)), and the page says how many connections that are.
 
+**Changing it later:** `PUT /v1/agents/{agent}/limits`, "Change" beside the agent's connections on Devices, or `kelso agent limits`. It
+is for an agent with a login of its own, whose key and login stay; what was [lent](#act-chains) has its lender's limits.
+
+- Only its person, on the web or after `kelso login --admin`. An agent can't change its own limits today.
+- The request carries the whole: the list, the rights on each connection, whether it only reads, and the version it was made from
+  (`If-Match`). It names connections by their ids, since a name can lead to another one by the time the change is made; the CLI
+  takes names and looks them up. Of two windows the second gets a conflict. Operations, addresses and the end of the login aren't touched.
+- The gateway compares every login of the agent before and after. **If each loses or keeps, it holds at once,** without a confirmation: whoever
+  takes something away shouldn't be held up. **If any gains anything,** also when the same change takes something else away, it needs a
+  [confirmation](#confirmations) that shows before and after, and it can't give more than the person's own login has: its scopes, the raw doors'
+  included, and its list count together, for every connection on which the agent can do something new. Nor can it give more on a connection that the person can't use
+  now. When the right to
+  change things comes back, the confirmation names every connection, since it counts on each.
+- All its logins change in one transaction, those for the API and for MCP together. If they had different limits they have the same then,
+  unless one of them follows access bundles (below).
+- The next request reads the new limits, and so does an approved call before it runs, a watch and a stream. A request that a service has
+  already isn't called back.
+  What is added can take until the agent's token is renewed, up to 10 minutes.
+- What the agent lent to others keeps the limits it was lent with. So it loses what the agent loses, and gets that back if the agent
+  does, but never more than it was lent.
+- A limit on a connection that is taken off counts as more, also when it named every kind of action there is: one that is added
+  later would be outside it.
+- A login that [follows access bundles](#access-bundles) goes on following. What it reaches is shown with what is in them. The right to
+  change things can be taken and given back; connections can only be taken, and those in the login's own list limited further. What
+  is taken stays away from this login whatever is done with the bundle. Anything more is refused: that is a change of the bundle,
+  or a new login in place of this one. If its logins differ, each keeps what is left of its own, also
+  one that reaches every connection beside one that follows. The right to change things moves only when the person changes it: one
+  that only reads doesn't get it because another has it. A login whose last bundle was deleted is still one that follows.
+- Audit: `agent.limits_changed`, with before and after.
+
 It is stored in the connection's entry of the list, `{"id":"con_…","may":["read"]}`, and an entry without a limit stays the
 plain id. A gateway that doesn't know the form can't read the entry and refuses the login (`invalid_grant`); it never works
 without its limit. That can happen while several instances are being updated. The Go SDK and the CLI keep the refresh token then, and it
@@ -543,7 +573,9 @@ and shown with it (`reach` in `GET /v1/me/devices`):
 
 A login that is `fixed` or `bundles` always has a list, also when it is empty, and one that is `all` never has one: the database
 refuses anything else. So whoever reads only the list, an older gateway say, gives a login that follows bundles its own
-connections or nothing, and never everything. A word that a gateway doesn't know is refused. No setting of a workspace, a policy or a connection turns one into another: that takes a new login. Connections and rights are
+connections or nothing, and never everything. A word that a gateway doesn't know is refused. No setting of a workspace, a policy or
+a connection turns one into another: that takes a new login, or for `fixed` and `all` the person who
+[changes the agent's limits](#limits-on-one-connection). Connections and rights are
 separate: a login that may only read goes on only reading when a policy or a ceiling is loosened. What is taken away, from the
 person, a connection or the policy, is gone at the next request.
 

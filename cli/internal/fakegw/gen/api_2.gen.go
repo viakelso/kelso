@@ -885,7 +885,7 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
-// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.
@@ -1920,6 +1920,12 @@ type ServerInterface interface {
 	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
 	// (POST /v1/agents/{agent}/key)
 	BindAgentKey(w http.ResponseWriter, r *http.Request, agent string, params BindAgentKeyParams)
+	// GetAgentLimits What one of the user's agents may do with its own login.
+	// (GET /v1/agents/{agent}/limits)
+	GetAgentLimits(w http.ResponseWriter, r *http.Request, agent string)
+	// PutAgentLimits Replace what one of the user's agents may do; anything more than now needs step-up.
+	// (PUT /v1/agents/{agent}/limits)
+	PutAgentLimits(w http.ResponseWriter, r *http.Request, agent string, params PutAgentLimitsParams)
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams)
@@ -4195,6 +4201,10 @@ type GetWorkspaceSettingsResponseObject interface {
 }
 
 type UpdateWorkspaceSettings202JSONResponse Approval
+
+type GetAgentLimits200ResponseHeaders struct {
+	ETag *string
+}
 
 type ResetAgentKeydefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem

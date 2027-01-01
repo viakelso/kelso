@@ -1342,7 +1342,7 @@ type TokenFamily struct {
 	Parent           *string `json:"parent,omitempty"`
 	Principal        string  `json:"principal"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach     LoginReach `json:"reach"`
 	RevokedAt *Time      `json:"revoked_at,omitempty"`
 	Scopes    []string   `json:"scopes"`
@@ -1603,6 +1603,9 @@ type SetRecoveryKeyJSONRequestBody = RecoveryKeySet
 
 // UpdateUserJSONRequestBody defines body for UpdateUser for application/json ContentType.
 type UpdateUserJSONRequestBody = TeamUserPatch
+
+// PutAgentLimitsJSONRequestBody defines body for PutAgentLimits for application/json ContentType.
+type PutAgentLimitsJSONRequestBody = AgentLimits
 
 // CompleteConnectionConfirmationJSONRequestBody defines body for CompleteConnectionConfirmation for application/json ContentType.
 type CompleteConnectionConfirmationJSONRequestBody = ConfirmationHandOffAssertion
@@ -3601,6 +3604,27 @@ type CreateAgentResponseObject interface {
 
 type CreateAgent201JSONResponse Agent
 
+func (response GetAgentLimitsdefaultApplicationProblemPlusJSONResponse) VisitGetAgentLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAgentLimits200ResponseHeaders struct {
+	ETag *string
+}
+
+type PutAgentLimits200JSONResponse struct {
+	Body    AgentLimitsView
+	Headers PutAgentLimits200ResponseHeaders
+}
+
 type ResetAgentKeyRequestObject struct {
 	Agent  string `json:"agent"`
 	Params ResetAgentKeyParams
@@ -4857,6 +4881,12 @@ type StrictServerInterface interface {
 	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
 	// (POST /v1/agents/{agent}/key)
 	BindAgentKey(ctx context.Context, request BindAgentKeyRequestObject) (BindAgentKeyResponseObject, error)
+	// GetAgentLimits What one of the user's agents may do with its own login.
+	// (GET /v1/agents/{agent}/limits)
+	GetAgentLimits(ctx context.Context, request GetAgentLimitsRequestObject) (GetAgentLimitsResponseObject, error)
+	// PutAgentLimits Replace what one of the user's agents may do; anything more than now needs step-up.
+	// (PUT /v1/agents/{agent}/limits)
+	PutAgentLimits(ctx context.Context, request PutAgentLimitsRequestObject) (PutAgentLimitsResponseObject, error)
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(ctx context.Context, request CreateAgentLoginRequestObject) (CreateAgentLoginResponseObject, error)

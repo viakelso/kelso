@@ -1600,6 +1600,50 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
 	BindAgentKey(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetAgentLimits What one of the user's agents may do with its own login.
+	//
+	// A user's web session, or the top level of one of their devices (kelso login --admin). Conflict when the agent has no
+	// living login of its own: what an app or another agent lent it can't be changed here.
+	//
+	// Corresponds with GET /v1/agents/{agent}/limits (the `GetAgentLimits` operationId).
+	GetAgentLimits(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutAgentLimitsWithBody Replace what one of the user's agents may do; anything more than now needs step-up.
+	//
+	// For the same callers; an agent can't change its own limits today. The body is the whole: what it leaves out is no longer
+	// a limit. If-Match (the ETag of GET) is required, and limits that changed since are a conflict. The agent's logins for
+	// the API and for MCP change together, and it keeps its key and login. A change that only takes away holds from the next
+	// request and needs no step-up; a call that waits for an approval is checked against the new limits before it runs. A
+	// change that gives the agent anything more needs one, can't give more than the caller has, and can take until the
+	// agent's token is renewed, up to 10 minutes. What the agent lent to others keeps the limits it was lent with: it loses
+	// what the agent loses, and gets that back if the agent does, but never more than it was lent. A login that follows
+	// access bundles goes on following. Besides `read_only`, connections can be taken from it, and those it names itself can
+	// be limited further; what is taken stays away from it whatever is done with the bundles, and can't be given back here.
+	// Anything else is a conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/agents/{agent}/limits (the `PutAgentLimits` operationId).
+	PutAgentLimitsWithBody(ctx context.Context, agent string, params *PutAgentLimitsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutAgentLimits Replace what one of the user's agents may do; anything more than now needs step-up.
+	//
+	// For the same callers; an agent can't change its own limits today. The body is the whole: what it leaves out is no longer
+	// a limit. If-Match (the ETag of GET) is required, and limits that changed since are a conflict. The agent's logins for
+	// the API and for MCP change together, and it keeps its key and login. A change that only takes away holds from the next
+	// request and needs no step-up; a call that waits for an approval is checked against the new limits before it runs. A
+	// change that gives the agent anything more needs one, can't give more than the caller has, and can take until the
+	// agent's token is renewed, up to 10 minutes. What the agent lent to others keeps the limits it was lent with: it loses
+	// what the agent loses, and gets that back if the agent does, but never more than it was lent. A login that follows
+	// access bundles goes on following. Besides `read_only`, connections can be taken from it, and those it names itself can
+	// be limited further; what is taken stays away from it whatever is done with the bundles, and can't be given back here.
+	// Anything else is a conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/agents/{agent}/limits (the `PutAgentLimits` operationId).
+	PutAgentLimits(ctx context.Context, agent string, params *PutAgentLimitsParams, body PutAgentLimitsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
 	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -3617,6 +3661,24 @@ func (c *Client) GrantUserRole(ctx context.Context, user UserPath, role string, 
 // Corresponds with POST /v1/agents (the `CreateAgent` operationId).
 func (c *Client) CreateAgent(ctx context.Context, params *CreateAgentParams, body CreateAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateAgentRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAgentLimits What one of the user's agents may do with its own login.
+//
+// A user's web session, or the top level of one of their devices (kelso login --admin). Conflict when the agent has no
+// living login of its own: what an app or another agent lent it can't be changed here.
+//
+// Corresponds with GET /v1/agents/{agent}/limits (the `GetAgentLimits` operationId).
+func (c *Client) GetAgentLimits(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAgentLimitsRequest(c.Server, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -6252,6 +6314,14 @@ type BindAgentKeyResponse struct {
 	ApplicationproblemJSONDefault *Problem
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutAgentLimitsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // GetBody returns the raw response body bytes
 func (r ResetAgentKeyResponse) GetBody() []byte {
 	return r.Body
@@ -8380,6 +8450,52 @@ func ParseListAgentsResponse(rsp *http.Response) (*ListAgentsResponse, error) {
 		}
 		response.ApplicationproblemJSONDefault = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParsePutAgentLimitsResponse parses an HTTP response from a PutAgentLimitsWithResponse call
+func ParsePutAgentLimitsResponse(rsp *http.Response) (*PutAgentLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutAgentLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentLimitsView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers PutAgentLimitsResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

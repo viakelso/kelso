@@ -17,6 +17,7 @@ import { useSession } from "../lib/session";
 import { Empty, ErrorAlert, Loading, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { AccessEnd } from "./access-end";
+import { AgentLimits } from "./agent-limits";
 import { Bundles } from "./bundles";
 import { normaliseCode } from "./device";
 import { NewKey } from "./new-key";
@@ -217,6 +218,7 @@ function Reach({ d }: { d: Item }) {
 }
 
 function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () => void; onKept: () => void; agents?: number; origin?: string }) {
+  const [limits, setLimits] = useState(false);
   return (
     <Card data-testid="signed-in" data-id={d.id}>
       <CardHeader className="gap-1">
@@ -265,6 +267,11 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
                 (made from <PlainText escaped={d.bundles.map((b) => b.name).join(", ")} max={200} />, as it was then)
               </span>
             ) : null}
+            {d.kind === "agent" && d.access && !d.stopped && !d.limits_unreadable && !limits ? (
+              <Button size="sm" variant="outline" className="ms-2" onClick={() => setLimits(true)} aria-label={`Change what ${d.name || d.id} may do`}>
+                Change
+              </Button>
+            ) : null}
           </dd>
           <dt className="text-muted-foreground">Ends</dt>
           <dd>
@@ -293,6 +300,17 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
             </>
           ) : null}
         </dl>
+        {limits ? (
+          <AgentLimits
+            agent={d.id}
+            name={d.name || d.id}
+            onCancel={() => setLimits(false)}
+            onDone={() => {
+              setLimits(false);
+              onKept();
+            }}
+          />
+        ) : null}
         <ul className="flex flex-wrap gap-1" aria-label="Scopes">
           {d.scopes.map((s) => (
             <li key={s}>

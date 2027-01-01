@@ -1158,6 +1158,14 @@ type UpdateUserParams struct {
 	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
+// PutAgentLimitsParams defines parameters for PutAgentLimits.
+type PutAgentLimitsParams struct {
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // DecideApprovalBatchJSONBodyVerdict defines model for DecideApprovalBatchJSONBody.Verdict.
 type DecideApprovalBatchJSONBodyVerdict string
 
@@ -2599,6 +2607,11 @@ type UpdateWorkspaceSettingsdefaultApplicationProblemPlusJSONResponse struct {
 
 type BindAgentKey200JSONResponse struct {
 	Logins []AgentLogin `json:"logins"`
+}
+
+type GetAgentLimitsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
 }
 
 type CreateAgentLogin201JSONResponse AgentLogin
