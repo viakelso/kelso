@@ -173,7 +173,7 @@ for such an agent it errs on the side of refusing:
 
 **Which rules these are** is said before it matters. `POST /v1/admin/agents/rules` names the rules about roles that refuse,
 ask or change data for such agents, with the connections and the agents they hold for: for a choice of connections, or, for
-the active version or a draft (`source`), for the agents there are. It also names the rules that allow by `principal.roles`,
+the active version or a draft (`source`), for the agents there are. It also names the rules that allow by role, in the matcher or in `when`,
 with the outcome `allow`: they open nothing for such an agent, so a connection that only they open stays closed to it. Rules
 for another level than `standard`, which it always has, are left out, and so is an agent on a connection whose member list
 doesn't name it. The Team page shows them before an agent is made or gets other connections, the policy editor while a draft

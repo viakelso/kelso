@@ -1884,6 +1884,40 @@ func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const watchVisibilityPage = `-- name: WatchVisibilityPage :many
+SELECT id, root_principal_id, connection_id FROM watches
+WHERE workspace_id = $1 AND status = 'active' AND id > $2
+ORDER BY id LIMIT $3
+`
+
+type WatchVisibilityPageRow struct {
+	ID              string
+	RootPrincipalID string
+	ConnectionID    string
+}
+
+// Keyset pages bound the membership work without a full-workspace materialization. A failed membership batch leaves the cursor
+// usable, so the following watches are still checked.
+func (q *Queries) WatchVisibilityPage(ctx context.Context, workspaceID string, after string, lim int32) ([]WatchVisibilityPageRow, error) {
+	rows, err := q.db.Query(ctx, watchVisibilityPage, workspaceID, after, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WatchVisibilityPageRow{}
+	for rows.Next() {
+		var i WatchVisibilityPageRow
+		if err := rows.Scan(&i.ID, &i.RootPrincipalID, &i.ConnectionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchesDeleteForSubscription = `-- name: WatchesDeleteForSubscription :many
 DELETE FROM watches WHERE workspace_id = $1 AND subscription_id = $2
 RETURNING id, source_id, connection_id, kind, chain, client
@@ -2133,17 +2167,45 @@ func (q *Queries) WatchesOfClosedWorkspace(ctx context.Context, workspaceID stri
 	return items, nil
 }
 
+const watchesOfHiddenConnection = `-- name: WatchesOfHiddenConnection :many
+SELECT id FROM watches WHERE workspace_id = $1 AND status = 'active'
+  AND root_principal_id = $2 AND connection_id = $3
+ORDER BY id
+`
+
+func (q *Queries) WatchesOfHiddenConnection(ctx context.Context, workspaceID string, root string, connectionID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, watchesOfHiddenConnection, workspaceID, root, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const watchesOfLostStanding = `-- name: WatchesOfLostStanding :many
 SELECT w.id FROM watches w
 WHERE w.workspace_id = $1 AND w.status = 'active'
   AND (NOT EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = w.workspace_id AND u.id = w.root_principal_id
                    AND u.status = 'active')
+         AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.workspace_id = w.workspace_id AND a.id = w.root_principal_id
+                   AND a.owner_user_id IS NULL AND a.status = 'active')
        OR EXISTS (SELECT 1 FROM token_families f WHERE f.workspace_id = w.workspace_id AND f.id = w.principal->>'family'
                   AND f.revoked_at IS NULL AND NOT ('events:watch' = ANY (f.scopes))))
 ORDER BY w.id LIMIT 5000
 `
 
-// Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token
+// Active watches whose owner no longer stands: the root user or agent of the workspace is gone or not active, or the owner's (live) token
 // family no longer carries the events:watch scope (narrowed).
 func (q *Queries) WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error) {
 	rows, err := q.db.Query(ctx, watchesOfLostStanding, workspaceID)

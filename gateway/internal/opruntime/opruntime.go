@@ -252,20 +252,6 @@ func (r *Runtime) entry(ctx context.Context, wsp core.WorkspaceID, def core.OpDe
 	return conn, e, nil
 }
 
-// toolSlots are the credential slots that op's tool can use (core.Descriptor.Slots).
-func toolSlots(m *manifest.Manifest, op manifest.Op) []string {
-	for _, rt := range op.Routes {
-		if rt.Tool == nil {
-			continue
-		}
-		id, _ := manifest.SplitTool(rt.Tool.Name)
-		if srv, ok := m.MCPServer(id); ok {
-			return m.SlotsOf(srv)
-		}
-	}
-	return nil
-}
-
 // Describe implements core.OpRuntime: it validates input, renders the summary and the canonical targets (with the
 // op's rule fields) and builds the descriptor. Nothing of the call's own is sent; a canonicaliser's lookups are
 // declared reads (purpose lookup), and a failed one refuses the call with target_unresolved.
@@ -301,7 +287,7 @@ func (r *Runtime) Describe(ctx context.Context, p core.Principal, def core.OpDef
 		Session: core.SessionRef{ID: p.Session, Taint: core.TaintNone}, Now: dc.now,
 	}
 	if byTool {
-		desc.Slots = toolSlots(e.Manifest, e.Op)
+		desc.Slots = e.Manifest.ToolSlots(e.Op, conn.Config)
 	}
 	if desc.Args == nil {
 		desc.Args = map[string]any{}

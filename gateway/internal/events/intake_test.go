@@ -957,7 +957,7 @@ func TestIntakeScreensForTheSource(t *testing.T) {
 		t.Fatalf("screenings %d, with a principal %d", len(rec.srcs), rec.prin)
 	}
 	for _, s := range rec.srcs {
-		if s.ID != f.wt.Source || s.Root != f.owner || s.Broker != "brk_test" || s.Consumer != "programs" {
+		if s.ID != f.wt.Source || s.Root != core.PrincipalID(f.owner) || s.Broker != "brk_test" || s.Consumer != "programs" {
 			t.Fatalf("source %+v, want %s rooted at %s on brk_test", s, f.wt.Source, f.owner)
 		}
 	}

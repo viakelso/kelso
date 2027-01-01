@@ -405,8 +405,8 @@ one:
 - It is the root by itself. Its access names it as principal and as root, and a chain in which an agent has another owner than
   the root is refused. A helper that it registers belongs to the workspace too, ends with it and has it as root.
 - It has no role. In place of the bound by roles, its scopes never exceed a fixed list: reading the catalog, reads and writes on
-  connections, `http:raw`, `graphql:raw`, `content:release`, and `approvals:read` and `approvals:wait` for its own requests. It
-  decides nothing, administers nothing, and has no watches or subscriptions yet; the refusal says so.
+  connections, `http:raw`, `graphql:raw`, `content:release`, `events:read` and `events:watch` for its own subscriptions and
+  watches, and `approvals:read` and `approvals:wait` for its own requests. It decides nothing and administers nothing.
 - It reaches the shared connections that it was given, each by its id or all of them, those added later included. A list that is
   empty gives none. Where a connection lists its members, the list has to name the agent as well. It never reaches a personal
   connection. All of this is read at each use, so a token that exists already loses a connection at once.
@@ -432,10 +432,12 @@ in the audit log.
   new key to the agent's machine. It always takes a confirmation. An agent whose access has ended by itself gets a new access
   with it, with the same rights and the same rules for its end, counted from now. Its id, its choice, the member lists and the
   rules that name it stay, and so does everything that it has read ([10](10-content-pipeline.md#taint)).
-- **Ending it** is for good: the agent, its logins and helpers, and what waits for an approval. It needs no confirmation, and
-  no new key brings it back.
+  Its watches wait until an owner or admin lets each go on, as a person does for an agent of theirs.
+- **Ending it** is for good: the agent, its logins and helpers, its watches and subscriptions, and what waits for an
+  approval. It needs no confirmation, no new key brings it back, and it sends nothing. Drafts that it made stay, and kelso goes
+  on keeping them, until somebody sends or deletes them at the service; the page says how many there are before the agent ends.
 
-Making one and changing its connections also say which of the chosen connections it can't use yet, because their list of who
+Making one and changing its connections also say which of the chosen connections, or of every shared one, it can't use yet, because their list of who
 may use them doesn't name it. Each of these changes reads again, in the transaction that stores it, that the person is active
 and still has both rights, and that a CLI's login still holds, and keeps that from changing until it is stored: such an agent
 outlasts whoever made it, so a right lost a moment before must not reach it. It compares the confirmation again there too,
@@ -1175,8 +1177,8 @@ reset them: whoever redeems the code acts for that person, also on their persona
    file link. No check has to know of resets.
 4. **The page lists what the agent had set up,** its watches, with the time each was made. Whoever had the old key may have made
    some of them. The reset marks them all in its transaction (`watches.before_reset`), also those whose login had ended before,
-   and they pause with the reason `reset`, also those that were paused before. They go on when the person says so in their web
-   session, and not before: nobody [takes them over](#the-live-check), and the agent can't resume or change them. The policy
+   and they pause with the reason `reset`, also those that were paused before. They go on when the person, or for an agent of the
+   workspace an owner or admin, says so in their web session, and not before: nobody [takes them over](#the-live-check), and the agent can't resume or change them. The policy
    decides then for the access that has the new key and reaches the connection. Whatever else writes that a watch goes
    on asks for the mark in that same statement, since the reset may come after the watch was chosen.
 

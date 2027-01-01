@@ -2575,8 +2575,24 @@ func (siw *ServerInterfaceWrapper) CloseBrowserSession(w http.ResponseWriter, r 
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CloseBrowserSessionParams
+
+	// ------------- Optional query parameter "only_without_person" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "only_without_person", r.URL.Query(), &params.OnlyWithoutPerson, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "only_without_person"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "only_without_person", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CloseBrowserSession(w, r, session)
+		siw.Handler.CloseBrowserSession(w, r, session, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5501,7 +5517,7 @@ type StrictServerInterface interface {
 	// PauseWatch Pause a watch (its owner with events:watch, a user in their web session for a watch rooted at them, or an admin).
 	// (POST /v1/watches/{watch}/pause)
 	PauseWatch(ctx context.Context, request PauseWatchRequestObject) (PauseWatchResponseObject, error)
-	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes).
 	// (POST /v1/watches/{watch}/resume)
 	ResumeWatch(ctx context.Context, request ResumeWatchRequestObject) (ResumeWatchResponseObject, error)
 }
@@ -6149,10 +6165,11 @@ func (sh *strictHandler) GetBrowserSessionAddress(w http.ResponseWriter, r *http
 }
 
 // CloseBrowserSession operation middleware
-func (sh *strictHandler) CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string) {
+func (sh *strictHandler) CloseBrowserSession(w http.ResponseWriter, r *http.Request, session string, params CloseBrowserSessionParams) {
 	var request CloseBrowserSessionRequestObject
 
 	request.Session = session
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.CloseBrowserSession(ctx, request.(CloseBrowserSessionRequestObject))

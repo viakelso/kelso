@@ -104,6 +104,10 @@ type MCP struct {
 	// account's as the connection's own is, so the identity probe runs when it is entered, not at a renewal. Several servers
 	// can share that sign-in. They never get the connection's own credential: without that sign-in a call is refused.
 	Client string `json:"client,omitempty"`
+	// OneClient (only with Client "own") names the config field by which whoever sets a connection up states that its one
+	// client is of the special kind too. With the statement the servers get the connection's own credential and no second
+	// one (ServerSlot). Nothing else has that effect: an empty slot doesn't. The servers of a connector agree on it.
+	OneClient string `json:"one_client,omitempty"`
 	// Scopes are the scopes the server's sign-in asks for when the owner names none; empty asks for every scope the
 	// server lists. The server must list each one (the broker checks at sign-in).
 	Scopes []string `json:"scopes,omitempty"`
@@ -124,6 +128,9 @@ const (
 	MCPClientApp = "app"
 	MCPClientOwn = "own"
 )
+
+// OneClientStated is the only value of the config field that MCP.OneClient names.
+const OneClientStated = "yes"
 
 // MCPToolsFiltered is MCP.Tools for a server whose tools are closed while the connection holds sensitive text back.
 const MCPToolsFiltered = "filtered"
@@ -228,6 +235,19 @@ func (s *MCP) CredentialSlot() string {
 	return s.Slot
 }
 
+// OneClientFor reports whether a connection with config states that its one client serves server s too (MCP.OneClient).
+func (s *MCP) OneClientFor(config map[string]string) bool {
+	return s.Client == MCPClientOwn && s.OneClient != "" && config[s.OneClient] == OneClientStated
+}
+
+// SlotFor is CredentialSlot for a connection with config: the connection's own credential where OneClientFor says so.
+func (s *MCP) SlotFor(config map[string]string) string {
+	if s.OneClientFor(config) {
+		return brokerlocal.SlotDefault
+	}
+	return s.CredentialSlot()
+}
+
 // Accepts reports whether the server takes a credential of auth variant id.
 func (s *MCP) Accepts(variant string) bool {
 	return len(s.Variants) == 0 || slices.Contains(s.Variants, variant)
@@ -253,12 +273,29 @@ func (m *Manifest) SignInSlot(s *MCP) string {
 }
 
 // SlotsOf are the slots that a call of server s can use, the one it prefers first: a credential in the sign-in's own slot goes
-// before the connection's.
-func (m *Manifest) SlotsOf(s *MCP) []string {
+// before the connection's. With one client explicitly stated in config, only the connection's slot is used.
+func (m *Manifest) SlotsOf(s *MCP, config map[string]string) []string {
+	if s.OneClientFor(config) {
+		return []string{s.SlotFor(config)}
+	}
 	if slot := m.SignInSlot(s); slot != "" && slot != s.CredentialSlot() {
 		return []string{slot, s.CredentialSlot()}
 	}
 	return []string{s.CredentialSlot()}
+}
+
+// ToolSlots are the slots that op can use if it calls a tool, as SlotsOf says them. nil is the connection's own.
+func (m *Manifest) ToolSlots(op Op, config map[string]string) []string {
+	for _, rt := range op.Routes {
+		if rt.Tool == nil {
+			continue
+		}
+		id, _ := SplitTool(rt.Tool.Name)
+		if srv, ok := m.MCPServer(id); ok {
+			return m.SlotsOf(srv, config)
+		}
+	}
+	return nil
 }
 
 // MCPSignInServer returns the manifest's MCP server with a sign-in of its own, or nil. Lint allows more than one only if
@@ -479,7 +516,24 @@ func (l *linter) mcp() {
 		if s.Actor != servers[0].Actor {
 			l.add(at+".actor", "mcp_actor", "the same for every server of a connector")
 		}
+		if s.OneClient != servers[0].OneClient {
+			l.add(at+".one_client", "mcp_one_client", "the same for every server of a connector")
+		}
 		l.mcpServer(at, s)
+	}
+}
+
+// oneClient lints the config field of MCP.OneClient. It can only be stated: a default, or another value that counts, would
+// send the connection's credential where nobody said that it may go.
+func (l *linter) oneClient(at string, s *MCP) {
+	if s.OneClient == "" {
+		return
+	}
+	f, ok := l.m.ConfigField(s.OneClient)
+	if s.Client != MCPClientOwn || !ok || f.Pattern != OneClientStated || !f.Optional || f.Default != "" || f.Description == "" ||
+		slices.Contains(fenceConfig(l.m), s.OneClient) {
+		l.add(at+".one_client", "mcp_one_client", "with client %s, an optional config field with the pattern %q, a description and no default, "+
+			"which no fence template uses", MCPClientOwn, OneClientStated)
 	}
 }
 
@@ -519,6 +573,7 @@ func (l *linter) mcpServer(at string, s *MCP) {
 	if s.Account == MCPAccountOrg && own == "" {
 		l.add(at+".account", "mcp_account", "the default slot's credential is the account's own")
 	}
+	l.oneClient(at, s)
 	l.mcpSignIn(at, s, own)
 }
 

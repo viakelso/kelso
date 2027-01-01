@@ -50,6 +50,11 @@ export function fenceFields(templates: readonly string[]): string[] {
   return [...out].sort();
 }
 
+/** statement reports whether a field can only be stated or left out (its one value is "yes"): a checkbox, not a text. */
+export function statement(f: ConfigField): boolean {
+  return !!f.optional && f.pattern === "yes";
+}
+
 /** valueValid reports whether a value matches its field's pattern as a whole (the manifest's RE2 pattern). An empty
  * value is valid only for a field that needn't be filled in (needed). */
 export function valueValid(f: ConfigField, v: string): boolean {

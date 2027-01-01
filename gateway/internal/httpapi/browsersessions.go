@@ -16,7 +16,7 @@ type BrowserSessions interface {
 	Request(ctx context.Context, p core.Principal, r browsers.OpenRequest) (browsers.Opened, error)
 	Get(ctx context.Context, p core.Principal, id string) (browsers.Session, error)
 	Connect(ctx context.Context, p core.Principal, id string) (string, error)
-	Close(ctx context.Context, p core.Principal, id string) error
+	Close(ctx context.Context, p core.Principal, id string, onlyWithoutPerson ...bool) error
 }
 
 func (s *Server) browserSessions(ctx context.Context) (BrowserSessions, core.Principal, error) {
@@ -90,7 +90,7 @@ func (s *Server) CloseBrowserSession(ctx context.Context, req gen.CloseBrowserSe
 	if err != nil {
 		return nil, err
 	}
-	if err := b.Close(ctx, p, req.Session); err != nil {
+	if err := b.Close(ctx, p, req.Session, req.Params.OnlyWithoutPerson != nil && *req.Params.OnlyWithoutPerson); err != nil {
 		return nil, err
 	}
 	return gen.CloseBrowserSession204Response{}, nil

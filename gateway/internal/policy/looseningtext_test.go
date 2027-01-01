@@ -8,8 +8,7 @@ import (
 	"viakelso.com/kelso/pkg/manifest"
 )
 
-// Every loosening reason the permission settings and the rules produce is translated in every locale kelso ships
-// besides English: none is left in English. The reasons come from the functions themselves, so a new or changed
+// Every permission-setting reason has display words in each supported locale, including English. The reasons come from the functions themselves, so a new or changed
 // template shows up here. A locale kelso doesn't ship gets the English lines.
 func TestLocaliseLooseningCoversEveryReason(t *testing.T) {
 	doc := func(src string) *Document {
@@ -92,12 +91,9 @@ permissions:
 		}
 	}
 	for _, loc := range manifest.Locales {
-		if loc == manifest.DefaultLocale {
-			continue
-		}
 		got := LocaliseLoosening(loc, lines)
 		for i, l := range got {
-			if l == lines[i] {
+			if strings.HasPrefix(strings.TrimPrefix(lines[i], "- "), "permissions") && l == lines[i] {
 				t.Errorf("%s: not translated: %q", loc, lines[i])
 			}
 			if strings.HasPrefix(lines[i], "- ") != strings.HasPrefix(l, "- ") {
@@ -106,8 +102,51 @@ permissions:
 		}
 	}
 	for _, loc := range []string{"en", "en-GB", "de", ""} {
-		if !slices.Equal(LocaliseLoosening(loc, lines), lines) {
-			t.Fatalf("%q: English and a locale kelso doesn't ship keep the English lines", loc)
+		if !slices.Equal(LocaliseLoosening(loc, lines), LocaliseLoosening("en", lines)) {
+			t.Fatalf("%q: unsupported locales use the same English display words", loc)
 		}
+	}
+}
+
+// Display words must keep every reason, quoted identifier and unknown line intact.
+func TestPermissionDetailsInPlainEnglish(t *testing.T) {
+	tests := []struct{ reason, want string }{
+		{"permissions.high_risk is looser", "Agents may take more risky actions."},
+		{"permissions.unknown is looser", "Agents may make more requests kelso cannot classify."},
+		{"permissions.send_as_you is looser", "Agents may send more messages as you."},
+		{"permissions.confirm_by.write adds reviewers", "Reviewer agents may now confirm changes inside a service."},
+		{"permissions.high_risk_touch allows high-risk requests in a group", "One confirmation may cover a group of risky actions."},
+		{"permissions.steering turns the protection against steering off", "Protection against instructions found in service content is turned off."},
+		{"permissions.marked lets actions that reach further than usual, such as a search over everything, follow their categories", "Actions that reach further than usual, such as a search over everything, follow their categories."},
+		{"permissions.tool_definitions lets tools run on any definition, reviewed or not", "Tools may run on any definition, reviewed or not."},
+		{"permissions.sensitive lets sign-in codes and keys reach agents", "Sensitive text: lets sign-in codes and keys reach agents."},
+		{"permissions for work: high_risk is looser", `Connection "work": agents may take more risky actions.`},
+		{"permissions for work: unknown requests are looser", `Connection "work": agents may make more requests kelso cannot classify.`},
+		{"permissions for work: reviewers may confirm outward", `Connection "work": reviewer agents may now confirm messages and publishing.`},
+		{"permissions for work: the protection against steering is off", `Connection "work": protection against instructions found in service content is turned off.`},
+		{"permissions for work: actions that reach further than usual, such as a search over everything, follow their categories", `Connection "work": actions that reach further than usual, such as a search over everything, follow their categories.`},
+		{"permissions for work: tools run on any definition, reviewed or not", `Connection "work": tools may run on any definition, reviewed or not.`},
+		{"permissions for work: the setting for sensitive text lets sign-in codes and keys reach agents", `Connection "work": sensitive text: lets sign-in codes and keys reach agents.`},
+		{"permissions for work: the override of github.issue.close was removed", `Connection "work": the separate permission for action "github.issue.close" is removed.`},
+		{"permissions for work: the override of github.search.issues is looser", `Connection "work": action "github.search.issues" has a less restrictive permission.`},
+		{"permissions for work: github.pull.merge is allowed", `Connection "work": action "github.pull.merge" is allowed without asking.`},
+		{"permissions for work: pattern search classifies requests", `Connection "work": pattern "search" now classifies requests.`},
+		{"permissions for work: pattern search no longer classifies requests", `Connection "work": pattern "search" no longer classifies requests.`},
+		{`permissions for work"lab: tool search"all is pinned`, `Connection "work\"lab": tool "search\"all" is trusted on its pinned definition.`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.reason, func(t *testing.T) {
+			for _, locale := range []string{"en", "en-GB", "de", ""} {
+				lines := []string{LooseningHeading, "- " + tt.reason, strings.Repeat("unknown detail ", 200), "- permissions.new_field is looser"}
+				got := LocaliseLoosening(locale, lines)
+				want := []string{LooseningHeading, "- " + tt.want, lines[2], lines[3]}
+				if !slices.Equal(got, want) {
+					t.Fatalf("%q: got %q; want %q", locale, got, want)
+				}
+				if lines[1] != "- "+tt.reason {
+					t.Fatal("display changed the original reasons")
+				}
+			}
+		})
 	}
 }

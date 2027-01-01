@@ -630,6 +630,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	cat.UseRawOff(f.rawOff)
 	members := team.NewMembership(st) // who may see a connection
 	cat.UseMembership(members)
+	cat.UseConsents(consents.New(st.WithWorkspace))
 	// policy test and apply replay the recent raw decisions the audit log can rebuild exactly (07 Dry run).
 	pstore.UseReplay(policyreplay.Source{Audit: alog, Connections: cat})
 	// A per-action override is judged against its op's categories now, not only the ones it records (30).
@@ -929,7 +930,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.events.SetWatches(g.watches, g.sources)
 	adm, err := admin.New(admin.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Hub: hub, Registry: reg, Policy: pstore,
 		Audit: alog, Grants: signer, Origin: cfg.Origin, TunnelOrigin: g.tunnelOrigin, GID: g.identity.GID(), Clock: clock,
-		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: g.catalogChanged, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere,
+		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: g.catalogChanged, Rule: tp, Drafts: g.keeper, Histories: cat.Histories, Hosts: hub, Cut: g.browsers.CutEverywhere,
 		Managed: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
 			c, err := g.live.Ceiling(ctx, wsp)
 			return c != nil, err

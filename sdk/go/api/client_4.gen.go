@@ -4809,8 +4809,8 @@ func (c *ClientWithResponses) GetBrowserSessionAddressWithResponse(ctx context.C
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
-func (c *ClientWithResponses) CloseBrowserSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*CloseBrowserSessionResponse, error) {
-	rsp, err := c.CloseBrowserSession(ctx, session, reqEditors...)
+func (c *ClientWithResponses) CloseBrowserSessionWithResponse(ctx context.Context, session string, params *CloseBrowserSessionParams, reqEditors ...RequestEditorFn) (*CloseBrowserSessionResponse, error) {
+	rsp, err := c.CloseBrowserSession(ctx, session, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

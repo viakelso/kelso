@@ -93,6 +93,18 @@ test("devices names what a login reaches, also when that is nothing", async ({ s
   await axe(page, "devices with limited logins");
 });
 
+test("an API-only agent login does not offer MCP client commands", async ({ signedIn: page }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("API bot");
+  await page.getByRole("radio", { name: /All connections you can use/ }).check();
+  await page.getByLabel("For", { exact: true }).selectOption("api");
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await expect(page.getByTestId("agent-login")).toBeVisible();
+  await expect(page.getByTestId("agent-mcp-clients")).toHaveCount(0);
+  await expect(page.getByTestId("agent-login")).toContainText("KELSO_CONFIG_DIR=~/.config/kelso-agent-api-bot kelso call");
+});
+
 test("an agent login for picked connections asks, says and lists them by name", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connect");
   await page.getByLabel("Agent name").fill("Picky bot");
@@ -100,6 +112,13 @@ test("an agent login for picked connections asks, says and lists them by name", 
   await page.getByRole("button", { name: "Create login with passkey" }).click();
   await confirmStepUp(page, "Give an agent a login");
   await expect(page.getByTestId("agent-login")).toContainText("Connections: work-github.");
+  const clients = page.getByTestId("agent-mcp-clients");
+  await expect(clients.locator("[data-command]")).toHaveText([
+    'claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent-picky-bot" --transport stdio -- kelso mcp',
+    'codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent-picky-bot" -- kelso mcp',
+  ]);
+  await expect(clients.getByRole("button", { name: "Copy the Claude Code command", exact: true })).toBeVisible();
+  await expect(clients.getByRole("button", { name: "Copy the codex command", exact: true })).toBeVisible();
   const { stepUps } = await mockLog();
   expect(stepUps.at(-1)?.summary).toContain("Connections: work-github");
   await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
@@ -709,4 +728,20 @@ test("a login that began to follow while the deletion was open is shown before t
   await axe(page, "a deletion whose followers changed");
   await dialog.getByRole("button", { name: "Delete bundle" }).click();
   await expect(page.getByTestId("bundle")).toHaveCount(0);
+});
+
+test("a container address is what the gateway saw, not a device identity", async ({ signedIn: page }) => {
+  await page.route("**/v1/device-authorizations/WDJB-MJHT", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), client_address: "172.21.0.1" } });
+  });
+  await go(page, "/device?user_code=WDJB-MJHT");
+  await page.getByRole("button", { name: "Look up", exact: true }).click();
+  const request = page.getByTestId("device-request");
+  await expect(request).toContainText("Address seen by gateway");
+  await expect(request).toContainText("172.21.0.1");
+  await expect(request.getByTestId("address-hint")).toContainText("container or proxy");
+  await expect(request.getByTestId("address-hint")).toContainText("does not identify a computer or person");
+  await expect(request.getByTestId("address-hint")).toContainText("Confirm only a code you just started yourself");
+  await axe(page, "a device request seen through a container");
 });

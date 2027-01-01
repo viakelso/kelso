@@ -27,6 +27,22 @@ function encodings(secret: string): string[] {
   return [...out].filter((f) => f.length >= 16);
 }
 
+for (const [reason, detail] of [
+  ["broker_state_unknown", "kelso doesn't know this connection's app-use state yet; check whether its broker is connected"],
+  ["app_not_verified", "the app behind this connection isn't known"],
+  ["own_app_not_enabled", "reading a whole history through an app of your own isn't open here; whoever runs kelso can open it"],
+] as const) {
+  test(`whole histories show the API's reason: ${reason}`, async ({ signedIn: page }) => {
+    await page.route(`**/v1/connections/${github}`, async (route) => {
+      const response = await route.fetch();
+      const connection = await response.json();
+      await route.fulfill({ response, json: { ...connection, abilities: { history: { possible: true, permitted: false, reason, detail } } } });
+    });
+    await go(page, `/connections/${github}`);
+    await expect(page.getByTestId("connection-history")).toHaveText(detail);
+  });
+}
+
 test("the new-connection form names the reach of a workspace with full access", async ({ signedIn: page }) => {
   await go(page, "/settings/permissions");
   await page.getByRole("radio", { name: /Full access/ }).click();
@@ -911,13 +927,15 @@ test("adopt a connection created at the broker", async ({ signedIn: page, mockLo
   // Shared or personal, the choice the passkey confirms, is in the dialog and in what the passkey signs.
   await expect(page.getByLabel("Shared or personal")).toHaveValue("shared");
   await page.getByRole("button", { name: "Adopt with passkey" }).click();
-  await expect(page.getByTestId("step-up-dialog")).toContainText("Shared or personalshared");
+  await expect(page.getByTestId("step-up-review").getByRole("listitem").filter({ hasText: /^Shared or personal:/ })).toHaveText("Shared or personal: shared");
   await confirmStepUp(page, "Adopt a connection created at the broker", ["Shared: the workspace's members may use it, as the policy allows."]);
   await expect(page.getByRole("button", { name: "Adopt with passkey" })).toBeHidden();
   await expect(page.getByText(/^Or paste a token/)).toBeVisible();
   // The adoption names the broker record shown, so a record the broker host replaced since isn't adopted.
   const { log } = await mockLog();
-  expect(log.find((e) => e.path.endsWith("/adopt") && e.method === "POST")?.requestBody).toContain(
+  const adoption = log.find((e) => e.path.endsWith("/adopt") && e.method === "POST")!;
+  expect(JSON.parse(adoption.requestBody)).toMatchObject({ scope: "shared" });
+  expect(adoption.requestBody).toContain(
     '"record":"9d3b6a0c1e7f4a2b8c5d0e6f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b"');
 });
 

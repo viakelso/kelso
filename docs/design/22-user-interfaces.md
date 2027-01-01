@@ -128,6 +128,10 @@ download.
 | Tier-2 MCP servers | import, classify, accept tools by `tool@hash`, stop | tool descriptions shown as plain text |
 | Settings and health | instance info, build digest, release verification status, plugin endpoints, backups status | read-mostly |
 
+Until they connect their first device or agent, a new member's Home links directly to Connect a CLI or agent and to Team. An approval list offers **View request**
+when the person cannot decide it, and **Review and approve** when they can. A device's address is labelled as what
+reached the gateway; it may belong to a container or proxy and does not identify a computer or person.
+
 ### Agent permissions
 
 Built in the web admin ([30](30-agent-permissions.md#permission-settings),
@@ -411,17 +415,28 @@ These are tested and release-blocking:
   callback URL and address, the scopes, where the client id and secret are, which token to paste, the broker host's
   commands, each with a copy button, and what the person sees once it worked. Links come from the admin bundle's
   copy of the guides, never from the gateway's string.
+  Before a new connection has an account, its tools panel explains a missing credential as setup still to do. It
+  reloads when the account appears and offers a retry; failures of an existing account and unrelated failures stay errors.
 - **Write-only secret fields:** they are never filled from a read. Their value is kept out of component state, URLs,
   drafts and storage. It is sealed with HPKE to the target broker's key in the browser, for the servers the form shows
   ([06](06-broker-protocol-and-grants.md#a-credential-is-for-one-destination)), cleared on submit, on unmount and when
   those servers change, and sent once. A canary test plants known secrets through every write route and asserts they never appear
   in responses, logs, rendered pages or browser storage, raw or encoded.
-- **Step-up dialog:** the admin shows its own dialog with the summary of the exact change before the OS passkey
-  prompt. The gateway logs that summary with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
+- **Agent launch commands:** after issuing a login that can use MCP, Connect gives the Claude Code and codex
+  registration commands with the imported agent's own `KELSO_CONFIG_DIR`. The CLI gives the same commands after
+  `kelso agent token`, with its actual saved directory quoted for the shell. API-only logins get no MCP commands.
+- **Step-up dialog:** permission-setting reasons use plain English instead of configuration paths. Connection, action,
+  pattern and tool identifiers stay quoted; every reason stays present, and an unknown reason stays whole. The admin
+  shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary
+  with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
   so the dialog is what tells the user which action they are confirming. For a loosening of what agents may do (the
   permission settings, activating a policy version) the gateway's step-up options also carry every reason it
   loosens, in the page's language; the dialog lists them in full under its own account of the change, as what the
-  passkey signs, and the passkey prompt starts only from a second confirmation. Adopting or creating a connection
+  passkey signs. The page loads them before enabling one confirmation: its own full account and every gateway line
+  form one review list, without cutting action names or leaving any line out. That confirmation starts the passkey prompt.
+  A challenge too close to expiry is refreshed on the click; unchanged
+  gateway details proceed to the prompt, while changed details are shown and need confirmation again. The gateway
+  heading applies only to its own lines, after the page's account. Adopting or creating a connection
   carries who may use it the same way (shared: the workspace's members; personal: only its owner and agents acting
   for them), and the dialog's own account names the choice too. An adoption also says when the account's details are not
   known ([06](06-broker-protocol-and-grants.md#change-proposals), Lost outcomes).

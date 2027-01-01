@@ -190,7 +190,8 @@ type Queue struct {
 	lim QueueLimits
 	hub *waitHub
 
-	expiring jobs.Rows // the first part of Sweep
+	expiring jobs.Rows // the subscriptions whose events expire
+	ended    jobs.Rows // the roots whose subscriptions end
 	page     int32     // subscriptions that it reads at once
 
 	mu        sync.Mutex

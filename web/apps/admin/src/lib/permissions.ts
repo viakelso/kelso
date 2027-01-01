@@ -500,7 +500,7 @@ export const text = {
     off: "Off",
     ask: "Ask",
     whoConfirms: "Who confirms changes and messages",
-    whoConfirmsHint: "Risky actions are always decided by a person.",
+    whoConfirmsHint: "The person here is the owner. A reviewer agent can also confirm when selected; Approvers decide only when a policy rule names them. Risky actions always need a person.",
     onlyMe: "Only me",
     meOrReviewer: "Me or a reviewer agent",
     touch: "Risky actions in a group",
@@ -529,7 +529,7 @@ export const text = {
     actionsChange: (n: number) => (n === 1 ? "1 action changes" : `${n} actions change`),
     more: (n: number) => `and ${n} more`,
     workspace: "All services",
-    stepUp: { heading: "Confirm with your passkey", description: "Your passkey prompt names only this site. Check here what you are confirming.", cancel: "Cancel", confirm: "Confirm with passkey", waiting: "Waiting for your passkey…", signs: "What your passkey signs", sign: "Sign with passkey" },
+    stepUp: { heading: "Confirm with your passkey", description: "Your passkey prompt names only this site. Check here what you are confirming.", cancel: "Cancel", confirm: "Confirm with passkey", loadingReview: "Loading what you will confirm…", changedReview: "The gateway’s details changed. Review them before confirming.", waiting: "Waiting for your passkey…", signs: "What your passkey signs", sign: "Sign with passkey" },
   },
 };
 
@@ -542,7 +542,7 @@ export function stepUpLines(t: Text, names: Record<string, string>, before: Sett
   for (const c of categoryChanges(before, after, services)) lines.push({ label: c.service ? `${c.service} · ${names[c.category] ?? c.category}` : (names[c.category] ?? c.category), value: `${t.perm[c.from]} → ${t.perm[c.to]}` });
   for (const p of perms) {
     const xs = changes.filter((c) => c.to === p);
-    if (xs.length) lines.push({ label: t.becomes[p], value: xs.slice(0, 6).map((x) => `${x.label} (${x.service})`).join(", ") + (xs.length > 6 ? `, ${t.more(xs.length - 6)}` : "") });
+    if (xs.length) lines.push({ label: t.becomes[p], value: xs.map((x) => `${x.label} (${x.service})`).join(", ") });
   }
   for (const x of settingChanges(t, before, after, services)) lines.push({ label: x.label, value: x.value });
   if (shortcutOf(fourOf(after), after.confirm_by) === "full-access" && shortcutOf(fourOf(before), before.confirm_by) !== "full-access")

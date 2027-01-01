@@ -53,6 +53,11 @@ This will be the first public release. **There is no upgrade path from an instal
   missing. A rule against one of the reads whose content it returns holds for it too, and where reading asks, one
   approval covers the whole read. It takes at most half of GitHub's limit. Update the brokers before the gateway: an older
   broker runs it without that bound.
+- A connection says in `abilities.history` whether such a read is possible and permitted for whoever asks, and if not, why
+  and who can change it: in the API, on its page and in `kelso connections show`. Where it isn't, it isn't offered. For a
+  service that ties these reads to the OAuth app, as Slack does, your own app or a pasted token needs nothing more on an
+  installation of your own. Whoever runs kelso for others opens them for each service with `own_apps` in the host's list;
+  a broker from before this refuses a list with that field. No Slack operation reads that way yet.
 - `github.link.resolve` takes a pasted link and gives the repository it names, and the issue, pull request, comment or review
   it points to. The link itself is never opened, and one of another host is refused. A rule against `github.repo.get` holds
   for it too.
@@ -66,6 +71,8 @@ This will be the first public release. **There is no upgrade path from an instal
   limited to certain operations needs those reads for them as well.
 - Typed operations with a risk class and a preview each; raw HTTP and GraphQL requests to the same services, classified
   before they are sent; and a service's own MCP tools through kelso, where it has them.
+- A new connection's tools panel asks you to connect the account before listing its tools, instead of treating its
+  missing credential as a failed change. The list reloads when the account appears and can be retried in place.
 - A service's MCP server may speak the version 2026-07-28, which has no sessions; kelso finds out by itself. If such a server
   asks a question instead of finishing a call, the call ends as `tool_error` with `input_required` and the question's text,
   and kelso sends no answer.
@@ -77,6 +84,8 @@ This will be the first public release. **There is no upgrade path from an instal
   missing.
 - A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account.
   In the SDKs, `SealApp` and `sealAppCredential` take the slot.
+  If the one app of a connection is marked for AI agents at Google, state that with the setting `one_app`: kelso then uses its one
+  sign-in for Google's API and for Google's MCP servers.
 - A connector can keep a server's own tools closed while a connection holds sign-in codes, links and keys back, where kelso
   can't recognise those as well in what the tools return, as with Gmail's. Letting them through
   (`sensitive: mark`) opens the tools too. Closed tools are refused with `policy_denied`, and the list marks their server
@@ -256,6 +265,16 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Control
 
+- `kelso browser open [profile] --purpose "..." -- command` waits for a browser and passes its address through the
+  command's environment, then closes the session when the command ends or is interrupted. Without a command it prints
+  the address for another tool; redirected files must be private. `kelso browser close` ends such a session.
+  A live wrapper owns an identical local request. Automatic cleanup preserves person control at the gateway; unread
+  output cannot hold cleanup up. Stdout stays direct; masked diagnostics stream with ordinary pipe backpressure, and
+  session cleanup precedes the final drain. A silent inherited pipe can close without changing the command's exit code;
+  read diagnostics that could not be delivered give an explicit notice and failure. POSIX commands with a controlling
+  terminal keep shell job control even with piped input; otherwise cancellation gives their process group ten seconds
+  to finish before forcing it. Windows does not stop descendants; their browser access ends with the session. It also
+  warns that file access rights cannot be verified there.
 - Agents can open a browser session, read its state, fetch its address and close it through `/v1/browser-sessions`.
   Repeating the same request finds the session already opened or waiting for approval. The profile may be omitted
   when the login has access to only one.
@@ -276,6 +295,11 @@ This will be the first public release. **There is no upgrade path from an instal
   **If you keep a policy as text with `shortcut: full-access`,** it gets the wider meaning the next time you save it: the
   confirmation lists what loosens. `--shortcut approve-writes` and the others set `unknown` back to `deny` unless you give
   `--unknown` too.
+- A passkey change has one complete review list and one confirmation before the passkey prompt. The page loads the
+  gateway's details first, keeps every line and every changed action, and starts no ceremony if loading fails or is cancelled.
+  A challenge close to expiry is refreshed on confirmation; changed details are shown for another review.
+- Permission confirmations explain categories, reviewer choices and removed action overrides in plain English.
+  Connection, action, pattern and tool identifiers stay quoted; every reason stays present, including unknown details.
 - Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
   reaches at once.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
@@ -386,13 +410,17 @@ This will be the first public release. **There is no upgrade path from an instal
 
 - An agent can belong to the workspace instead of a person, for automation that has to go on when people leave. An owner or
   admin makes it, on the Team page or with `kelso team agent add`, and chooses its shared connections, or all of them. Its
-  requests go to whoever the rule names, and news of its access to the owners and admins. It can have no watches or
-  subscriptions yet. Giving it more takes a passkey; taking connections away and ending it don't. If its access ends because
+  requests go to whoever the rule names, and news of its access to the owners and admins. It can have watches and
+  subscriptions of its own. Giving it more takes a passkey; taking connections away and ending it don't. If its access ends because
   nothing used it, a new key brings it back. A connection's member list can name it (`agents`, `kelso connections members
   --agents`). **Update all gateways of an installation together** before you make one: an older gateway doesn't know such an
   agent.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
+- A new member's Home points to Connect and Team until they connect a CLI or agent. Approval lists say View request when the person cannot decide it;
+  held CLI calls say an eligible person decides. The Approver role and permission settings explain that a policy rule
+  must name approvers, while the person in the settings is the owner. Device requests describe an address as what
+  reached the gateway, which may be a container or proxy, rather than identifying a computer or person.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where
   somebody turned it on. It used to start with the second owner or admin; now the Team page asks. A workspace where it
   held before keeps it: after the update, a workspace that already has two owners or admins shows the rule as turned on,
@@ -520,6 +548,7 @@ This will be the first public release. **There is no upgrade path from an instal
   the agent's machine within 10 minutes. Limits, end, last use and what the agent has read stay. Its watches pause with the new
   `paused_reason` `reset`, until you let each go on or delete it on the Watches page. In the API: `POST /v1/agents/{agent}/reset`
   and `POST /v1/agents/{agent}/key`, `awaits_key` in the list of devices, and a person's web session may resume such a watch.
+- Connect and `kelso agent token` give Claude Code and codex commands with the agent's own login directory.
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
@@ -632,6 +661,9 @@ This will be the first public release. **There is no upgrade path from an instal
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
   the connection (`account_mismatch`), though calls go on.
+- The README starts with running kelso, connecting one account and connecting an agent. Docker Compose and binary
+  source installs each have their own block, and the Compose block includes the local registry. Service setup guides
+  and the test-only development stack are linked from the first-run path.
 - The installer approves the broker it started on the same host, once the owner has enrolled. There is no code to type
   for it any more; a broker on another host is still approved in the admin page with the code its join printed.
 - Let logins follow access bundles only once every gateway is new. An older gateway adds a connection to a bundle without

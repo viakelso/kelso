@@ -3,6 +3,7 @@ package opruntime
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,27 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 		"kelso connections oauth work --slot mcp)", "kelso connections refresh work"} {
 		if !errors.As(own, &ke) || ke.Refusal != grant.RefusalCredentialMissing || !strings.Contains(ke.Detail, want) {
 			t.Errorf("an app of its own: %#v, want %q", own, want)
+		}
+	}
+	// Where the connection states that its one app is enough, only the connection's own sign-in can be missing.
+	m := &manifest.Manifest{ID: "demo", Fence: map[string][]string{"mcp": {"https://mcp.example.com/mcp"}},
+		MCP: manifest.MCPServers{{ID: "docs", URL: "https://mcp.example.com/mcp", Client: manifest.MCPClientOwn, OneClient: "one_app"}}}
+	for _, c := range []struct {
+		config map[string]string
+		slot   string
+		own    bool
+	}{{nil, "mcp", true}, {map[string]string{"one_app": "yes"}, "default", false}} {
+		if slot, own := slotToFill(m, &m.MCP[0], c.config), ownApp(&m.MCP[0], c.config); slot != c.slot || own != c.own {
+			t.Errorf("%v: fill %s, an app of its own: %v", c.config, slot, own)
+		}
+		op := manifest.Op{Routes: []manifest.Route{{Tool: &manifest.ToolRoute{Name: "docs/get"}}}}
+		for name, got := range map[string][]string{
+			"server":    serverSlots(m, "demo/docs", c.config),
+			"operation": m.ToolSlots(op, c.config),
+		} {
+			if !slices.Equal(got, []string{c.slot}) {
+				t.Errorf("%v: %s slots %v, want [%s]", c.config, name, got, c.slot)
+			}
 		}
 	}
 	// A credential entered for another server: the broker's detail names the servers, in every kind of call.
@@ -142,7 +164,7 @@ func TestARefusedCallSendsToTheHost(t *testing.T) {
 // says beyond the known reasons isn't passed on.
 func TestUseNotPermitted(t *testing.T) {
 	for _, why := range []appuse.Reason{appuse.NotAuthorizedForConsumer, appuse.ScopesNotAgreed, appuse.SharedAppOutsideProduct, appuse.AppOfAnotherProduct,
-		appuse.AppNotVerified, appuse.OwnAppNotStated, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
+		appuse.AppNotVerified, consents.BrokerStateUnknown, appuse.OwnAppNotEnabled, appuse.OwnAppOutsideProduct, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
 		r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalUseNotPermitted, RefusalDetail: string(why)}
 		want := consents.Withheld(consents.Refusal(why))
 		says, known := want.Detail, want.Reason != ""

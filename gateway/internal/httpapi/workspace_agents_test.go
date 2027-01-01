@@ -116,7 +116,7 @@ func TestRulesThatHoldForAgentsOfTheWorkspace(t *testing.T) {
 	a := &workspaceAgents{list: []core.WorkspaceAgent{
 		{SignedInDevice: core.SignedInDevice{Name: "nightly"}, Given: []core.GivenConnection{{ID: "con_a"}}},
 		{SignedInDevice: core.SignedInDevice{Name: "digest"}, EveryShared: true},
-		{SignedInDevice: core.SignedInDevice{Name: "listed-nowhere"}, EveryShared: true, LeftOut: []core.ConnectionID{"con_a", "con_b"}},
+		{SignedInDevice: core.SignedInDevice{Name: "listed-nowhere"}, EveryShared: true, LeftOut: []core.GivenConnection{{ID: "con_a"}, {ID: "con_b"}}},
 	}}
 	var source string
 	w, _ := appsWorld(t, func(c *httpapi.Config) {

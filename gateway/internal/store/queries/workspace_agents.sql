@@ -33,11 +33,11 @@ ORDER BY g.agent_id, c.label, c.id;
 
 -- name: ConnectionsLeavingOut :many
 -- The shared connections that list who may use them without this agent; for an agent that is still to be made (''), all that have a list.
-SELECT c.id FROM connections c
+SELECT c.id, c.label, c.connector FROM connections c
 WHERE c.workspace_id = @workspace_id AND c.scope = 'shared' AND c.status <> 'removed'
   AND EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
   AND NOT EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id AND m.principal_id = @agent_id::text)
-ORDER BY c.id;
+ORDER BY c.label, c.id;
 
 -- name: SetEveryShared :exec
 UPDATE agents SET every_shared = @every_shared WHERE workspace_id = @workspace_id AND id = @id AND owner_user_id IS NULL;
@@ -103,3 +103,9 @@ FROM token_families o WHERE o.workspace_id = @workspace_id AND o.id = @was::text
 -- name: HoldFamily :exec
 -- Holds a login as it is: whoever revokes it waits for what it is used for now, or came first.
 SELECT id FROM token_families WHERE workspace_id = @workspace_id AND id = @id FOR SHARE;
+
+-- name: AgentKeptItems :many
+-- How many items kelso keeps alive (kept_items: drafts) that were made by the agents of the workspace or their helpers.
+SELECT k.chain[1]::text AS agent_id, count(*)::int AS kept FROM kept_items k
+WHERE k.workspace_id = @workspace_id AND k.chain[1] LIKE 'agt\_%' AND k.ending_since IS NULL AND k.left_code IS NULL
+GROUP BY k.chain[1];

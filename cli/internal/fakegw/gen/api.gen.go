@@ -179,6 +179,22 @@ func (e ConnectSessionState) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the ConnectionAbilityApp enum.
+func (e ConnectionAbilityApp) Valid() bool {
+	switch e {
+	case ConnectionAbilityAppOther:
+		return true
+	case ConnectionAbilityAppOwn:
+		return true
+	case ConnectionAbilityAppProduct:
+		return true
+	case ConnectionAbilityAppShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid indicates whether the value is a known member of the ConnectionHealthFixAction enum.
 func (e ConnectionHealthFixAction) Valid() bool {
 	switch e {
@@ -1471,7 +1487,7 @@ type WorkspaceAgentChoice struct {
 	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
 	EveryShared *bool `json:"every_shared,omitempty"`
 
-	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. Refused with every_shared.
 	May *ConnectionRights `json:"may,omitempty"`
 }
 

@@ -56,6 +56,7 @@ const en = {
   loosensBadge: "loosens",
   failed: "Failed:",
   confirm: "Confirm with passkey",
+  loadingReview: "Loading what you will confirm…",
   confirmSome: (n: number, of: number) => `Confirm ${n} of ${of} with passkey`,
   noneTicked: "Tick at least one change to confirm.",
   deny: "Deny",

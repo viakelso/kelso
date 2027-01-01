@@ -92,7 +92,7 @@ test("full access is explained, lists what will run without asking, and saves wi
   await expect(dialog).toContainText("Agents can do anything your connected accounts can");
   await expect(dialog).toContainText("A new connection can still only read unless changes were allowed on its broker.");
   // What the passkey signs: the gateway's every reason, under the page's own account.
-  await confirmStepUp(page, "Change what agents may do", ["This loosens what agents may do:", "- permissions.high_risk is looser", "- permissions for work-github: github.repo.delete is looser"]);
+  await confirmStepUp(page, "Change what agents may do", ["This loosens what agents may do:", "- Agents may take more risky actions.", '- Connection "work-github": action "github.repo.delete" has a less restrictive permission.' ]);
   await expect(page.getByText("Saved as policy version 5.")).toBeVisible();
   await expect(page.getByRole("radio", { name: /Full access/ })).toHaveAttribute("aria-checked", "true");
   const { log, stepUps } = await mockLog();
@@ -264,6 +264,24 @@ test("a save that somebody else was faster than says so beside the button", asyn
   await expect(bar.getByRole("alert")).toHaveText("Someone changed this in the meantime. Reload and try again.");
   await expect(bar.getByRole("alert")).toBeInViewport();
   await expect(page.getByText("If-Match")).toHaveCount(0);
+});
+
+test("page words cannot stand in for missing gateway confirmation details", async ({ signedIn: page, mockLog }) => {
+  await page.route("**/v1/auth/step-up/options*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as Record<string, unknown>;
+    delete body.details;
+    await route.fulfill({ response, json: body });
+  });
+  await open(page);
+  await page.getByRole("radio", { name: /Full access/ }).click();
+  await page.getByRole("button", { name: "Save with passkey" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm with your passkey" });
+  await expect(dialog).toContainText("Risky actions");
+  await expect(confirmStepUp(page, "Change what agents may do", ["Risky actions"])).rejects.toThrow("no details from the gateway");
+  const { log } = await mockLog();
+  expect(log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"))).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 test("keyboard: the segmented controls move with the arrow keys", async ({ signedIn: page }) => {

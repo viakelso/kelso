@@ -63,7 +63,7 @@ func (s *Server) PreviewAgentRules(ctx context.Context, req gen.PreviewAgentRule
 	default:
 		for _, a := range agents {
 			reaches = append(reaches, reach{agent: displayLine(a.Name), cons: slices.DeleteFunc(slices.Clone(shared), func(c core.ConnectionRef) bool {
-				return slices.Contains(a.LeftOut, c.ID) ||
+				return slices.ContainsFunc(a.LeftOut, func(g core.GivenConnection) bool { return g.ID == c.ID }) ||
 					!a.EveryShared && !slices.ContainsFunc(a.Given, func(g core.GivenConnection) bool { return g.ID == c.ID })
 			})})
 		}

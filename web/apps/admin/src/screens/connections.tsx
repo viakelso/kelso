@@ -10,11 +10,11 @@ import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useStat
 import { allConnections, showNames } from "../lib/connection-names";
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
 import { accessBelow, looksNarrowing, noChanges, notOpen, opened, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
-import { type ConfigField, configBody, fenceFields, fillFence, needed, valueValid, wellKnown } from "../lib/connconfig";
+import { type ConfigField, configBody, fenceFields, fillFence, needed, statement, valueValid, wellKnown } from "../lib/connconfig";
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
 import { confirmed, describeOutcome, flowOutcome, isMessage, newChannel, type OAuthOutcome, openSignIn, outcomeOf, type Pending, pendingFor, savePending, clearPending } from "../lib/oauth";
-import { type Access, accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, sortConnections, stateTone } from "../lib/connstate";
+import { type Access, accessOf, broken, connRef, type ConnState, connState, connText, type Lang, pageLang, showsHistory, sortConnections, stateTone } from "../lib/connstate";
 import { connPageText, type ConnPageText } from "../lib/connections-i18n";
 import { coverageRules, coverageTextOf, docLocks, lockText as policyLockText } from "../lib/policy";
 import { defaultPreset, opsByTier, type Outcome, type Preset, type PresetChoice, presetOutcomes, presets, presetText, sendAsYouOutcome, type Tier, workspaceOutcomes } from "../lib/presets";
@@ -341,6 +341,25 @@ export function NewConnection() {
             </Field>
             {fields.map((f) => {
               const v = values[f.name] ?? "";
+              if (statement(f)) {
+                return (
+                  <div key={f.name} className="flex flex-col gap-1">
+                    <label className="flex items-center gap-2 text-sm font-medium">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-primary"
+                        checked={v === "yes"}
+                        onChange={(e) => reset(() => setConfig({ ...config, [f.name]: e.target.checked ? "yes" : "" }))}
+                        aria-describedby={`nc-config-${f.name}-hint`}
+                      />
+                      {f.name}
+                    </label>
+                    <p id={`nc-config-${f.name}-hint`} className="text-xs text-muted-foreground">
+                      {f.description}
+                    </p>
+                  </div>
+                );
+              }
               return (
                 <Field key={f.name} label={f.name === "host" ? tc.host : f.name} htmlFor={`nc-config-${f.name}`} hint={configHint(f, tc)}>
                   <Input
@@ -613,6 +632,14 @@ export function ConnectionDetail({ id }: { id: string }) {
             <dd>
               <HealthLine c={c} onChecked={conn.reload} />
             </dd>
+            {showsHistory(c) ? (
+              <>
+                <dt className="text-muted-foreground">{d.history}</dt>
+                <dd data-testid="connection-history">
+                  {c.abilities?.history?.permitted ? d.historyOpen : <PlainText text={c.abilities?.history?.detail ?? ""} max={400} />}
+                </dd>
+              </>
+            ) : null}
             <dt className="text-muted-foreground">{d.id}</dt>
             <dd>
               <Code>{c.id}</Code>

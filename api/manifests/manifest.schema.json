@@ -1225,6 +1225,12 @@
         "additionalProperties": false
       }
     },
+    "tied_uses": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["history"] },
+      "uniqueItems": true,
+      "description": "Uses tied to the OAuth app and the consumer together (40 Permitted use)."
+    },
     "provider_rules": {
       "type": "array",
       "description": "the service's own rules about which callers may take which way: for calls of use, from a date on, only way is left",
@@ -3069,6 +3075,11 @@
             "own"
           ],
           "description": "app: the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration); own: it is one of the connector's OAuth variants with a second client, in the slot mcp_app"
+        },
+        "one_client": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "only with client own: the optional config field (pattern yes) by which a connection states that its one client is the special one too; the servers then take the connection's own sign-in"
         },
         "scopes": {
           "type": "array",

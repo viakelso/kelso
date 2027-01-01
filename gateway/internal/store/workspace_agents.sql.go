@@ -61,6 +61,38 @@ func (q *Queries) AgentEndsTold(ctx context.Context, workspaceID string, userID 
 	return items, nil
 }
 
+const agentKeptItems = `-- name: AgentKeptItems :many
+SELECT k.chain[1]::text AS agent_id, count(*)::int AS kept FROM kept_items k
+WHERE k.workspace_id = $1 AND k.chain[1] LIKE 'agt\_%' AND k.ending_since IS NULL AND k.left_code IS NULL
+GROUP BY k.chain[1]
+`
+
+type AgentKeptItemsRow struct {
+	AgentID string
+	Kept    int32
+}
+
+// How many items kelso keeps alive (kept_items: drafts) that were made by the agents of the workspace or their helpers.
+func (q *Queries) AgentKeptItems(ctx context.Context, workspaceID string) ([]AgentKeptItemsRow, error) {
+	rows, err := q.db.Query(ctx, agentKeptItems, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentKeptItemsRow{}
+	for rows.Next() {
+		var i AgentKeptItemsRow
+		if err := rows.Scan(&i.AgentID, &i.Kept); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentMarks = `-- name: AgentMarks :one
 SELECT coalesce((SELECT s.taint FROM work_sessions s WHERE s.workspace_id = $1 AND s.root_principal_id = $2
     ORDER BY array_position(ARRAY['high', 'base', 'none'], s.taint) LIMIT 1), 'none')::text AS taint,
@@ -94,27 +126,33 @@ func (q *Queries) CarryEndsTold(ctx context.Context, iD string, workspaceID stri
 }
 
 const connectionsLeavingOut = `-- name: ConnectionsLeavingOut :many
-SELECT c.id FROM connections c
+SELECT c.id, c.label, c.connector FROM connections c
 WHERE c.workspace_id = $1 AND c.scope = 'shared' AND c.status <> 'removed'
   AND EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
   AND NOT EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id AND m.principal_id = $2::text)
-ORDER BY c.id
+ORDER BY c.label, c.id
 `
 
+type ConnectionsLeavingOutRow struct {
+	ID        string
+	Label     string
+	Connector string
+}
+
 // The shared connections that list who may use them without this agent; for an agent that is still to be made (”), all that have a list.
-func (q *Queries) ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]string, error) {
+func (q *Queries) ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]ConnectionsLeavingOutRow, error) {
 	rows, err := q.db.Query(ctx, connectionsLeavingOut, workspaceID, agentID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ConnectionsLeavingOutRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ConnectionsLeavingOutRow
+		if err := rows.Scan(&i.ID, &i.Label, &i.Connector); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

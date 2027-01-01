@@ -764,6 +764,8 @@ type HoldRequest struct {
 	Origin Origin
 	// Scopes are the op's (manifest.Op.Scopes), none for a raw request or an MCP tool: what the call will need.
 	Scopes []string
+	// TiedHistory is the op's (OpDef.TiedHistory).
+	TiedHistory bool
 }
 
 // LongReadLasts is how long after its decision the approval of a long read covers further pages (39).
@@ -1230,11 +1232,12 @@ type SignInStart struct {
 
 // ExecRequest is one tunnel execution.
 type ExecRequest struct {
-	Workspace WorkspaceID
-	Broker    BrokerID
-	Exec      *brokerv1.ExecRequest // exec_id, grant, action
-	Body      []byte
-	Slots     []string // of an MCP action: the credential slots that the broker can use for it
+	Workspace       WorkspaceID
+	Broker          BrokerID
+	Exec            *brokerv1.ExecRequest // exec_id, grant, action
+	Body            []byte
+	Slots           []string // of an MCP action: the predicted credential slots, preferred first
+	ConnectionSlots []string // all slots the connection can have, including those not currently selected
 }
 
 // ExecResult is the broker's answer.

@@ -103,14 +103,22 @@ func presetCeiling(shortcut string, m *manifest.Manifest) brokerlocal.Ceiling {
 	return c
 }
 
-// credentialSlots are the credential slots of a connection's connector (manifest.Slots), nil when the gateway
+// credentialSlots are the credential slots that a connection has a use for (manifest.UsedSlots), nil when the gateway
 // doesn't know the manifest.
 func (a *Admin) credentialSlots(c store.Connection) []string {
 	m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
 	if !ok {
 		return nil
 	}
-	return manifest.Slots(*m)
+	return manifest.UsedSlots(*m, configOf(c))
+}
+
+// configOf is c's config, nil without one.
+func configOf(c store.Connection) map[string]string {
+	if config, _ := connectionConfig(c); config != nil {
+		return *config
+	}
+	return nil
 }
 
 // offeredVariants are the auth variants a connection with config can use: all but the OAuth sign-ins of another host
@@ -204,10 +212,10 @@ func (a *Admin) setupGuide(c store.Connection) *gen.ConnectorSetup {
 }
 
 // ownMCPSlot is the slot of the connector's MCP server when it takes a credential of its own, which the server's own
-// sign-in fills; "" otherwise.
+// sign-in fills; "" otherwise, also where the connection states that its one client serves the server too.
 func (a *Admin) ownMCPSlot(c store.Connection) string {
 	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok {
-		if s := m.MCPSignInSlot(); s != brokerlocal.SlotDefault {
+		if s := m.MCPSignInSlot(); s != brokerlocal.SlotDefault && slices.Contains(manifest.UsedSlots(*m, configOf(c)), s) {
 			return s
 		}
 	}
@@ -602,7 +610,42 @@ func (a *Admin) ListConnections(ctx context.Context, req gen.ListConnectionsRequ
 	if err := a.withPersonShared(ctx, rows, out.Items); err != nil {
 		return nil, err
 	}
+	if err := a.withAbilities(ctx, p, out.Items); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// withAbilities fills what the caller may have done through each active connection that they can use.
+func (a *Admin) withAbilities(ctx context.Context, p core.Principal, items []gen.Connection) error {
+	var cons []core.ConnectionID
+	for _, c := range items {
+		if c.Status == gen.ConnectionStatusActive && (c.NoAccess == nil || !*c.NoAccess) {
+			cons = append(cons, core.ConnectionID(c.Id))
+		}
+	}
+	if a.cfg.Histories == nil || len(cons) == 0 {
+		return nil
+	}
+	known, err := a.cfg.Histories(ctx, p, cons...)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		h, ok := known[core.ConnectionID(items[i].Id)]
+		if !ok {
+			continue
+		}
+		out := gen.ConnectionAbility{Possible: h.Possible, Permitted: h.Permitted, Reason: nonEmpty(h.Reason), Detail: nonEmpty(h.Detail)}
+		if len(h.Needed) > 0 {
+			out.Needed = &h.Needed
+		}
+		if h.App != "" {
+			out.App = ptr(gen.ConnectionAbilityApp(h.App))
+		}
+		items[i].Abilities = &gen.ConnectionAbilities{History: &out}
+	}
+	return nil
 }
 
 // withOwnerNames fills each owned connection's owner_name (display-escaped), so a viewer who isn't the owner reads
@@ -720,6 +763,9 @@ func (a *Admin) GetConnection(ctx context.Context, req gen.GetConnectionRequestO
 		return nil, err
 	}
 	if err := a.withKeptSettings(ctx, views); err != nil {
+		return nil, err
+	}
+	if err := a.withAbilities(ctx, p, views); err != nil {
 		return nil, err
 	}
 	view = views[0]

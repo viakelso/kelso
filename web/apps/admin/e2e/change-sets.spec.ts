@@ -86,7 +86,7 @@ test("an activation item shows the version's lines against the active one, and t
   expect(shown).toContain("\n  - { id: deny-delete");
   expect(shown).toContain("\n    - { id: deny-delete");
   // The dialog's box scrolls, and the buttons stay in view.
-  await expect(dialog.getByRole("button", { name: "Confirm with passkey" })).toBeInViewport();
+  await expect(dialog.getByRole("button", { name: /^(Confirm|Sign) with passkey$/ })).toBeInViewport();
   await confirmStepUp(page, "Apply these changes");
   await expect(page.getByTestId("change-set-status")).toHaveText("applied");
   const { stepUps } = await mockLog();

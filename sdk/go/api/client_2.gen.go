@@ -4804,7 +4804,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/browser-sessions/{session}/close (the `CloseBrowserSession` operationId).
-	CloseBrowserSessionWithResponse(ctx context.Context, session string, reqEditors ...RequestEditorFn) (*CloseBrowserSessionResponse, error)
+	CloseBrowserSessionWithResponse(ctx context.Context, session string, params *CloseBrowserSessionParams, reqEditors ...RequestEditorFn) (*CloseBrowserSessionResponse, error)
 
 	// GetCatalogWithResponse Every op the caller can call on at least one visible connection, with a per-connection outcome preview.
 	//
@@ -6213,7 +6213,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/watches/{watch}/pause (the `PauseWatch` operationId).
 	PauseWatchWithResponse(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*PauseWatchResponse, error)
 
-	// ResumeWatchWithResponse Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+	// ResumeWatchWithResponse Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//

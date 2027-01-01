@@ -35,7 +35,7 @@ import (
 
 // MCPServers gives the manifest of a connection's connector: *opruntime.Runtime implements it.
 type MCPServers interface {
-	MCPManifest(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (*manifest.Manifest, error)
+	MCPManifest(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (*manifest.Manifest, map[string]string, error)
 }
 
 // PinSource returns the vendor tools the owner pinned for a connection, and whether its tools run on any definition
@@ -147,13 +147,14 @@ func (r *run) mcpConnection(ctx context.Context, con string) (core.ConnectionRef
 	if err != nil {
 		return core.ConnectionRef{}, nil, err
 	}
-	m, err := p.cfg.MCPServers.MCPManifest(ctx, r.pr.Workspace, conn.ID)
+	m, config, err := p.cfg.MCPServers.MCPManifest(ctx, r.pr.Workspace, conn.ID)
 	if err != nil {
 		return core.ConnectionRef{}, nil, err
 	}
 	if len(m.MCP) == 0 {
 		return core.ConnectionRef{}, nil, kelso.New(problem.NotFound, "the connector has no MCP server")
 	}
+	r.mcpConfig = config
 	return conn, m, nil
 }
 
@@ -313,7 +314,7 @@ func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manif
 	}
 	r.desc = core.Descriptor{Workspace: r.pr.Workspace, Connection: conn, Tier: core.TierMCP, Action: core.ActionCall,
 		Op: &op, MCP: ref, Args: argMap, Targets: map[string][]string{}, Principal: r.pr,
-		Session: core.SessionRef{ID: r.pr.Session, Taint: core.TaintNone}, Now: p.cfg.Clock.Now(), Slots: m.SlotsOf(srv)}
+		Session: core.SessionRef{ID: r.pr.Session, Taint: core.TaintNone}, Now: p.cfg.Clock.Now(), Slots: m.SlotsOf(srv, r.mcpConfig)}
 	r.def = core.OpDef{Connection: conn, Op: core.OpRef{ID: manifest.ToolOp, Version: 1, Kind: op.Kind, Risk: op.Risk,
 		Effects: op.Effects, Wire: manifest.WireSingle}}
 	r.input, r.mcpManifest, r.mcpTool, r.pinned = input, m, address, pinned

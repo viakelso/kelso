@@ -35,8 +35,12 @@ func ownClientWorld(t *testing.T) (*world, string) {
 			"https://github.com/login/oauth/access_token", "https://"+fakes.HostOAuth+fakes.OAuthTokenPath).Replace(string(m.JSON))
 		must(t, json.Unmarshal([]byte(local), &doc))
 		doc["account"].(map[string]any)["probe"] = map[string]any{"method": "GET", "url": probe}
-		doc["fence"].(map[string]any)["mcp"] = []string{server, probe}
+		fence := doc["fence"].(map[string]any)
+		fence["mcp"] = []string{server, probe}
+		fence["default"] = slices.DeleteFunc(fence["default"].([]any), func(u any) bool { return strings.Contains(u.(string), fakes.HostGitHubMCP) })
 		doc["mcp"].(map[string]any)["client"] = manifest.MCPClientOwn
+		doc["mcp"].(map[string]any)["one_client"] = "one_app"
+		doc["config"] = []any{map[string]any{"name": "one_app", "description": "The app is for agents too.", "pattern": "yes", "optional": true}}
 		doc["ops"] = append(doc["ops"].([]any), map[string]any{"id": "github.ticket.get", "version": 1, "kind": "read", "risk": 1, "effects": []string{},
 			"flow": []string{}, "wire": "single", "routes": []any{map[string]any{"tool": map[string]any{"name": fakes.MCPToolRead}}}})
 		b, err := json.Marshal(doc)
@@ -172,6 +176,65 @@ func TestMCPWithoutItsOwnSignIn(t *testing.T) {
 			expect(t, w.get(con), brokerv1.ExecResult_OK, "")
 		})
 	}
+}
+
+// TestMCPWithOneClientForEverything: where a person states that the connection's one client is good for the MCP servers too, they get
+// its sign-in like the API, and a second one beside it is never used, not even when the first is missing.
+func TestMCPWithOneClientForEverything(t *testing.T) {
+	w, old := ownClientWorld(t)
+	stated := map[string]string{"one_app": manifest.OneClientStated}
+	call := func(con string) []verify.Result {
+		return []verify.Result{
+			w.mcpExec(con, "github", manifest.ToolsList, "read", nil, `{}`),
+			w.mcpExecOp(con, "github.ticket.get@1", "github", fakes.MCPToolRead, "read", nil, `{"owner":"kelso-test","repo":"widgets","issue_number":1}`),
+		}
+	}
+	works := func(con string) {
+		t.Helper()
+		sent := len(w.env.Requests(fakes.HostGitHubMCP))
+		for _, r := range call(con) {
+			expect(t, r, brokerv1.ExecResult_OK, "")
+		}
+		rs := w.env.Requests(fakes.HostGitHubMCP)[sent:]
+		want := "Bearer " + w.accessOf(con, brokerlocal.SlotDefault)
+		if len(rs) == 0 || slices.ContainsFunc(rs, func(q fakes.Recorded) bool { return q.Header.Get("Authorization") != want }) {
+			t.Errorf("%d requests, not all with the connection's sign-in", len(rs))
+		}
+		expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+	}
+	refused := func(con string) {
+		t.Helper()
+		sent := len(w.env.Requests(fakes.HostGitHubMCP))
+		for _, r := range call(con) {
+			expect(t, r, brokerv1.ExecResult_REFUSED, grant.RefusalCredentialMissing)
+		}
+		if n := len(w.env.Requests(fakes.HostGitHubMCP)) - sent; n != 0 {
+			t.Errorf("the server got %d requests", n)
+		}
+	}
+
+	con := w.mcpConnection("github", stated)
+	w.app(con, fakes.GitHubClient)
+	w.connectOAuth(con)
+	works(con)
+	w.agents(con, fakes.GitHubLogin)
+	_, err := w.signInTo(con, brokerlocal.SlotMCP)
+	must(t, err)
+	works(con)
+	must(t, w.state.LocalDeleteCredential(w.ctx, con, brokerlocal.SlotDefault))
+	refused(con)
+
+	// A sign-in made before the statement was meant for the API alone: the statement waits until it is gone.
+	refused(old)
+	if _, err := w.state.LocalEditConnection(w.ctx, old, state.LocalEdit{Config: stated}); err == nil {
+		t.Fatal("the statement took over a sign-in made without it")
+	}
+	refused(old)
+	must(t, w.state.LocalDeleteCredential(w.ctx, old, brokerlocal.SlotDefault))
+	_, err = w.state.LocalEditConnection(w.ctx, old, state.LocalEdit{Config: stated})
+	must(t, err)
+	w.connectOAuth(old)
+	works(old)
 }
 
 // signInGone deletes the MCP servers' sign-in before the request number at of an action takes it.
