@@ -351,7 +351,7 @@ export function permissionRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, c
 
 /** accessLimitRoutes registers the workspace's limits on accesses. A new limit shorter than 10 days without use reaches the owner's
  * quarterly agent and two of another member's. */
-export function accessLimitRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, other: () => string) {
+export function accessLimitRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, other: () => string, holds: () => boolean, keep: (a: S["Approval"]) => void) {
   const etag = () => `"${pw.limits.idle_max_s}-${pw.limits.age_max_s}"`;
   const answer = () =>
     new Response(JSON.stringify({ workspace: pw.limits, operator: { idle_default_s: 30 * 86400, idle_max_s: 0, age_max_s: 365 * 86400 } } satisfies S["AccessLimitsView"]), {
@@ -381,6 +381,14 @@ export function accessLimitRoutes(pw: PermWorld, sw: StepUpWorld, route: Route, 
     if (ifm !== etag()) throw new MockError(409, "conflict", "these limits changed; reload them");
     const stepped = await stepUpCheck(sw, c, "/v1/admin/settings/access-limits");
     if (loosens(l) && !stepped) throw new MockError(401, "step_up_required", "a longer time for accesses, or none, needs step-up");
+    if (loosens(l) && holds()) {
+      const now = Date.now();
+      const a = { id: "apr_access", call: "", requester: { root: "usr_owner", leaf: "usr_owner", chain: ["usr_owner"] }, connection: "", target: mockWorkspace, op: "kelso.settings.access@1", tier: "op", effects: [], critical: false,
+        summary: "Change how long agents, apps and devices keep their access", status: "pending", created_at: new Date(now).toISOString(), expires_at: new Date(now + 86400e3).toISOString(),
+        bind: { idle_max_s: String(l.idle_max_s), age_max_s: String(l.age_max_s), base: `${pw.limits.idle_max_s}-${pw.limits.age_max_s}` } } satisfies S["Approval"];
+      keep(a);
+      return new Response(JSON.stringify(a), { status: 202, headers: { "Content-Type": "application/json" } });
+    }
     pw.limits = l;
     return answer();
   });

@@ -48,8 +48,9 @@ type Workspace struct {
 	State           string
 	SuspendedBy     string // by_app or by_operator, also when both did
 	DeletedBy       string
-	RestorableUntil *time.Time
-	Delayed         bool // it is taking longer than it should to become ready
+	RestorableUntil *time.Time // while it is in deletion and can be restored
+	RowsRemoved     *time.Time // once it is deleted
+	Delayed         bool       // it is taking longer than it should to become ready
 	Created         time.Time
 	Policy          Loosest // the permissions as the app set them
 }
@@ -66,17 +67,18 @@ type Policies interface {
 		follow func(ctx context.Context, q *store.Queries) error) error
 }
 
-// Workspaces makes managed workspaces for their apps and keeps their policy.
+// Workspaces makes managed workspaces for their apps, keeps their policy, and suspends and deletes them.
 type Workspaces struct {
 	r         *Registry
 	st        *store.Store
 	provision store.Provision
 	policies  Policies
+	removals  Removals
 }
 
 // NewWorkspaces returns the workspaces of r's apps. provision gives a new one its keys.
-func NewWorkspaces(r *Registry, st *store.Store, provision store.Provision, policies Policies) *Workspaces {
-	return &Workspaces{r: r, st: st, provision: provision, policies: policies}
+func NewWorkspaces(r *Registry, st *store.Store, provision store.Provision, policies Policies, removals Removals) *Workspaces {
+	return &Workspaces{r: r, st: st, provision: provision, policies: policies, removals: removals}
 }
 
 // as runs fn for the calling app with the live check in the same transaction, and answers the history it was read from.
@@ -155,7 +157,7 @@ func (w *Workspaces) Get(ctx context.Context, by core.ManagingCaller, id core.Wo
 			return nil, unknown(err, history)
 		}
 		out = workspaceOf(row, now)
-		return nil, nil
+		return nil, removed(ctx, q, &out)
 	})
 	return out, history, err
 }
@@ -185,7 +187,11 @@ func (w *Workspaces) List(ctx context.Context, by core.ManagingCaller, f Filter)
 		for _, r := range rows {
 			out = append(out, workspaceOf(r, now))
 		}
-		return nil, nil
+		at := make([]*Workspace, len(out))
+		for i := range out {
+			at[i] = &out[i]
+		}
+		return nil, removed(ctx, q, at...)
 	})
 	return out, more, history, err
 }
@@ -199,7 +205,7 @@ func (w *Workspaces) SetPolicy(ctx context.Context, by core.ManagingCaller, id c
 		if err != nil {
 			return nil, unknown(err, history)
 		}
-		if err := w.changeable(row, history, now); err != nil {
+		if err := changeable(row, history, now); err != nil {
 			return nil, err
 		}
 		loosest, err := loosestOf(ctx, q, by.App)
@@ -234,7 +240,7 @@ func (w *Workspaces) SetPolicy(ctx context.Context, by core.ManagingCaller, id c
 }
 
 // changeable refuses a change of a workspace that is being deleted or is gone.
-func (w *Workspaces) changeable(row identitydb.ManagedWorkspace, history string, now time.Time) error {
+func changeable(row identitydb.ManagedWorkspace, history string, now time.Time) error {
 	switch row.State {
 	case "deleting":
 		return &kelso.Error{Code: problem.WorkspaceDeleting, Detail: *row.DeletedBy, Final: row.RestorableUntil == nil || !now.Before(*row.RestorableUntil)}
@@ -264,13 +270,16 @@ func policyOf(r identitydb.ManagedWorkspace) Loosest {
 }
 
 func workspaceOf(r identitydb.ManagedWorkspace, now time.Time) Workspace {
-	w := Workspace{ID: core.WorkspaceID(r.WorkspaceID), State: r.State, RestorableUntil: r.RestorableUntil, Created: r.CreatedAt,
+	w := Workspace{ID: core.WorkspaceID(r.WorkspaceID), State: r.State, Created: r.CreatedAt,
 		Policy: policyOf(r), Delayed: r.State == "creating" && now.Sub(r.CreatedAt) > creationDelayed}
 	if r.ExternalID != nil {
 		w.ExternalID = *r.ExternalID
 	}
 	if r.DeletedBy != nil {
 		w.DeletedBy = *r.DeletedBy
+	}
+	if r.RestorableUntil != nil && now.Before(*r.RestorableUntil) {
+		w.RestorableUntil = r.RestorableUntil
 	}
 	switch {
 	case r.State != "active":

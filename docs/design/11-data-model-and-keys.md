@@ -18,7 +18,8 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `role_bindings` | user_id, role_id, scope (`workspace` for the whole workspace, or `connection:<id>`) | — |
 | | `oidc_links` | user_id, issuer, subject, last_checked_at | `idp_refresh_token` (for the hourly re-check) |
 | | `devices`, `agents`, `apps`, `services` | principal records; parent ids; devices: when `without_agent` was stated; apps: redirect URIs, client auth method, JWKS or CIMD URL | app secrets for confidential clients are not stored (private_key_jwt only) |
-| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), constraints_version, wsid, dpop_jkt, not_after, not_before, renewed_at, revoked_at, counts_for, last_used_at, use_lag_s, idle_lifted, held_since, told_end, told_idle_s, with_access; when it ends is worked out ([05](05-identity-and-tokens.md#the-clock)) | — |
+| Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), reach ([05](05-identity-and-tokens.md#what-a-login-reaches)), constraints_version, wsid, dpop_jkt, not_after, not_before, renewed_at, revoked_at, counts_for, last_used_at, use_lag_s, idle_lifted, held_since, told_end, told_idle_s, with_access; when it ends is worked out ([05](05-identity-and-tokens.md#the-clock)) | — |
+| | `access_bundles`, `access_bundle_entries`, `agent_bundles` | a person's saved selections of connections, and the bundles an agent was made from; no check of a request reads them ([05](05-identity-and-tokens.md#access-bundles)) | — |
 | | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
 | | `pats` | principal_id, secret_hash, constraints, expires_at | — |
 | | `agent_actor_jtis` | agent_id, jti_hash, expires_at: the actor tokens already used for an exchange, until they have expired | — |

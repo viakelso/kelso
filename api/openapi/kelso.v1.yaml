@@ -845,6 +845,106 @@ paths:
       responses:
         "204": { description: Taken back. }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/me/access-bundles:
+    get:
+      tags: [auth]
+      operationId: listAccessBundles
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: The caller's access bundles, saved selections of connections with a name.
+      description: |
+        A bundle gives no access. Its connections are copied when an agent is authorized, so a later change of the bundle
+        reaches no agent. Only the person's own login may call this, on the web or from the command line: an agent or an app
+        gets insufficient_scope, and nobody sees another person's bundles, owners and admins included.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso bundle list
+      responses:
+        "200":
+          description: Bundles, by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessBundleList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [auth]
+      operationId: createAccessBundle
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Save a selection of connections under a name.
+      description: At most 100 bundles for each person. A name the person has used for another bundle is a conflict.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso bundle create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessBundleCreate" }
+      responses:
+        "201":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessBundle" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/me/access-bundles/{bundle}:
+    get:
+      tags: [auth]
+      operationId: getAccessBundle
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: One of the caller's access bundles.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso bundle show
+      parameters:
+        - $ref: "#/components/parameters/BundlePath"
+      responses:
+        "200":
+          description: The bundle.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessBundle" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [auth]
+      operationId: updateAccessBundle
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Replace an access bundle.
+      description: |
+        Replaces the name, the description and all entries. An entry whose connection can't be used any more may stay. The
+        agents authorized from the bundle keep what they have. If the bundle is no longer at the version named, conflict.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso bundle edit
+      parameters:
+        - $ref: "#/components/parameters/BundlePath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessBundleUpdate" }
+      responses:
+        "200":
+          description: The bundle now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessBundle" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [auth]
+      operationId: deleteAccessBundle
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Delete an access bundle.
+      description: The agents authorized from it keep what they have.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso bundle delete
+      parameters:
+        - $ref: "#/components/parameters/BundlePath"
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/me/accesses/{holder}/keep:
     post:
       tags: [auth]
@@ -1287,6 +1387,13 @@ paths:
               properties:
                 name: { type: string, maxLength: 64 }
                 jkt: { type: string, description: RFC 7638 thumbprint of the agent's DPoP key }
+                bundles:
+                  type: array
+                  maxItems: 100
+                  description: >-
+                    The ids of the caller's access bundles that the agent is authorized from. A note for its person; it gives
+                    no access. Only with the person's own login. One that isn't theirs is not_found.
+                  items: { type: string, maxLength: 64 }
       responses:
         "201":
           description: Registered.
@@ -5322,11 +5429,13 @@ paths:
       operationId: putAccessLimits
       x-kelso-workspace: home
       x-kelso-scopes: [admin:policy]
-      summary: Replace the workspace's limits; a longer time, or none, needs step-up.
+      summary: Replace the workspace's limits; a longer time, or none, needs step-up and, under the two-person rule, a second person.
       description: |
         If-Match (the ETag of GET) is required: limits that changed since are a conflict. A time longer than whoever
         runs this kelso allows is refused. A shorter time holds at once; an access that it would end within 7 days
         goes on for those days, or until the end it had if that is sooner. A longer time brings no ended access back.
+        While the two-person rule holds, a change that lengthens either time waits as a whole for a second owner or
+        admin: until then nothing changes, and approved it runs only if the limits are still those it was asked against.
       x-kelso-stability: beta
       x-kelso-cli: none (the web admin's permissions page)
       x-kelso-step-up:
@@ -5348,6 +5457,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccessLimitsView" }
+        "202":
+          description: Held for a second owner or admin (kelso.settings.access@1).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Approval" }
         default: { $ref: "#/components/responses/Problem" }
   /v1/admin/settings/access-limits/preview:
     post:
@@ -6048,9 +6162,8 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     delete:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: deleteManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -6071,7 +6184,8 @@ paths:
         A repeat never starts a new grace period. With grace none it ends a running one, but not when the operator ordered
         the deletion too: that is refused with workspace_deleting, detail by_operator. After the grace period it carries
         the destruction out again, also after it was confirmed. Take the outcomes of what was sent before
-        (getManagedOutcome): they go with the rows. Counts for the hourly limit of destructions.
+        (getManagedOutcome): they go with the rows. A new deletion and an ended grace period count for the hourly limit of
+        destructions; a repeat that changes nothing doesn't, and the limit never refuses it.
       parameters:
         - name: grace
           in: query
@@ -6098,9 +6212,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: suspendManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -6120,9 +6233,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: resumeManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -6142,9 +6254,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: restoreManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -6584,6 +6695,12 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: "^fh_[a-z2-7]{26}$" }
+    BundlePath:
+      name: bundle
+      in: path
+      required: true
+      description: The id of an access bundle of the caller.
+      schema: { type: string, maxLength: 64 }
     HolderPath:
       name: holder
       in: path
@@ -7595,9 +7712,69 @@ components:
       properties:
         user: { type: string }
         count: { type: integer, description: "How many of the member's agents, apps and devices." }
+    AccessBundleList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/AccessBundle" } }
+    AccessBundle:
+      type: object
+      required: [id, name, version, entries, agents, created_at, updated_at]
+      properties:
+        id: { type: string, description: bdl_… }
+        name: { type: string }
+        description: { type: string }
+        version: { type: integer, format: int32, description: Name it when replacing the bundle. }
+        entries: { type: array, maxItems: 64, items: { $ref: "#/components/schemas/AccessBundleEntry" } }
+        agents:
+          type: array
+          description: >-
+            The active agents that were authorized from it. A note by the page or the command line that made them, so it can
+            be incomplete. They keep what they have when the bundle changes.
+          items: { $ref: "#/components/schemas/NamedRef" }
+        created_at: { $ref: "#/components/schemas/Time" }
+        updated_at: { $ref: "#/components/schemas/Time" }
+    AccessBundleEntry:
+      type: object
+      required: [connection, state]
+      properties:
+        connection: { type: string, description: The connection's id. }
+        label: { type: string, readOnly: true, description: Its present label; absent when the person can't use it. }
+        state:
+          type: string
+          readOnly: true
+          enum: [usable, unavailable, removed]
+          description: >-
+            unavailable - disabled, or the person can't use it now. Only usable ones belong into a login.
+    AccessBundleItem:
+      type: object
+      required: [connection]
+      properties:
+        connection: { type: string, maxLength: 63, description: The id or label of a connection the person can use. The id is kept. }
+    AccessBundleCreate:
+      type: object
+      required: [name, entries]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        description: { type: string, maxLength: 200 }
+        entries: { type: array, minItems: 1, maxItems: 64, items: { $ref: "#/components/schemas/AccessBundleItem" } }
+    AccessBundleUpdate:
+      type: object
+      required: [name, entries, version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        description: { type: string, maxLength: 200 }
+        entries: { type: array, minItems: 1, maxItems: 64, items: { $ref: "#/components/schemas/AccessBundleItem" } }
+        version: { type: integer, format: int32, minimum: 1, description: The version that was read. }
+    NamedRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
     SignedInDevice:
       type: object
-      required: [id, kind, name, created_at, level, scopes]
+      required: [id, kind, name, created_at, level, scopes, reach]
       properties:
         id: { type: string, description: The device (dev_) or agent (agt_) principal. }
         kind: { type: string, enum: [device, agent] }
@@ -7619,6 +7796,16 @@ components:
           type: object
           additionalProperties: { type: string }
           description: The present labels of these connections, by id. One the user can no longer use is missing.
+        reach:
+          type: string
+          enum: [fixed, all]
+          description: >-
+            fixed - the connections named, and none that is added later. all - every connection the user can use, later ones
+            too. Chosen when the login is made; no setting changes it.
+        bundles:
+          type: array
+          description: "Agents: the access bundles it was authorized from, as far as the page or the command line said so."
+          items: { $ref: "#/components/schemas/NamedRef" }
         expires_at: { $ref: "#/components/schemas/Time" }
         families: { type: integer, description: Its live token families. }
         without_agent_at:

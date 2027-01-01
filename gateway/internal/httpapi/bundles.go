@@ -1,0 +1,129 @@
+package httpapi
+
+import (
+	"context"
+
+	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
+)
+
+// Access bundles: a person's saved selections of connections (05 Access bundles; core.Bundles).
+
+func (s *Server) bundles(ctx context.Context) (core.Bundles, core.Principal, error) {
+	if s.cfg.Bundles == nil {
+		return nil, core.Principal{}, unavailable("access bundles")
+	}
+	p, err := principal(ctx)
+	return s.cfg.Bundles, p, err
+}
+
+func namedRefs(in []core.Named) []gen.NamedRef {
+	out := make([]gen.NamedRef, 0, len(in))
+	for _, n := range in {
+		out = append(out, gen.NamedRef{Id: n.ID, Name: displayLine(n.Name)})
+	}
+	return out
+}
+
+func genBundle(b core.Bundle) gen.AccessBundle {
+	out := gen.AccessBundle{Id: b.ID, Name: displayLine(b.Name), Description: nonEmpty(displayLine(b.Description)), Version: int32(b.Version), // #nosec G115 -- an int32 in the database
+		Entries: make([]gen.AccessBundleEntry, 0, len(b.Entries)), Agents: namedRefs(b.Agents), CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
+	for _, e := range b.Entries {
+		out.Entries = append(out.Entries, gen.AccessBundleEntry{Connection: string(e.Connection), Label: nonEmpty(e.Label), State: gen.AccessBundleEntryState(e.State)})
+	}
+	return out
+}
+
+func bundleWrite(name string, description *string, items []gen.AccessBundleItem) core.BundleWrite {
+	w := core.BundleWrite{Name: name}
+	if description != nil {
+		w.Description = *description
+	}
+	for _, it := range items {
+		w.Connections = append(w.Connections, it.Connection)
+	}
+	return w
+}
+
+// ListAccessBundles lists the caller's bundles.
+func (s *Server) ListAccessBundles(ctx context.Context, _ gen.ListAccessBundlesRequestObject) (gen.ListAccessBundlesResponseObject, error) {
+	bs, p, err := s.bundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := bs.ListBundles(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.AccessBundleList{Items: make([]gen.AccessBundle, 0, len(list))}
+	for _, b := range list {
+		out.Items = append(out.Items, genBundle(b))
+	}
+	return gen.ListAccessBundles200JSONResponse(out), nil
+}
+
+// GetAccessBundle reads one of the caller's bundles.
+func (s *Server) GetAccessBundle(ctx context.Context, req gen.GetAccessBundleRequestObject) (gen.GetAccessBundleResponseObject, error) {
+	bs, p, err := s.bundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := bs.GetBundle(ctx, p, req.Bundle)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetAccessBundle200JSONResponse(genBundle(b)), nil
+}
+
+// CreateAccessBundle saves a selection of connections (no step-up: it gives nobody anything).
+func (s *Server) CreateAccessBundle(ctx context.Context, req gen.CreateAccessBundleRequestObject) (gen.CreateAccessBundleResponseObject, error) {
+	bs, p, err := s.bundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	b, err := bs.CreateBundle(ctx, p, bundleWrite(in.Name, in.Description, in.Entries))
+	if err != nil {
+		return nil, err
+	}
+	return gen.CreateAccessBundle201JSONResponse(genBundle(b)), nil
+}
+
+// UpdateAccessBundle replaces one of the caller's bundles.
+func (s *Server) UpdateAccessBundle(ctx context.Context, req gen.UpdateAccessBundleRequestObject) (gen.UpdateAccessBundleResponseObject, error) {
+	bs, p, err := s.bundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	if in.Version < 1 {
+		return nil, kelso.New(problem.InvalidInput, "version: the one that was read")
+	}
+	w := bundleWrite(in.Name, in.Description, in.Entries)
+	w.Version = int(in.Version)
+	b, err := bs.UpdateBundle(ctx, p, req.Bundle, w)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpdateAccessBundle200JSONResponse(genBundle(b)), nil
+}
+
+// DeleteAccessBundle deletes one of the caller's bundles; the agents made from it keep what they have.
+func (s *Server) DeleteAccessBundle(ctx context.Context, req gen.DeleteAccessBundleRequestObject) (gen.DeleteAccessBundleResponseObject, error) {
+	bs, p, err := s.bundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := bs.DeleteBundle(ctx, p, req.Bundle); err != nil {
+		return nil, err
+	}
+	return gen.DeleteAccessBundle204Response{}, nil
+}

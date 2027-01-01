@@ -318,6 +318,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - While the two-person rule holds, it covers every role but `member`. An admin who gives themselves `approver` or `auditor`, or
   gives it to anybody else, waits for a second owner or admin, and so does letting a disabled one back in. New users join as
   `member` only. With the rule off nothing changes.
+- Raising an approval limit while the two-person rule holds waits for a second owner or admin. It failed with an internal
+  error before, so it couldn't be raised at all.
 - Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
   others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
   Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.
@@ -371,8 +373,8 @@ This will be the first public release. **There is no upgrade path from an instal
 - **A workspace can set shorter times for the access of agents, apps and devices:** the longest time without use, and
   the longest time in all, also for accesses that somebody keeps until they end them. Nothing is set at first. An
   access that a new limit would end within 7 days goes on for those days, or until the end it had, and its person is
-  told. A longer time takes the admin's passkey and brings nothing back that has ended. The permissions page says whom
-  a shorter time reaches before you save it, and so does the API (`/v1/admin/settings/access-limits`). `limited_by`
+  told. A longer time takes the admin's passkey, waits for a second owner or admin where the two-person rule is on, and
+  brings nothing back that has ended. The permissions page says whom a shorter time reaches before you save it, and so does the API (`/v1/admin/settings/access-limits`). `limited_by`
   says of each access whether its person, whoever runs kelso or the workspace set its end, and `idle_limit_s` how long
   it lasts without use.
 - **A token or an agent's login that is limited to connections keeps their ids.** You still write names or ids; what the API
@@ -381,6 +383,11 @@ This will be the first public release. **There is no upgrade path from an instal
   was kept before and did nothing. The update turns the names in existing logins into ids and drops those that match no
   connection; it prints how many, and of which logins. One that loses all of them reaches nothing, and Devices says so:
   authorize it again.
+- **Access bundles:** save the connections you often give together under a name, on the Devices page or with `kelso bundle`, and
+  choose them at once when you give an agent a login (`kelso agent token --bundle work`). The agent gets the connections the
+  bundle holds then; a later change of the bundle reaches no agent.
+- Every login says what it reaches (`reach` in the API): `fixed`, the connections named, or `all`, also those you add later. A
+  login from before the update gets the word for what it already has.
 - An app's consent page offers only connections the person can use: a shared one with members is left out for everybody
   else.
 - **A shared connection with members is hidden from everybody else**, their agents and apps too: it isn't listed, and by
@@ -462,9 +469,9 @@ This will be the first public release. **There is no upgrade path from an instal
   to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
-  document. A gateway serves only its first part: an app's own token and its keys, and creating, reading and listing its
-  workspaces and setting their policy. The other operations answer 501 `not_implemented`. A fake gateway and a suite
-  (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
+  document. A gateway serves only its first part: an app's own token and its keys, and creating, reading, listing,
+  suspending, deleting and restoring its workspaces and setting their policy. The other operations answer 501
+  `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. Such a workspace can't be used yet: it stays `creating`.
 

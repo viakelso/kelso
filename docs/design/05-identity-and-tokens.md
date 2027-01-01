@@ -474,6 +474,36 @@ extractable only because
 it must leave the browser in that file: the same trust as `kelso agent token` writing a 0600 file for the agent.
 `kelso agent import` warns when the file's mode lets other users of the host read it.
 
+<a id="what-a-login-reaches"></a>**What a login reaches** is chosen when it is made, written with it (`token_families.reach`)
+and shown with it (`reach` in `GET /v1/me/devices`):
+
+| | Reaches |
+|---|---|
+| `fixed` | the connections in its list, and none that is added later |
+| `all` | every connection its person can use, also ones added later; a login made from another one, all that one reaches |
+
+A login with a list is always `fixed` and one without is always `all`, so a missing list never has to say it alone. No setting
+of a workspace, a policy or a connection turns one into the other: that takes a new login. Connections and rights are
+separate: a login that may only read goes on only reading when a policy or a ceiling is loosened. What is taken away, from the
+person, a connection or the policy, is gone at the next request.
+
+<a id="access-bundles"></a>**Access bundles.** A person who gives several agents the same connections saves the selection once,
+under a name (`/v1/me/access-bundles`, the Devices page, `kelso bundle`). A bundle gives nobody anything. Whoever makes a
+login from one or several bundles, and from single connections beside them, sees the sum by name and confirms **that list**: the
+login holds the ids, is `fixed`, and is checked as any other. So a change of the bundle reaches no agent, neither a later one nor
+one made while the person was looking at the sum, and no check of a request reads a bundle.
+
+- A bundle is its person's alone. Nobody else sees it, owners and admins included; what an agent can really use stays visible
+  where it was. The routes take the person's own login.
+- It holds ids of connections, 1 to 64, as many as a login can have. An entry whose connection was removed or disabled, or
+  that the person can't use any more, stays, says so (`state`) and is left out of a login; the page and the CLI name what they
+  leave out. One without a label is a connection whose name the person may no longer see. A bundle in which nothing can be used is refused.
+- `POST /v1/agents` takes the ids of the bundles a login is made from. That is a note for the person ("made from work"), given by
+  the page or the CLI and read by no check.
+- Changing a bundle takes no passkey, since it changes no access. `PUT` names the version it read, so two open windows don't
+  overwrite each other.
+- When the person leaves the workspace, their bundles are deleted with their logins.
+
 **Signed-in devices.** `GET /v1/me/devices` lists the user's devices and agents that hold a live family, with the
 union of their families' scopes and connections, the highest level, the latest end, and the time and address of the
 last sign-in or refresh (written at most once a minute per principal). `POST /v1/me/devices/{id}/revoke` revokes
@@ -863,6 +893,10 @@ of the workspace beside them: a limit that each person can lift protects nothing
   (`/v1/admin/settings/access-limits`). A shorter time needs no confirmation with a passkey; a longer one, or none,
   does. A person can't lift a limit for one of their accesses. A time longer than whoever runs kelso allows is
   refused, and if they become stricter later, the shortest holds; the other time can still be changed.
+- **Under the [two-person rule](14-team-mode.md) a longer time waits** for a second owner or admin
+  (`kelso.settings.access@1`, `202` with the approval). Until then nothing changes. Once approved it runs only while the
+  limits are still those it was asked against. A change that makes one time shorter and the other longer waits as a
+  whole; the shorter one alone holds at once.
 - **A shorter time ends nothing without a word.** An access that it would end within 7 days goes on for those 7 days,
   or until the end it had if that is sooner, so no access gets longer by it, not even by several changes. Its person
   gets the notice at once, however short the limit is and however little time it had left, and again when before the
@@ -880,9 +914,6 @@ of the workspace beside them: a limit that each person can lift protects nothing
   and a time in which kelso was off is added to it. Personal access tokens, web sessions and managed workspaces have
   other ends. The notice reaches a person only on the page, in the CLI or through a channel that they set up. A login
   that was only lent ends with the one it was lent from.
-
-*Not yet:* a second person for a longer time where the [two-person rule](14-team-mode.md) is on. Until then the
-admin's passkey alone lifts a limit.
 
 Personal access tokens, web sessions and top-level sessions have ends of their own. The clock neither lengthens nor
 shortens them.

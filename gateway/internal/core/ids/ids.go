@@ -67,6 +67,7 @@ const (
 	PrefixFileHandle   Prefix = "fh_"  // file handle
 	PrefixStage        Prefix = "stg_" // staged upload
 	PrefixNotifyDest   Prefix = "nds_" // staged notification destination (ADR-0054)
+	PrefixBundle       Prefix = "bdl_" // access bundle (05 Access bundles)
 	PrefixChangeSet    Prefix = "chs_" // change set (30 Agent-driven setup)
 	PrefixSetupMode    Prefix = "stm_" // setup mode (30 Agent-driven setup)
 

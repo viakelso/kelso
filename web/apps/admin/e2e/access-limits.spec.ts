@@ -117,3 +117,31 @@ test("the summary of the permissions doesn't lie over the card", async ({ signed
   const [summary, top] = await Promise.all([page.getByTestId("permissions-summary").boundingBox(), card.boundingBox()]);
   expect(summary!.y + summary!.height).toBeLessThanOrEqual(top!.y + 1);
 });
+
+test("under the two-person rule a longer time waits, and the card doesn't say that it is saved", async ({ signedIn: page }) => {
+  await go(page, "/settings/permissions");
+  const card = page.getByTestId("access-limits");
+  const idle = card.getByLabel("Longest time without use, in days");
+  const holding = (on: boolean) => page.evaluate((v) => fetch("/__mock/two-person", { method: "POST", body: JSON.stringify({ holding: v }) }), on);
+  await idle.fill("20");
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(card.getByRole("status")).toHaveText("Saved.");
+  await holding(true);
+  await idle.fill("40");
+  await card.getByRole("button", { name: "Save and confirm" }).click();
+  await confirmStepUp(page, "20 days → 40 days");
+  await expect(card.getByTestId("held")).toContainText("Nothing changes until another owner or admin approves it");
+  await expect(card.getByRole("link", { name: "Open the approval" })).toHaveAttribute("href", /\/approvals\/apr_access$/);
+  await expect(card.getByText("Saved.")).toHaveCount(0);
+  await expect(idle).toHaveValue("20");
+  await axe(page, "a longer limit on accesses that waits");
+  // It still says so to whoever opens the page later.
+  await page.reload();
+  await expect(card.getByTestId("held")).toContainText("the longest time without use 40 days, in all none");
+  // A shorter one goes ahead at once. What waited was asked against the old limits and can't take effect any more.
+  await idle.fill("15");
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(card.getByRole("status")).toHaveText("Saved.");
+  await expect(card.getByTestId("held")).toHaveCount(0);
+  await holding(false);
+});

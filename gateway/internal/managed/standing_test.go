@@ -100,7 +100,7 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 		}
 	}
 	other := storetest.NewWorkspace(t, w.db, w.st, "another", nil).ID
-	if err := w.idn.BeginRemoval(t.Context(), w.ordi, 1, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
+	if err := w.idn.BeginRemoval(t.Context(), w.ordi, 1, time.Hour, 0, "test", nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	check("recorded", w.ordi, false, true, false)
@@ -108,11 +108,11 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 	if r := s.Standing(t.Context(), w.ordi).Refusal; r == nil || r.Code != problem.WorkspaceDeleting || r.Detail != "" || r.Final {
 		t.Errorf("refused with %#v", r)
 	}
-	if err := w.idn.UndoRemoval(t.Context(), w.ordi, 2, false, store.HomeEntry{}); err != nil {
+	if err := w.idn.UndoRemoval(t.Context(), w.ordi, 2, nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	check("undone", w.ordi, true, true, true)
-	if err := w.idn.BeginRemoval(t.Context(), w.ordi, 3, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
+	if err := w.idn.BeginRemoval(t.Context(), w.ordi, 3, time.Hour, 0, "test", nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	storetest.SetFinal(t, w.db, string(w.ordi))
@@ -122,7 +122,7 @@ func TestAnOrdinaryWorkspaceBeingDeleted(t *testing.T) {
 	}
 	// The workspace's own side names an app that the identity side has lost: nothing is known, so nothing is ended either.
 	storetest.LoseManager(t, w.db, string(w.run), true)
-	if err := w.idn.BeginRemoval(t.Context(), w.run, 1, time.Hour, 0, "test", store.HomeEntry{}); err != nil {
+	if err := w.idn.BeginRemoval(t.Context(), w.run, 1, time.Hour, 0, "test", nil, store.HomeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := s.MayEnd(t.Context(), w.run); ok || kelso.CodeOf(err) != problem.CheckUnavailable {

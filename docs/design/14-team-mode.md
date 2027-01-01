@@ -201,7 +201,8 @@ How it works:
 - **Two-person rule for policy changes** (setting `team.two_person`, off until somebody turns it on): while it is
   on and the workspace has two owners or admins, a widening policy version needs a second admin's approval, in the workspace's confirmation method, before
   it becomes active. Turning the rule off is itself a widening, and so is raising an approval limit
-  (`pending_approvals_per_principal`, `joiners_per_approval`, [08](08-approvals.md#state-machine) rule 4). A sole
+  (`pending_approvals_per_principal`, `joiners_per_approval`, [08](08-approvals.md#state-machine) rule 4) and lifting
+  or lengthening the workspace's [limits on accesses](05-identity-and-tokens.md#a-workspaces-own-limits). A sole
   admin isn't blocked. Once a second owner or admin joins, the Team page asks whether the rule should hold; until
   somebody answers, each of them can widen alone, with their own confirmation and an audit entry. The rule doesn't
   start by itself, or changes the first admin makes alone would be held from the day a second one joins.
