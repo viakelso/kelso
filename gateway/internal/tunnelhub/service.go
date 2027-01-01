@@ -1145,7 +1145,9 @@ type IssuedJoinToken struct {
 }
 
 // NewJoinToken creates a single-use join token for a broker group of the workspace, committing to its current trust bundle.
-func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group string, by core.PrincipalID, ttl time.Duration) (IssuedJoinToken, error) {
+// may, when not nil, runs first in the same transaction: an error from it refuses the token.
+func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group string, by core.PrincipalID, ttl time.Duration,
+	may func(*store.Queries) error) (IssuedJoinToken, error) {
 	if ttl <= 0 || ttl > MaxJoinTokenTTL {
 		ttl = MaxJoinTokenTTL
 	}
@@ -1157,6 +1159,11 @@ func (h *Hub) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, group stri
 	out, secretHash := newJoinToken(now.Add(ttl), bundleHash)
 	id := out.ID
 	err = h.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		if may != nil {
+			if err := may(q); err != nil {
+				return err
+			}
+		}
 		gs, err := q.BrokerGroupGet(ctx, string(wsp), group)
 		if err != nil {
 			return kelso.Wrap(problem.Internal, err, "")

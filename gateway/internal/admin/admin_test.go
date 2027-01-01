@@ -71,6 +71,9 @@ func (s signer) GrantSigner(context.Context, core.WorkspaceID, core.Principal) (
 type fakeBroker struct {
 	silent bool // connected, and never answers
 	old    bool // from before connection_unknown
+	// tx is the hub's transaction, and joinTokens counts the join tokens it made.
+	tx         func(context.Context, core.WorkspaceID, func(*store.Queries) error) error
+	joinTokens int
 	// accountWas and actsAs are of a check's answer: the account id it moved the pin from, and account_acts_as.
 	accountWas, actsAs, actsAsWas string
 	answered                      func()   // runs as the broker answers
@@ -190,7 +193,19 @@ func (f *fakeBroker) EntryNumber(_ context.Context, _ core.WorkspaceID, _ core.B
 	return []byte("0123456789abcdef"), f.noNumber, nil
 }
 
-func (f *fakeBroker) NewJoinToken(context.Context, core.WorkspaceID, string, core.PrincipalID, time.Duration) (tunnelhub.IssuedJoinToken, error) {
+func (f *fakeBroker) NewJoinToken(ctx context.Context, wsp core.WorkspaceID, _ string, _ core.PrincipalID, _ time.Duration,
+	may func(*store.Queries) error) (tunnelhub.IssuedJoinToken, error) {
+	if err := f.tx(ctx, wsp, func(q *store.Queries) error {
+		if may != nil {
+			return may(q)
+		}
+		return nil
+	}); err != nil {
+		return tunnelhub.IssuedJoinToken{}, err
+	}
+	f.mu.Lock()
+	f.joinTokens++
+	f.mu.Unlock()
 	return tunnelhub.IssuedJoinToken{Token: "kelso_join_abc_secret", ID: "join_abc", Group: "bgr_x",
 		ExpiresAt: time.Unix(1_900_000_000, 0), TrustBundleHash: make([]byte, 32)}, nil
 }
@@ -647,7 +662,7 @@ func newWorldOfOne(t *testing.T, change func(*admin.Config)) *world {
 	})
 	brk := w.addBroker("active")
 	w.clock = fakes.NewClock(time.Now())
-	w.broker = &fakeBroker{t: t, wsp: wsp, brk: brk, now: w.clock.Now, online: true, records: map[string]brokerlocal.ConnectionRecord{},
+	w.broker = &fakeBroker{tx: st.WithWorkspace, t: t, wsp: wsp, brk: brk, now: w.clock.Now, online: true, records: map[string]brokerlocal.ConnectionRecord{},
 		held: map[string]*brokerv1.ChangeProposal{}, states: map[string]string{}, beginRuns: "oauth_app",
 		ks: grant.Keyset{V: 1, Wsp: string(wsp), Seq: 1, Keys: []grant.KeysetKey{{Kid: "key_g", Alg: -8, Pub: gpub}}}}
 	gid := sha256.Sum256([]byte("gateway identity"))

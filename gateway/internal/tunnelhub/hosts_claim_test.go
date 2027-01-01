@@ -151,7 +151,7 @@ func TestAKeyRegisteredInTwoRolesAtOnce(t *testing.T) {
 	t.Run("a broker waits while a host registers", func(t *testing.T) {
 		p := newHostPoolWorld(t)
 		b := newBroker(t)
-		jt, err := p.hub.NewJoinToken(p.ctx, p.wsp, "default", p.owner, time.Hour)
+		jt, err := p.hub.NewJoinToken(p.ctx, p.wsp, "default", p.owner, time.Hour, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -462,7 +462,7 @@ func TestAWrongTokenClaimsNothing(t *testing.T) {
 	t.Run("a broker's token as a host", func(t *testing.T) {
 		w := newHostWorld(t)
 		b := newBroker(t)
-		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

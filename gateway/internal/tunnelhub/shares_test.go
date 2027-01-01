@@ -351,7 +351,7 @@ func TestJoinTokenLocatorEndsWithTheToken(t *testing.T) {
 	w := newWorld(t)
 	token := func() tunnelhub.IssuedJoinToken {
 		t.Helper()
-		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

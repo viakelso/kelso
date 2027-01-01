@@ -293,7 +293,7 @@ func TestAnActiveBrokerJoinsAgain(t *testing.T) {
 	})
 	token := func(group string) tunnelhub.IssuedJoinToken {
 		t.Helper()
-		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, group, w.owner, time.Hour)
+		jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, group, w.owner, time.Hour, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -237,7 +237,7 @@ func (b *fakeBroker) tlsCert() *tls.Certificate {
 // join registers b with a new token, approving it when the group doesn't auto-approve.
 func (w *world) join(b *fakeBroker) {
 	w.t.Helper()
-	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func (w *world) join(b *fakeBroker) {
 func TestRegisterBindsTheTokenAndIssuesACertificate(t *testing.T) {
 	w := newWorld(t)
 	b := newBroker(t)
-	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+	jt, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,14 +325,14 @@ func TestRegisterTellsARevokedIdentity(t *testing.T) {
 	w := newWorld(t)
 	b := newBroker(t)
 	c := w.client(nil)
-	first, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+	first, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Register(w.ctx, connect.NewRequest(b.registerRequest(t, first.Token))); err != nil {
 		t.Fatal(err)
 	}
-	second, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour)
+	second, err := w.hub.NewJoinToken(w.ctx, w.wsp, "default", w.owner, time.Hour, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
