@@ -111,12 +111,12 @@ func (q *Queries) ConnectionActivityError(ctx context.Context, arg ConnectionAct
 
 const connectionActivityList = `-- name: ConnectionActivityList :many
 SELECT workspace_id, connection_id, last_ok_at, last_error_at, last_error_code, last_error_detail, last_error_refusal, last_error_op, last_error_call, rate_limited_until, credential_source, credential_expires_at, credential_set_by FROM connection_activity
-WHERE workspace_id = $1 AND ($2::text IS NULL OR connection_id = $2)
+WHERE workspace_id = $1 AND ($2::text[] IS NULL OR connection_id = ANY($2::text[]))
 `
 
-// Every connection's row, or one connection's (@connection_id; NULL for all).
-func (q *Queries) ConnectionActivityList(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionActivity, error) {
-	rows, err := q.db.Query(ctx, connectionActivityList, workspaceID, connectionID)
+// Every connection's row, or those of @connection_ids (NULL for all).
+func (q *Queries) ConnectionActivityList(ctx context.Context, workspaceID string, connectionIds []string) ([]ConnectionActivity, error) {
+	rows, err := q.db.Query(ctx, connectionActivityList, workspaceID, connectionIds)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ SELECT s.connection_id,
                                          AND w.status = 'paused' AND w.paused_reason = 'policy')::int AS watches_paused_policy
 FROM sources s
 WHERE s.workspace_id = $1 AND s.status <> 'removed'
-  AND ($2::text IS NULL OR s.connection_id = $2)
+  AND ($2::text[] IS NULL OR s.connection_id = ANY($2::text[]))
 GROUP BY s.workspace_id, s.connection_id
 `
 
@@ -225,12 +225,12 @@ type ConnectionWatchSummaryRow struct {
 	WatchesPausedPolicy     int32
 }
 
-// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
+// Per connection (every one, or @connection_ids alone): its sources by state, the latest batch any of them
 // delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
 // the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
 // sources that budget slows (poll_budget_shared). Times are Unix seconds, 0 for none (an aggregate over no value).
-func (q *Queries) ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error) {
-	rows, err := q.db.Query(ctx, connectionWatchSummary, workspaceID, connectionID)
+func (q *Queries) ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionIds []string) ([]ConnectionWatchSummaryRow, error) {
+	rows, err := q.db.Query(ctx, connectionWatchSummary, workspaceID, connectionIds)
 	if err != nil {
 		return nil, err
 	}

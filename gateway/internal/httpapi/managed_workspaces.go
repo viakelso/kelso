@@ -357,9 +357,9 @@ func (s *Server) managedConnection(c core.ManagedConnection) gen.ManagedConnecti
 	if c.State == core.ManagedDestroyed {
 		out.BackupDays = s.cfg.BackupDays
 	}
-	if c.Ordered {
-		r := gen.NotAttempted
-		out.ProviderRevocation = &r
+	if v := c.ServiceAccess; v != nil {
+		out.ServiceAccess = &gen.ManagedServiceAccess{State: gen.ManagedServiceAccessState(v.State), Reason: v.Reason,
+			Page: nonEmpty(v.Page), Instructions: nonEmpty(v.Instructions)}
 	}
 	return out
 }

@@ -243,7 +243,7 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 			}
 		}
 	}
-	if s.cfg.ConfirmSettings != nil && p.App == "" {
+	if s.cfg.ConfirmSettings != nil && p.App == "" && p.Workspace == s.cfg.Workspace { // they are the home workspace's
 		// The method a page names before it asks for a confirmation, and when it last changed. Settings that can't be
 		// read leave them out rather than fail the session's own description: the page then asks in passkey, and every
 		// confirmation still fails closed at the gateway, which reads them again. Under per_person the method is the
@@ -285,7 +285,10 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 			if p.App != "" {
 				page = s.cfg.PublicOrigin + "/apps"
 			}
-			me.Access, me.AccessPage = &end, &page
+			me.Access = &end
+			if p.ActingUser == nil { // a managed user signs in at the product and can open no page here
+				me.AccessPage = &page
+			}
 		}
 		soon, err := s.cfg.Devices.EndingSoon(ctx, p)
 		if err != nil {

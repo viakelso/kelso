@@ -82,7 +82,7 @@ func TestOnlyARefusedTokenIsCalledInvalid(t *testing.T) {
 		"another reason, no check":     {opts: []option{refusing(bad)}},
 		"another reason, check failed": {opts: []option{refusing(bad), access(kelso.New(problem.Transient, ""))}},
 		"ended while the request ran":  {opts: []option{refusing(bad), access(kelso.New(problem.Unauthenticated, "expired"))}, want: true},
-		"another workspace's":          {opts: []option{access(nil)}, foreign: true, path: "/v1/me", want: true},
+		"another workspace's":          {opts: []option{access(nil)}, foreign: true, path: "/v1/me/passkeys", want: true},
 		"unknown":                      {auth: []string{"Authorization", "Bearer " + canary.New("token")}, want: true},
 		"no scheme":                    {auth: []string{"Authorization", canary.New("token")}, want: true},
 		"another scheme":               {auth: []string{"Authorization", "Basic " + canary.New("token")}, want: true},
@@ -165,7 +165,7 @@ func TestATokenOfAnotherWorkspaceIsRefused(t *testing.T) {
 	w := newWorld(t)
 	p := w.principal()
 	p.Workspace = "wsp_other"
-	if r := w.send(p, http.MethodGet, "/v1/me", nil); r.code != http.StatusUnauthorized {
+	if r := w.send(p, http.MethodGet, "/v1/me/passkeys", nil); r.code != http.StatusUnauthorized {
 		t.Fatalf("%d %s", r.code, r.body)
 	}
 }

@@ -1581,6 +1581,105 @@ func (q *Queries) ConnectionsOfBroker(ctx context.Context, workspaceID string, b
 	return items, nil
 }
 
+const connectionsOfUser = `-- name: ConnectionsOfUser :many
+SELECT workspace_id, id, label, connector, connector_major, connector_version, scope, owner_user_id, broker_group_id, config, fence, env, status, health, origin, requested_ceiling, stored_ceiling, record_digest, account_id, account_label, app_client_id, preset_hint, adopted_by, adopted_at, created_at, updated_at, broker_id, record, former_labels, health_checked_at, health_code, app_state, account_kind, account_context, account_admin, credential_scopes, scopes_run, scopes_revision, record_run, record_revision, stops, stops_confirmed, stops_noted, account_acts_as, acts_as_run, acts_as_revision, browser_host_id, end_stop, account_id_steady, steady_account_id, absent_run, absent_revision, confirmed_stop, confirmed_run, confirmed_revision, browser_provider_id, browsers_unknown FROM connections WHERE workspace_id = $1 AND scope = 'personal' AND owner_user_id = $2::text
+  AND (status <> 'removed' OR $3::bool AND label <> id) AND id > $4::text
+ORDER BY id LIMIT $5
+`
+
+type ConnectionsOfUserParams struct {
+	WorkspaceID string
+	UserID      string
+	Removed     bool
+	After       string
+	Lim         int32
+}
+
+// A user's own connections after one, by id: as ConnectionListWithRemoved, or without removed ones.
+func (q *Queries) ConnectionsOfUser(ctx context.Context, arg ConnectionsOfUserParams) ([]Connection, error) {
+	rows, err := q.db.Query(ctx, connectionsOfUser,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.Removed,
+		arg.After,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Connection{}
+	for rows.Next() {
+		var i Connection
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ID,
+			&i.Label,
+			&i.Connector,
+			&i.ConnectorMajor,
+			&i.ConnectorVersion,
+			&i.Scope,
+			&i.OwnerUserID,
+			&i.BrokerGroupID,
+			&i.Config,
+			&i.Fence,
+			&i.Env,
+			&i.Status,
+			&i.Health,
+			&i.Origin,
+			&i.RequestedCeiling,
+			&i.StoredCeiling,
+			&i.RecordDigest,
+			&i.AccountID,
+			&i.AccountLabel,
+			&i.AppClientID,
+			&i.PresetHint,
+			&i.AdoptedBy,
+			&i.AdoptedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.BrokerID,
+			&i.Record,
+			&i.FormerLabels,
+			&i.HealthCheckedAt,
+			&i.HealthCode,
+			&i.AppState,
+			&i.AccountKind,
+			&i.AccountContext,
+			&i.AccountAdmin,
+			&i.CredentialScopes,
+			&i.ScopesRun,
+			&i.ScopesRevision,
+			&i.RecordRun,
+			&i.RecordRevision,
+			&i.Stops,
+			&i.StopsConfirmed,
+			&i.StopsNoted,
+			&i.AccountActsAs,
+			&i.ActsAsRun,
+			&i.ActsAsRevision,
+			&i.BrowserHostID,
+			&i.EndStop,
+			&i.AccountIDSteady,
+			&i.SteadyAccountID,
+			&i.AbsentRun,
+			&i.AbsentRevision,
+			&i.ConfirmedStop,
+			&i.ConfirmedRun,
+			&i.ConfirmedRevision,
+			&i.BrowserProviderID,
+			&i.BrowsersUnknown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const connectionsOwed = `-- name: ConnectionsOwed :many
 SELECT c.id, b.id AS broker_id FROM connections c
 JOIN brokers b ON b.workspace_id = c.workspace_id AND b.id = c.broker_id AND b.status <> 'revoked'
@@ -1786,7 +1885,7 @@ func (q *Queries) ConnectionsStopLost(ctx context.Context, workspaceID string, b
 }
 
 const managedConnections = `-- name: ManagedConnections :many
-SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, c.browsers_unknown, u.external_id::text AS external_id
+SELECT c.workspace_id, c.id, c.label, c.connector, c.connector_major, c.connector_version, c.scope, c.owner_user_id, c.broker_group_id, c.config, c.fence, c.env, c.status, c.health, c.origin, c.requested_ceiling, c.stored_ceiling, c.record_digest, c.account_id, c.account_label, c.app_client_id, c.preset_hint, c.adopted_by, c.adopted_at, c.created_at, c.updated_at, c.broker_id, c.record, c.former_labels, c.health_checked_at, c.health_code, c.app_state, c.account_kind, c.account_context, c.account_admin, c.credential_scopes, c.scopes_run, c.scopes_revision, c.record_run, c.record_revision, c.stops, c.stops_confirmed, c.stops_noted, c.account_acts_as, c.acts_as_run, c.acts_as_revision, c.browser_host_id, c.end_stop, c.account_id_steady, c.steady_account_id, c.absent_run, c.absent_revision, c.confirmed_stop, c.confirmed_run, c.confirmed_revision, c.browser_provider_id, c.browsers_unknown, u.external_id::text AS external_id, (u.status IN ('left', 'deleted'))::bool AS user_removed
 FROM connections c JOIN users u ON u.workspace_id = c.workspace_id AND u.id = c.owner_user_id
 WHERE c.workspace_id = $1 AND c.scope = 'personal' AND c.status <> 'pending' AND c.account_id IS NOT NULL AND u.external_id IS NOT NULL
   AND ($2::text = '' OR u.external_id = $2) AND ($3::text = '' OR c.id = $3)
@@ -1803,8 +1902,9 @@ type ManagedConnectionsParams struct {
 }
 
 type ManagedConnectionsRow struct {
-	Connection Connection
-	ExternalID string
+	Connection  Connection
+	ExternalID  string
+	UserRemoved bool
 }
 
 // The connections of a managed workspace's users as its app sees them, removed ones included: never one without an account.
@@ -1882,6 +1982,7 @@ func (q *Queries) ManagedConnections(ctx context.Context, arg ManagedConnections
 			&i.Connection.BrowserProviderID,
 			&i.Connection.BrowsersUnknown,
 			&i.ExternalID,
+			&i.UserRemoved,
 		); err != nil {
 			return nil, err
 		}

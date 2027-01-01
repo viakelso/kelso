@@ -1177,7 +1177,7 @@ func TestAnotherAccountForgetsWhoSignedIn(t *testing.T) {
 		report(&c.account)
 		known, account := false, w.row().AccountID
 		w.q(func(q *store.Queries) error {
-			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), &w.con)
+			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), []string{w.con})
 			known = err == nil && len(rows) == 1 && rows[0].CredentialSetBy != nil
 			return err
 		})
@@ -1219,7 +1219,7 @@ func TestAnotherAccountInAnAnswerForgetsWhoSignedIn(t *testing.T) {
 				Now: time.Now(), WorkspaceID: string(w.wsp), ID: w.con, SeenDigest: c.seen}); err != nil {
 				return err
 			}
-			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), &w.con)
+			rows, err := q.ConnectionActivityList(w.ctx, string(w.wsp), []string{w.con})
 			known = err == nil && len(rows) == 1 && rows[0].CredentialSetBy != nil
 			return err
 		})

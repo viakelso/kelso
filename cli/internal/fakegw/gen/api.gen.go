@@ -465,6 +465,24 @@ func (e ManagedOutcomeStatus) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the ManagedServiceAccessState enum.
+func (e ManagedServiceAccessState) Valid() bool {
+	switch e {
+	case ManagedServiceAccessStateEnded:
+		return true
+	case ManagedServiceAccessStateEnding:
+		return true
+	case ManagedServiceAccessStateNotAttempted:
+		return true
+	case ManagedServiceAccessStateNotEnded:
+		return true
+	case ManagedServiceAccessStateNotKnown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedWorkspaceState.
 const (
 	ManagedWorkspaceStateActive    ManagedWorkspaceState = "active"

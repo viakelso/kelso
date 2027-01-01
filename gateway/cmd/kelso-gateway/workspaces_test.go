@@ -602,11 +602,26 @@ func TestTokenOfAnotherWorkspaceAtHome(t *testing.T) {
 			AND entry->'refusal'->>'code' = 'unauthenticated' AND convert_from(content, 'UTF8')::jsonb->>'principal' IS NOT NULL`,
 			string(s.cfg.Workspace), httpapi.EventRequestRefused)
 	}
-	if a := send(bob, http.MethodGet, "/v1/me", "", nil); a.code != http.StatusUnauthorized {
-		t.Fatalf("/v1/me: %d %s", a.code, a.body)
+	if a := send(bob, http.MethodGet, "/v1/me/passkeys", "", nil); a.code != http.StatusUnauthorized {
+		t.Fatalf("/v1/me/passkeys: %d %s", a.code, a.body)
 	}
 	if h, o := refused(home), refused(other); h != 0 || o != 1 {
 		t.Errorf("bob's refusal: %d entries at home, %d in bob's workspace, want 0 and 1", h, o)
+	}
+
+	// Each reads who they are in their own workspace, and how to confirm only where the gateway's settings hold.
+	for _, c := range []*client{alice, bob} {
+		a := send(c, http.MethodGet, "/v1/me", "", nil)
+		var me map[string]any
+		if err := json.Unmarshal(a.body, &me); err != nil || a.code != http.StatusOK {
+			t.Fatalf("%s's /v1/me: %d %s", c.of.owner, a.code, a.body)
+		}
+		if me["workspace"] != string(c.of.cfg.Workspace) || me["principal"] == nil || me["handle"] != c.of.owner {
+			t.Errorf("%s is %s", c.of.owner, a.body)
+		}
+		if (me["confirmation_method"] != nil) != (c == alice) || c == bob && (me["confirmation_method_changed_at"] != nil || me["passkey_needed"] != nil) {
+			t.Errorf("%s reads the confirmation settings: %s", c.of.owner, a.body)
+		}
 	}
 }
 

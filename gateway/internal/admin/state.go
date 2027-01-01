@@ -42,7 +42,7 @@ func connectionState(c store.Connection, r gen.ConnectionHealthReport) gen.Conne
 	return gen.ConnectionStateUnchecked
 }
 
-// withStates sets the state of each listed connection from one read of the health sources.
+// withStates sets the state of each listed connection, rows, from one read of their health sources.
 func (a *Admin) withStates(ctx context.Context, rows []store.Connection, items []gen.Connection) error {
 	if len(items) == 0 {
 		return nil
@@ -50,7 +50,7 @@ func (a *Admin) withStates(ctx context.Context, rows []store.Connection, items [
 	managed := a.managed(ctx, string(a.cfg.Workspace))
 	var hs healthSources
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
-		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, nil)
+		hs, err = a.healthSources(ctx, q, a.cfg.Workspace, managed, rows...)
 		return err
 	}); err != nil {
 		return err
@@ -143,11 +143,11 @@ func (a *Admin) sweepStates(ctx context.Context, wsp core.WorkspaceID, scope sta
 			return nil
 		}
 		// One connection reads only its own health sources; a broker's or every connection reads them all at once.
-		var one *store.Connection
+		var one []store.Connection
 		if len(rows) == 1 {
-			one = &rows[0]
+			one = rows
 		}
-		hs, err := a.healthSources(ctx, q, wsp, managed, one)
+		hs, err := a.healthSources(ctx, q, wsp, managed, one...)
 		if err != nil {
 			return err
 		}
