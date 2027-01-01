@@ -1571,6 +1571,30 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// BindAgentKeyWithBody Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithBody(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKey(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
 	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -1604,6 +1628,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLogin(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	//
+	// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+	// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+	// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+	// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+	// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+	// another code and ends the one before. 409 when the agent has no access of its own.
+	//
+	// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+	ResetAgentKey(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	//
@@ -2516,6 +2552,71 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 	InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+	//
+	// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+	// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+	// there is nothing to delete, because a create may still be on its way.
+	// An empty list is no refusal and ends no access.
+	//
+	// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+	ListManagedWorkspaces(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateManagedWorkspaceWithBody Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateManagedWorkspace Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+	GetManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateManagedWorkspaceWithBody Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithBody(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateManagedWorkspace Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListManagingAppKeys The app's own keys, both sets.
 	//
@@ -6131,6 +6232,50 @@ func (c *Client) DeleteAgent(ctx context.Context, agent string, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
+// BindAgentKeyWithBody Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *Client) BindAgentKeyWithBody(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAgentKeyRequestWithBody(c.Server, agent, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *Client) BindAgentKey(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAgentKeyRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // CreateAgentLoginWithBody Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
 // A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -6175,6 +6320,28 @@ func (c *Client) CreateAgentLoginWithBody(ctx context.Context, agent string, par
 // Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 func (c *Client) CreateAgentLogin(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateAgentLoginRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+//
+// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+// another code and ends the one before. 409 when the agent has no access of its own.
+//
+// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+func (c *Client) ResetAgentKey(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetAgentKeyRequest(c.Server, agent, params)
 	if err != nil {
 		return nil, err
 	}
@@ -7957,6 +8124,131 @@ func (c *Client) InviteRegisterOptionsWithBody(ctx context.Context, contentType 
 // Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewInviteRegisterOptionsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+//
+// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+// there is nothing to delete, because a create may still be on its way.
+// An empty list is no refusal and ends no access.
+//
+// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+func (c *Client) ListManagedWorkspaces(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagedWorkspacesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateManagedWorkspaceWithBody Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *Client) CreateManagedWorkspaceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateManagedWorkspaceRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateManagedWorkspace Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *Client) CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateManagedWorkspaceRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+func (c *Client) GetManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateManagedWorkspaceWithBody Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *Client) UpdateManagedWorkspaceWithBody(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateManagedWorkspaceRequestWithBody(c.Server, ws, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateManagedWorkspace Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *Client) UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateManagedWorkspaceRequest(c.Server, ws, body)
 	if err != nil {
 		return nil, err
 	}
@@ -14656,6 +14948,68 @@ func NewDeleteAgentRequest(server string, agent string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewBindAgentKeyRequest calls the generic BindAgentKey builder with application/json body
+func NewBindAgentKeyRequest(server string, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBindAgentKeyRequestWithBody(server, agent, params, "application/json", bodyReader)
+}
+
+// NewBindAgentKeyRequestWithBody constructs an http.Request for the BindAgentKey method, with any body, and a specified content type
+func NewBindAgentKeyRequestWithBody(server string, agent string, params *BindAgentKeyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0 + "/key"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.DPoP != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "DPoP", *params.DPoP, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("DPoP", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewCreateAgentLoginRequest calls the generic CreateAgentLogin builder with application/json body
 func NewCreateAgentLoginRequest(server string, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -14699,6 +15053,55 @@ func NewCreateAgentLoginRequestWithBody(server string, agent string, params *Cre
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewResetAgentKeyRequest constructs an http.Request for the ResetAgentKey method
+func NewResetAgentKeyRequest(server string, agent string, params *ResetAgentKeyParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0 + "/reset"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	if params != nil {
 
@@ -17510,6 +17913,217 @@ func NewInviteRegisterOptionsRequestWithBody(server string, contentType string, 
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListManagedWorkspacesRequest constructs an http.Request for the ListManagedWorkspaces method
+func NewListManagedWorkspacesRequest(server string, params *ListManagedWorkspacesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ExternalId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "external_id", *params.ExternalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.State != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "state", *params.State, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateManagedWorkspaceRequest calls the generic CreateManagedWorkspace builder with application/json body
+func NewCreateManagedWorkspaceRequest(server string, body CreateManagedWorkspaceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateManagedWorkspaceRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateManagedWorkspaceRequestWithBody constructs an http.Request for the CreateManagedWorkspace method, with any body, and a specified content type
+func NewCreateManagedWorkspaceRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetManagedWorkspaceRequest constructs an http.Request for the GetManagedWorkspace method
+func NewGetManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateManagedWorkspaceRequest calls the generic UpdateManagedWorkspace builder with application/json body
+func NewUpdateManagedWorkspaceRequest(server string, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateManagedWorkspaceRequestWithBody(server, ws, "application/json", bodyReader)
+}
+
+// NewUpdateManagedWorkspaceRequestWithBody constructs an http.Request for the UpdateManagedWorkspace method, with any body, and a specified content type
+func NewUpdateManagedWorkspaceRequestWithBody(server string, ws ManagedWorkspacePath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -21605,6 +22219,30 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/agents/{agent} (the `DeleteAgent` operationId).
 	DeleteAgentWithResponse(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*DeleteAgentResponse, error)
 
+	// BindAgentKeyWithBodyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithBodyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error)
+
+	// BindAgentKeyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+	//
+	// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+	// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+	// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+	// the person has to ask for another code.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+	BindAgentKeyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error)
+
 	// CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 	//
 	// A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -21638,6 +22276,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/agents/{agent}/login (the `CreateAgentLogin` operationId).
 	CreateAgentLoginWithResponse(ctx context.Context, agent string, params *CreateAgentLoginParams, body CreateAgentLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAgentLoginResponse, error)
+
+	// ResetAgentKeyWithResponse Take an agent's key away and give out a code for a new one (step-up).
+	//
+	// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+	// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+	// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+	// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+	// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+	// another code and ends the one before. 409 when the agent has no access of its own.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+	ResetAgentKeyWithResponse(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetAgentKeyResponse, error)
 
 	// ListApprovalsWithResponse Approvals the caller may see (requested by its chain, or decidable by it).
 	//
@@ -22608,6 +23260,75 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 	InviteRegisterOptionsWithResponse(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*InviteRegisterOptionsResponse, error)
+
+	// ListManagedWorkspacesWithResponse The app's workspaces, or the one of a customer.
+	//
+	// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+	// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+	// there is nothing to delete, because a create may still be on its way.
+	// An empty list is no refusal and ends no access.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+	ListManagedWorkspacesWithResponse(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*ListManagedWorkspacesResponse, error)
+
+	// CreateManagedWorkspaceWithBodyWithResponse Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
+
+	// CreateManagedWorkspaceWithResponse Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
+
+	// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+	GetManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*GetManagedWorkspaceResponse, error)
+
+	// UpdateManagedWorkspaceWithBodyWithResponse Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
+
+	// UpdateManagedWorkspaceWithResponse Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
 
 	// ListManagingAppKeysWithResponse The app's own keys, both sets.
 	//
@@ -28449,6 +29170,58 @@ func (r DeleteAgentResponse) ContentType() string {
 	return ""
 }
 
+type BindAgentKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Logins []AgentLogin `json:"logins"`
+	}
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BindAgentKeyResponse) GetJSON200() *struct {
+	Logins []AgentLogin `json:"logins"`
+} {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r BindAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r BindAgentKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BindAgentKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BindAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BindAgentKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CreateAgentLoginResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -28491,6 +29264,54 @@ func (r CreateAgentLoginResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateAgentLoginResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetAgentKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentKeyCode
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r ResetAgentKeyResponse) GetJSON201() *AgentKeyCode {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResetAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetAgentKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetAgentKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetAgentKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -31327,6 +32148,205 @@ func (r InviteRegisterOptionsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r InviteRegisterOptionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListManagedWorkspacesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspacePage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagedWorkspacesResponse) GetJSON200() *ManagedWorkspacePage {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListManagedWorkspacesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListManagedWorkspacesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListManagedWorkspacesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListManagedWorkspacesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListManagedWorkspacesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CreateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CreateManagedWorkspaceResponse) GetJSON202() *ManagedWorkspaceAnswer {
+	return r.JSON202
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpdateManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateManagedWorkspaceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -36458,6 +37478,42 @@ func (c *ClientWithResponses) DeleteAgentWithResponse(ctx context.Context, agent
 	return ParseDeleteAgentResponse(rsp)
 }
 
+// BindAgentKeyWithBodyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *ClientWithResponses) BindAgentKeyWithBodyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error) {
+	rsp, err := c.BindAgentKeyWithBody(ctx, agent, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAgentKeyResponse(rsp)
+}
+
+// BindAgentKeyWithResponse Bind a new key to an agent that waits for one, with the code of its person.
+//
+// The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+// DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+// refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+// the person has to ask for another code.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
+func (c *ClientWithResponses) BindAgentKeyWithResponse(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAgentKeyResponse, error) {
+	rsp, err := c.BindAgentKey(ctx, agent, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAgentKeyResponse(rsp)
+}
+
 // CreateAgentLoginWithBodyWithResponse Give an agent that the caller registered an access of its own (step-up). Shown once.
 //
 // A user's web session or signed-in CLI, with a step-up over this request: a stolen sign-in can't make an access that
@@ -36502,6 +37558,26 @@ func (c *ClientWithResponses) CreateAgentLoginWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseCreateAgentLoginResponse(rsp)
+}
+
+// ResetAgentKeyWithResponse Take an agent's key away and give out a code for a new one (step-up).
+//
+// For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+// web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+// had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+// are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+// them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+// another code and ends the one before. 409 when the agent has no access of its own.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/reset (the `ResetAgentKey` operationId).
+func (c *ClientWithResponses) ResetAgentKeyWithResponse(ctx context.Context, agent string, params *ResetAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetAgentKeyResponse, error) {
+	rsp, err := c.ResetAgentKey(ctx, agent, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetAgentKeyResponse(rsp)
 }
 
 // ListApprovalsWithResponse Approvals the caller may see (requested by its chain, or decidable by it).
@@ -37994,6 +39070,111 @@ func (c *ClientWithResponses) InviteRegisterOptionsWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseInviteRegisterOptionsResponse(rsp)
+}
+
+// ListManagedWorkspacesWithResponse The app's workspaces, or the one of a customer.
+//
+// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+// there is nothing to delete, because a create may still be on its way.
+// An empty list is no refusal and ends no access.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+func (c *ClientWithResponses) ListManagedWorkspacesWithResponse(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*ListManagedWorkspacesResponse, error) {
+	rsp, err := c.ListManagedWorkspaces(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListManagedWorkspacesResponse(rsp)
+}
+
+// CreateManagedWorkspaceWithBodyWithResponse Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *ClientWithResponses) CreateManagedWorkspaceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error) {
+	rsp, err := c.CreateManagedWorkspaceWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateManagedWorkspaceResponse(rsp)
+}
+
+// CreateManagedWorkspaceWithResponse Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *ClientWithResponses) CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error) {
+	rsp, err := c.CreateManagedWorkspace(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateManagedWorkspaceResponse(rsp)
+}
+
+// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+func (c *ClientWithResponses) GetManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*GetManagedWorkspaceResponse, error) {
+	rsp, err := c.GetManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetManagedWorkspaceResponse(rsp)
+}
+
+// UpdateManagedWorkspaceWithBodyWithResponse Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *ClientWithResponses) UpdateManagedWorkspaceWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error) {
+	rsp, err := c.UpdateManagedWorkspaceWithBody(ctx, ws, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateManagedWorkspaceResponse(rsp)
+}
+
+// UpdateManagedWorkspaceWithResponse Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *ClientWithResponses) UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error) {
+	rsp, err := c.UpdateManagedWorkspace(ctx, ws, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateManagedWorkspaceResponse(rsp)
 }
 
 // ListManagingAppKeysWithResponse The app's own keys, both sets.
@@ -42764,6 +43945,41 @@ func ParseDeleteAgentResponse(rsp *http.Response) (*DeleteAgentResponse, error) 
 	return response, nil
 }
 
+// ParseBindAgentKeyResponse parses an HTTP response from a BindAgentKeyWithResponse call
+func ParseBindAgentKeyResponse(rsp *http.Response) (*BindAgentKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BindAgentKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Logins []AgentLogin `json:"logins"`
+		}
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseCreateAgentLoginResponse parses an HTTP response from a CreateAgentLoginWithResponse call
 func ParseCreateAgentLoginResponse(rsp *http.Response) (*CreateAgentLoginResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -42780,6 +43996,39 @@ func ParseCreateAgentLoginResponse(rsp *http.Response) (*CreateAgentLoginRespons
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
 		var dest AgentLogin
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetAgentKeyResponse parses an HTTP response from a ResetAgentKeyWithResponse call
+func ParseResetAgentKeyResponse(rsp *http.Response) (*ResetAgentKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetAgentKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentKeyCode
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -44834,6 +46083,145 @@ func ParseInviteRegisterOptionsResponse(rsp *http.Response) (*InviteRegisterOpti
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest WebAuthnCreation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListManagedWorkspacesResponse parses an HTTP response from a ListManagedWorkspacesWithResponse call
+func ParseListManagedWorkspacesResponse(rsp *http.Response) (*ListManagedWorkspacesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagedWorkspacesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspacePage
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateManagedWorkspaceResponse parses an HTTP response from a CreateManagedWorkspaceWithResponse call
+func ParseCreateManagedWorkspaceResponse(rsp *http.Response) (*CreateManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetManagedWorkspaceResponse parses an HTTP response from a GetManagedWorkspaceWithResponse call
+func ParseGetManagedWorkspaceResponse(rsp *http.Response) (*GetManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateManagedWorkspaceResponse parses an HTTP response from a UpdateManagedWorkspaceWithResponse call
+func ParseUpdateManagedWorkspaceResponse(rsp *http.Response) (*UpdateManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

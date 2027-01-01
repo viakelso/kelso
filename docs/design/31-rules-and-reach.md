@@ -411,6 +411,8 @@ accepts, a `header` when the credential goes there in another form, and, for a s
   another account than the connection's (`account_mismatch`), and an answer that names nobody or a connection without
   an account (`account_probe_failed`), before it stores a token. A pasted token is refused for such a slot, because
   nothing in it says whose it is.
+- `tools: filtered`: only operations call the server's tools while the connection holds sensitive text back
+  ([below](#operations-through-a-tool)).
 - `account: org`: the credential belongs to the organisation, so no identity probe runs with it.
 - `actor: person`: every tool call speaks as a person, whatever the connection's account is, so
   [Send as you](30-agent-permissions.md#send-as-you) applies to its outward tools.
@@ -456,8 +458,23 @@ routes:
 - **An approval binds the tool's arguments** as it binds a JSON body.
 
 One operation can have routes of both kinds. It takes the API unless a rule of the provider keeps the caller off it
-([09](09-connectors.md#a-providers-rule)); its code asks `kit.ByTool`. An operation with a tool route can't yet be a
-[declared read](09-connectors.md#declared-reads) of another, carry a file or be a watch's poll.
+([09](09-connectors.md#a-providers-rule)); its code asks `kit.ByTool`. It can be a
+[declared read](09-connectors.md#declared-reads) of another operation if its tool has to be marked `readOnlyHint: true`, and
+then takes its own way like any call. It can't yet carry a file or be a watch's poll.
+
+**When the content filter knows less about a server's tools.** An operation gives the filter named fields to look at; the
+server's own tools return what the server likes. A connector says `tools: filtered` for a server where that makes a
+difference, a mail server for example. Then only kelso's operations call its tools while the connection holds
+[sensitive text](10-content-pipeline.md#sensitive-text) back:
+
+- **It is one switch, the one for sensitive text.** Whoever may let that text through opens the tools with it, and the place
+  where they do says so. So the filter is never shown as on while something passes it by. The price: nobody can open the
+  tools and keep the filter for the operations.
+- **Only this one bar goes.** The connection's `mcp` tier, the pins and the approvals hold for open tools as for any server's.
+- **Held back again, they close at once,** also for a call that waits for an approval or was just decided. The caller is told
+  why (`policy_denied`), and the list of tools marks the server as `closed`.
+- The gateway decides this, as it does the filter; the broker doesn't know the setting. A provider's rule that closes a way is
+  something else: it has an error of its own (`provider_rule`), and no setting lifts it.
 
 ### MCP servers with and without sessions
 

@@ -19,14 +19,17 @@ type MCPUsage interface {
 
 // count notes that a call of a tool went out times times, the last time after at, if its server has a daily limit.
 func (c *runCtx) count(a *brokerv1.McpCall, at time.Time, times int64) {
-	s, ok := c.m.MCPServerNamed(a.GetServer())
-	if !ok || s.Daily == nil || a.GetTool() == manifest.ToolsList || c.rt.cfg.Usage == nil || times == 0 {
+	c.rt.count(c.call.Descriptor.Principal, c.conn.Ref.ID, c.m, a, at, times)
+}
+
+func (r *Runtime) count(p core.Principal, con core.ConnectionID, m *manifest.Manifest, a *brokerv1.McpCall, at time.Time, times int64) {
+	s, ok := m.MCPServerNamed(a.GetServer())
+	if !ok || s.Daily == nil || a.GetTool() == manifest.ToolsList || r.cfg.Usage == nil || times == 0 {
 		return
 	}
-	d := c.call.Descriptor
 	day, _ := s.Daily.Day(at)
-	c.rt.cfg.Usage.Count(store.MCPUsageAddParams{WorkspaceID: string(d.Workspace), ConnectionID: string(d.Connection.ID),
-		Server: s.ID, Day: day, Consumer: d.Principal.Consumer(), Weight: times * int64(s.Daily.Weight(a.GetTool()))})
+	r.cfg.Usage.Count(store.MCPUsageAddParams{WorkspaceID: string(p.Workspace), ConnectionID: string(con),
+		Server: s.ID, Day: day, Consumer: p.Consumer(), Weight: times * int64(s.Daily.Weight(a.GetTool()))})
 }
 
 // timesSent is how often the tool's own request went out by the broker's answer. A broker that doesn't say sent it once

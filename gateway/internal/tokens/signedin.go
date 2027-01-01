@@ -812,7 +812,16 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 				return err
 			}
 		}
-		a, root, scopes, resources := l.agent, l.root, l.scopes, l.resources
+		a, err := q.LockAgent(ctx, string(p.Workspace), l.agent.ID) // its key may have changed since l was read
+		if err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		}
+		if waits, err := q.AgentAwaitsKey(ctx, string(p.Workspace), a.ID); err != nil {
+			return kelso.Wrap(problem.Internal, err, "")
+		} else if waits {
+			return kelso.New(problem.Conflict, "the agent waits for a new key: bind it with the code first")
+		}
+		root, scopes, resources := l.root, l.scopes, l.resources
 		if a.ParentID != a.OwnerUserID { // else it would end with the CLI's login, as what is lent does
 			n, err := q.AgentToOwner(ctx, string(p.Workspace), a.ID, a.ParentID)
 			switch {

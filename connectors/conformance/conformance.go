@@ -109,6 +109,8 @@ type Case struct {
 	// RunOnly runs a write without its preview, as its approved run does once the item changed after the preview:
 	// what the preview would refuse, Run's own checks must refuse before anything is written.
 	RunOnly bool
+	// ByTool runs an op that has both ways by its tool (Ctx.Tools), its declared reads too.
+	ByTool bool
 }
 
 // Record is what a golden file holds for one case.
@@ -258,7 +260,7 @@ func (r *runner) runCase(t *testing.T, op kit.AnyOp, mo manifest.Op, b *Backend,
 	d := op.Definition()
 	rec := Record{Op: d.ID + "@" + strconv.Itoa(d.Version), Input: input, Requests: []Exchange{}}
 	ctx := r.ctx(t, mo, b)
-	ctx.ReadLimit = c.Reads
+	ctx.ReadLimit, ctx.Tools = c.Reads, c.ByTool
 	if c.Stage != nil {
 		ctx.Staged = c.Stage
 	}
@@ -517,7 +519,7 @@ func (r *runner) secrets(t *testing.T) {
 		for _, status := range echoStatuses {
 			for _, scan := range []bool{true, false} {
 				ctx := r.ctx(t, mo, b)
-				ctx.NoLeakScan = !scan
+				ctx.NoLeakScan, ctx.Tools = !scan, c.ByTool
 				what := fmt.Sprintf("%s at status %d (leak scan %v)", c.Name, status, scan)
 				buf := exposure(op, mo, ctx, json.RawMessage(c.Input), status, scan)
 				canary.AssertAbsent(t, what, buf)

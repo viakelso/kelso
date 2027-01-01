@@ -1,6 +1,7 @@
 package opruntime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -9,7 +10,9 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
@@ -21,6 +24,7 @@ var (
 	_ kit.ToolCaller = (*runCtx)(nil)
 	_ kit.ToolCaller = (*planCtx)(nil)
 	_ kit.ToolCaller = (*describeCtx)(nil)
+	_ kit.ToolCaller = (*opReadCtx)(nil)
 )
 
 // CallTool implements kit.ToolCaller for an executing call.
@@ -103,4 +107,50 @@ func (c *planCtx) CallTool(req *kit.ToolRequest) (json.RawMessage, error) {
 // CallTool implements kit.ToolCaller for Describe and Preview, which send nothing of the op's own.
 func (c *describeCtx) CallTool(*kit.ToolRequest) (json.RawMessage, error) {
 	return nil, kelso.New(problem.TargetUnresolved, "a lookup before the policy decision")
+}
+
+// CallTool implements kit.ToolCaller for a declared read whose read op has a tool.
+func (c *opReadCtx) CallTool(req *kit.ToolRequest) (json.RawMessage, error) {
+	return c.rd.callTool(c.Context, c.ro, req)
+}
+
+// callTool sends one tool call as a read of the declared read op ro: readAs for a tool.
+func (rd *reader) callTool(ctx context.Context, ro manifest.Op, req *kit.ToolRequest) (json.RawMessage, error) {
+	if err := rd.admit(ctx, ro); err != nil {
+		return nil, err
+	}
+	noRoute := func() (json.RawMessage, error) {
+		return nil, rd.refuse(ctx, &ro, reasonRoute, kelso.New(problem.Internal, "declared read outside the read op's routes"))
+	}
+	p, err := kit.PrepareTool(ro, rd.m.Limits, req)
+	if err != nil {
+		return noRoute()
+	}
+	srv, ok := rd.m.MCPServer(p.Server)
+	if !ok {
+		return noRoute()
+	}
+	call := &brokerv1.McpCall{Server: rd.m.MCPServerName(srv), Tool: p.Tool, Arguments: p.Args, Egress: manifest.KindRead}
+	var answer []byte
+	if err := rd.exec(ctx, ro, readAction{
+		act:  grant.Action{K: grant.ActionMCP, Op: manifest.OpRef(ro), Srv: call.Server, Tool: call.Tool, AH: p.AH, Egress: call.Egress},
+		hash: p.AH, ex: &brokerv1.ExecRequest{Action: &brokerv1.ExecRequest_Mcp{Mcp: call}},
+		answer: func(res core.ExecResult, _ *readOutcome) error {
+			if answer = res.Result.GetMcp().GetResult(); len(answer) == 0 {
+				return kelso.New(problem.UnknownOutcome, "no mcp result")
+			}
+			return nil
+		},
+		refused: func(res core.ExecResult) error {
+			return emptySlot(mcpRefusal(res.Result), rd.conn.Ref.Label, slotToFill(rd.m, srv))
+		},
+		sent: func(at time.Time, times int64) { rd.rt.count(rd.p, rd.conn.Ref.ID, rd.m, call, at, times) },
+	}); err != nil {
+		return nil, err
+	}
+	out, err := kit.ToolAnswer(ro, answer)
+	if err != nil {
+		rd.record(&readFailure{op: manifest.OpRef(ro), layer: "the service (its tool failed)", answered: true})
+	}
+	return out, err
 }

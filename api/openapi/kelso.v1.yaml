@@ -1363,6 +1363,71 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AgentLogin" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/agents/{agent}/reset:
+    post:
+      tags: [tokens]
+      operationId: resetAgentKey
+      x-kelso-workspace: home
+      x-kelso-scopes: []
+      summary: Take an agent's key away and give out a code for a new one (step-up).
+      description: |
+        For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+        web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+        had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+        are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+        them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+        another code and ends the one before. 409 when the agent has no access of its own.
+      x-kelso-stability: beta
+      x-kelso-cli: none (the web admin)
+      x-kelso-step-up:
+        summary: "Give agent {agent} a new key"
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "201":
+          description: The code, once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentKeyCode" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/agents/{agent}/key:
+    post:
+      tags: [tokens]
+      operationId: bindAgentKey
+      x-kelso-workspace: home
+      security: []
+      summary: Bind a new key to an agent that waits for one, with the code of its person.
+      description: |
+        The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+        DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+        refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+        the person has to ask for another code.
+      x-kelso-stability: beta
+      x-kelso-cli: none
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/DPoPHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, maxLength: 32, writeOnly: true, x-go-type-skip-optional-pointer: true, x-omitempty: false }
+      responses:
+        "200":
+          description: The logins, once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [logins]
+                properties:
+                  logins: { type: array, items: { $ref: "#/components/schemas/AgentLogin" } }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/agents/{agent}:
     delete:
       tags: [tokens]
@@ -5753,9 +5818,8 @@ paths:
   # -------------------------------------------------------------------------------------------------------------
   /v1/managed-workspaces:
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: createManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5787,9 +5851,8 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     get:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: listManagedWorkspaces
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5837,9 +5900,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     get:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: getManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -5853,9 +5915,8 @@ paths:
               schema: { $ref: "#/components/schemas/ManagedWorkspaceAnswer" }
         default: { $ref: "#/components/responses/Problem" }
     patch:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: updateManagedWorkspace
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -7357,6 +7418,12 @@ components:
           type: object
           description: The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
           additionalProperties: { type: string }
+    AgentKeyCode:
+      type: object
+      required: [code, expires_at]
+      properties:
+        code: { type: string, description: "Shown once, as XXXX-XXXX." }
+        expires_at: { $ref: "#/components/schemas/Time" }
     EndingAccess:
       type: object
       required: [holder, name, access]
@@ -8719,6 +8786,12 @@ components:
           description: >-
             Set when the limits of the whole listing are why: it was over before the server had answered, or the server's
             tools don't fit beside the others'.
+        closed:
+          type: boolean
+          description: >-
+            True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and
+            keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those
+            through (sensitive: mark).
     MCPTool:
       type: object
       required: [name, definition_hash, pin, class, known, definition]
@@ -10424,8 +10497,9 @@ components:
           type: string
           description: >-
             Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended
-            since the watch was made or last resumed; it goes on only when it is resumed.
-          enum: [user, policy, revoked, connection, membership, source_failing, consent, stopped]
+            since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since,
+            and the agent can't resume or change it, only delete it.
+          enum: [user, policy, revoked, connection, membership, source_failing, consent, stopped, reset]
         source_status: { type: string, enum: [active, degraded, failing, pending] }
         cap_s: { type: integer, description: The effective latency cap of the watch. }
         max_latency_s:
@@ -11340,8 +11414,7 @@ components:
       additionalProperties: false
       description: >-
         The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left
-        out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token,
-        an agent's included, never gets more than ask for them.
+        out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
       properties:
         shortcut: { $ref: "#/components/schemas/Shortcut" }
         read: { $ref: "#/components/schemas/Permission" }

@@ -34,6 +34,7 @@ CreateConnection admin:connections admin:personal_connections
 CreateIdentityProvider admin:users
 CreateInvite admin:users
 CreateJoinToken admin:brokers
+CreateManagedWorkspace workspaces:manage
 CreatePolicyVersion admin:policy
 CreateSession -
 CreateStage ops:write
@@ -86,6 +87,7 @@ GetIdempotencyKey ops:read ops:write events:watch events:read
 GetIdentityProvider admin:users
 GetInclusionProof audit:read
 GetLatestCheckpoint audit:read
+GetManagedWorkspace workspaces:manage
 GetMe -
 GetNotificationSettings -
 GetPermissions admin:policy
@@ -123,6 +125,7 @@ ListIdentities -
 ListIdentityProviders admin:users
 ListInvites admin:users
 ListMCPTools -
+ListManagedWorkspaces workspaces:manage
 ListManagingAppKeys workspaces:manage
 ListMyApps -
 ListPasskeys -
@@ -168,6 +171,7 @@ RemoveUser admin:users
 RenameBroker admin:brokers
 RenameConnection admin:connections admin:personal_connections
 RequestContentRelease content:release
+ResetAgentKey -
 ResumeWatch events:watch
 RetireManagingAppKey workspaces:manage
 RevokeBroker admin:brokers
@@ -191,6 +195,7 @@ UnlinkIdentity -
 UpdateApp admin:apps
 UpdateBrokerGroup admin:brokers
 UpdateIdentityProvider admin:users
+UpdateManagedWorkspace workspaces:manage
 UpdateSubscription events:read
 UpdateUser admin:users
 UpdateWatch events:watch

@@ -25,6 +25,14 @@ type ManagingApps interface {
 	RetireOwnKey(ctx context.Context, by core.ManagingCaller, kid string) (managed.Key, error)
 }
 
+// ManagedWorkspaces is what a managing app does with its workspaces (*managed.Workspaces).
+type ManagedWorkspaces interface {
+	Create(ctx context.Context, by core.ManagingCaller, external string, c managed.Choice) (w managed.Workspace, created bool, history string, err error)
+	Get(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (managed.Workspace, string, error)
+	List(ctx context.Context, by core.ManagingCaller, f managed.Filter) (list []managed.Workspace, more bool, history string, err error)
+	SetPolicy(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, c managed.Choice) (managed.Workspace, string, error)
+}
+
 // forManagingApps reports whether an operation with these scopes is a management route (37 API).
 func forManagingApps(scopes []string) bool {
 	return slices.Contains(scopes, core.ScopeWorkspacesManage)

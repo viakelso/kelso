@@ -6,9 +6,10 @@
 > but nothing opens such a store yet. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
 > ceiling, [keys](#keys) and stop, and which workspace each runs. It makes the [live check](#the-ceiling-and-the-stop)
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
-> the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user) and can list and
-> retire its keys with it. The gateway can count the hourly limits, but no route uses that yet. Nothing can make a workspace managed yet. The rest needs the
-> runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
+> it can list and retire its keys, and create, read and list its workspaces and set their policy. A workspace stays
+> `creating`, because nothing gives it a broker yet. The gateway can count the hourly limits, but no route uses that
+> yet. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -624,8 +625,11 @@ the first answer after a restore, nobody at the client knows of it: a refusal fr
 
 The product sets a workspace's policy as the four permissions of [30](30-agent-permissions.md#rules) (`read`, `write`,
 `outward`, `high_risk`) or as the name of a shortcut, which sets these four and nothing else. What it leaves out at
-creation is what `trusted-writes` sets, or the ceiling where that is stricter. A value looser than the ceiling is
-refused when it is set. At every decision the strictest of the policy and the ceiling counts, so a lowered ceiling works
+creation is what `trusted-writes` sets, or the ceiling where that is stricter. The app's choice is recorded first and
+then put into the workspace's own policy, in the order the choices were made. If that breaks off, the gateway finishes it
+by itself. A change that was answered with an error may therefore still take effect, and can be sent again. A value looser than the ceiling is
+refused when it is set; the refusal names the permission. What a later change leaves out stays as it is, also where the
+ceiling was lowered below it meanwhile. At every decision the strictest of the policy and the ceiling counts, so a lowered ceiling works
 at once.
 
 **The connectors, the operations and the doors for raw requests, GraphQL and MCP tools are a list of what may be
@@ -1300,8 +1304,9 @@ binding yet, and names every store that is removed.
   gateway asks again at each connection. If a folder without an enrolment lies there, the pool doesn't say so either: its host first
   takes the store in (`pool store adopt`).
 - **What no pool can confirm, the operator settles,** for one store alone: `kelso-gateway admin broker-pools stores` lists what
-  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. The pool must have said so at its
-  present connection, and nothing else of the store since. The settlement is in the workspace's audit log with the reason. If a pool names the store later, the order to remove it comes again.
+  waits, and `settle` takes a store for gone that its pool doesn't have, or whose pool is revoked. In the first case
+  the pool must have said so at its present connection, and nothing else of the store since. The settlement is in the workspace's audit
+  log with the reason. If a pool names the store later, the order to remove it comes again.
 - **A workspace gets another store only once the old one is gone.** Its admin may revoke the store like any broker, and the
   operator may revoke the pool. Each is final for that store. A store's file can also be lost. The gateway doesn't know that: the store
   has to be revoked first. When a store is asked for again:
@@ -1594,7 +1599,8 @@ allow is refused with that state's code:
 - **Creating** answers `202`. `external_id` is unique among the app's workspaces that aren't `deleted`, and decides
   alone: a repeat returns the workspace as it is (`200`) and changes nothing, also when it asks for another policy.
   After `deleted` the id is free, and a new workspace gets a new kelso id. Users and connect
-  sessions can be made at once; a workspace that isn't ready within 10 minutes says so (`creation_delayed`) and kelso
+  sessions can be made at once. The answer comes as soon as the creation is recorded; a job finishes what the request
+  couldn't. A workspace that isn't ready within 10 minutes says so (`creation_delayed`) and kelso
   goes on trying.
 - **Suspending** applies from the next [live check](#the-ceiling-and-the-stop). It releases watches, cancels open
   approvals and connect sessions, and keeps credentials.

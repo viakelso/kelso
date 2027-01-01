@@ -51,7 +51,7 @@ func init() {
 			if inv.mode == output.JSON {
 				return inv.print(list, nil)
 			}
-			inv.noteUnlisted(list)
+			inv.noteServers(list)
 			return inv.print(mcpToolRows(list.Tools), mcpToolColumns)
 		},
 	})
@@ -105,9 +105,15 @@ var unlisted = map[api.MCPServerListedReason]string{
 	api.ServerTooLarge: "its tools don't fit in the list beside those of the other servers",
 }
 
-// noteUnlisted says which servers of a connector with several didn't answer, so that nobody takes the list for whole.
-func (inv *invocation) noteUnlisted(list *api.MCPToolList) {
+// noteServers says which servers of a connector with several didn't answer, so that nobody takes the list for whole, and whose
+// tools are closed, pinned or not.
+func (inv *invocation) noteServers(list *api.MCPToolList) {
 	for _, s := range list.Servers {
+		if s.Closed != nil && *s.Closed {
+			inv.note("The tools of %s are closed: this connection holds back sign-in codes, links and keys, and kelso can't recognise "+
+				"them as well in what these tools return. kelso's own operations for the service go on. The tools open when the "+
+				"connection's permissions let such text through (sensitive: mark).", output.Clean(cmp.Or(deref(s.Id), "the server")))
+		}
 		if s.Error != nil {
 			why := *s.Error
 			if s.Reason != nil {
@@ -222,7 +228,7 @@ func (inv *invocation) pinMCPTools(ctx context.Context, s *session, conn string,
 			return err
 		}
 		if all || changed {
-			inv.noteUnlisted(list)
+			inv.noteServers(list)
 		}
 	}
 	byName := map[string]api.MCPTool{}
@@ -289,7 +295,7 @@ func (inv *invocation) offerMCPPins(ctx context.Context, s *session, conn string
 		return nil //nolint:nilerr // no MCP server, or the tools can't be listed yet: `kelso mcp pin` later
 	}
 	list := r.JSON200
-	inv.noteUnlisted(list)
+	inv.noteServers(list)
 	if len(list.Tools) == 0 {
 		return nil
 	}

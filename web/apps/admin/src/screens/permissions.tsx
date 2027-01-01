@@ -57,6 +57,7 @@ import {
 import { looserConnections, reachedText, useHolders } from "../lib/reached";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
+import { AccessLimits } from "./access-limits";
 import { ErrorAlert, Loading, Page, PermissionTabs } from "../lib/ui";
 
 type View = Schemas["PermissionsView"];
@@ -193,7 +194,9 @@ export function Permissions() {
       ) : null}
       {!canEdit ? <Alert>{t.readOnly}</Alert> : null}
 
-      {/* The summary sentence, live. On a phone, where the header scrolls away, it sticks to the top while the rows scroll. */}
+      {/* The summary sentence, live. On a phone, where the header scrolls away, it sticks to the top while the rows scroll, but not
+          over what comes after them, which it says nothing about. */}
+      <div className="flex flex-col gap-4">
       <div className="sticky top-0 z-30 -mx-3 bg-background/95 px-3 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:static sm:mx-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
         <p aria-live="polite" data-testid="permissions-summary" className="rounded-lg border bg-muted/40 px-4 py-3 text-sm leading-relaxed">
           {prev ? prev.summary : <Spinner label={t.previewing} />}
@@ -292,6 +295,11 @@ export function Permissions() {
           <Confirmers t={t} draft={draft} edit={edit} disabled={!canEdit} />
         </div>
       </details>
+
+      </div>
+
+      {/* Saved apart from the settings above: it is no part of the policy. */}
+      {mayEdit ? <AccessLimits lang={lang} /> : null}
 
       <section aria-labelledby="perm-always" className="rounded-xl border border-dashed p-4">
         <h2 id="perm-always" className="font-medium">

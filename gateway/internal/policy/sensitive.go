@@ -113,6 +113,11 @@ func followSensitive(prev, next *Document, own []connectorLocks) {
 // sensitiveKinds are the classes a lock or a data rule can hold back although the setting lets them through.
 var sensitiveKinds = []string{screen.KindSecret, screen.KindOTP, screen.KindAuthLink, screen.ItemAuthMail}
 
+// HoldsSensitive reports whether recognised sensitive text is held back on con, by the setting or by a lock or data rule.
+func (p *Policy) HoldsSensitive(con core.ConnectionRef) bool {
+	return p.perms == nil || p.perms.sensitive(entryKey(con)) != SensitiveMark || heldByRule(p.doc, con)
+}
+
 // heldByRule reports whether a lock or a data rule of doc holds sensitive text back on con although the
 // setting lets it through: the settings view names it, as the setting alone would promise too much.
 func heldByRule(doc *Document, con core.ConnectionRef) bool {
@@ -124,6 +129,6 @@ func heldByRule(doc *Document, con core.ConnectionRef) bool {
 		slices.ContainsFunc(doc.Masking.Rules, func(r DataRule) bool {
 			a := screen.Action(r.Action)
 			return named(r.Match.Connection) && a != screen.ActionKeep && a != screen.ActionFlag &&
-				r.Match.Detector != nil && slices.Contains(sensitiveKinds, r.Match.Detector.Name)
+				(r.Match.Item == screen.ItemAuthMail || r.Match.Detector != nil && slices.Contains(sensitiveKinds, r.Match.Detector.Name))
 		})
 }

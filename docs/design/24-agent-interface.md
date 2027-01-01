@@ -267,6 +267,40 @@ Help is generated from the catalog, so it can't drift. The catalog is cached per
   (account refs, profile names, kelso commands), never from service text, and never names a wider profile than the
   one in use.
 
+### All pages
+
+An op that gives its answer in pages takes **`--all`**. The CLI then follows `next` to the end, and it works the same
+for a person and an agent, on a terminal or off it:
+
+- **stdout holds only items,** one JSON object a line. `--fields` picks paths of the item. `--plain`, `--envelope`,
+  `--dry-run`, `--idempotency-key` and `--out` don't go with it.
+- **Every page is a call of its own,** with its decision and audit entry, on the account that the first page used.
+- **It waits when it is told to:** after `rate_limited` or `app_limit_reached` for as long as `retry_after` says,
+  however often. After an unavailable broker or service it tries a page five times, but not a page that a person
+  approved. Each wait is a line on stderr, and so is how far the read is, every 100 pages.
+- **At the end** stderr has what the pages say beside their items: `{"read":{"items","pages","complete","incomplete",
+  "omitted","not_covered",…,"next"}}` when output is JSON, else a few lines. It is about every page of the read, also
+  those before an interruption: what one page left out is named at the end, and `complete` is then false.
+
+**An interrupted read goes on with `kelso continue <read>`.** The read is a short id. The command is named on stderr
+after the first page, so also a read that is killed can go on, and it is in `next` of the error that ends one.
+
+- **The position moves on only when a page has been written to stdout.** So items may come twice, but none is left out.
+  What a program behind a pipe did with them, kelso can't know. Two cases need a look at the output file before going
+  on: after a full disk its last line may be unfinished and has to be removed, and after a power cut it may lack items
+  that kelso had written, because the position is synced to the disk and the output isn't.
+- **After a [long read](39-long-reads.md) that reached its end,** the same command gives what came since, any number of
+  times. Other reads are forgotten when they end.
+- **A page that is held for approval** ends the read with exit 5. `next` is the command with `--wait`. It takes the
+  approved call's own answer and goes on behind it, so nobody is asked twice. The gateway keeps that answer for ten
+  minutes. After that, or if the approved call failed, going on asks again; stderr says so.
+- **What is kept** is the caller's own arguments, the connection, the sealed cursor and what the pages said beside
+  their items (counts, reasons, ids), in a file only the user can read, in the profile's directory. No items. A profile
+  keeps its 50 newest reads for 30 days. One command at a time can go on with a read (`read_in_use`, exit 7),
+  however long it runs; the lock ends with its process.
+
+An input field of an op that is itself named `all` gets the flag `--in-all`; `all=true` works as before.
+
 ### Exit codes
 
 R1's mapping stays ([13](13-public-api-and-integrations.md#errors)): 0 ok, 1 other, 2 invalid input or usage,
@@ -285,6 +319,7 @@ stable `code` in the JSON tells them apart:
 | `person_token_shared` | 4 | the connection is shared but holds a person's token, which the workspace's `shared_person_accounts` setting doesn't allow; its calls and events are refused until it is the person's own connection, holds a bot's token, or the setting is on |
 | `folder_ambiguous` | 2 | the working directory as given and as resolved select different folder entries |
 | `file_refused` | 2 | a file item names a kelso secret or a path outside the allowed roots |
+| `read_in_use` | 7 | another command goes on with this read of [all pages](#all-pages) now |
 | `unauthenticated`, `reauth_required` | 4 | the profile's login has ended; `next` is the `kelso login` command for this profile |
 | `session_required`, `session_ended` | 4 | a child profile has no work session, or its session ended; a person starts one on a terminal |
 | `change_set_failed` | 1 | a confirmed change set stopped at an item that failed: the set is printed on stdout, and the error names the item, its request and why, with the item's problem code as `detail` ([30](30-agent-permissions.md#agent-driven-setup)) |
@@ -922,6 +957,7 @@ sideways (another account, a default) or down, never up.
 | Part | State |
 |---|---|
 | Command grammar, `call`, `catalog`, `search`, `status`, errors with `choices` and `next` | built |
+| [All pages](#all-pages): `--all` and `kelso continue` | built |
 | Profiles, `config.toml`, folder entries, focus, child profiles that renew themselves | built |
 | Account aliases and defaults, `POST /v1/ops/{op}`, `account_ambiguous` at the gateway | built |
 | MCP token budget, compact direct tools, pinned tools, generated instructions, `--services` | built |

@@ -571,26 +571,38 @@ func ended(ctx context.Context, q *identitydb.Queries, st Store) (*time.Time, er
 // Missing notes that the pool doesn't have the store that it is ordered to remove, if is says that it is the one meant. epoch is that
 // of the connection at which the pool said it.
 func (r *Records) Missing(ctx context.Context, wsp core.WorkspaceID, epoch int64, now time.Time, is func(Store) bool) error {
-	_, err := r.ifStill(ctx, wsp, is, func(q *identitydb.Queries) error { return q.PoolStoreMissing(ctx, epoch, now, string(wsp)) })
+	_, err := r.ifStill(ctx, wsp, is, func(q *identitydb.Queries, _ Store) error { return q.PoolStoreMissing(ctx, epoch, now, string(wsp)) })
 	return err
 }
 
 // CameBack notes that a store that was ordered removed is there, whatever its pool or the operator said of it before, if is says that
-// it is the one meant. It returns what is said.
-func (r *Records) CameBack(ctx context.Context, wsp core.WorkspaceID, now time.Time, is func(Store) bool) (bool, error) {
-	return r.ifStill(ctx, wsp, is, func(q *identitydb.Queries) error { return q.PoolStoreRemoveAgain(ctx, now, string(wsp)) })
+// it is the one meant. epoch is that of the connection at which the pool named it: a newer one has its own word. It returns whether
+// it noted that.
+func (r *Records) CameBack(ctx context.Context, wsp core.WorkspaceID, epoch int64, now time.Time, is func(Store) bool) (bool, error) {
+	late := false
+	still, err := r.ifStill(ctx, wsp, is, func(q *identitydb.Queries, st Store) error {
+		pools, err := q.PoolGet(ctx, st.PoolID)
+		if err != nil {
+			return err
+		}
+		if late = len(pools) != 1 || pools[0].Epoch > epoch; late {
+			return nil
+		}
+		return q.PoolStoreRemoveAgain(ctx, now, string(wsp))
+	})
+	return still && !late, err
 }
 
 // ifStill changes the workspace's store under the lock on its row, if is says that it is the one meant: a frame of the pool may be
 // older than the store.
-func (r *Records) ifStill(ctx context.Context, wsp core.WorkspaceID, is func(Store) bool, change func(*identitydb.Queries) error) (still bool, err error) {
+func (r *Records) ifStill(ctx context.Context, wsp core.WorkspaceID, is func(Store) bool, change func(*identitydb.Queries, Store) error) (still bool, err error) {
 	err = r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
 		rows, err := q.PoolStoreLock(ctx, string(wsp))
 		if err != nil || len(rows) != 1 || !is(rows[0]) {
 			return err
 		}
 		still = true
-		return change(q)
+		return change(q, rows[0])
 	})
 	return still && err == nil, err
 }
@@ -644,5 +656,5 @@ func (r *Records) Settle(ctx context.Context, wsp core.WorkspaceID, now time.Tim
 // Gone notes that nothing is left of the workspace's store, if is says that it is the one meant. It returns what is said. epoch is that
 // of the connection at which the pool said it.
 func (r *Records) Gone(ctx context.Context, wsp core.WorkspaceID, epoch int64, now time.Time, is func(Store) bool) (bool, error) {
-	return r.ifStill(ctx, wsp, is, func(q *identitydb.Queries) error { return q.PoolStoreGone(ctx, epoch, now, string(wsp)) })
+	return r.ifStill(ctx, wsp, is, func(q *identitydb.Queries, _ Store) error { return q.PoolStoreGone(ctx, epoch, now, string(wsp)) })
 }

@@ -33,7 +33,7 @@ var Routes = kinds(map[Kind][]string{
 		GetDiscovery GetAuthorizationServerMetadata GetProtectedResourceMetadata OauthDeviceAuthorization OauthToken
 		OauthAuthorize OauthRevoke OauthJWKS OauthCallback EnrolOptions EnrolComplete SignInOptions SignIn SignOut
 		StepUpOptions GetStepUp GetStepUpHandOff CompleteStepUpHandOff DenyStepUpHandOff GetConnectionConfirmation
-		ListCLIDownloads GetMe ListPasskeys AddPasskeyOptions ListSignedInDevices GetNotificationSettings
+		ListCLIDownloads BindAgentKey GetMe ListPasskeys AddPasskeyOptions ListSignedInDevices GetNotificationSettings
 		GetDeviceAuthorization StartRemoteSignIn DescribeAuthorization ListTokenFamilies ListAgents GetSession
 		GetCatalog ListConnectors ListConnections GetConnection RequestContentRelease CheckApprovalReturn
 		ListPolicyVersions CheckPolicy DraftPolicyRule PolicyCoverage GetActivePolicy GetPolicyVersion GetPermissions
@@ -60,7 +60,7 @@ var Routes = kinds(map[Kind][]string{
 		KeepAccessUntilEnded KeepAccessWhileUsed RemoveChosenEnd StateDeviceWithoutAgent WithdrawDeviceWithoutAgent
 		SeeEndedAccess PutNotificationSettings
 		DeleteNotificationSettings StageNotificationDestination TestNotification DecideDeviceAuthorization
-		DecideAuthorization CreateAgent CreateAgentLogin DeleteAgent CreateSession DecideApproval DecideApprovalBatch
+		DecideAuthorization CreateAgent CreateAgentLogin ResetAgentKey DeleteAgent CreateSession DecideApproval DecideApprovalBatch
 		DecideApprovalByClient CancelApproval CreatePolicyVersion ActivatePolicyVersion PutPermissions
 		ProposeChangeSet ConfirmChangeSet DenyChangeSet NarrowChangeSet UndoChangeSet OpenSetupMode ExtendSetupMode
 		EndSetupMode CreateConnection AdoptConnection RenameConnection RefreshConnection CheckConnection
@@ -106,7 +106,7 @@ var Jobs = map[string]Kind{
 	"event queues": Never, "idempotency keys": Never, "withheld values": Never, "files": Never, "signed-out devices": Never,
 	"kept items": Never, "orders to destroy": Never, "OAuth flows": Never, "connection states": Never, "keys": Never, "audit retention": Never,
 	"memberships": Never, "read taints": Never, "watch batches": Never, "delivery markers": Never, "MCP usage": Never, "workspace deletion": Never,
-	"unreachable accounts": Never,
+	"unreachable accounts": Never, "managed workspaces": Never,
 }
 
 func kinds(m map[Kind][]string) map[string]Kind {

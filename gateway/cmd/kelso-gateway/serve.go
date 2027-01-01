@@ -329,6 +329,7 @@ type gateway struct {
 	jobs     *jobs.Runner        // the background work of every workspace
 	removal  *removal.Remover    // the deletions of workspaces
 	accounts *accounts.Remover
+	managed  *managed.Workspaces
 	inUse    core.InUse     // whether background work may use a workspace, and under which numbers
 	keys     *keys.Manager  // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
@@ -656,6 +657,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
+	g.managed = managed.NewWorkspaces(managing, st, provisionKeys(km), pstore)
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
@@ -793,9 +795,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	previews.src = g.content
+	ownTokens := pipeline.SecretCheck{Issuer: cfg.Origin} // kelso's own tokens never leave
 	// Browser sessions (38). Hosts enrol with the hub and are let in by their certificates.
 	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
-		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Audit: alog, Clock: clock, Log: log,
+		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Outbound: ownTokens, Audit: alog, Clock: clock, Log: log,
 		Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost}); err != nil {
 		return err
 	}
@@ -812,7 +815,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,
-		Outbound:       pipeline.SecretCheck{Issuer: cfg.Origin}, // kelso's own tokens never leave
+		Outbound:       ownTokens,
 		FilterConfig:   contentcfg.New(contentcfg.Config{Policies: pstore, Connections: conns, Issuer: cfg.Origin}),
 		Writes:         marks,
 		Keeps:          keeper.Store{Tx: st.WithWorkspace},       // kept items (pseudo-drafts)
@@ -938,7 +941,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
-		Managing: tok, ManagingApps: managing,
+		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -1259,7 +1262,7 @@ func (g *gateway) reconcileMembers(ctx context.Context, wsp core.WorkspaceID) er
 // log keys a year) has come, with the default overlap (ADR-0047), and audits each rotation. A log key is staged and
 // activated by the next checkpoint; while it waits the purpose stays due and is left alone.
 //
-// It also stores the grant keyset of a change, whoever made it. Only the key before can introduce the new one to the brokers,
+// The grant key changes together with its keyset. The job also stores the one for a retired key whose overlap has ended. Only the key before can introduce the new one to the brokers,
 // and only until its overlap ends, whether a broker is there to ask or not.
 func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID) error {
 	due, err := g.keys.Due(ctx, wsp)
@@ -1274,7 +1277,26 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID
 		if staged, err := g.keys.Staged(ctx, wsp, p); err != nil || staged {
 			continue // a key already waits for its checkpoint (log-sign): nothing to do until it is active
 		}
-		r, err := g.keys.RotateSigning(ctx, wsp, p, keys.RotateSigningOptions{IfDue: true})
+		var r keys.SigningRotation
+		rotate := func(ctx context.Context) (err error) {
+			if r, err = g.keys.RotateSigning(ctx, wsp, p, keys.RotateSigningOptions{IfDue: true}); err != nil {
+				return err
+			}
+			f := map[string]any{"purpose": string(p), "kid": r.New.ID, "version": r.New.Version, "active": r.Activated,
+				"revoke_previous": false, "backend": r.New.Ref.Backend, "via": "schedule"}
+			if r.RetireAfter != nil {
+				f["previous_until"] = r.RetireAfter.UTC().Format(time.RFC3339)
+			}
+			return g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				return g.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: "key.rotated",
+					Time: g.clock.Now(), Fields: f})
+			})
+		}
+		if p == keywrap.PurposeGrantSign {
+			err = tunnelhub.GrantKeyChange{Tx: g.st.WithWorkspace, Grant: g.keys, Now: g.clock.Now}.Do(ctx, wsp, rotate)
+		} else {
+			err = g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error { return rotate(store.Join(ctx, q)) })
+		}
 		if errors.Is(err, keys.ErrNotDue) {
 			continue // another gateway instance rotated it first
 		}
@@ -1283,17 +1305,6 @@ func (g *gateway) rotateDueSigningKeys(ctx context.Context, wsp core.WorkspaceID
 			continue
 		}
 		g.log.Info("scheduled key rotation", "workspace", string(wsp), "purpose", string(p), "kid", r.New.ID, "version", r.New.Version, "active", r.Activated)
-		f := map[string]any{"purpose": string(p), "kid": r.New.ID, "version": r.New.Version, "active": r.Activated,
-			"revoke_previous": false, "backend": r.New.Ref.Backend, "via": "schedule"}
-		if r.RetireAfter != nil {
-			f["previous_until"] = r.RetireAfter.UTC().Format(time.RFC3339)
-		}
-		if err := g.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
-			return g.audit.Append(ctx, q, core.AuditEntry{Workspace: wsp, Kind: core.AuditSystem, Event: "key.rotated",
-				Time: g.clock.Now(), Fields: f})
-		}); err != nil {
-			errs = append(errs, fmt.Errorf("audit the rotation of the %s key: %w", p, err))
-		}
 	}
 	if g.hub != nil {
 		if _, err := g.hub.Keyset(ctx, wsp); err != nil {
@@ -1760,6 +1771,7 @@ func floorRoutes(ps *policy.Store) confirm.FloorRoutes {
 // agentLogins says what an agent's login gives (tokens.Service).
 type agentLogins interface {
 	AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error)
+	AgentResetStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID) ([]string, error)
 }
 
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
@@ -1814,6 +1826,8 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return logins.AgentLoginStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), lr)
+		case "POST /v1/agents/{agent}/reset":
+			return logins.AgentResetStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]))
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)

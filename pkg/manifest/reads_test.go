@@ -146,3 +146,13 @@ func TestReadOnlyProperty(t *testing.T) {
 		}
 	}
 }
+
+// A tool serves a declared read only while its mark says that it changes nothing: the broker holds the server to that mark.
+func TestReadOnlyTool(t *testing.T) {
+	for want, hints := range map[bool]map[string]bool{true: {"readOnlyHint": true}, false: {"destructiveHint": false}} {
+		op := Op{ID: "x.y.get", Version: 1, Kind: KindRead, Risk: 1, Routes: []Route{{Method: "GET", Path: "/a"}, {Tool: &ToolRoute{Name: "get", Hints: hints}}}}
+		if ReadOnly(op) != want {
+			t.Errorf("hints %v: %t", hints, !want)
+		}
+	}
+}

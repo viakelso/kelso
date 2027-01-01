@@ -187,6 +187,19 @@ func (q *Queries) DeleteUserRoleBindings(ctx context.Context, workspaceID string
 	return result.RowsAffected(), nil
 }
 
+const followManagedPolicy = `-- name: FollowManagedPolicy :execrows
+UPDATE workspace_manager SET policy_seq = $1 WHERE workspace_id = $2 AND policy_seq <= $1
+`
+
+// The workspace's policy follows the app's choice @policy_seq from this transaction on. None when it follows a later one.
+func (q *Queries) FollowManagedPolicy(ctx context.Context, policySeq int64, workspaceID string) (int64, error) {
+	result, err := q.db.Exec(ctx, followManagedPolicy, policySeq, workspaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getManagedSide = `-- name: GetManagedSide :one
 SELECT kelso_history()::text AS history,
        coalesce((SELECT m.app_id FROM workspace_manager m WHERE m.workspace_id = $1), '')::text AS manager

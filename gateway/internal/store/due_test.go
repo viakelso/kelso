@@ -17,7 +17,7 @@ var pastTimes = strings.Fields(`created_at updated_at accepted_at active_at adde
 	finished_at first_seen_at gone_at granted_at handoff_at health_checked_at heartbeat_at held_at last_active_at last_at last_auth_at
 	last_batch_at last_checked_at last_error_at last_gap_at last_ok_at last_polled_at last_seen last_seen_at last_sent_at
 	last_sign_in last_test_at last_used_at left_at missing_at notified_at opened_at passkey_at person_since pruned_at queued_at released_at removed_at renewed_at replaced_at
-	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at settled_at shredded_at signed_in_at signin_required_at started_at turn_at uncertain_since
+	retired_at revoked_at rewrapped_at searched_at seen_at sent_at sequenced_at settled_at shredded_at signed_in_at signin_required_at started_at turn_at uncertain_since unsettled_since
 	upstream_ok_at used_at verified_at without_agent_at at auth_time iat
 	credentials_destroyed_at final_at outside_at log_kept_at sealed_at keys_destroyed_at rows_removed_at log_removed_at withdrawn_at`)
 
@@ -27,6 +27,7 @@ var notDue = map[string]string{
 	"account_sessions.absolute_expires_at":      "identity side, of no workspace; authn refuses it",
 	"account_sessions.idle_expires_at":          "identity side, of no workspace; authn refuses it",
 	"agent_actor_jtis.expires_at":               "a used token's id; the token's own exp refuses it later; pruned with the next one",
+	"agent_key_codes.expires_at":                "refused when redeemed; the next one takes its place",
 	"approval_statements.exp":                   "refused when a grant is used",
 	"authorization_codes.expires_at":            "refused when redeemed",
 	"broker_cas.not_after":                      "the TLS handshake refuses it; a new CA is made when a broker needs one",
@@ -48,6 +49,7 @@ var notDue = map[string]string{
 	"kept_items.acts_at":                        "the service acts then; next_try comes before it and stays due while the item waits",
 	"kept_items.renew_at":                       "next_try follows it",
 	"managed_workspaces.restorable_until":       "identity side; only shown so far; whoever lets a deletion end adds its job",
+	"managed_workspaces.next_settle":            "identity side; the job managed workspaces asks for it",
 	"managing_app_jtis.expires_at":              "a used signature's id; its own exp refuses it later; pruned with the next one",
 	"notify_settings.ends_sent_at":              "a day later the next message about ends may go; the dispatch says so, and runs each hour",
 	"notify_settings.ends_retry_at":             "as ends_sent_at",

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"time"
 
@@ -237,6 +238,10 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 		return nil, err
 	}
 	info(ctx).header.Set("Cache-Control", "no-store")
+	return gen.CreateAgentLogin201JSONResponse(genAgentLogin(l)), nil
+}
+
+func genAgentLogin(l core.AgentLogin) gen.AgentLogin {
 	out := gen.AgentLogin{Agent: genAgent(l.Agent), Scopes: l.Scopes, ExpiresAt: l.ExpiresAt, UntilEnded: l.UntilEnded,
 		RefreshTokens: l.RefreshTokens, Session: nonEmpty(string(l.Session))}
 	if l.Connections != nil {
@@ -244,7 +249,55 @@ func (s *Server) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLoginR
 		out.Connections = &c
 	}
 	out.May = genMay(l.May)
-	return gen.CreateAgentLogin201JSONResponse(out), nil
+	return out
+}
+
+// ResetAgentKey takes an agent's key away and answers with the code for a new one (step-up).
+func (s *Server) ResetAgentKey(ctx context.Context, req gen.ResetAgentKeyRequestObject) (gen.ResetAgentKeyResponseObject, error) {
+	if s.cfg.Devices == nil {
+		return nil, unavailable("agent logins")
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.verifyStepUp(ctx, p, req.Params.KelsoStepUp); err != nil {
+		return nil, err
+	}
+	c, err := s.cfg.Devices.ResetAgentKey(ctx, p, core.AgentID(req.Agent))
+	if err != nil {
+		return nil, err
+	}
+	info(ctx).header.Set("Cache-Control", "no-store")
+	return gen.ResetAgentKey201JSONResponse{Code: c.Code, ExpiresAt: c.ExpiresAt}, nil
+}
+
+// BindAgentKey binds a new key to an agent with the code of its person, limited per client address as a sign-in's start is.
+func (s *Server) BindAgentKey(ctx context.Context, req gen.BindAgentKeyRequestObject) (gen.BindAgentKeyResponseObject, error) {
+	if s.cfg.Devices == nil {
+		return nil, unavailable("agent logins")
+	}
+	ri := info(ctx)
+	if ok, wait := s.devices.allow(ri.clientAddr, s.now()); !ok {
+		err := &kelso.Error{Code: problem.RateLimited, Detail: "agent key", RetryAfter: wait}
+		s.auditRefusal(ri.r, nil, err)
+		return nil, err
+	}
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	logins, err := s.cfg.Devices.BindAgentKey(ctx, s.cfg.Workspace, core.AgentID(req.Agent), core.AgentKeyRequest{Code: b.Code,
+		DPoP: str(req.Params.DPoP), Method: http.MethodPost, URL: s.requestURL(ctx)})
+	if err != nil {
+		return nil, err
+	}
+	ri.header.Set("Cache-Control", "no-store")
+	out := gen.BindAgentKey200JSONResponse{Logins: []gen.AgentLogin{}}
+	for _, l := range logins {
+		out.Logins = append(out.Logins, genAgentLogin(l))
+	}
+	return out, nil
 }
 
 func agentLoginRequest(b gen.CreateAgentLoginJSONRequestBody) (core.AgentLoginRequest, error) {

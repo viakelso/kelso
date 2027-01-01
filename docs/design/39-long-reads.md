@@ -280,7 +280,8 @@ as the approved call.
   be moved to another cursor, and a cursor from a read that needed no approval names none.
 - **A page that asks goes ahead without a person** if its cursor names an approval that holds for it: the first page was
   executed, the read hasn't given its last page, fewer than 24 hours have passed since the decision, and the page is
-  asked for by the same chain, login, session and app. A stop of the workspace or its app in between ends it.
+  asked for by the same chain, login and app, in the same session or one [it went on
+  in](05-identity-and-tokens.md#going-on-with-a-session). A stop of the workspace or its app in between ends it.
 - **It is for one account.** The connection must still be signed in to the account, and lead to the server, that it had when
   the person was asked. If not, the page asks again. A renewed token or a new sign-in of the same account changes nothing.
   When the broker replaces the pinned id by a [steady one](09-connectors.md#steady-account-ids), a running read asks once
@@ -519,8 +520,9 @@ was up. After a gap those can't be found again.
 - **By link:** `slack.link.resolve` and `github.link.resolve` take the link somebody pasted and give the place, and the
   item it points to. The address itself is never opened. The operation takes the ids from it, refuses one of another
   workspace or host before anything is sent, and reads the place with the ordinary operation.
-- **`--all`** on the command line follows `next`, waits when it is told to, and prints one item a line. When it ends or
-  is interrupted, it prints the `resume` or `cursor` to go on with to the error output.
+- **[`--all`](24-agent-interface.md#all-pages)** on the command line (built) follows `next`, waits when it is told to, and
+  prints one item a line. When it ends or is interrupted, it prints a short command that goes on, so nobody has to carry
+  the `resume` or `cursor`.
 
 ## Another connector
 

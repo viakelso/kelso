@@ -507,7 +507,8 @@ func renewalRefused(w *world) {
 	w.state(other, Agent)
 }
 
-// Without a connection the browser stops when the lease ends, and nobody else gets the profile before that.
+// Without a connection the browser stops when the lease ends. The gateway can't know that, so nobody else gets the profile
+// until the host is back and says so.
 func hostCutOff(w *world) {
 	a := w.open(w.p)
 	b := w.gw.Open(w.p)
@@ -522,8 +523,12 @@ func hostCutOff(w *world) {
 	if got := w.host.Running(w.p); got != "" || w.host.Accepts(w.p, tok) {
 		w.Errorf("%q runs after the lease", got)
 	}
-	w.state(a, Ended)
+	w.advance(Lease)
+	if sa, sb := w.gw.State(a), w.gw.State(b); sa != Ending || sb != Waiting {
+		w.Errorf("after the lease, without the host's word: %s and %s", sa, sb)
+	}
 	w.link.restore()
+	w.state(a, Ended)
 	w.state(b, Agent)
 	if got := w.host.Running(w.p); got != b {
 		w.Errorf("%q runs", got)
@@ -669,8 +674,11 @@ func gatewayRestarts(w *world) {
 		w.Errorf("before the lease ends: %s and %s", sa, sb)
 	}
 	w.advance(time.Second)
-	w.state(a, Ended)
+	if sa, sb := w.gw.State(a), w.gw.State(b); sa != Ending || sb != Waiting {
+		w.Errorf("after the lease, without the host's word: %s and %s", sa, sb)
+	}
 	w.link.restore()
+	w.state(a, Ended)
 	w.state(b, Agent)
 }
 

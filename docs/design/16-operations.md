@@ -156,6 +156,8 @@ does (P3, [03](03-deployment-and-topology.md#placements)).
   remove the stored ends of token families and refresh tokens, which it reads at every request with a token. Before the
   first release kelso keeps no old columns for it. One stop covers both:
   - *Upgrade:* stop every older gateway and let its running calls end, then run the migrations, then start the first new one.
+  - *Before the first [new key for an agent](05-identity-and-tokens.md#resetting-an-agents-credentials):* no older gateway may run
+    any more. It knows nothing of a reset, and could still make a login for the old key.
   - *Going back:* an older gateway can't run on this schema. Restore a [backup](#backup-and-restore) from before the upgrade.
 
   `install.sh` stops the gateway of its own host before it runs the migrations of another release. With `--systemd none` it
@@ -538,7 +540,10 @@ A computer may start with a wrong clock after a long pause. Brokers find their w
 right, whether it was behind or ahead, and nothing has to be restarted: a certificate that begins later is renewed as an
 expired one is, the gateway signs with the grant key before until one that begins later has begun, and it signs its identity
 binding again. A workspace made while the clock was ahead has no
-key before; its brokers work from that date on.
+key before, and neither has one whose gateway ran like that for more than a week: its brokers work from that date on.
+`keys rotate-signing` says so too if it finds a grant key that begins later. Check first that this machine's clock isn't behind.
+If it is right, wait until the date. Only if that is too long, run
+`kelso-gateway keys rotate-signing --purpose grant-sign --revoke-previous`; then every broker joins again, stopped, with `--rejoin`.
 
 ### Fair parts of several workspaces
 
@@ -684,6 +689,9 @@ of keys, the index of memberships, and the removal of whatever has ended.
   one that hangs in a gateway that lives on ends when that gateway is restarted.
 - **Accounts nobody can reach** are removed by a job of the home workspace after 30 days in which a gateway ran
   ([29](29-workspaces-and-teams.md#accounts-nobody-can-reach)). `kelso-gateway admin unreachable-accounts` lists the candidates, and the earliest time for each.
+- **A managed workspace whose creation or change of policy broke off** is finished by a job of the home workspace, 30 s after
+  the request at the earliest. One that keeps failing is tried again after growing pauses, up to an hour, and doesn't hold up
+  the others ([37](37-managed-workspaces.md#policy-within-the-ceiling)).
 - **A workspace that may not be used** is still tidied up, but nothing is renewed, resumed or sent for it
   ([37](37-managed-workspaces.md#background-work-while-suspended)).
 

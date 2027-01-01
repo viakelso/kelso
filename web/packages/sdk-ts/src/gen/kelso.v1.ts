@@ -924,6 +924,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take an agent's key away and give out a code for a new one (step-up).
+         * @description For a key that may have been copied, or a machine that is gone. Only the person whose agent it is can do it, on the
+         *     web or after kelso login --admin. Every token of the agent ends at once, with what the agent lent, and so does what it
+         *     had begun or what waited for an approval; its watches pause until the person lets them go on. Its accesses stay as they
+         *     are, with their limits, ends and what they have read, but do nothing until the agent's machine has bound a new key to
+         *     them with the code (bindAgentKey). The code works once, for 10 minutes. Asked again while the agent waits, this gives
+         *     another code and ends the one before. 409 when the agent has no access of its own.
+         */
+        post: operations["resetAgentKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind a new key to an agent that waits for one, with the code of its person.
+         * @description The agent's machine proves the new key with a DPoP proof over this request; the key must not be the one before. A
+         *     DPoP-Nonce may be demanded. The answer has one login for each access of the agent, the one used last first, with the
+         *     refresh tokens of its resources. A wrong, used or expired code is refused in the same words; after five wrong ones
+         *     the person has to ask for another code.
+         */
+        post: operations["bindAgentKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}": {
         parameters: {
             query?: never;
@@ -4827,6 +4875,11 @@ export interface components {
                 [key: string]: string;
             };
         };
+        AgentKeyCode: {
+            /** @description Shown once, as XXXX-XXXX. */
+            code: string;
+            expires_at: components["schemas"]["Time"];
+        };
         EndingAccess: {
             /** @description Who holds it - a device (dev_), an agent (agt_) or an app (app_). */
             holder: string;
@@ -5863,6 +5916,8 @@ export interface components {
              * @enum {string}
              */
             reason?: "timeout" | "too_large";
+            /** @description True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those through (sensitive: mark). */
+            closed?: boolean;
         };
         MCPTool: {
             /** @description The tool's name, after the server's id and a / if it has one; pins, patterns and calls use it as it is here. */
@@ -7139,10 +7194,10 @@ export interface components {
             /** @enum {string} */
             status: "active" | "paused";
             /**
-             * @description Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+             * @description Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
              * @enum {string}
              */
-            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent" | "stopped";
+            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent" | "stopped" | "reset";
             /** @enum {string} */
             source_status?: "active" | "degraded" | "failing" | "pending";
             /** @description The effective latency cap of the watch. */
@@ -7835,7 +7890,7 @@ export interface components {
          * @enum {string}
          */
         ManagedWorkspaceState: "creating" | "active" | "suspended" | "deleting" | "deleted";
-        /** @description The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them. */
+        /** @description The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included. */
         ManagedPolicy: {
             shortcut?: components["schemas"]["Shortcut"];
             read?: components["schemas"]["Permission"];
@@ -9478,6 +9533,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentLogin"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resetAgentKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code, once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentKeyCode"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    bindAgentKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                DPoP?: components["parameters"]["DPoPHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The logins, once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        logins: components["schemas"]["AgentLogin"][];
+                    };
                 };
             };
             default: components["responses"]["Problem"];

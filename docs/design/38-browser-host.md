@@ -4,7 +4,7 @@
 > [provider](38-browser-sessions.md#providers-and-what-they-can-do). The draft contract `kelso.browserhost.v1` follows this
 > text. The code in `browser/` and the cases in `conformance/browserhost` cover the control part (wanted state, leases,
 > events), the container, the worker's own process in its container, and the agent's CDP as a stream on the worker's side.
-> Pictures and input, the lease from the gateway's settings, the rule for all public sites (`*`), enrolment, setup and
+> Pictures and input, the lease from the gateway's settings, enrolment, setup and
 > presence are planned or in review, and so are the tests this text names for them. No worker can enrol yet, and no image
 > is published.
 

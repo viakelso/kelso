@@ -30,6 +30,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - `null` in `truncated` can also mean that the service cuts at this length without saying so: the field may then be whole.
 - Background work, such as a long read, comes after a connection's other requests. When it gets no room for more than a
   minute beyond the wait it was told, its `rate_limited` answer says so in `detail`, with the number of minutes.
+- `--all` on the command line reads every page of an operation that has pages: one JSON item a line on stdout, everything
+  else on stderr. It waits when it is told to. An interrupted read goes on with the short command it prints,
+  `kelso continue <read>`; items may then come twice, but none is left out. An input field named `all`, as of
+  `github.notification.list`, now has the flag `--in-all`.
 - `github.repo.activity.list` reads everything written or changed in a GitHub repository since a time, page by page: issues,
   pull requests with their reviews, comments and review comments. The last page gives a `resume` to read on from later, and
   every page says in `not_covered` what such a read can't show or may have missed, for now also that reviews may be
@@ -53,6 +57,10 @@ This will be the first public release. **There is no upgrade path from an instal
   missing.
 - A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account; no
   connector uses that yet. In the SDKs, `SealApp` and `sealAppCredential` take the slot.
+- A connector can keep a server's own tools closed while a connection holds sign-in codes, links and keys back, where kelso
+  can't recognise those as well in what the tools return; no connector uses that yet. Letting them through
+  (`sensitive: mark`) opens the tools too. Closed tools are refused with `policy_denied`, and the list marks their server
+  `closed`.
 - A connector's manifest can carry a rule of the service's provider that lets AI agents in only by its MCP server from a date on
   (`provider_rules`); no connector uses that yet. A call that has no way left ends as `provider_rule` (403), before anyone is
   asked to approve it. The log entry of each call says for what `use` it was, and by which `way` it went.
@@ -360,12 +368,13 @@ This will be the first public release. **There is no upgrade path from an instal
 - Whoever runs kelso can change when an access ends by itself: `KELSO_ACCESS_IDLE_DEFAULT` (30 days without use; `never` for no
   end), `KELSO_ACCESS_IDLE_MAX` and `KELSO_ACCESS_AGE_MAX`. A longer time holds when the gateway starts. A shorter one waits for
   `kelso-gateway admin access-limits apply`, which says how many accesses it would end, and asks.
-- **A workspace can set shorter times for the access of agents, apps and devices:** the longest time without use, and the
-  longest time in all, also for accesses that somebody keeps until they end them. Nothing is set at first. An access
-  that a new limit would end within 7 days goes on for those days, or until the end it had, and its person is told. A longer
-  time takes the admin's passkey and brings nothing back that has ended. For now in the API only
-  (`/v1/admin/settings/access-limits`, with a preview of whom it reaches). `limited_by` says of each access whether its
-  person, whoever runs kelso or the workspace set its end, and `idle_limit_s` how long it lasts without use.
+- **A workspace can set shorter times for the access of agents, apps and devices:** the longest time without use, and
+  the longest time in all, also for accesses that somebody keeps until they end them. Nothing is set at first. An
+  access that a new limit would end within 7 days goes on for those days, or until the end it had, and its person is
+  told. A longer time takes the admin's passkey and brings nothing back that has ended. The permissions page says whom
+  a shorter time reaches before you save it, and so does the API (`/v1/admin/settings/access-limits`). `limited_by`
+  says of each access whether its person, whoever runs kelso or the workspace set its end, and `idle_limit_s` how long
+  it lasts without use.
 - **A token or an agent's login that is limited to connections keeps their ids.** You still write names or ids; what the API
   returns are ids (`connections` of an agent's login and of a signed-in device, with the names of now in
   `connection_labels`). So the login goes on after a rename. A name that no connection you can use has is refused, where it
@@ -394,6 +403,10 @@ This will be the first public release. **There is no upgrade path from an instal
   end it keeps all its logins, also one made later, unless an end is chosen for that. Each `kelso login` makes a new device,
   which has to be kept again. An agent login from the web admin's API needs no chosen end any more: `ttl` is optional, `expires_at` is absent
   without one, and `until_ended` says whether it is kept.
+- An agent whose key may have been copied, or whose machine is gone, can get a new key and stay the same agent, over the API for
+  now: `POST /v1/agents/{agent}/reset`, with your confirmation, stops everything of the old key at once and gives you a code; with
+  it the agent's machine binds a new key within 10 minutes (`POST /v1/agents/{agent}/key`). Limits, end, last use and what the agent
+  has read stay. Its watches pause with the new `paused_reason` `reset`, and the agent can't resume them itself.
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
@@ -427,6 +440,11 @@ This will be the first public release. **There is no upgrade path from an instal
   stays closed, and such a login shows as stopped in the list of devices (`stopped`), until you remove it. Other agents keep the limits, and for them the token endpoint now answers `invalid_grant` (`code: session_ended`) instead of renewing tokens that no request
   accepts.
   [13](docs/design/13-public-api-and-integrations.md#when-an-apps-access-ends) says what an app does at each answer.
+- An approval no longer fails because the work session of its app or agent went on in the next one: it runs in the session of
+  now, decided by the policy and the taint of now, and starts the next session itself if nobody has renewed since. The same request
+  joins the approval that waits, and the pages of an approved long read go on. A session that somebody closed still ends its
+  approvals, and so do a lent agent's session and one in a managed workspace. An approval to release a withheld item, or for
+  another of kelso's own operations, stays with its session and fails with `session_went_on`.
 - Removing a member (`DELETE /v1/admin/users/{user}`) and leaving a workspace answer 200 with a body, no longer 204: it
   says what became of the drafts of their personal connections. A connection's page, and the answers to disabling and
   removing it, have `drafts` too.
@@ -447,11 +465,11 @@ This will be the first public release. **There is no upgrade path from an instal
   to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
-  document. A gateway serves only its first part, an app's own token and its keys; the other operations answer 501
-  `not_implemented`. A fake gateway and a suite
+  document. A gateway serves only its first part: an app's own token and its keys, and creating, reading and listing its
+  workspaces and setting their policy. The other operations answer 501 `not_implemented`. A fake gateway and a suite
   (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
-  stop and keys at every request of a workspace it runs, but nothing can make such a workspace yet.
+  stop and keys at every request of a workspace it runs. Such a workspace can't be used yet: it stays `creating`.
 
 ### Operating it
 
@@ -491,6 +509,10 @@ This will be the first public release. **There is no upgrade path from an instal
 - A broker that was away alone for more than five weeks goes on by itself too, though the gateway's grant key changed
   meanwhile. Update the gateway and the broker; changes made before the update aren't covered. So does one that was started
   with a clock that was ahead, once the clock is right.
+- `kelso-gateway keys rotate-signing` works for the grant key also while the gateway is stopped, for however long: brokers
+  follow by themselves. It refuses to replace a grant key that was made with a clock that was ahead and hasn't begun, unless
+  you add `--revoke-previous`. A broker whose clock is up to 5 minutes behind can
+  connect; its calls still need a clock within 30 seconds.
 - `kelso-broker join --rejoin` refuses while the broker runs, before it uses up the join token: stop the broker first.
   Afterwards `kelso connections credential` asks for the new code that the join printed, or takes it from `--sas`; before,
   it refused the broker for good.

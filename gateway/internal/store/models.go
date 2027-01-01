@@ -85,6 +85,14 @@ type AgentActorJti struct {
 	ExpiresAt   time.Time
 }
 
+type AgentKeyCode struct {
+	WorkspaceID string
+	AgentID     string
+	CodeHash    []byte
+	Attempts    int32
+	ExpiresAt   time.Time
+}
+
 type App struct {
 	WorkspaceID      string
 	ID               string
@@ -428,6 +436,7 @@ type BrowserProfile struct {
 	EverySite       bool
 	UnclearStart    *string
 	ReleasedAt      *time.Time
+	UncertainSince  *time.Time
 }
 
 type BrowserRun struct {
@@ -995,6 +1004,14 @@ type ManagedWorkspace struct {
 	CreatedAt           time.Time
 	ChangedAt           time.Time
 	StateBefore         *string
+	PolicyRead          string
+	PolicyWrite         string
+	PolicyOutward       string
+	PolicyHighRisk      string
+	PolicySeq           int64
+	UnsettledSince      *time.Time
+	NextSettle          *time.Time
+	SettleTries         int32
 }
 
 type ManagingApp struct {
@@ -1433,6 +1450,7 @@ type TokenFamily struct {
 	HeldSince          *time.Time
 	ToldIdleS          *int32
 	ToldCount          int32
+	AwaitsKey          bool
 }
 
 type UnreachableAccount struct {
@@ -1537,6 +1555,7 @@ type Watch struct {
 	PolicyVersion    []byte
 	MaxLatencyS      int32
 	ManagedEpoch     int64
+	BeforeReset      bool
 }
 
 type WatchBatch struct {
@@ -1675,6 +1694,7 @@ type WorkspaceKeyMaterial struct {
 type WorkspaceManager struct {
 	WorkspaceID string
 	AppID       string
+	PolicySeq   int64
 }
 
 type WorkspaceRemoval struct {

@@ -527,10 +527,10 @@ func (q *Queries) PoolStoreLock(ctx context.Context, workspaceID string) ([]Pool
 
 const poolStoreMissing = `-- name: PoolStoreMissing :exec
 UPDATE pool_stores SET missing_epoch = $1::bigint, missing_at = CASE WHEN missing_epoch = $1::bigint THEN missing_at ELSE $2::timestamptz END
-WHERE workspace_id = $3 AND state = 'removing'
+WHERE workspace_id = $3 AND state = 'removing' AND (missing_epoch IS NULL OR missing_epoch <= $1::bigint)
 `
 
-// Said again at the same epoch, it keeps its time.
+// Said again at the same epoch, it keeps its time. A late word of an older connection changes nothing.
 func (q *Queries) PoolStoreMissing(ctx context.Context, epoch int64, now time.Time, workspaceID string) error {
 	_, err := q.db.Exec(ctx, poolStoreMissing, epoch, now, workspaceID)
 	return err

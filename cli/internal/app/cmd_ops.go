@@ -96,7 +96,7 @@ func init() {
 			"kelso call github.pull.merge --account github@work --input @merge.json --wait",
 		},
 		spec: argv.Spec{Input: true, Args: []argv.Arg{{Name: "op", Required: true}, {Name: "items", Variadic: true}},
-			Flags: opCallFlags},
+			Flags: append(slices.Clone(opCallFlags), allFlag)},
 		run: func(ctx context.Context, inv *invocation) error {
 			ref := inv.str("op")
 			op, err := inv.findOp(ctx, ref)
@@ -112,6 +112,9 @@ func init() {
 			conn, err := inv.chosenAccount(ctx, service, "")
 			if err != nil {
 				return err
+			}
+			if inv.flag("_all") {
+				return inv.callAll(ctx, op, conn, input)
 			}
 			return inv.callOpAny(ctx, ref, conn, input, op)
 		},
@@ -341,6 +344,9 @@ func (inv *invocation) runOpCommand(ctx context.Context, args []string) error {
 	conn, err := inv.chosenAccount(ctx, service, account)
 	if err != nil {
 		return err
+	}
+	if inv.flag("_all") {
+		return inv.callAll(ctx, op, conn, input)
 	}
 	if inv.res.Set["_out"] {
 		return inv.downloadOp(ctx, conn, op, input)
@@ -596,7 +602,7 @@ func opSpec(op *api.CatalogOp) argv.Spec {
 		// Required fields are checked by the schema, not by the parser, so items and --input can supply them.
 		spec.Flags = append(spec.Flags, f)
 	}
-	return withStageFlags(op, withDownloadFlags(op, spec))
+	return withAllFlag(op, withStageFlags(op, withDownloadFlags(op, spec)))
 }
 
 func validFlagName(s string) bool {

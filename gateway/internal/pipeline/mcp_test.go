@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -30,6 +31,13 @@ type toolPins struct {
 	mu   sync.Mutex
 	pins map[string][]byte
 	any  bool
+	hold bool
+}
+
+func (p *toolPins) HoldsSensitive(context.Context, core.WorkspaceID, core.ConnectionRef, bool) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.hold, nil
 }
 
 func (p *toolPins) Pins(context.Context, core.WorkspaceID, core.ConnectionRef, bool) (map[string][]byte, bool, error) {
@@ -767,5 +775,72 @@ func TestMCPApprovedCallKeepsItsServer(t *testing.T) {
 	}
 	if last := (*sent)[len(*sent)-1]; last.GetServer() != "github/files" || last.GetTool() != "frobnicate" {
 		t.Fatalf("broker got %v", last)
+	}
+}
+
+// A server whose tools the filter can't screen as well is closed while the connection holds sensitive text back, and open
+// otherwise. Turned on again, the filter closes it at once: for a call that an approval was given for, and for one between its
+// decision and its order. A server that says nothing of the kind is never closed.
+func TestMCPToolsClosedWhileTheFilterHolds(t *testing.T) {
+	w := newWorldWith(t, nil, func(m *manifest.Manifest) { twoServers(m); m.MCP[1].Tools = manifest.MCPToolsFiltered })
+	sent := w.mcpServer(`{"result":{"content":[]}}`)
+	w.pins.pin("code/get_me", toolHash(t, vendorTools[0]))
+	hold := func(v bool) { w.pins.mu.Lock(); w.pins.hold = v; w.pins.mu.Unlock() }
+	called := func() (n int) {
+		for _, c := range *sent {
+			if c.GetTool() != manifest.ToolsList {
+				n++
+			}
+		}
+		return n
+	}
+	closed := func(what string, err error) {
+		t.Helper()
+		var ke *kelso.Error
+		if !errors.As(err, &ke) || ke.Code != problem.PolicyDenied || !strings.Contains(ke.Detail, "holds back sign-in codes") {
+			t.Errorf("%s: %v, want a refusal that says why", what, err)
+		}
+	}
+	hold(true)
+	_, err := w.callTool("files/frobnicate", `{}`)
+	closed("a call", err)
+	l, err := w.p.ListMCPTools(context.Background(), pipeline.MCPListRequest{Principal: w.principal(core.ScopeOpsRead), Connection: "work-github"})
+	if err != nil || l.Servers[0].Closed || !l.Servers[1].Closed {
+		t.Errorf("listed %+v, %v", l.Servers, err)
+	}
+	if _, err := w.callTool("code/get_me", `{}`); err != nil || called() != 1 {
+		t.Errorf("the other server: %v, %d called", err, called())
+	}
+
+	hold(false)
+	resp, err := w.callTool("files/frobnicate", `{}`)
+	if err != nil || resp.Approval == nil {
+		t.Fatalf("open: %v %+v", err, resp)
+	}
+	other := w.principal()
+	other.ID, other.Chain.IDs = "usr_approver", []core.PrincipalID{"usr_approver"}
+	if _, err := w.approvals.Decide(context.Background(), other, core.DecisionInput{IDs: []core.ApprovalID{resp.Approval.ID},
+		Verdict: "approve", Evidence: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	hold(true)
+	_, err = w.p.ExecuteApproved(context.Background(), w.wsp, resp.Approval.ID)
+	closed("an approved call", err)
+
+	hold(false)
+	w.policy.Func = allowAll
+	answer := w.router.Func
+	w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) { // the listing right before the call
+		hold(true)
+		return answer(req)
+	}
+	w.p = w.with(func(c *pipeline.Config) {
+		c.RawConnections, c.RawClassifier, c.Patterns, c.MCPServers, c.Pins = w.cat, w.rt, w.patterns, w.rt, w.pins
+		c.Stands = func(_ context.Context, d core.Descriptor) (core.Principal, error) { return d.Principal, nil }
+	})
+	_, err = w.callTool("files/frobnicate", `{}`)
+	closed("a call that listed first", err)
+	if called() != 1 {
+		t.Errorf("%d called, want the other server's alone", called())
 	}
 }

@@ -43,6 +43,8 @@ type MCPServers interface {
 // implements it.
 type PinSource interface {
 	Pins(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, latest bool) (pins map[string][]byte, anyDefinition bool, err error)
+	// HoldsSensitive reports whether the connection holds recognised sensitive text back.
+	HoldsSensitive(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, latest bool) (bool, error)
 }
 
 // MCPCallRequest is one tool call as the API received it.
@@ -105,6 +107,8 @@ type MCPServer struct {
 	URL    string `json:"url"`
 	Error  string `json:"error,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Closed: the connection holds sensitive text back, so only operations call this server's tools now (toolsOpen).
+	Closed bool `json:"closed,omitempty"`
 }
 
 // mcpListOp names a listing in descriptors and decisions: a read of the server's tool definitions.
@@ -269,6 +273,11 @@ func serverOf(m *manifest.Manifest, address string) (*manifest.MCP, string, erro
 func (r *run) describeMCP(ctx context.Context, conn core.ConnectionRef, m *manifest.Manifest, srv *manifest.MCP, tool string,
 	args json.RawMessage, held []byte) (bool, error) {
 	p, address := r.p, manifest.ToolAddress(srv.ID, tool)
+	if tool != manifest.ToolsList {
+		if err := r.toolsOpen(ctx, conn, srv, len(held) == 32); err != nil {
+			return false, err
+		}
+	}
 	is, err := r.classifyTool(ctx, conn, m, address, len(held) == 32) // an approved call runs with no listing in between
 	if err != nil {
 		return false, err
@@ -330,6 +339,43 @@ func (t toolIs) class() string {
 	return t.op.Kind
 }
 
+// toolsClosed reports whether srv's tools are for kelso's operations alone now (manifest.MCP.Tools).
+func (p *Pipeline) toolsClosed(ctx context.Context, wsp core.WorkspaceID, conn core.ConnectionRef, srv *manifest.MCP, latest bool) (bool, error) {
+	if srv.Tools != manifest.MCPToolsFiltered {
+		return false, nil
+	}
+	if p.cfg.Pins == nil {
+		return true, nil
+	}
+	holds, err := p.cfg.Pins.HoldsSensitive(ctx, wsp, conn, latest)
+	if kelso.CodeOf(err) == problem.NotFound { // no policy lets anything through
+		return true, nil
+	}
+	return holds, err
+}
+
+// toolsOpen refuses a call of one of srv's tools as such while they are closed.
+func (r *run) toolsOpen(ctx context.Context, conn core.ConnectionRef, srv *manifest.MCP, latest bool) error {
+	closed, err := r.p.toolsClosed(ctx, r.pr.Workspace, conn, srv, latest)
+	if err != nil || !closed {
+		return err
+	}
+	return kelso.New(problem.PolicyDenied, "the tool wasn't called: this connection holds back sign-in codes, links and keys, and "+
+		"kelso can't recognise them as well in what this server's own tools return. Use kelso's operations for the service, or "+
+		"let somebody who may change this connection's setting for sign-in codes, links and keys let them through, which opens "+
+		"the tools too")
+}
+
+// toolsOpenNow is toolsOpen for a running tool call.
+func (r *run) toolsOpenNow(ctx context.Context) error {
+	id, _ := manifest.SplitTool(r.mcpTool)
+	srv, ok := r.mcpManifest.MCPServer(id)
+	if !ok {
+		return kelso.New(problem.NotFound, "the connector has no such MCP server")
+	}
+	return r.toolsOpen(ctx, r.desc.Connection, srv, true)
+}
+
 // classifyTool classifies the tool at address tool with the owner's pins and patterns; latest reads them from the database.
 func (r *run) classifyTool(ctx context.Context, conn core.ConnectionRef, m *manifest.Manifest, tool string, latest bool) (toolIs, error) {
 	p := r.p
@@ -360,6 +406,9 @@ func (r *run) classifyTool(ctx context.Context, conn core.ConnectionRef, m *mani
 // toolNow is d, a running tool call, as the settings classify its tool now. The definition it is bound to stays: one that
 // isn't the pinned one any more is refused.
 func (r *run) toolNow(ctx context.Context, d core.Descriptor) (core.Descriptor, error) {
+	if err := r.toolsOpenNow(ctx); err != nil {
+		return d, err
+	}
 	is, err := r.classifyTool(ctx, d.Connection, r.mcpManifest, r.mcpTool, true)
 	if err != nil {
 		return d, err
@@ -567,6 +616,9 @@ func (p *Pipeline) ListMCPTools(ctx context.Context, req MCPListRequest) (MCPToo
 	ok := false
 	for i, s := range m.MCP {
 		listed := MCPServer{ID: s.ID, URL: s.URL, Reason: reasons[i]}
+		if listed.Closed, err = p.toolsClosed(ctx, req.Principal.Workspace, conn, &s, false); err != nil {
+			return MCPToolList{}, r.refuse(ctx, err)
+		}
 		if errs[i] != nil {
 			listed.Error, list.Complete = string(kelso.CodeOf(errs[i])), false
 		}

@@ -40,7 +40,8 @@ type Profile struct {
 	Provider, External string
 	// Personal makes it the maker's own. Otherwise it is shared, which takes an owner or admin.
 	Personal bool
-	// Hosts it may reach: "example.com", "*.example.com" or "example.com:8443".
+	// Hosts it may reach: "example.com", "*.example.com", "example.com:8443", or "*" for every public site on ports 80 and 443.
+	// An address has to be listed by itself, also beside "*".
 	Hosts        []string
 	MaxFileBytes int64
 }
@@ -66,7 +67,7 @@ func (s *Service) CreateProfile(ctx context.Context, p core.Principal, in Profil
 		return "", kelso.New(problem.InvalidInput, "a browser host or a provider")
 	case in.Provider != "" && (!externalRe.MatchString(in.External) || len(in.Hosts) > 0 || in.MaxFileBytes != 0):
 		return "", kelso.New(problem.InvalidInput, "a provider's profile has an id there, and no hosts or max_file_bytes")
-	case in.Provider == "" && (len(in.Hosts) == 0 || len(in.Hosts) > maxHosts || slices.ContainsFunc(in.Hosts, func(h string) bool { return !hostRe.MatchString(h) })):
+	case in.Provider == "" && (len(in.Hosts) == 0 || len(in.Hosts) > maxHosts || slices.ContainsFunc(in.Hosts, func(h string) bool { return h != "*" && !hostRe.MatchString(h) })):
 		return "", kelso.New(problem.InvalidInput, "hosts")
 	case in.MaxFileBytes < 0:
 		return "", kelso.New(problem.InvalidInput, "max_file_bytes")
@@ -287,6 +288,13 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 		FamilyID: string(p.Family), WorkSessionID: string(p.Session), Purpose: r.Purpose, StartUrl: r.StartURL,
 		LengthS: int32(r.Length / time.Second), State: stateAsked} //nolint:gosec // at most MaxLength (check)
 	d := s.descriptor(con, b.Purpose, b.StartUrl, int(b.LengthS))
+	in, err := input(b)
+	if err != nil {
+		return Opened{}, err
+	}
+	if err := s.cfg.Outbound.CheckOutbound(ctx, d, in); err != nil {
+		return Opened{}, asKelso(err)
+	}
 	who, err := s.cfg.Tokens.CheckLineage(ctx, s.cfg.Workspace, p.Family, d)
 	if err != nil {
 		return Opened{}, asKelso(err)

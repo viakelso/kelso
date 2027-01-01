@@ -4340,6 +4340,7 @@ const (
 	WatchPausedReasonConsent       WatchPausedReason = "consent"
 	WatchPausedReasonMembership    WatchPausedReason = "membership"
 	WatchPausedReasonPolicy        WatchPausedReason = "policy"
+	WatchPausedReasonReset         WatchPausedReason = "reset"
 	WatchPausedReasonRevoked       WatchPausedReason = "revoked"
 	WatchPausedReasonSourceFailing WatchPausedReason = "source_failing"
 	WatchPausedReasonStopped       WatchPausedReason = "stopped"
@@ -4356,6 +4357,8 @@ func (e WatchPausedReason) Valid() bool {
 	case WatchPausedReasonMembership:
 		return true
 	case WatchPausedReasonPolicy:
+		return true
+	case WatchPausedReasonReset:
 		return true
 	case WatchPausedReasonRevoked:
 		return true
@@ -4724,6 +4727,13 @@ type Agent struct {
 	Jkt       string `json:"jkt"`
 	Name      string `json:"name"`
 	Parent    string `json:"parent"`
+}
+
+// AgentKeyCode defines model for AgentKeyCode.
+type AgentKeyCode struct {
+	// Code Shown once, as XXXX-XXXX.
+	Code      string `json:"code"`
+	ExpiresAt Time   `json:"expires_at"`
 }
 
 // AgentLogin defines model for AgentLogin.
@@ -7667,6 +7677,9 @@ type LinkedIdentityPage struct {
 
 // MCPServerListed defines model for MCPServerListed.
 type MCPServerListed struct {
+	// Closed True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those through (sensitive: mark).
+	Closed *bool `json:"closed,omitempty"`
+
 	// Error The problem code of a server that couldn't be listed; its tools are missing.
 	Error *string `json:"error,omitempty"`
 
@@ -7859,7 +7872,7 @@ type ManagedOutcomeState string
 // was sent.
 type ManagedOutcomeStatus string
 
-// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them.
+// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
 type ManagedPolicy struct {
 	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
 	HighRisk *Permission `json:"high_risk,omitempty"`
@@ -9761,7 +9774,7 @@ type Watch struct {
 	// Owner The owner principal.
 	Owner string `json:"owner"`
 
-	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
 	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
@@ -9771,7 +9784,7 @@ type Watch struct {
 	Subscription string             `json:"subscription"`
 }
 
-// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 type WatchPausedReason string
 
 // WatchSourceStatus defines model for Watch.SourceStatus.
@@ -10601,6 +10614,16 @@ type CreateAgentParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// BindAgentKeyJSONBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONBody struct {
+	Code string `json:"code"`
+}
+
+// BindAgentKeyParams defines parameters for BindAgentKey.
+type BindAgentKeyParams struct {
+	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
@@ -10631,6 +10654,12 @@ type CreateAgentLoginParams struct {
 
 // CreateAgentLoginJSONBodyResources defines model for CreateAgentLoginJSONBody.Resources.
 type CreateAgentLoginJSONBodyResources string
+
+// ResetAgentKeyParams defines parameters for ResetAgentKey.
+type ResetAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // ListApprovalsParams defines parameters for ListApprovals.
 type ListApprovalsParams struct {
@@ -10890,6 +10919,20 @@ type DecideDeviceAuthorizationJSONBodyVerdict string
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// ListManagedWorkspacesParams defines parameters for ListManagedWorkspaces.
+type ListManagedWorkspacesParams struct {
+	ExternalId *ManagedExternalId     `form:"external_id,omitempty" json:"external_id,omitempty"`
+	State      *ManagedWorkspaceState `form:"state,omitempty" json:"state,omitempty"`
+	Limit      *Limit                 `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor     *Cursor                `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// UpdateManagedWorkspaceJSONBody defines body for UpdateManagedWorkspace for application/json ContentType.
+type UpdateManagedWorkspaceJSONBody struct {
+	// Policy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
+	Policy ManagedPolicy `json:"policy"`
 }
 
 // RemoveChosenEndParams defines parameters for RemoveChosenEnd.
@@ -11199,6 +11242,9 @@ type UpdateWorkspaceSettingsJSONRequestBody = WorkspaceSettingsUpdate
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody CreateAgentJSONBody
 
+// BindAgentKeyJSONRequestBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONRequestBody BindAgentKeyJSONBody
+
 // CreateAgentLoginJSONRequestBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONRequestBody CreateAgentLoginJSONBody
 
@@ -11288,6 +11334,12 @@ type InviteRegisterJSONRequestBody = InviteRegister
 
 // InviteRegisterOptionsJSONRequestBody defines body for InviteRegisterOptions for application/json ContentType.
 type InviteRegisterOptionsJSONRequestBody = InviteRegisterStart
+
+// CreateManagedWorkspaceJSONRequestBody defines body for CreateManagedWorkspace for application/json ContentType.
+type CreateManagedWorkspaceJSONRequestBody = ManagedWorkspaceCreate
+
+// UpdateManagedWorkspaceJSONRequestBody defines body for UpdateManagedWorkspace for application/json ContentType.
+type UpdateManagedWorkspaceJSONRequestBody UpdateManagedWorkspaceJSONBody
 
 // PutNotificationSettingsJSONRequestBody defines body for PutNotificationSettings for application/json ContentType.
 type PutNotificationSettingsJSONRequestBody = NotificationSettingsUpdate

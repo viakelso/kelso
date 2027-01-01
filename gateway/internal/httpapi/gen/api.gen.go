@@ -4347,6 +4347,7 @@ const (
 	WatchPausedReasonConsent       WatchPausedReason = "consent"
 	WatchPausedReasonMembership    WatchPausedReason = "membership"
 	WatchPausedReasonPolicy        WatchPausedReason = "policy"
+	WatchPausedReasonReset         WatchPausedReason = "reset"
 	WatchPausedReasonRevoked       WatchPausedReason = "revoked"
 	WatchPausedReasonSourceFailing WatchPausedReason = "source_failing"
 	WatchPausedReasonStopped       WatchPausedReason = "stopped"
@@ -4363,6 +4364,8 @@ func (e WatchPausedReason) Valid() bool {
 	case WatchPausedReasonMembership:
 		return true
 	case WatchPausedReasonPolicy:
+		return true
+	case WatchPausedReasonReset:
 		return true
 	case WatchPausedReasonRevoked:
 		return true
@@ -4731,6 +4734,13 @@ type Agent struct {
 	Jkt       string `json:"jkt"`
 	Name      string `json:"name"`
 	Parent    string `json:"parent"`
+}
+
+// AgentKeyCode defines model for AgentKeyCode.
+type AgentKeyCode struct {
+	// Code Shown once, as XXXX-XXXX.
+	Code      string `json:"code"`
+	ExpiresAt Time   `json:"expires_at"`
 }
 
 // AgentLogin defines model for AgentLogin.
@@ -7674,6 +7684,9 @@ type LinkedIdentityPage struct {
 
 // MCPServerListed defines model for MCPServerListed.
 type MCPServerListed struct {
+	// Closed True while only kelso's operations call this server's tools: the connection holds back sign-in codes, links and keys, and kelso can't recognise them as well in what the tools return. They open when the connection lets those through (sensitive: mark).
+	Closed *bool `json:"closed,omitempty"`
+
 	// Error The problem code of a server that couldn't be listed; its tools are missing.
 	Error *string `json:"error,omitempty"`
 
@@ -7866,7 +7879,7 @@ type ManagedOutcomeState string
 // was sent.
 type ManagedOutcomeStatus string
 
-// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them.
+// ManagedPolicy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
 type ManagedPolicy struct {
 	// HighRisk allow (Allowed), ask (Ask me) or deny (Forbidden).
 	HighRisk *Permission `json:"high_risk,omitempty"`
@@ -9768,7 +9781,7 @@ type Watch struct {
 	// Owner The owner principal.
 	Owner string `json:"owner"`
 
-	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
 	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
@@ -9778,7 +9791,7 @@ type Watch struct {
 	Subscription string             `json:"subscription"`
 }
 
-// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed.
+// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
 type WatchPausedReason string
 
 // WatchSourceStatus defines model for Watch.SourceStatus.
@@ -10608,6 +10621,16 @@ type CreateAgentParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// BindAgentKeyJSONBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONBody struct {
+	Code string `json:"code"`
+}
+
+// BindAgentKeyParams defines parameters for BindAgentKey.
+type BindAgentKeyParams struct {
+	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
@@ -10638,6 +10661,12 @@ type CreateAgentLoginParams struct {
 
 // CreateAgentLoginJSONBodyResources defines model for CreateAgentLoginJSONBody.Resources.
 type CreateAgentLoginJSONBodyResources string
+
+// ResetAgentKeyParams defines parameters for ResetAgentKey.
+type ResetAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // ListApprovalsParams defines parameters for ListApprovals.
 type ListApprovalsParams struct {
@@ -10897,6 +10926,20 @@ type DecideDeviceAuthorizationJSONBodyVerdict string
 // GetIdempotencyKeyParams defines parameters for GetIdempotencyKey.
 type GetIdempotencyKeyParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// ListManagedWorkspacesParams defines parameters for ListManagedWorkspaces.
+type ListManagedWorkspacesParams struct {
+	ExternalId *ManagedExternalId     `form:"external_id,omitempty" json:"external_id,omitempty"`
+	State      *ManagedWorkspaceState `form:"state,omitempty" json:"state,omitempty"`
+	Limit      *Limit                 `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor     *Cursor                `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// UpdateManagedWorkspaceJSONBody defines body for UpdateManagedWorkspace for application/json ContentType.
+type UpdateManagedWorkspaceJSONBody struct {
+	// Policy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
+	Policy ManagedPolicy `json:"policy"`
 }
 
 // RemoveChosenEndParams defines parameters for RemoveChosenEnd.
@@ -11206,6 +11249,9 @@ type UpdateWorkspaceSettingsJSONRequestBody = WorkspaceSettingsUpdate
 // CreateAgentJSONRequestBody defines body for CreateAgent for application/json ContentType.
 type CreateAgentJSONRequestBody CreateAgentJSONBody
 
+// BindAgentKeyJSONRequestBody defines body for BindAgentKey for application/json ContentType.
+type BindAgentKeyJSONRequestBody BindAgentKeyJSONBody
+
 // CreateAgentLoginJSONRequestBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONRequestBody CreateAgentLoginJSONBody
 
@@ -11295,6 +11341,12 @@ type InviteRegisterJSONRequestBody = InviteRegister
 
 // InviteRegisterOptionsJSONRequestBody defines body for InviteRegisterOptions for application/json ContentType.
 type InviteRegisterOptionsJSONRequestBody = InviteRegisterStart
+
+// CreateManagedWorkspaceJSONRequestBody defines body for CreateManagedWorkspace for application/json ContentType.
+type CreateManagedWorkspaceJSONRequestBody = ManagedWorkspaceCreate
+
+// UpdateManagedWorkspaceJSONRequestBody defines body for UpdateManagedWorkspace for application/json ContentType.
+type UpdateManagedWorkspaceJSONRequestBody UpdateManagedWorkspaceJSONBody
 
 // PutNotificationSettingsJSONRequestBody defines body for PutNotificationSettings for application/json ContentType.
 type PutNotificationSettingsJSONRequestBody = NotificationSettingsUpdate
@@ -12240,9 +12292,15 @@ type ServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agent string)
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	// (POST /v1/agents/{agent}/key)
+	BindAgentKey(w http.ResponseWriter, r *http.Request, agent string, params BindAgentKeyParams)
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams)
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	// (POST /v1/agents/{agent}/reset)
+	ResetAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetAgentKeyParams)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	// (GET /v1/approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
@@ -12417,6 +12475,18 @@ type ServerInterface interface {
 	// InviteRegisterOptions Start creating an account by invite with its first passkey.
 	// (POST /v1/invites/register/options)
 	InviteRegisterOptions(w http.ResponseWriter, r *http.Request)
+	// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+	// (GET /v1/managed-workspaces)
+	ListManagedWorkspaces(w http.ResponseWriter, r *http.Request, params ListManagedWorkspacesParams)
+	// CreateManagedWorkspace Create a workspace for one customer of the app.
+	// (POST /v1/managed-workspaces)
+	CreateManagedWorkspace(w http.ResponseWriter, r *http.Request)
+	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+	// (GET /v1/managed-workspaces/{ws})
+	GetManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// UpdateManagedWorkspace Change a workspace's policy.
+	// (PATCH /v1/managed-workspaces/{ws})
+	UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
 	// ListManagingAppKeys The app's own keys, both sets.
 	// (GET /v1/managing-app/keys)
 	ListManagingAppKeys(w http.ResponseWriter, r *http.Request)
@@ -16735,6 +16805,56 @@ func (siw *ServerInterfaceWrapper) DeleteAgent(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// BindAgentKey operation middleware
+func (siw *ServerInterfaceWrapper) BindAgentKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BindAgentKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "DPoP" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("DPoP")]; found {
+		var DPoP DPoPHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "DPoP", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "DPoP", valueList[0], &DPoP, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "DPoP", Err: err})
+			return
+		}
+
+		params.DPoP = &DPoP
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BindAgentKey(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateAgentLogin operation middleware
 func (siw *ServerInterfaceWrapper) CreateAgentLogin(w http.ResponseWriter, r *http.Request) {
 
@@ -16776,6 +16896,56 @@ func (siw *ServerInterfaceWrapper) CreateAgentLogin(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateAgentLogin(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetAgentKey operation middleware
+func (siw *ServerInterfaceWrapper) ResetAgentKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResetAgentKeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetAgentKey(w, r, agent, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -18728,6 +18898,144 @@ func (siw *ServerInterfaceWrapper) InviteRegisterOptions(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.InviteRegisterOptions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListManagedWorkspaces operation middleware
+func (siw *ServerInterfaceWrapper) ListManagedWorkspaces(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListManagedWorkspacesParams
+
+	// ------------- Optional query parameter "external_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "external_id", r.URL.Query(), &params.ExternalId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "external_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "external_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListManagedWorkspaces(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateManagedWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) CreateManagedWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateManagedWorkspace(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetManagedWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) GetManagedWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetManagedWorkspace(w, r, ws)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateManagedWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateManagedWorkspace(w, r, ws)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -20770,6 +21078,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents", wrapper.ListAgents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents", wrapper.CreateAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/login", wrapper.CreateAgentLogin)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/reset", wrapper.ResetAgentKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents/{agent}/key", wrapper.BindAgentKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/agents/{agent}", wrapper.DeleteAgent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sessions", wrapper.CreateSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sessions/{session}", wrapper.GetSession)
@@ -20937,6 +21247,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.GetPersonalPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/connections/{connection}/policy", wrapper.PutPersonalPolicy)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/connections/{connection}/policy/follow", wrapper.FollowWorkspacePolicy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces", wrapper.ListManagedWorkspaces)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/managed-workspaces", wrapper.CreateManagedWorkspace)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managed-workspaces/{ws}", wrapper.GetManagedWorkspace)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/managed-workspaces/{ws}", wrapper.UpdateManagedWorkspace)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/managing-app/keys", wrapper.ListManagingAppKeys)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/managing-app/keys/{kid}", wrapper.RetireManagingAppKey)
 
@@ -25432,6 +25746,49 @@ func (response DeleteAgentdefaultApplicationProblemPlusJSONResponse) VisitDelete
 	return err
 }
 
+type BindAgentKeyRequestObject struct {
+	Agent  string `json:"agent"`
+	Params BindAgentKeyParams
+	Body   *BindAgentKeyJSONRequestBody
+}
+
+type BindAgentKeyResponseObject interface {
+	VisitBindAgentKeyResponse(w http.ResponseWriter) error
+}
+
+type BindAgentKey200JSONResponse struct {
+	Logins []AgentLogin `json:"logins"`
+}
+
+func (response BindAgentKey200JSONResponse) VisitBindAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BindAgentKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response BindAgentKeydefaultApplicationProblemPlusJSONResponse) VisitBindAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateAgentLoginRequestObject struct {
 	Agent  string `json:"agent"`
 	Params CreateAgentLoginParams
@@ -25462,6 +25819,46 @@ type CreateAgentLogindefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response CreateAgentLogindefaultApplicationProblemPlusJSONResponse) VisitCreateAgentLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetAgentKeyRequestObject struct {
+	Agent  string `json:"agent"`
+	Params ResetAgentKeyParams
+}
+
+type ResetAgentKeyResponseObject interface {
+	VisitResetAgentKeyResponse(w http.ResponseWriter) error
+}
+
+type ResetAgentKey201JSONResponse AgentKeyCode
+
+func (response ResetAgentKey201JSONResponse) VisitResetAgentKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetAgentKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ResetAgentKeydefaultApplicationProblemPlusJSONResponse) VisitResetAgentKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -27971,6 +28368,177 @@ func (response InviteRegisterOptionsdefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+type ListManagedWorkspacesRequestObject struct {
+	Params ListManagedWorkspacesParams
+}
+
+type ListManagedWorkspacesResponseObject interface {
+	VisitListManagedWorkspacesResponse(w http.ResponseWriter) error
+}
+
+type ListManagedWorkspaces200JSONResponse ManagedWorkspacePage
+
+func (response ListManagedWorkspaces200JSONResponse) VisitListManagedWorkspacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListManagedWorkspacesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListManagedWorkspacesdefaultApplicationProblemPlusJSONResponse) VisitListManagedWorkspacesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateManagedWorkspaceRequestObject struct {
+	Body *CreateManagedWorkspaceJSONRequestBody
+}
+
+type CreateManagedWorkspaceResponseObject interface {
+	VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type CreateManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+func (response CreateManagedWorkspace200JSONResponse) VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateManagedWorkspace202JSONResponse ManagedWorkspaceAnswer
+
+func (response CreateManagedWorkspace202JSONResponse) VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitCreateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManagedWorkspaceRequestObject struct {
+	Ws ManagedWorkspacePath `json:"ws"`
+}
+
+type GetManagedWorkspaceResponseObject interface {
+	VisitGetManagedWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type GetManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+func (response GetManagedWorkspace200JSONResponse) VisitGetManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitGetManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateManagedWorkspaceRequestObject struct {
+	Ws   ManagedWorkspacePath `json:"ws"`
+	Body *UpdateManagedWorkspaceJSONRequestBody
+}
+
+type UpdateManagedWorkspaceResponseObject interface {
+	VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type UpdateManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+func (response UpdateManagedWorkspace200JSONResponse) VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListManagingAppKeysRequestObject struct {
 }
 
@@ -30464,9 +31032,15 @@ type StrictServerInterface interface {
 	// DeleteAgent Revoke an agent and every family it holds. An app may revoke only those it registered itself.
 	// (DELETE /v1/agents/{agent})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
+	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
+	// (POST /v1/agents/{agent}/key)
+	BindAgentKey(ctx context.Context, request BindAgentKeyRequestObject) (BindAgentKeyResponseObject, error)
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(ctx context.Context, request CreateAgentLoginRequestObject) (CreateAgentLoginResponseObject, error)
+	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
+	// (POST /v1/agents/{agent}/reset)
+	ResetAgentKey(ctx context.Context, request ResetAgentKeyRequestObject) (ResetAgentKeyResponseObject, error)
 	// ListApprovals Approvals the caller may see (requested by its chain, or decidable by it).
 	// (GET /v1/approvals)
 	ListApprovals(ctx context.Context, request ListApprovalsRequestObject) (ListApprovalsResponseObject, error)
@@ -30641,6 +31215,18 @@ type StrictServerInterface interface {
 	// InviteRegisterOptions Start creating an account by invite with its first passkey.
 	// (POST /v1/invites/register/options)
 	InviteRegisterOptions(ctx context.Context, request InviteRegisterOptionsRequestObject) (InviteRegisterOptionsResponseObject, error)
+	// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+	// (GET /v1/managed-workspaces)
+	ListManagedWorkspaces(ctx context.Context, request ListManagedWorkspacesRequestObject) (ListManagedWorkspacesResponseObject, error)
+	// CreateManagedWorkspace Create a workspace for one customer of the app.
+	// (POST /v1/managed-workspaces)
+	CreateManagedWorkspace(ctx context.Context, request CreateManagedWorkspaceRequestObject) (CreateManagedWorkspaceResponseObject, error)
+	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+	// (GET /v1/managed-workspaces/{ws})
+	GetManagedWorkspace(ctx context.Context, request GetManagedWorkspaceRequestObject) (GetManagedWorkspaceResponseObject, error)
+	// UpdateManagedWorkspace Change a workspace's policy.
+	// (PATCH /v1/managed-workspaces/{ws})
+	UpdateManagedWorkspace(ctx context.Context, request UpdateManagedWorkspaceRequestObject) (UpdateManagedWorkspaceResponseObject, error)
 	// ListManagingAppKeys The app's own keys, both sets.
 	// (GET /v1/managing-app/keys)
 	ListManagingAppKeys(ctx context.Context, request ListManagingAppKeysRequestObject) (ListManagingAppKeysResponseObject, error)
@@ -33955,6 +34541,40 @@ func (sh *strictHandler) DeleteAgent(w http.ResponseWriter, r *http.Request, age
 	}
 }
 
+// BindAgentKey operation middleware
+func (sh *strictHandler) BindAgentKey(w http.ResponseWriter, r *http.Request, agent string, params BindAgentKeyParams) {
+	var request BindAgentKeyRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	var body BindAgentKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BindAgentKey(ctx, request.(BindAgentKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BindAgentKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BindAgentKeyResponseObject); ok {
+		if err := validResponse.VisitBindAgentKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateAgentLogin operation middleware
 func (sh *strictHandler) CreateAgentLogin(w http.ResponseWriter, r *http.Request, agent string, params CreateAgentLoginParams) {
 	var request CreateAgentLoginRequestObject
@@ -33982,6 +34602,33 @@ func (sh *strictHandler) CreateAgentLogin(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateAgentLoginResponseObject); ok {
 		if err := validResponse.VisitCreateAgentLoginResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetAgentKey operation middleware
+func (sh *strictHandler) ResetAgentKey(w http.ResponseWriter, r *http.Request, agent string, params ResetAgentKeyParams) {
+	var request ResetAgentKeyRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResetAgentKey(ctx, request.(ResetAgentKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetAgentKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetAgentKeyResponseObject); ok {
+		if err := validResponse.VisitResetAgentKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -35669,6 +36316,122 @@ func (sh *strictHandler) InviteRegisterOptions(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(InviteRegisterOptionsResponseObject); ok {
 		if err := validResponse.VisitInviteRegisterOptionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListManagedWorkspaces operation middleware
+func (sh *strictHandler) ListManagedWorkspaces(w http.ResponseWriter, r *http.Request, params ListManagedWorkspacesParams) {
+	var request ListManagedWorkspacesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListManagedWorkspaces(ctx, request.(ListManagedWorkspacesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListManagedWorkspaces")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListManagedWorkspacesResponseObject); ok {
+		if err := validResponse.VisitListManagedWorkspacesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateManagedWorkspace operation middleware
+func (sh *strictHandler) CreateManagedWorkspace(w http.ResponseWriter, r *http.Request) {
+	var request CreateManagedWorkspaceRequestObject
+
+	var body CreateManagedWorkspaceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateManagedWorkspace(ctx, request.(CreateManagedWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateManagedWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateManagedWorkspaceResponseObject); ok {
+		if err := validResponse.VisitCreateManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetManagedWorkspace operation middleware
+func (sh *strictHandler) GetManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath) {
+	var request GetManagedWorkspaceRequestObject
+
+	request.Ws = ws
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetManagedWorkspace(ctx, request.(GetManagedWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetManagedWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetManagedWorkspaceResponseObject); ok {
+		if err := validResponse.VisitGetManagedWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateManagedWorkspace operation middleware
+func (sh *strictHandler) UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath) {
+	var request UpdateManagedWorkspaceRequestObject
+
+	request.Ws = ws
+
+	var body UpdateManagedWorkspaceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateManagedWorkspace(ctx, request.(UpdateManagedWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateManagedWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateManagedWorkspaceResponseObject); ok {
+		if err := validResponse.VisitUpdateManagedWorkspaceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

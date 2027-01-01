@@ -241,6 +241,9 @@ workspace and for one connection ([30](30-agent-permissions.md#how-far-allow-rea
   ([25](25-files.md#text-like-files-go-through-the-pipeline)).
 - A person who approves something with such text in it doesn't see the text. The preview of a content release says that
   something is hidden there and that the agent will get it.
+- `mark` also opens a service's own tools where the connector keeps them closed because the filter knows less about what they
+  return ([31](31-rules-and-reach.md#operations-through-a-tool)). They stay closed while a lock or a data rule still holds
+  such text back on the connection.
 - The setting changes the built-in rules only. A data rule or a lock that a person wrote holds under `mark` as well, and
   the settings page, the API and the CLI name the connections where one does. Text held back because it looks like an
   attack, and the masking of personal data, are not part of it.
