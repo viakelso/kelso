@@ -344,6 +344,12 @@ func TestGoogleStagingRefusesAccessThatCannotBeRenewed(t *testing.T) {
 				t.Fatal("the refused reconnection changed the live credential")
 			}
 			answered(t, v.works[0], w.googleCall(con, v.works[0]), http.StatusOK)
+			renewed, err := w.oauth.Refresh(w.ctx, con, "default", before.Version)
+			must(t, err)
+			defer renewed.Secret.Clear()
+			if renewed.Version == before.Version {
+				t.Fatal("the live credential can't be renewed any more")
+			}
 		})
 	}
 }

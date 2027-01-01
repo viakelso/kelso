@@ -1890,7 +1890,8 @@ Google's `sub`, never the mail address: the same address with another `sub` is a
 is refused. A person can untick single rights at Google. The account then shows the rights that were really granted and
 works for those; Google refuses the rest, and kelso doesn't ask again by itself. If Google gives no refresh token, the
 access would end within the hour, so the sign-in ends with `refresh_required`, and a connection that is being signed in again
-keeps its credential. The person has to sign in again. When Google refuses a renewal for good (the access was revoked, or the
+keeps its credential. kelso drops the short token without revoking it, since revoking could end the other one too, and
+Google still lists the app. The person has to sign in again. When Google refuses a renewal for good (the access was revoked, or the
 app is in testing, where it lasts seven days), the connection asks for a new sign-in and isn't reported as an outage.
 Ending an account destroys kelso's copy only. Revoking at Google could end everything the person allowed the app, in other
 stores too, so kelso doesn't do it and names [Google's page](https://myaccount.google.com/connections) instead: until the
