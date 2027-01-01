@@ -139,15 +139,16 @@ func TestAgentDrivesItsBrowser(t *testing.T) {
 			t.Errorf("messages of up to %d bytes are allowed, want %d", s.largest, maxCommand)
 		}
 	}, small)
-	if b := r.row(session); b.State != stateActive || b.ActiveAt == nil {
-		t.Errorf("the session is %s", b.State)
-	}
 	time.Sleep(3 * serverLimit) // the server's limits are for requests, not for this
 	for _, size := range []int{0, 10, piece, 3*piece + 1, 4 * piece} {
 		want := bytes.Repeat([]byte("a"), size)
 		go func() { _ = agent.Write(r.ctx, websocket.MessageText, want) }()
 		if got, pieces := message(t, host); !bytes.Equal(got, want) || pieces != max(1, (size+piece-1)/piece) {
 			t.Errorf("of %d bytes, %d arrive in %d pieces", size, len(got), pieces)
+		}
+		// Not before: the agent has its answer a moment earlier, but nothing passes until this is stored.
+		if b := r.row(session); b.State != stateActive || b.ActiveAt == nil {
+			t.Errorf("a message of %d bytes has arrived, and the session is %s", size, b.State)
 		}
 	}
 	// A large answer is passed on while the browser still sends it.
@@ -386,6 +387,10 @@ func TestAccessTakenFromAnAgentAtWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r, p, session, agent, host := working(t, quick)
 			time.Sleep(500 * time.Millisecond) // looks that find nothing end nothing
+			if err := agent.Write(r.ctx, websocket.MessageText, []byte("click")); err != nil {
+				t.Fatal(err)
+			}
+			message(t, host) // the session is in use before anything passes
 			if b := r.row(session); b.State != stateActive {
 				t.Fatalf("the session is %s", b.State)
 			}
