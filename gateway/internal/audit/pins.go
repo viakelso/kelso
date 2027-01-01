@@ -58,7 +58,7 @@ var (
 	ErrRollback    = errors.New("audit: ALARM: the stored log is shorter than the last checkpoint this gateway signed")
 	ErrFork        = errors.New("audit: ALARM: the stored log doesn't extend the last checkpoint this gateway signed")
 	ErrUnpinnedKey = errors.New("audit: ALARM: no pinned log key may sign; refusing to sign with keys only the database vouches for")
-	ErrNotAdopted  = errors.New("audit: the log has checkpoints but no pin: adopt it (Log.AdoptPin) after verifying it")
+	ErrNotAdopted  = errors.New("audit: the log has checkpoints but no pin: an operator has to adopt it")
 	ErrBadPin      = errors.New("audit: the stored pin is malformed or was tampered with")
 )
 

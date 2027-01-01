@@ -33,6 +33,10 @@ var (
 	ErrRouteNotDeclared = &CallError{Code: problem.Internal, Reason: "request outside the op's manifest routes"}
 	// ErrCursorInvalid: the cursor was not issued for this op, connection and arguments, or it was altered.
 	ErrCursorInvalid = &CallError{Code: problem.CursorInvalid, Reason: "cursor is not valid for this op, connection and arguments"}
+	// ErrCursorOtherWay: the cursor is of a page that came by the service's API and the call goes by its MCP server, or the
+	// other way round, as when a provider's rule begins between two pages.
+	ErrCursorOtherWay = &CallError{Code: problem.CursorInvalid, Reason: "the page before came by the service's API and this call goes by " +
+		"its MCP server, or the other way round, and neither can go on where the other stopped: begin the read again, without a cursor"}
 	// ErrNoCursorSealer: a paginated op ran on a Ctx that can't seal cursors.
 	ErrNoCursorSealer = &CallError{Code: problem.Internal, Reason: "the runtime can't seal pagination cursors"}
 	// ErrNoPreview: RenderPreview on an op without a preview.

@@ -36,6 +36,10 @@ const (
 	EventSealed      = "workspace.sealed"      // workspace, asked_by, log_size, log_root: nothing is written there any more
 	EventRemoved     = "workspace.removed"     // workspace: every row but its audit log's is gone, and its keys
 	EventLogRemoved  = "workspace.log_removed" // workspace
+	// workspace, by, problem (audit.ProblemWord), unsigned_from: an operator lets the deletion go on although its log can't be
+	// signed, and no checkpoint vouches for the entries from that number on (audit.Log.UnsignedFrom). Its
+	// EventSealed then has log_unsigned in place of log_size and log_root.
+	EventLogGivenUp = "workspace.log_given_up"
 )
 
 // byJob is who the workspace's own side names for "nothing is left outside". The record on the identity side says what that means.
@@ -339,14 +343,22 @@ func (r *Remover) remove(ctx context.Context, until time.Time, d store.Removal) 
 // nothing can be taken back any more, so whoever runs the gateway hears of it while the workspace can still be restored.
 func (r *Remover) tryLog(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	err := r.cfg.Audit.Finish(ctx, wsp)
-	if err == nil {
+	if err == nil || d.Unsigned && ctx.Err() == nil {
 		delete(r.unsigned, wsp)
 		return nil
 	}
 	if ctx.Err() == nil && !r.unsigned[wsp] {
 		r.unsigned[wsp] = true
-		r.cfg.Log.ErrorContext(ctx, "a workspace's deletion can't end, because its audit log can't be signed to its end; repair that, or restore the workspace in time",
+		r.cfg.Log.ErrorContext(ctx, "a workspace's deletion can't end, because its audit log can't be signed to its end; repair that, decide about the log (kelso-gateway admin audit-pin), or restore the workspace in time",
 			"workspace", string(wsp), "restorable_until", d.RowsAfter.UTC().Format(time.RFC3339), "err", err.Error())
+	}
+	return unsigned(wsp, err)
+}
+
+// unsigned says that the log of wsp can't be signed to its end, and what an operator can do if that doesn't pass by itself.
+func unsigned(wsp core.WorkspaceID, err error) error {
+	if audit.ProblemWord(err) != "" {
+		err = fmt.Errorf("%w; to decide about it: kelso-gateway admin audit-pin --workspace %s", err, wsp)
 	}
 	return at("signing the audit log to its end", err)
 }
@@ -357,8 +369,8 @@ func (r *Remover) tryLog(ctx context.Context, wsp core.WorkspaceID, d store.Remo
 func (r *Remover) outside(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	if d.FinalAt == nil {
 		// A log that can't be signed to its end stops the deletion before anything is ended that can't be given back.
-		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil {
-			return at("signing the audit log to its end", err)
+		if err := r.cfg.Audit.Finish(ctx, wsp); err != nil && (!d.Unsigned || ctx.Err() != nil) {
+			return unsigned(wsp, err)
 		}
 		if err := r.cfg.Identity.NoteRemoval(ctx, wsp, d.Generation, store.RemovalNote{Step: store.StepFinal}); err != nil {
 			return at("making it final", err)
@@ -487,8 +499,11 @@ func (r *Remover) seal(ctx context.Context, wsp core.WorkspaceID, d store.Remova
 		return fmt.Errorf("its former members: %w", err)
 	}
 	end, err := r.cfg.Audit.End(ctx, wsp)
-	if err != nil {
-		return err
+	without := err != nil && d.Unsigned && ctx.Err() == nil
+	if without {
+		end = audit.End{}
+	} else if err != nil {
+		return unsigned(wsp, err)
 	}
 	if end.Keys == nil {
 		end.Keys = []tlog.KeyPin{}
@@ -497,18 +512,24 @@ func (r *Remover) seal(ctx context.Context, wsp core.WorkspaceID, d store.Remova
 	if err != nil {
 		return err
 	}
-	fields := map[string]any{"asked_by": d.AskedBy, "log_size": end.Size}
+	fields := map[string]any{"asked_by": d.AskedBy}
+	if without {
+		fields["log_unsigned"] = true
+	} else {
+		fields["log_size"] = end.Size
+	}
 	if end.Size > 0 {
 		fields["log_root"] = hex.EncodeToString(end.Root[:])
 	}
 	return r.note(ctx, wsp, d, store.RemovalNote{Step: store.StepLogKept, Checkpoint: &end.Checkpoint, Keys: pins}, EventSealed, fields)
 }
 
-// finishLog signs the log to its end and seals the workspace, unless an earlier round did.
+// finishLog signs the log to its end and seals the workspace, unless an earlier round did. Where an operator decided that the
+// deletion goes on without, it still tries.
 func (r *Remover) finishLog(ctx context.Context, wsp core.WorkspaceID, d store.Removal) error {
 	err := r.cfg.Audit.Finish(ctx, wsp)
-	if err != nil && !store.IsDeleting(err) { // sealed already: its log was at its end then
-		return err
+	if err != nil && !store.IsDeleting(err) && (!d.Unsigned || ctx.Err() != nil) { // IsDeleting: sealed already, its log was at its end then
+		return unsigned(wsp, err)
 	}
 	if err := r.cfg.Store.SealWorkspace(ctx, wsp, d.Generation); err != nil {
 		return errors.Join(err, r.openCall(ctx, wsp))

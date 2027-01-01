@@ -175,7 +175,7 @@ for d in "${distros[@]}"; do
 	if [[ -n ${CI:-} && $d == ubuntu ]]; then
 		hosts_line="$ip kelso.e2e.test # $run"
 		echo "$hosts_line" | sudo -n tee -a /etc/hosts >/dev/null
-		browser=(KELSO_E2E_BROWSER_WORKER="$root/dist/release/linux_$arch/kelso" KELSO_E2E_SOURCE="$root" KELSO_E2E_WORKER_NAME="$worker" KELSO_E2E_BROWSER_TRIAL=1)
+		browser=(KELSO_E2E_BROWSER_WORKER="$root/dist/release/linux_$arch/kelso" KELSO_E2E_SOURCE="$root" KELSO_E2E_WORKER_NAME="$worker")
 	fi
 
 	echo "e2e-install: $d ($name, $ip, origin name by ${resolve[$d]})"

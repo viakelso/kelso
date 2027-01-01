@@ -77,7 +77,7 @@ func ClassifyAuthMail(m Mail, senders []string) Result {
 	if !m.NoHeaders || r.AuthMail {
 		return r
 	}
-	// A weak link alone isn't enough: every newsletter and notification has one.
+	// Newsletters and notifications have to get through.
 	if !m.HasOTP && !ResetSubject(m.Subject) {
 		return r
 	}

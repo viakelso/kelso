@@ -43,7 +43,7 @@ func TestGmailStaysWithinItsQuota(t *testing.T) {
 	raw := map[string][]manifest.RouteMatch{}
 	for _, op := range m.Ops {
 		for _, rt := range op.Routes {
-			if m.CallRateGroup(op, rt) != "gmail" {
+			if m.CallRateGroup(op, rt) != "gmail" || rt.Tool != nil { // Google counts its MCP servers apart from the API
 				continue
 			}
 			key := rt.Method + " " + rt.Path

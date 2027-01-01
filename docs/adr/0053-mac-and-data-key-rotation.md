@@ -139,6 +139,6 @@ by the broker pool's key, not a workspace key) and pseudonyms (not built before 
   retires it: an instance stopped for the whole grace finds its pin under a disabled version when it starts. Should
   the pin move to the database, or the job wait for a heartbeat from every instance? Today such an instance fails
   closed: its pin no longer opens (`ErrBadPin`), it raises the pin alarm and signs no checkpoint until an operator
-  re-adopts the pin, for which no command exists yet (`Log.AdoptPin` is not wired). This must be settled before
+  re-adopts the pin (`kelso-gateway admin audit-pin --adopt`, with that instance's state directory). This must be settled before
   instances with separate state directories are supported; one instance, or instances sharing a state directory, are
   covered.

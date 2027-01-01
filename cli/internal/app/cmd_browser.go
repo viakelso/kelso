@@ -249,9 +249,6 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	if err := o.findWorker(ctx, m); err != nil {
 		return err
 	}
-	if err := inv.clearSteps(ctx, m, o.names); err != nil {
-		return err
-	}
 	me, err := s.admin().GetMeWithResponse(ctx)
 	if err := check(me, err, http.StatusOK); err != nil {
 		return err
@@ -261,6 +258,16 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	hosts := hr.JSON200.Items
+	for i := range hosts {
+		if h := &hosts[i]; h.Name == name && h.Status != api.BrowserHostStatusGone {
+			if err := personalHostOwner(h, me.JSON200.Principal); err != nil {
+				return err
+			}
+		}
+	}
+	if err := inv.clearSteps(ctx, m, o.names, []string{"-look"}); err != nil {
+		return err
+	}
 	// gateway.json can be read once the worker's image is there; a setup that finds a state without it reads it after
 	// the build, before it changes the worker.
 	looked := false
@@ -271,7 +278,7 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		looked = true
 	}
 	if looked || !o.hasState {
-		if err := o.decide(inv, s, hosts, me.JSON200.Workspace); err != nil {
+		if err := o.decide(inv, s, hosts, me.JSON200); err != nil {
 			return err
 		}
 	}
@@ -344,9 +351,12 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		if o.enrolled, err = o.readEnrolment(ctx, m); err != nil {
 			return err
 		}
-		if err := o.decide(inv, s, hosts, me.JSON200.Workspace); err != nil {
+		if err := o.decide(inv, s, hosts, me.JSON200); err != nil {
 			return err
 		}
+	}
+	if err := inv.clearSteps(ctx, m, o.names, steps); err != nil {
+		return err
 	}
 	if o.again {
 		// It ends its browsers first, each after its moment to write its profile.
@@ -642,8 +652,8 @@ func (o *setupOptions) findWorker(ctx context.Context, m machine) error {
 
 // clearSteps removes what an interrupted setup left of its own short containers: one still enrolling holds the
 // worker's state, and the next one would find it taken.
-func (inv *invocation) clearSteps(ctx context.Context, m machine, n workerNames) error {
-	for _, s := range steps {
+func (inv *invocation) clearSteps(ctx context.Context, m machine, n workerNames, suffixes []string) error {
+	for _, s := range suffixes {
 		c := n.container + s
 		label, err := m.docker(ctx, nil, "container", "inspect", "--format", `{{index .Config.Labels "`+browserHostLabel+`"}}`, c)
 		if err != nil || strings.TrimSpace(label) != n.name {
@@ -680,14 +690,14 @@ func (o *setupOptions) readEnrolment(ctx context.Context, m machine) (*enrolment
 
 // decide compares the worker here with kelso. Another gateway's or another person's worker is never touched; one that was
 // withdrawn, said not to come back, or lost its key here is enrolled anew after a yes.
-func (o *setupOptions) decide(inv *invocation, s *session, hosts []api.BrowserHost, workspace string) error {
+func (o *setupOptions) decide(inv *invocation, s *session, hosts []api.BrowserHost, me *api.Me) error {
 	other := func(what string) error {
 		return clierr.New("worker_not_yours", clierr.ExitOther, "the worker "+o.names.name+" on this Docker "+what+"; kelso browser setup leaves it alone",
 			"set up another with --name")
 	}
 	if e := o.enrolled; e != nil {
 		gid, _ := base64.RawURLEncoding.DecodeString(e.GatewayIdentity)
-		if e.Workspace != workspace {
+		if e.Workspace != me.Workspace {
 			return other("is enrolled with another workspace, at " + output.Clean(e.Gateway))
 		}
 		if s.trust != nil {
@@ -700,6 +710,9 @@ func (o *setupOptions) decide(inv *invocation, s *session, hosts []api.BrowserHo
 			return other("is " + output.Clean(e.Host) + " in kelso, which isn't yours: somebody else's personal worker, or one you may not manage")
 		}
 		o.record = &hosts[i]
+		if err := personalHostOwner(o.record, me.Principal); err != nil {
+			return err
+		}
 		switch o.record.Status {
 		case api.BrowserHostStatusRemoved:
 			o.anew = anewWithdraw
@@ -731,6 +744,20 @@ func (o *setupOptions) decide(inv *invocation, s *session, hosts []api.BrowserHo
 		o.shared = o.record.Scope == api.BrowserHostScopeShared
 	}
 	return nil
+}
+
+// An admin may list another person's personal worker, but setup must leave it alone on this Docker too.
+func personalHostOwner(h *api.BrowserHost, user string) error {
+	if h.Scope != api.BrowserHostScopePersonal || h.Owner != nil && *h.Owner == user {
+		return nil
+	}
+	owner := "an unknown owner"
+	if h.Owner != nil {
+		owner = output.Clean(*h.Owner)
+	}
+	return clierr.New("worker_not_yours", clierr.ExitOther,
+		"the worker "+output.Clean(h.Name)+" in kelso ("+output.Clean(h.Id)+") is personal to "+owner+"; kelso browser setup leaves it alone",
+		"set up another with --name")
 }
 
 // current reads the limits of the worker's container, the defaults of a setup that runs again.

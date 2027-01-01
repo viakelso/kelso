@@ -65,6 +65,9 @@ func TestConformance(t *testing.T) {
 			{Name: "message_get_minimal", Op: "google.message.get", Input: `{"id":"` + fakes.GmailNewsletter + `","fields":"minimal"}`},
 			{Name: "message_get_full", Op: "google.message.get", Input: `{"id":"` + fakes.GmailCodeGerman + `","fields":"full"}`},
 			{Name: "message_get_truncated", Op: "google.message.get", Input: `{"id":"` + fakes.GmailInjection + `","max_body_chars":20}`},
+			// By the tools of Google's MCP server.
+			{Name: "message_search_tool", Op: "google.message.search", Input: `{"q":"from:bob","limit":1}`, Pages: 1, ByTool: true},
+			{Name: "message_get_tool", Op: "google.message.get", Input: `{"id":"` + fakes.GmailInvoice + `"}`, ByTool: true},
 			{Name: "message_get_not_found", Op: "google.message.get", Input: `{"id":"nosuchmessage"}`, WantError: "not_found"},
 			{Name: "message_get_traversal", Op: "google.message.get", Input: `{"id":".."}`, WantError: "invalid_input"},
 			{Name: "message_get_unknown_field", Op: "google.message.get", Input: `{"id":"x","format":"raw"}`, WantError: "invalid_input"},

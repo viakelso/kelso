@@ -1,0 +1,48 @@
+{
+  "args": {
+    "id": "m08invoice"
+  },
+  "input": {
+    "id": "m08invoice"
+  },
+  "op": "google.message.get@1",
+  "outputs": [
+    {
+      "body": "Invoice number 839201 is attached. Amount due: 120.00 EUR.",
+      "date": "2026-01-15T09:30:00Z",
+      "from": {
+        "address": "billing@vendor.example.com",
+        "name": "Billing"
+      },
+      "headers": [],
+      "headers_missing": false,
+      "id": "m08invoice",
+      "labels": [
+        "INBOX"
+      ],
+      "message_id": "<m08invoice@vendor.example.com>",
+      "snippet": "Invoice number 839201 is attached. Amount due: 120.00 EUR.",
+      "subject": "Invoice 839201 for January",
+      "thread_id": "tm08invoice",
+      "to": [
+        {
+          "address": "alice.tester@example.com"
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "body": {
+        "arguments": {
+          "messageFormat": "RAW",
+          "messageId": "m08invoice"
+        },
+        "tool": "get_message"
+      },
+      "method": "TOOL",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1"
+    }
+  ],
+  "summary": "Read mail message m08invoice in work"
+}
