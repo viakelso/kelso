@@ -163,20 +163,22 @@ func TestReadsTakeTheOpsWay(t *testing.T) {
 	}
 }
 
-// What a call brought is bound to the credential that its broker used for it, and not to all that it could have used. A broker
-// that doesn't say, or says what can't be, leaves all of them. What the API answered came by the connection's own.
+// What a call brought is bound to the credential that its broker used for it, even if another manifest predicted a different
+// slot. A broker that doesn't say, or says what can't be, leaves all predictions. The API uses the connection's own.
 func TestACallTellsBySlot(t *testing.T) {
 	both := []string{"default", manifest.MCPSignIn}
 	for name, c := range map[string]struct {
 		early bool
 		says  string
 		want  []string
+		own   bool
 	}{
-		"by the API":                 {true, "", []string{"default"}},
-		"the sign-in for the tools":  {false, manifest.MCPSignIn, []string{manifest.MCPSignIn}},
-		"the connection's own":       {false, "default", []string{"default"}},
-		"a broker from before":       {false, "", both},
-		"a slot that it can't be by": {false, "stream", both},
+		"by the API":                     {true, "", []string{"default"}, false},
+		"the sign-in for the tools":      {false, manifest.MCPSignIn, []string{manifest.MCPSignIn}, false},
+		"the connection's own":           {false, "default", []string{"default"}, false},
+		"a broker from before":           {false, "", both, false},
+		"a slot that it can't be by":     {false, "stream", both, false},
+		"another manifest chose default": {false, "default", []string{"default"}, true},
 	} {
 		at := ruleStart
 		if c.early {
@@ -185,6 +187,9 @@ func TestACallTellsBySlot(t *testing.T) {
 		sink := &auditSink{}
 		e := toolReadEnv(t, testkit.NewClock(at), &usageLog{}, sink, func(m *manifest.Manifest) {
 			m.Fence[manifest.MCPSignIn] = []string{"https://mcp.demo.example/docs"}
+			if c.own {
+				m.MCP[0].Client = manifest.MCPClientOwn
+			}
 		})
 		next := e.router.Func
 		e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {

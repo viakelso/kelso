@@ -1232,11 +1232,12 @@ type SignInStart struct {
 
 // ExecRequest is one tunnel execution.
 type ExecRequest struct {
-	Workspace WorkspaceID
-	Broker    BrokerID
-	Exec      *brokerv1.ExecRequest // exec_id, grant, action
-	Body      []byte
-	Slots     []string // of an MCP action: the credential slots that the broker can use for it
+	Workspace       WorkspaceID
+	Broker          BrokerID
+	Exec            *brokerv1.ExecRequest // exec_id, grant, action
+	Body            []byte
+	Slots           []string // of an MCP action: the predicted credential slots, preferred first
+	ConnectionSlots []string // all slots the connection can have, including those not currently selected
 }
 
 // ExecResult is the broker's answer.

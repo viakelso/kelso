@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
+
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/netguard"
 )
 
 // withMCP is the github test manifest with a remote MCP server and tool patterns.
@@ -234,6 +238,81 @@ func TestLintMCPOwnClient(t *testing.T) {
 		own(&m)
 		mod(&m)
 		if fs := Lint(m); len(fs) == 0 {
+			t.Errorf("%s: no finding", name)
+		}
+	}
+}
+
+// TestOneClientStated: only the statement itself opens the MCP servers to the connection's own credential, each at its exact URL,
+// and a manifest can't make the statement for somebody.
+func TestOneClientStated(t *testing.T) {
+	const probe = "https://api.github.com/user"
+	own := func(m *Manifest) {
+		one := m.MCP[0]
+		one.ID, one.Client, one.OneClient = "mail", MCPClientOwn, "one_app"
+		two := one
+		two.ID, two.URL = "files", "https://files.example.com/mcp/v1"
+		m.MCP, m.Patterns = MCPServers{one, two}, nil
+		m.Account.Probe, m.Account.Alt = Probe{Method: "GET", URL: probe}, nil
+		m.Fence["mcp"] = []string{one.URL, "https://files.example.com/", probe, "https://auth.example.com/token"}
+		m.Config = append(m.Config, ConfigField{Name: "one_app", Description: "One app for all.", Pattern: "yes", Optional: true})
+	}
+	m := withMCP(t)
+	before, err := ResolveFence(m, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own(&m)
+	if fs := Lint(m); len(fs) != 0 {
+		t.Fatalf("clean: %v", fs)
+	}
+	for _, c := range []struct {
+		config map[string]string
+		want   bool
+	}{{nil, false}, {map[string]string{}, false}, {map[string]string{"one_app": "yes"}, true}} {
+		fence, err := ResolveFence(m, c.config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		def := before["default"]
+		for i := range m.MCP {
+			s := &m.MCP[i]
+			if want := map[bool]string{true: "default", false: "mcp"}[c.want]; s.SlotFor(c.config) != want {
+				t.Errorf("%v: %s takes slot %s", c.config, s.ID, s.SlotFor(c.config))
+			}
+			wantSlots := []string{"mcp"}
+			if c.want {
+				wantSlots = []string{"default"}
+			}
+			if got := m.SlotsOf(s, c.config); !slices.Equal(got, wantSlots) {
+				t.Errorf("%v: %s can use %v, want %v", c.config, s.ID, got, wantSlots)
+			}
+			u, _ := netguard.ParseURL(s.URL)
+			if c.want && !brokerlocal.InFence(def, u) {
+				def = append(slices.Clone(def), brokerlocal.FenceEntryOf(u))
+			}
+		}
+		if !reflect.DeepEqual(fence["default"], def) {
+			t.Errorf("%v: the default slot reaches %v, want %v", c.config, fence["default"], def)
+		}
+		if used := UsedSlots(m, c.config); slices.Contains(used, "mcp") == c.want || slices.Contains(used, "mcp_app") == c.want || !slices.Contains(used, "default") {
+			t.Errorf("%v: slots %v", c.config, used)
+		}
+	}
+	for name, mod := range map[string]func(*Manifest){
+		"a default":              func(m *Manifest) { m.Config[len(m.Config)-1].Default = "yes" },
+		"another value":          func(m *Manifest) { m.Config[len(m.Config)-1].Pattern = "yes|no" },
+		"needed":                 func(m *Manifest) { m.Config[len(m.Config)-1].Optional = false },
+		"no description":         func(m *Manifest) { m.Config[len(m.Config)-1].Description = "" },
+		"no such field":          func(m *Manifest) { m.Config = m.Config[:len(m.Config)-1] },
+		"only one server":        func(m *Manifest) { m.MCP[1].OneClient = "" },
+		"used by the fence":      func(m *Manifest) { m.Fence["mcp"] = append(m.Fence["mcp"], "https://x.example.com/{config.one_app}/") },
+		"without another client": func(m *Manifest) { m.MCP[0].Client, m.MCP[1].Client = "", "" },
+	} {
+		m := withMCP(t)
+		own(&m)
+		mod(&m)
+		if !slices.Contains(codes(Lint(m)), "mcp_one_client") {
 			t.Errorf("%s: no finding", name)
 		}
 	}

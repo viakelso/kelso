@@ -2,9 +2,11 @@ package pipeline_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
@@ -199,5 +201,75 @@ func TestAReleasedValueFollowsItsConsent(t *testing.T) {
 		} else if !ok || got.Err != nil || got.Response.Internal == nil || !got.Once {
 			t.Errorf("agreed: %v %+v", ok, got)
 		}
+	}
+}
+
+// A broker's different manifest may choose the other sign-in. A kept answer follows the reported sign-in alone,
+// even after the call has finished and somebody withdraws from either sign-in.
+func TestKeptMCPResultFollowsTheReportedSlotAcrossManifestVersions(t *testing.T) {
+	for _, oneApp := range []bool{false, true} {
+		predicted, actual := manifest.MCPSignIn, "default"
+		if oneApp {
+			predicted, actual = actual, predicted
+		}
+		t.Run("predicted_"+predicted+"_used_"+actual, func(t *testing.T) {
+			w := newWorldWith(t, func(c *catalog.Connection) {
+				if oneApp {
+					c.Config["one_app"] = manifest.OneClientStated
+				}
+			}, func(m *manifest.Manifest) {
+				m.Config = append(m.Config, manifest.ConfigField{Name: "one_app", Pattern: "yes", Optional: true})
+				m.MCP[0].Client, m.MCP[0].OneClient = manifest.MCPClientOwn, "one_app"
+				m.Fence[manifest.MCPSignIn] = slices.Clone(m.Fence["default"])
+			})
+			w.app = "app_planner"
+			w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+				if !dc.Approved {
+					return core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"ask"}}
+				}
+				return allowAll(d, dc)
+			}
+			w.mcpServer(`{"result":{"content":[{"type":"text","text":"octocat"}]}}`)
+			w.pins.pin("get_me", toolHash(t, vendorTools[0]))
+			next := w.router.Func
+			w.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				if !slices.Equal(req.Slots, []string{predicted}) {
+					t.Errorf("predicted %v, want %s", req.Slots, predicted)
+				}
+				res, err := next(req)
+				res.Result.CredentialSlot = actual
+				return res, err
+			}
+			agreed := appuse.Slot{Mode: appuse.Hosted, Occupied: true, Caller: appuse.CallerNamed,
+				Entries: []appuse.SlotEntry{{Apps: []string{w.app}}}}
+			w.consents = consents.Known{w.conn.Ref.ID: {"default": agreed, manifest.MCPSignIn: agreed}}
+			resp, err := w.callTool("get_me", `{}`)
+			if err != nil || resp.Approval == nil {
+				t.Fatalf("not held: %+v %v", resp, err)
+			}
+			done, err := w.approveAndExecute(resp.Approval.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := w.approvals.Get(t.Context(), w.wsp, resp.Approval.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, withdrawnSlot := range []string{actual, predicted} {
+				for _, withdrawn := range []bool{false, true, false} {
+					changed := agreed
+					changed.Entries = []appuse.SlotEntry{{Apps: []string{w.app}, Withdrawn: withdrawn}}
+					w.consents[w.conn.Ref.ID][withdrawnSlot] = changed
+					got, ok := w.results.Look(t.Context(), w.wsp, w.principal(), a)
+					if withdrawn && withdrawnSlot == actual {
+						if !ok || consents.Withheld(got.Err) == nil || got.Response.Output != nil {
+							t.Errorf("%s withdrawn: %v %+v", withdrawnSlot, ok, got)
+						}
+					} else if !ok || got.Err != nil || string(got.Response.Output) != string(done.Output) {
+						t.Errorf("%s withdrawn=%v: %v %+v", withdrawnSlot, withdrawn, ok, got)
+					}
+				}
+			}
+		})
 	}
 }
