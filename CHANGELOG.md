@@ -281,6 +281,8 @@ This will be the first public release. **There is no upgrade path from an instal
   Connection, action, pattern and tool identifiers stay quoted; every reason stays present, including unknown details.
 - Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
   reaches at once.
+- `kelso permissions set` labels its preview "If saved", so a refused, pending or dry-run change does not read as
+  the current settings. The saved version and result are still printed after success.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
   keys that kelso recognises in what a service returns: held back as before (`hold`), or let through to the agent and marked
   (`mark`), in files too. *Full access* sets it; the log and the previews never show the text. Existing connections stay as

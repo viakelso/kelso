@@ -26,6 +26,9 @@ the public API. Neither has an endpoint of its own ([ADR-0021](../adr/0021-api-f
 
 ## The CLI
 
+Before `kelso permissions set` saves, its summary begins **If saved**. A denied, held or dry-run change gets no
+saved message; a successful write names its saved version and prints the resulting settings.
+
 `kelso` (in `cli/`, built on `sdk/go`) is the reference client. Its use by agents (the `key=value` grammar, the agent
 catalog, profiles with a central folder map, several accounts per service, and `kelso mcp` per profile) is designed
 in [24](24-agent-interface.md):
