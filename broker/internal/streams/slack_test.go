@@ -340,6 +340,8 @@ func TestSlackPollCanaryRedacted(t *testing.T) {
 		s.At(fakes.Change{At: s.Clock().Now(), Kind: fakes.ChangeMessage, Target: fakes.SlackGeneral,
 			Data: map[string]any{"text": marker + " " + fakes.SlackAppToken + " " + fakes.SlackBotToken + " " + ticket + " end"}})
 		s.Tick()
+		// The stream's queue runs independently of the poll: seeing the polled copy doesn't mean this batch arrived.
+		h.waitFor("the streamed canary", eventually, func() bool { return h.streamedHave(src, marker) })
 		for i := 0; i < 120 && len(polledPages(marker)) == 0; i++ {
 			if m, _ := dials(); m != n {
 				break // reconnected: this ticket is spent and no longer concealed
@@ -359,9 +361,6 @@ func TestSlackPollCanaryRedacted(t *testing.T) {
 					t.Errorf("the %s is in a polled page", name)
 				}
 			}
-		}
-		if !h.streamedHave(src, marker) {
-			t.Error("the canary never came over the stream")
 		}
 		for _, b := range h.batchesOf(src) {
 			for _, i := range b.GetStreamedPages() {

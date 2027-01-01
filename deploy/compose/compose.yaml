@@ -70,6 +70,8 @@ services:
       # Postgres is on the db network, which is on this host and holds only it and the gateway: no TLS. Set this to
       # "false" when secrets/database_url or identity_database_url names a Postgres on another host.
       KELSO_DATABASE_ALLOW_UNVERIFIED_TLS: "true"
+      # The pages name the scripts in the install folder: the programs are only in the containers.
+      KELSO_COMPOSE: "true"
       # The identity provider's private roots, when install.sh --upstream-ca-file gave them (empty: none).
       KELSO_UPSTREAM_CA_FILE: ${KELSO_UPSTREAM_CA_FILE:-}
     secrets: [tls_cert, tls_key, database_url, identity_database_url, upstream_ca]

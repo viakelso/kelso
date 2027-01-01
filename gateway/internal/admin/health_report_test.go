@@ -50,7 +50,8 @@ func TestHealthReport(t *testing.T) {
 		{"never used, account pinned", func(in *healthInput) {
 			in.conn.Health, in.conn.HealthCheckedAt, in.activity = "unknown", nil, nil
 		}, "unknown", []string{"unchecked/check_now"}},
-		{"pending", func(in *healthInput) { in.conn.Status = "pending" }, "inactive", []string{"pending/adopt"}},
+		{"pending", func(in *healthInput) { in.conn.Status = "pending" }, "attention", []string{"pending/adopt"}},
+		{"pending without a credential", func(in *healthInput) { in.conn.Status = "pending"; in.conn.AccountID = nil; in.activity = nil }, "attention", []string{"pending/adopt"}},
 		{"shared person's token", func(in *healthInput) { in.personShared = true },
 			"failing", []string{"person_token_shared/workspace_setting"}},
 		{"shared, account kind unknown", func(in *healthInput) { in.personShared, in.kindUnknown = true, true },
@@ -201,6 +202,9 @@ func TestHealthReport(t *testing.T) {
 			}
 			if tc.name == "the broker's in-flight limit" && !strings.Contains(r.Issues[0].Summary, "its own limit, not the service's") {
 				t.Errorf("the broker's limit read as the service's: %q", r.Issues[0].Summary)
+			}
+			if in.conn.Status == "pending" && r.Issues[0].Severity != gen.Warning {
+				t.Errorf("a pending connection needs somebody: %+v", r.Issues[0])
 			}
 			// A locale kelso doesn't ship gets the English report.
 			in.locale = "ru-RU"

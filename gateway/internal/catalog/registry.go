@@ -158,6 +158,7 @@ func opDef(m manifest.Manifest, mop manifest.Op, d kit.Definition) (core.OpDef, 
 		Title: d.Title, Summary: d.Summary, InputSchema: d.InputSchema, OutputSchema: d.OutputSchema,
 		Bind: append([]string(nil), mop.Bind...), Idempotency: mop.Idempotency, Locks: slices.Clone(mop.Locks),
 		Paths: slices.Clone(mop.Routes), LongRead: mop.LongRead, Scopes: slices.Clone(mop.Scopes),
+		TiedHistory: m.TiedHistory(mop),
 	}
 	if mop.Keep != nil {
 		k := *mop.Keep

@@ -2,6 +2,7 @@ package tokens_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/events"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/team"
@@ -63,12 +65,51 @@ func TestMakeAWorkspaceAgent(t *testing.T) {
 		!v.EveryShared || len(v.Given) != 0 || !sees(given) || !sees(e.connection("later")) {
 		t.Fatalf("every shared one: %+v, %v", v, err)
 	}
+	e.exec(`INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, consumer, created_at)
+		SELECT $1, $2, 'slack.draft.renew', i, '{}', now(), now(), 'call_x', ARRAY[c], 'kelso', now() FROM (VALUES ('Q1', $3), ('Q2', $4)) v (i, c)`,
+		string(e.wsp), given, string(l.Agent.ID), string(e.owner))
 	list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin())
-	if err != nil || len(list) != 1 || list[0].Name != "nightly" || list[0].Responsible != core.UserID(e.owner) || list[0].Access == nil {
+	if err != nil || len(list) != 1 || list[0].Name != "nightly" || list[0].Drafts != 1 || list[0].Responsible != core.UserID(e.owner) || list[0].Access == nil {
 		t.Fatalf("%+v, %v", list, err)
+	}
+	subs, err := events.NewQueue(events.QueueConfig{Store: e.st, Keys: e.keys, Wrapper: e.kw, Audit: e.audit, Clock: e.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	person := e.web(e.owner)
+	person.Scopes = []string{core.ScopeEventsRead}
+	for _, by := range []core.Principal{p, person} {
+		if _, err := subs.Create(e.ctx, by, core.SubscriptionRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attempts := 0
+	e.audit.Fail = func(entry core.AuditEntry) error {
+		if entry.Event == core.EventSubscriptionDeleted {
+			attempts++
+			if attempts == 1 {
+				return errors.New("cleanup unavailable")
+			}
+		}
+		return nil
 	}
 	if err := e.svc.EndWorkspaceAgent(e.ctx, e.admin(), l.Agent.ID); err != nil {
 		t.Fatal(err)
+	}
+	if attempts != 0 {
+		t.Fatal("ending waited for subscription cleanup")
+	}
+	if _, err := subs.Sweep(e.ctx, e.wsp); err == nil || attempts != 1 {
+		t.Fatalf("first cleanup: %v, %d attempts", err, attempts)
+	}
+	if _, err := subs.Sweep(e.ctx, e.wsp); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := subs.List(e.ctx, person, 10, ""); err != nil || len(left.Items) != 1 {
+		t.Errorf("subscriptions left: %+v, %v", left.Items, err)
+	}
+	if left, err := subs.List(e.ctx, p, 10, ""); err != nil || len(left.Items) != 0 {
+		t.Errorf("its own subscriptions left: %+v, %v", left.Items, err)
 	}
 	if _, err := e.refreshAt(k, l.RefreshTokens["/v1"]); err == nil || sees(given) {
 		t.Errorf("it goes on after its end: %v", err)
@@ -213,7 +254,7 @@ func TestWorkspaceAgentLimits(t *testing.T) {
 		return e.svc.CreateWorkspaceAgent(e.ctx, e.admin(), core.WorkspaceAgentRequest{Name: name, JKT: tokenstest.NewES256().JKT(),
 			Choice: core.ConnectionChoice{EveryShared: true}, Login: r})
 	}
-	for _, s := range []string{core.ScopeAdminUsers, core.ScopeApprovalsDecide, core.ScopeEventsWatch} {
+	for _, s := range []string{core.ScopeAdminUsers, core.ScopeApprovalsDecide, core.ScopeAdminConnections} {
 		if _, err := make("x", core.AgentLoginRequest{Scopes: []string{s}}); code(err) != problem.InsufficientScope {
 			t.Errorf("%s: %v", s, err)
 		}
@@ -672,5 +713,31 @@ func TestOwnersAndAdminsHearOfAWorkspaceAgentsEnd(t *testing.T) {
 	}
 	if err := e.svc.EndSeen(e.ctx, admin, string(l.Agent.ID)); err != nil || ended(e.admin()) != 0 {
 		t.Errorf("an admin has seen it: %v", err)
+	}
+}
+
+// "Every shared one" still leaves out those whose list of members doesn't name the agent: the confirmation and the list say which, and the
+// choice stays possible. One that only a chosen agent misses is no news for another choice.
+func TestWhatLeavesOutAnAgentWithEverySharedConnection(t *testing.T) {
+	e := setup(t)
+	e.connection("open")
+	closed := e.connection("closed")
+	storetest.AddConnectionMember(t, e.db, string(e.wsp), closed, string(e.owner), "")
+	every := core.ConnectionChoice{EveryShared: true}
+	line := "It can't use this one yet, whose list of who may use it doesn't name it: closed (github, " + closed + ")"
+	_, lines := e.agentStepUp(core.MakeWorkspaceAgent, "", core.WorkspaceAgentRequest{Name: "nightly", Choice: every})
+	if !slices.Contains(lines, line) || strings.Contains(strings.Join(lines, "\n"), "open (github") {
+		t.Errorf("making one: %q", lines)
+	}
+	l, err := e.svc.CreateWorkspaceAgent(e.ctx, e.admin(), core.WorkspaceAgentRequest{Name: "nightly", JKT: tokenstest.NewES256().JKT(), Choice: every})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin()); err != nil || len(list[0].LeftOut) != 1 || list[0].LeftOut[0].Label != "closed" {
+		t.Errorf("the list: %+v, %v", list, err)
+	}
+	storetest.AddConnectionMember(t, e.db, string(e.wsp), closed, string(l.Agent.ID), "")
+	if list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin()); err != nil || len(list[0].LeftOut) != 0 {
+		t.Errorf("once the list names it: %+v, %v", list, err)
 	}
 }

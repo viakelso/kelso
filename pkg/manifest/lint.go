@@ -100,6 +100,7 @@ func Lint(m Manifest) []Finding {
 	l.rateGroupsOfCalls() // rategroups.go
 	l.lintRateShare()
 	l.providerRules() // provider_rules.go
+	l.tiedUses()      // tied_uses.go
 	l.subjects()
 	l.files()    // lint_files.go
 	l.lintMail() // ADR-0060 (mail.go)

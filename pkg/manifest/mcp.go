@@ -284,6 +284,20 @@ func (m *Manifest) SlotsOf(s *MCP, config map[string]string) []string {
 	return []string{s.CredentialSlot()}
 }
 
+// ToolSlots are the slots that op can use if it calls a tool, as SlotsOf says them. nil is the connection's own.
+func (m *Manifest) ToolSlots(op Op, config map[string]string) []string {
+	for _, rt := range op.Routes {
+		if rt.Tool == nil {
+			continue
+		}
+		id, _ := SplitTool(rt.Tool.Name)
+		if srv, ok := m.MCPServer(id); ok {
+			return m.SlotsOf(srv, config)
+		}
+	}
+	return nil
+}
+
 // MCPSignInServer returns the manifest's MCP server with a sign-in of its own, or nil. Lint allows more than one only if
 // they share it (MCPClientOwn).
 func (m *Manifest) MCPSignInServer() *MCP {

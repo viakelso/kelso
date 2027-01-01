@@ -358,7 +358,7 @@ export class World {
     );
     const ap = (a: Partial<S["Approval"]> & Pick<S["Approval"], "id" | "op" | "summary">): S["Approval"] => ({
       call: id("call_"),
-      requester: { root: this.user, leaf: "agt_codingagentcodingagentco", chain: [this.user, "agt_codingagentcodingagentco"] },
+      requester: { root: this.user, root_name: "Owner", leaf: "agt_codingagentcodingagentco", leaf_name: "coding agent", chain: [this.user, "agt_codingagentcodingagentco"] },
       session: "ws_sessionsessionsessionsess",
       connection: githubID,
       target: a.connection === "" ? workspace : (a.connection ?? githubID),
@@ -377,7 +377,7 @@ export class World {
     });
     this.approvals = new Map(
       [
-        ap({ id: "apr_mergemergemergemergemerge", op: "github.pull.merge@1", summary: "Merge PR acme/api#412 into main", effects: ["outward", "irreversible"], categories: ["high_risk"], single_reason: "high_risk", critical: true, requester: { root: this.user, leaf: "agt_codingagentcodingagentco", chain: [this.user, "agt_codingagentcodingagentco"], app: boardApp }, bind: { owner: "acme", repo: "api", number: "412" }, preview: { before: "main @ 3f2a9c1", after: "main @ 3f2a9c1 + 4 commits from fix/login", risk_notes: ["Merges into the default branch."] } }),
+        ap({ id: "apr_mergemergemergemergemerge", op: "github.pull.merge@1", summary: "Merge PR acme/api#412 into main", effects: ["outward", "irreversible"], categories: ["high_risk"], single_reason: "high_risk", critical: true, requester: { root: this.user, root_name: "Owner", leaf: "agt_codingagentcodingagentco", leaf_name: "coding agent", chain: [this.user, "agt_codingagentcodingagentco"], app: boardApp, app_name: "Example app" }, bind: { owner: "acme", repo: "api", number: "412" }, preview: { before: "main @ 3f2a9c1", after: "main @ 3f2a9c1 + 4 commits from fix/login", risk_notes: ["Merges into the default branch."] } }),
         // The two comments share a group (account, service and action) and may be approved together (30 Approving in bulk).
         ap({ id: "apr_commentonecommentonecomm", op: "github.issue.comment@1", summary: "Comment on acme/api#413", created_at: iso(now - 40e3), bind: { owner: "acme", repo: "api", number: "413" }, preview: { text: "Fixed in #412, thanks for the report." } }),
         ap({ id: "apr_commenttwocommenttwocomm", op: "github.issue.comment@1", summary: "Comment on acme/api#414", created_at: iso(now - 35e3), bind: { owner: "acme", repo: "api", number: "414" }, preview: { text: "Duplicate of #413." } }),
@@ -851,7 +851,7 @@ export function handlers(w: World) {
       for (const c of w.connections.values()) if (labels.includes(c.label)) c.keeps_settings_since ??= iso(Date.now());
     },
   );
-  route("GET", "/v1/me", {}, (c) => w.me(c.session!));
+  route("GET", "/v1/me", {}, (c) => ({ ...w.me(c.session!), install: { compose: false, private_ca: false } }));
   route("GET", "/v1/me/passkeys", {}, () => ({ items: w.passkeys.map((p) => ({ id: p.id, name: p.name, created_at: p.createdAt, ...(w.pinned.has(p.id) ? { pinned_by: [brokerKeys.broker] } : {}) })), complete: true }));
   route("POST", "/v1/me/passkeys/options", {}, () => {
     // With the floor passkey on in the upstream method, a first passkey would confirm floor actions: a second owner
@@ -1002,6 +1002,11 @@ export function handlers(w: World) {
       return e.text;
     };
     const out: S["Approval"] = { ...a, summary: esc("summary", a.summary) };
+    out.requester = { ...a.requester };
+    for (const field of ["leaf_name", "root_name", "app_name"] as const) {
+      const name = a.requester[field];
+      if (name !== undefined) out.requester[field] = esc(`requester.${field}`, name);
+    }
     if (a.status !== "pending" || !a.can_decide) delete out.single_reason;
     const action = a.op.replace(/@\d+$/, "");
     out.group = { key: `grp_${a.connection.slice(4, 16)}_${action}`, connection: a.connection, action, ...(a.connection_label ? { connection_label: a.connection_label } : {}) };
@@ -1790,7 +1795,7 @@ export function handlers(w: World) {
     return { items, complete, pending: 0, ...(complete ? {} : { next: String(items[items.length - 1]!.seq) }) };
   });
 
-  appRoutes(w.appsWorld, w, () => [...w.connections.values()], route, (agent) => w.signedIn.some((d) => d.id === agent && d.awaits_key === true));
+  appRoutes(w.appsWorld, w, () => [...w.connections.values()], route, (agent) => w.signedIn.some((d) => d.id === agent && d.awaits_key === true) || !!w.team.agents.get(agent)?.awaits_key);
   const team = teamRoutes(w.team, w, route);
   changeSetRoutes(
     w.changeSets,

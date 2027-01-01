@@ -56,6 +56,8 @@ const en = {
     service: "Service",
     account: "Account",
     health: "Health",
+    history: "Whole histories",
+    historyOpen: "can be read from any date on, as far as its permissions allow",
     id: "Id",
     brokerGroup: "Broker group",
     created: "Created",

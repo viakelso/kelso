@@ -247,6 +247,27 @@ describe("setupSteps", () => {
     expect(s.steps.map((x) => x.state)).toEqual(["done", "done", "done", "todo"]);
     expect(s.steps[3]!.to).toBe("/connections/con_mine");
   });
+  it("a pending connection counts as waiting, without completing its account or permission steps", () => {
+    const pending = { ...withCred("pending", "unknown", "attention"), issues: [issue("pending", "warning")] };
+    const bs = brokerSummary([broker("on", "active", true)]);
+    const s = setupSteps(bs, [pending]);
+    expect(s.steps.map((x) => [x.id, x.state, x.to])).toEqual([
+      ["broker", "done", "/brokers"],
+      ["permissions", "todo", "/settings/permissions"],
+      ["connection", "waiting", "/connections"],
+      ["credential", "todo", "/connections"],
+    ]);
+    expect(s.done).toBe(false);
+    expect(s.core).toBe(false);
+    expect(setupSteps(bs, [pending], { chosen: true }).steps.find((x) => x.id === "permissions")!.state).toBe("done");
+    const mixed = setupSteps(bs, [pending, withCred("active", "missing")]);
+    expect(mixed.steps.find((x) => x.id === "credential")).toEqual({ id: "credential", state: "todo", to: "/connections/con_active" });
+    expect(mixed.core).toBe(false);
+    expect(setupSteps(bs, [pending, withCred("active", "ok")]).done).toBe(true);
+    const needs = healthSummary([pending]);
+    expect(needs.counts.attention).toBe(1);
+    expect(needs.issues.map((x) => x.i.code)).toEqual(["pending"]);
+  });
   it("is done once a broker is approved and a connection has a credential", () => {
     expect(setupSteps(brokerSummary([broker("off", "active", false)]), [withCred("mine", "ok", "attention")]).done).toBe(true);
     // Not checked yet (a token just pasted) is given: the verdict says it wants a check.

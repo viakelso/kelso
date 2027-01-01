@@ -653,7 +653,7 @@ func (r *run) usable(ctx context.Context) error {
 		return nil
 	}
 	slot, err := r.p.cfg.Consents.ToCome(ctx, r.pr.Workspace, core.SlotUse{Connection: r.def.Connection.ID, Consumer: r.pr.Consumer(),
-		Slots: r.desc.Slots, Scopes: r.def.Scopes})
+		Slots: r.desc.Slots, Scopes: r.def.Scopes, History: r.def.TiedHistory})
 	if slot != "" {
 		r.by = []string{slot}
 	}
@@ -840,7 +840,7 @@ func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 		h.Preview = r.maskPreview(ctx, h.Preview) // the notes quote the file's name
 		h.Descriptor = r.maskStage(ctx, h.Descriptor)
 	}
-	h.Origin, h.Scopes = r.origin(), r.def.Scopes
+	h.Origin, h.Scopes, h.TiedHistory = r.origin(), r.def.Scopes, r.def.TiedHistory
 	a, err := p.cfg.Approvals.Hold(ctx, h)
 	if err != nil {
 		return core.Approval{}, err

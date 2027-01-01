@@ -377,6 +377,7 @@ type gateway struct {
 	tunnelIdentity *system.Identity
 	tunnelHandler  http.Handler
 	ownSPKI        [][]byte
+	certPrivate    bool // no authority the system knows vouches for cert
 
 	certMu sync.RWMutex
 	cert   *tls.Certificate
@@ -632,6 +633,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	cat.UseRawOff(f.rawOff)
 	members := team.NewMembership(st) // who may see a connection
 	cat.UseMembership(members)
+	cat.UseConsents(consents.New(st.WithWorkspace))
 	// policy test and apply replay the recent raw decisions the audit log can rebuild exactly (07 Dry run).
 	pstore.UseReplay(policyreplay.Source{Audit: alog, Connections: cat})
 	// A per-action override is judged against its op's categories now, not only the ones it records (30).
@@ -931,7 +933,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.events.SetWatches(g.watches, g.sources)
 	adm, err := admin.New(admin.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Hub: hub, Registry: reg, Policy: pstore,
 		Audit: alog, Grants: signer, Origin: cfg.Origin, TunnelOrigin: g.tunnelOrigin, GID: g.identity.GID(), Clock: clock,
-		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: g.catalogChanged, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere,
+		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: g.catalogChanged, Rule: tp, Drafts: g.keeper, Histories: cat.Histories, Hosts: hub, Cut: g.browsers.CutEverywhere,
 		Managed: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
 			c, err := g.live.Ceiling(ctx, wsp)
 			return c != nil, err
@@ -972,7 +974,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
-	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
+	compose, err := envBool("KELSO_COMPOSE")
+	if err != nil {
+		return err
+	}
+	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Compose: compose, PrivateCA: g.privateCA, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
 		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, BackupDays: f.backupDays,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
@@ -1012,6 +1018,17 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,
 		Apps: appReg, ReturnTo: appReg, Files: fetcher, Stages: g.files.Stager,
 		ChangeSets: sets, ChangeSetPolicy: pstore, ChangeSetAgentName: agentName(st),
+		PrincipalNames: func(ctx context.Context, wsp core.WorkspaceID, ids []string) (map[string]string, error) {
+			names := make(map[string]string, len(ids))
+			err := st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+				rows, err := q.NotifyNames(ctx, string(wsp), ids)
+				for _, r := range rows {
+					names[r.ID] = r.Name
+				}
+				return err
+			})
+			return names, err
+		},
 		Notifications: g.notify, // ADR-0054
 		Content:       g.content,
 		Browsers:      g.browsers,
@@ -1394,9 +1411,65 @@ func (g *gateway) loadCert(f serveFlags) error {
 		return err
 	}
 	g.certMu.Lock()
-	g.cert, g.ownSPKI = &c, [][]byte{system.SPKIHash(leaf)}
+	g.cert, g.ownSPKI, g.certPrivate = &c, [][]byte{system.SPKIHash(leaf)}, !vouched(c.Certificate, nil)
 	g.certMu.Unlock()
 	return nil
+}
+
+// vouched reports whether an authority in roots (nil: the system's) vouches for the leaf of chain. Only who signed it
+// counts: an expired certificate of a public authority is no reason to stop checking authorities.
+func vouched(chain [][]byte, roots *x509.CertPool) bool {
+	between := x509.NewCertPool()
+	var leaf *x509.Certificate
+	var first, last time.Time
+	for i, der := range chain {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			return false
+		}
+		if i == 0 {
+			leaf, first, last = c, c.NotBefore, c.NotAfter
+		} else {
+			between.AddCert(c)
+			if c.NotBefore.After(first) {
+				first = c.NotBefore
+			}
+			if c.NotAfter.Before(last) {
+				last = c.NotAfter
+			}
+		}
+	}
+	if leaf == nil {
+		return false
+	}
+	now := time.Now()
+	opts := x509.VerifyOptions{Roots: roots, Intermediates: between, CurrentTime: now}
+	_, err := leaf.Verify(opts)
+	if err == nil {
+		return true
+	}
+	var invalid x509.CertificateInvalidError
+	if !errors.As(err, &invalid) || invalid.Reason != x509.Expired || !now.After(invalid.Cert.NotAfter) || first.After(last) {
+		return false
+	}
+	// Issuers may expire before the leaf. Classify an expired chain only where their validity overlaps.
+	opts.CurrentTime = first.Add(last.Sub(first) / 2)
+	_, err = leaf.Verify(opts)
+	return err == nil
+}
+
+// privateCA reports whether the web origin's certificate is the gateway's own and no public authority's. With a tunnel
+// listener of its own, or behind a proxy whose keys `tls bind` recorded, people see the proxy's certificate instead.
+func (g *gateway) privateCA() bool {
+	if g.tunnelHandler != nil {
+		return false
+	}
+	if recorded, err := g.bound.Load(); err != nil || len(recorded) > 0 {
+		return false
+	}
+	g.certMu.RLock()
+	defer g.certMu.RUnlock()
+	return g.certPrivate
 }
 
 // tlsConfig serves h2 (brokers require it) with the gateway certificate, reloaded from its files, and asks for a client

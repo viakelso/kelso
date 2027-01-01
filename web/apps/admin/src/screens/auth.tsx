@@ -92,7 +92,7 @@ export function SignIn() {
           <CardHeader>
             <CardTitle>Use an enrol code</CardTitle>
             <CardDescription>
-              First run or recovery: run <Code>kelso-gateway admin enrol-code</Code> on the gateway host (as root on a root install: <Code>sudo</Code>) and enter the code it prints. The code works once, for 10
+              First run or recovery: run <Code>kelso-gateway admin enrol-code</Code> on the gateway host (as root on a root install: <Code>sudo</Code>; with Docker Compose, in the install folder: <Code>./kelso-gateway admin enrol-code</Code>) and enter the code it prints. The code works once, for 10
               minutes: register a passkey with it, or link your account at the identity provider.
             </CardDescription>
           </CardHeader>

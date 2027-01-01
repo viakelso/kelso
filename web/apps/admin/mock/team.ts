@@ -497,7 +497,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     return {
       every_shared: !!b.every_shared,
       connections: (b.connections ?? []).map((ref) => {
-        const x = d.connections.get(ref) ?? [...d.connections.values()].find((y) => y.label === ref);
+        const x = d.connections.get(ref); // by its id only
         if (!x || x.scope !== "shared" || x.status === "removed") throw invalid("connections: shared ones only");
         const list = tw.members.get(x.id);
         const may = b.may?.[ref];
@@ -505,16 +505,24 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
       }),
     };
   };
+  /** seen adds what a list of members keeps from an agent that was given every shared connection. */
+  const seen = (a: S["WorkspaceAgent"]): S["WorkspaceAgent"] => {
+    const out = [...d.connections.values()].filter((x) => {
+      const list = tw.members.get(x.id);
+      return x.scope === "shared" && x.status !== "removed" && list && !list.everyone && !list.agents?.includes(a.id);
+    });
+    return a.every_shared && out.length ? { ...a, left_out: out.map((x) => ({ id: x.id, label: x.label, connector: x.connector, usable: false })) } : a;
+  };
   route("GET", "/v1/admin/agents", {}, (c) => {
     manager(c);
-    return { items: [...tw.agents.values()] } satisfies S["WorkspaceAgentList"];
+    return { items: [...tw.agents.values()].map(seen) } satisfies S["WorkspaceAgentList"];
   });
   route("POST", "/v1/admin/agents", { stepUp: true, status: 201 }, (c) => {
     const v = manager(c);
     const b = B<S["WorkspaceAgentCreate"]>(c);
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.name) || !/^[A-Za-z0-9_-]{43}$/.test(b.jkt)) throw invalid("name or jkt");
     const scopes = b.scopes ?? ["approvals:wait", "catalog:read", "ops:read", "ops:write"];
-    if (scopes.some((x) => x.startsWith("admin:") || x === "approvals:decide" || x.startsWith("events:"))) throw invalid("scopes");
+    if (scopes.some((x) => x.startsWith("admin:") || x === "approvals:decide")) throw invalid("scopes");
     const id = "agt_" + b32(26);
     const at = iso(Date.now());
     const access: S["AccessEnd"] = b.until_ended ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: !b.ttl, soon: false, until_ended: false };
@@ -538,11 +546,14 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
   route("POST", "/v1/admin/agents/{agent}/reset", { stepUp: true, status: 201 }, (c) => {
     const a = agent(c);
     a.awaits_key = true;
+    for (const w of d.appsWorld.watches.values()) if (w.owner === a.id) Object.assign(w, { status: "paused", paused_reason: "reset" });
     a.access ??= { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
     return { code: "BCDF-GHJK", expires_at: iso(Date.now() + 10 * 60e3) } satisfies S["AgentKeyCode"];
   });
   route("DELETE", "/v1/admin/agents/{agent}", { status: 204 }, (c) => {
-    tw.agents.delete(agent(c).id);
+    const { id } = agent(c);
+    tw.agents.delete(id);
+    for (const w of [...d.appsWorld.watches.values()]) if (w.owner === id) d.appsWorld.watches.delete(w.id);
     return new Response(null, { status: 204 });
   });
   // A draft has the rule when its text speaks of roles; otherwise the rules are those that the test set.
@@ -618,16 +629,17 @@ export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["r
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; agent?: string; agentEnded?: boolean; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; agent?: string; agentEnded?: boolean; keyIn?: boolean; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
   if (b.agent) {
     const x = [...d.connections.values()].find((c) => c.scope === "shared" && c.status === "active")!;
     const id = "agt_" + "nightly".repeat(4).slice(0, 26);
-    tw.agents.set(id, { id, name: b.agent, created_at: iso(now - 86400e3), responsible: adaID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, usable: true }], scopes: ["ops:read", "catalog:read"], access: { ends_at: iso(now + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
+    tw.agents.set(id, { id, name: b.agent, created_at: iso(now - 86400e3), responsible: adaID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, usable: true }], scopes: ["ops:read", "catalog:read", "events:read", "events:watch"], drafts: 2, access: { ends_at: iso(now + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
     if (b.agentEnded) delete tw.agents.get(id)!.access;
   }
+  if (b.keyIn) for (const a of tw.agents.values()) delete a.awaits_key; // the machine has entered the code
   if (b.roleRule) tw.roleRules = [{ rule: b.roleRule, outcome: b.roleOutcome ?? "deny", data: false, connections: ["work-github"], agents: [] }];
   if (b.onlyBobs) tw.members.set(b.onlyBobs, { everyone: false, users: [bobID] });
   if (b.onlyOwners) tw.members.set(b.onlyOwners, { everyone: false, users: [ownerID] });

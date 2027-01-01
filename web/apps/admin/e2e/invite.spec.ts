@@ -31,6 +31,7 @@ test("a new account joins with its first passkey", async ({ page, violations, au
   await expect(offer).toContainText("Mock workspace");
   await expect(offer).toContainText("approver");
   await expect(page.getByTestId("invite-bearer")).toContainText("Anyone with this link");
+  await expect(page.getByTestId("invite-localhost")).toContainText("only this computer reaches");
   await axe(page, "invite page");
   await page.getByRole("radio", { name: /I'm new here/ }).check();
   await page.getByLabel("Your name").fill("Nia New");

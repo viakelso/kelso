@@ -4,9 +4,10 @@
 > [provider](38-browser-sessions.md#providers-and-what-they-can-do). The draft contract `kelso.browserhost.v1` follows this
 > text. The code in `browser/` and the cases in `conformance/browserhost` cover the control part (wanted state, leases,
 > events), the container, the worker's own process in its container, and the agent's CDP as a stream on the worker's side.
-> Pictures and input, the lease from the gateway's settings, setup and
+> Pictures and input, the lease from the gateway's settings, the profile and sign-in part of setup, and
 > presence are planned or in review, and so are the tests this text names for them. A worker enrols itself
-> (`kelso-browserd -enrol`), and no image is published.
+> (`kelso-browserd -enrol`), `kelso browser setup` sets one up as far as its enrolment and `kelso browser remove` takes it
+> away, and no image is published.
 
 This annex describes a machine you run yourself with Docker and kelso's worker on it. What it says about leases, control,
 streams, files and the journal holds for this provider only. Who may open a profile, the queue and the approval are the same
@@ -42,10 +43,11 @@ the same way.
 
 ### Where the worker runs
 
-`kelso-browserd` runs **in a container**, on Linux and on a Mac with Docker Desktop alike. On a Mac nothing else works
-with this way of reaching the browsers: the worker reaches each browser through Unix sockets, and macOS can't connect to
-a socket made in a container, while two containers can. One way for both also means nothing to install outside Docker,
-and Docker restarts the worker.
+`kelso-browserd` runs **in a container**. **For now only on Linux:** `kelso browser setup` says first that it doesn't run on
+a Mac yet, because Docker Desktop's socket, group, network and memory are not the machine's. On a Mac a container is
+also the only way that can work later: the worker reaches each browser through Unix sockets, and macOS can't connect to
+a socket made in a container, while two containers can. A container also means nothing to install outside Docker, and
+Docker restarts the worker.
 
 - **It gets the Docker socket, and with it everything that Docker can do.** On Linux with rootful Docker that is root on
   the machine. On Docker Desktop it is Docker's VM and what Docker Desktop shares with it. A service of a user in the
@@ -58,14 +60,18 @@ and Docker restarts the worker.
   [journal](#the-journal) are on a Docker volume of their own, which no browser mounts. A new worker container finds them
   there, stops every browser it finds and continues no session. A worker locks its volume before it touches Docker, so a
   second one with the same volume ends at once. Two workers on one Docker, a shared and a personal one or those of two
-  people, need different names: one that starts stops every browser of its name. So setup refuses a name that the
-  containers of another state volume carry. In a workspace a name is a worker's own until that worker is gone for good.
+  people, need different names: one that starts stops every browser of its name. So setup refuses a name that a container
+  of another state volume, or browsers without a state volume of setup's, carry. The state volume's name comes from the
+  worker's name, so two workers that setup made can't share one; what setup finds in it (`gateway.json`) it compares with
+  kelso, and a worker of another gateway, another workspace or another person it leaves alone. In a workspace a name is a
+  worker's own until that worker is gone for good.
   The sockets of each session are in a folder of another
   volume, mounted into that session's browser by sub-path. Docker resolves a folder that is bound by its path on its own
   machine, not in the worker, so the worker doesn't bind folders by path.
-- **The machine's own addresses** are refused to browsers. In a container the worker's network interfaces aren't the
-  machine's, so it takes them from Docker's networks and from its configuration, and a planned test checks that a
-  browser can't reach the machine, also when private hosts are allowed.
+- **The machine's own addresses** are refused to browsers. The worker's container that setup starts is on the machine's
+  own network (`--network host`), so its network interfaces are the machine's, and a gateway on the machine is reached
+  too; it also takes addresses from Docker's networks and from its configuration. A planned test checks that a browser
+  can't reach the machine, also when private hosts are allowed.
 - **A worker that only connects to somebody's existing Neko, and a cloud provider, need no Docker access.**
 
 The program can also run outside a container, for development. That isn't a way of installing it.
@@ -85,6 +91,46 @@ worker, any member for a personal one ([Enrolment](#enrolment)):
   and opens the live view for signing in;
 - **never** installs Docker, uses `sudo`, changes Docker's settings, adds anybody to a group, opens or publishes a port, or
   deletes a profile without asking.
+
+**What exists of it.** `kelso browser setup` builds the images from a checkout of kelso (the one it runs in, or
+`--source`), in a stage of `browser/image/Dockerfile`, so the machine needs Docker and no Go. A person without a checkout will
+get the images that belong to the CLI's release, pinned by digest as the gateway's installation takes its own; until a
+release has them, setup says that none is published yet. The name and the number of browsers have defaults from the
+machine, asked for on a terminal; the memory of a browser and of the worker are flags (`--memory`, 2 GiB, and
+`--worker-memory`, 256 MiB). Run again, it keeps what the worker's container has unless a flag says otherwise. Before the
+plan and before any build it needs the top-level sign-in, since it looks the worker up in kelso
+(`GET /v1/admin/browser-hosts`): on a terminal it signs in there, without one it names `kelso login --admin`. It says first,
+a line each, what it makes, how much memory that takes, that the worker gets Docker's socket, and, when it runs again, that
+the open browsers end; and asks once. It builds with BuildKit's default builder into this Docker (`buildx`, which it checks
+first) and never pulls an image by that name. The step-up of the local token comes when the token is due, after the build,
+with a new top-level sign-in if the first one ended meanwhile. It then enrols the worker, showing what the worker says, and
+starts it, and waits at most three minutes for the gateway to report an accepted connection from this start, saying
+whether Chromium's sandbox works. A process that runs without the gateway's acceptance is a failure, with its last messages
+and recovery advice. `--enrol-again` enrols an owned active worker with its existing key, memory and profiles, after the
+plan's confirmation and a passkey step-up; it can repair a refused certificate after a worker CA replacement. A worker
+that Docker starts again and again is said at once. A gateway whose TLS certificate is from a CA that only the machine trusts takes `--ca-file`, which goes
+into the worker's state; a certificate from a CA that the worker doesn't know ends the enrolment at once. If the start fails
+after the token was made, the token is not withdrawn: it lasts ten minutes and only that worker's key can use it. A worker that
+was withdrawn, or said not to come back, or whose key is lost on this machine, it enrols anew under its name after a yes, with
+a new key: first it says in kelso that the old record doesn't come back. It reaches Docker only through its default socket,
+which is the one the worker gets, and refuses another; so does remove. Stopped half-way, it stops what it runs as Ctrl-C
+would, and the next run removes what its own short containers left only after confirmation. State volumes record the
+gateway's public identity and address, workspace and user as labels. An unfinished setup in the same context resumes;
+a different or unknown unfinished context is named in the plan. After confirmation and the builds, setup stops its
+enrolment helper and waits for its exit, then reads the enrolment again before replacing unfinished state. A completed
+foreign enrolment is refused, also when it completed during the question or builds; profiles stay. A worker known to be
+paused is refused at once, with advice to resume it.
+Completed enrolments of another gateway, workspace or person stay refused. Existing state and sockets volumes must bear
+the chosen worker's label before they are reused, mounted or reset; their names alone give no authority. The profile, the sites question and the live view come
+with the routes for profiles.
+
+`kelso browser remove` stops the worker, which ends its browsers first, and removes its container. It keeps the profiles and
+the worker's state volume, so that setup brings the same worker back, unless the person says yes to deleting them, with the
+profiles named, or gives `--delete-profiles` (on a terminal it still asks, with no as the default). It deletes the profiles
+first and the worker's key last, goes on after a volume that is in use and names it, and finds a worker by its volumes
+too. Before deleting a volume, including disposable sockets when keeping profiles, it verifies the worker's ownership
+label; an absent or different one stops removal and names `--name`. Its plan names the gateway and context recorded in
+state labels, when present. Remove is local maintenance and does not check the gateway's signed-in person. In kelso the worker stays listed, and its name taken, until somebody withdraws it or says that it doesn't come back.
 
 Updating builds a new image and starts the worker anew, which stops every browser cleanly first. Profiles stay. Three words
 are kept apart in every text, each with one sentence about what stays:
@@ -532,10 +578,13 @@ one address, a renewal can put the `Connect` and its later streams on connection
 streams are refused until the `Connect` begins anew. Beginning the `Connect` anew on the new connection once no stream is
 open would cure it; it isn't built yet. A renewed certificate that is
 due again at once means that the machine's clock is off, fast by hours or slow by more than the 5 minutes that the gateway
-dates a certificate back; the worker says so once and asks again only after an hour.
+dates a certificate back, or that the gateway's clock was ahead when it signed; the worker says so once and asks again
+only after an hour. If it was the gateway's, the worker can be without new streams for up to that hour once the gateway's
+clock is right again, as the gateway then refuses a certificate that begins in its future.
 What only a person can undo it says once, with what to do: that it was withdrawn (taking it back isn't built yet), that it
 is gone for good, or that the gateway has refused its certificate for 5 minutes, as after the workspace's CA was replaced
-(enrol again); a gateway whose database is away refuses in the same way for a while, and a `Connect` let in forgets it.
+(enrol again); a gateway whose database is away refuses in the same way for a while, and a `Connect` let in or a
+renewal forgets it.
 
 There are two ways in, and each protects somebody else:
 
@@ -543,8 +592,8 @@ There are two ways in, and each protects somebody else:
   the key's fingerprint and says that it is local and for which machine; the step-up names that machine. The command hands
   the token to the container without showing it. Only that key can use it, so a token that leaks is worth nothing, and the
   worker is active at once with no code to compare: the command holds both ends. A code is left out because it would protect
-  nobody. The token works once, the list of workers shows from where it registered, and if the start fails the command
-  withdraws the token. A setup that was interrupted finds the key when it runs again and goes on with the same worker.
+  nobody. The token works once, the list of workers shows from where it registered, and if the start fails the token is
+  not withdrawn: it ends after ten minutes, and only that key can use it. A setup that was interrupted finds the key when it runs again and goes on with the same worker.
 - **On another machine** the token is shown to paste there. The worker shows a short code, and a person with the right
   types it on the page and confirms with a step-up; the approval is of that code, so a worker that came with another token
   meanwhile isn't approved. The page never shows the code, as for a broker, because people confirm two codes without

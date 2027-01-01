@@ -683,6 +683,8 @@ type OpDef struct {
 	LongRead bool `json:"-"`
 	// Scopes are the op's (manifest scopes), for SlotUse. Not part of the op's API form.
 	Scopes []string `json:"-"`
+	// TiedHistory is manifest.TiedHistory of the op: set for a long read that the service ties to the app behind the connection.
+	TiedHistory bool `json:"-"`
 	// Keep and Unkeep (pkg/manifest keep.go; gateway/internal/keeper): after a successful call the pipeline records the
 	// item Keep names in the call's output, for the keeper to renew; Unkeep is the renew op whose item the call ends,
 	// named by the input field UnkeepField; UnkeepMatch are the input fields whose values must equal the item's

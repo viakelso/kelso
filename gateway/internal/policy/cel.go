@@ -261,6 +261,8 @@ type celProgram struct {
 	src   string
 	prg   cel.Program
 	roles bool // it reads principal.roles
+	// byRole: for an agent of the workspace it is never true, because of the roles alone.
+	byRole bool
 }
 
 var errWhenNotBool = errors.New("when must be a boolean expression")
@@ -305,7 +307,8 @@ func compileWhen(src string, restrictive, exactOps bool, targetCheck targetCheck
 	if err != nil {
 		return nil, err
 	}
-	return &celProgram{src: src, prg: prg, roles: readsRoles(a.NativeRep().Expr())}, nil
+	root := a.NativeRep().Expr()
+	return &celProgram{src: src, prg: prg, roles: readsRoles(root), byRole: mayBe(root, true, true) && !mayBe(root, true, false)}, nil
 }
 
 // targetCheck checks the values of one matchesTarget call; see compileWhen.

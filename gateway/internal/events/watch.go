@@ -167,6 +167,16 @@ func userSelf(p core.Principal) bool {
 	return p.Kind == ids.KindUser && p.ID == p.Root() && p.App == "" && p.WebSession != ""
 }
 
+// looksAfter reports whether p lets the watches of the agent with this root go on after its new key: its person, or for an agent of the
+// workspace whoever may give it that key, an owner or admin. Both in their own web session.
+func looksAfter(p core.Principal, root string) bool {
+	if !userSelf(p) {
+		return false
+	}
+	return root == string(p.ID) ||
+		core.PrincipalID(root).Kind() == ids.KindAgent && p.HasScope(core.ScopeAdminUsers) && p.HasScope(core.ScopeAdminConnections)
+}
+
 func notFound() error { return kelso.New(problem.NotFound, "watch") }
 
 // mayControl checks that p may pause or delete a watch: events:watch, as for owning one, or an admin's
@@ -179,14 +189,14 @@ func mayControl(p core.Principal) error {
 	return core.MissingScope(p, core.ScopeEventsWatch)
 }
 
-// mayOwn checks that p may own watches: the events:watch scope, and a chain rooted at a user (a source has one user
-// root, checked against the connection ceiling's root principals).
+// mayOwn checks that p may own watches: the events:watch scope, and a chain that starts at a person or at an agent of the workspace (a
+// source has one such root, checked against the connection ceiling's root principals).
 func mayOwn(p core.Principal) error {
 	if !p.HasScope(core.ScopeEventsWatch) {
 		return core.MissingScope(p, core.ScopeEventsWatch)
 	}
-	if !strings.HasPrefix(string(p.Root()), "usr_") || p.Workspace == "" {
-		return kelso.New(problem.WatchNotAllowed, "a watch belongs to a chain rooted at a user")
+	if p.Of() == "" || p.Workspace == "" {
+		return kelso.New(problem.WatchNotAllowed, "a watch belongs to a chain that starts at a person or an agent of the workspace")
 	}
 	return nil
 }
@@ -720,7 +730,7 @@ func (s *Watches) source(ctx context.Context, q *store.Queries, p core.Principal
 	if err != nil {
 		return core.Source{}, err
 	}
-	req := core.SourceRequest{Connection: pl.con.ID, Kind: pl.kind.Name, Args: pl.argsCBOR, Root: core.UserID(p.Root()),
+	req := core.SourceRequest{Connection: pl.con.ID, Kind: pl.kind.Name, Args: pl.argsCBOR, Root: p.Root(),
 		Consumer: core.AppID(p.App), WithoutAgent: p.Use() == core.UseWithoutAgent, Shared: !pl.ownUse, CapS: pl.capS, MinS: minS, MaxS: maxS}
 	on := "" // the source that self reads by now
 	if self != "" {
@@ -1252,7 +1262,7 @@ func (s *Watches) notify(ctx context.Context, wsp core.WorkspaceID, row store.Wa
 }
 
 // errByReset: whoever had the agent's old key may have made the watch, and the agent can't tell.
-var errByReset = kelso.New(problem.Conflict, "this watch is from before the agent's new key, so only its person can let it go on; "+
+var errByReset = kelso.New(problem.Conflict, "this watch is from before the agent's new key, so only its person can let it go on, or an owner or admin if it is the workspace's; "+
 	"the agent can delete it and make a new one")
 
 func afterReset(ctx context.Context, q *store.Queries, row store.Watch) error {
@@ -1278,8 +1288,8 @@ var (
 		"let the agent make a new one")
 )
 
-// heir is the access that goes on with a watch from before a reset once the person p says so in their web session: one of the same
-// agent, with its new key, that reaches the connection. nil: the watch isn't such a one, or p isn't its person.
+// heir is the access that goes on with a watch from before a reset once whoever looks after the agent says so in their web session: one
+// of the same agent, with its new key, that reaches the connection. nil: the watch isn't such a one, or p doesn't look after it.
 func (s *Watches) heir(ctx context.Context, p core.Principal, id core.WatchID) (*core.Principal, error) {
 	if !userSelf(p) {
 		return nil, nil
@@ -1289,7 +1299,7 @@ func (s *Watches) heir(ctx context.Context, p core.Principal, id core.WatchID) (
 	var fams []store.ListAgentAccessFamiliesRow
 	before := false
 	if err := s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) (err error) {
-		if row, err = s.load(ctx, q, p, id, true, false); err != nil || row.RootPrincipalID != string(p.ID) {
+		if row, err = s.load(ctx, q, p, id, true, false); err != nil || !looksAfter(p, row.RootPrincipalID) {
 			return err
 		}
 		if before, err = q.WatchFromBeforeAReset(ctx, row.WorkspaceID, row.ID); err != nil || !before {

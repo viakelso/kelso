@@ -177,6 +177,14 @@ const (
 	ConnectSessionStateStarted            ConnectSessionState = "started"
 )
 
+// Defines values for ConnectionAbilityApp.
+const (
+	ConnectionAbilityAppOther   ConnectionAbilityApp = "other"
+	ConnectionAbilityAppOwn     ConnectionAbilityApp = "own"
+	ConnectionAbilityAppProduct ConnectionAbilityApp = "product"
+	ConnectionAbilityAppShared  ConnectionAbilityApp = "shared"
+)
+
 // Defines values for ConnectionHealthFixAction.
 const (
 	ConnectionHealthFixActionAddCredential    ConnectionHealthFixAction = "add_credential"
@@ -1011,6 +1019,9 @@ type ConnectSessionNewState string
 // are final and never change. x-kelso-transitions lists the states that may follow each.
 type ConnectSessionState string
 
+// ConnectionAbilityApp Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+type ConnectionAbilityApp string
+
 // ConnectionHealthFixAction reauth (sign in to the service again), repaste (seal a new token), add_credential (the slot is empty), policy_rule (a rule must allow the op: see the policy), broker_online (start or reconnect the broker), adopt, enable and widen_ceiling (on the broker host), wait (a rate limit; retry after its time), check_now (probe the credential), loosen_watches (accept a looser latency on some watches, or remove some, on any of the connections sharing the poll budget), workspace_setting (connect the account as the person's own connection, or allow shared person accounts in the workspace settings), none (nothing the owner can change).
 type ConnectionHealthFixAction string
 
@@ -1095,6 +1106,15 @@ type FileContentClass string
 type FileRef struct {
 	Args JSONObject `json:"args"`
 	Op   string     `json:"op"`
+}
+
+// GatewayInstall How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it.
+type GatewayInstall struct {
+	// Compose kelso-gateway and kelso-broker are only in containers on the gateway's host; the install folder has a script of each name.
+	Compose bool `json:"compose"`
+
+	// PrivateCa No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one.
+	PrivateCa bool `json:"private_ca"`
 }
 
 // HeldMailMessage defines model for HeldMailMessage.

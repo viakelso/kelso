@@ -67,6 +67,10 @@ type harness struct {
 	// clock, when set by fakeClock, is the CLI's time: its sleeps advance it instead of returning at once, so a poll
 	// that never ends runs into its deadline at once instead of hanging the test.
 	clock *fakeClock
+	// machine, when set, is the machine that `kelso browser` works on.
+	machine machine
+	// envs are more variables of the environment.
+	envs map[string]string
 }
 
 // fakeClock is a time that moves only when the CLI sleeps.
@@ -100,7 +104,11 @@ func newHarness(t *testing.T) *harness {
 }
 
 func (h *harness) env() map[string]string {
-	return map[string]string{"KELSO_CONFIG_DIR": h.dir, "KELSO_KEYSTORE": "file"}
+	env := map[string]string{"KELSO_CONFIG_DIR": h.dir, "KELSO_KEYSTORE": "file"}
+	for k, v := range h.envs {
+		env[k] = v
+	}
+	return env
 }
 
 func (h *harness) runIn(stdin string, args ...string) result {
@@ -128,6 +136,7 @@ func (h *harness) runIn(stdin string, args ...string) result {
 		HTTPClient: h.httpClient(),
 		Sleep:      sleep,
 		Now:        now,
+		machine:    h.machine,
 		OpenURL: func(u string) error {
 			mu.Lock()
 			opened = append(opened, u)
@@ -467,18 +476,13 @@ func TestTablesOnATerminalHaveNoEscapes(t *testing.T) {
 func approval(id, summary string) *gen.Approval {
 	label := "github-org"
 	yes := true
-	return &gen.Approval{
+	a := &gen.Approval{
 		Id: id, Call: "call_1", Connection: "con_aaaaaaaaaaaaaaaaaaaaaaaaaa", ConnectionLabel: &label, Op: "github.pull.merge@1",
 		Tier: gen.ApprovalTierOp, Effects: []string{"write"}, Summary: summary, Status: gen.ApprovalStatusPending,
 		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour), CanDecide: &yes, CanDecideWithPasskey: &yes,
-		Requester: struct {
-			ActingUser *gen.ActingUser `json:"acting_user,omitempty"`
-			App        *string         `json:"app,omitempty"`
-			Chain      []string        `json:"chain"`
-			Leaf       string          `json:"leaf"`
-			Root       string          `json:"root"`
-		}{Chain: []string{"usr_a", "agt_b"}, Leaf: "agt_b", Root: "usr_a"},
 	}
+	a.Requester.Chain, a.Requester.Leaf, a.Requester.Root = []string{"usr_a", "agt_b"}, "agt_b", "usr_a"
+	return a
 }
 
 // shellWords splits an example like a shell would (quotes, no expansion), up to a redirection.

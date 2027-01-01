@@ -235,8 +235,8 @@ func planChoice(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, a *s
 		return pl, kelso.Wrap(problem.Internal, err, "")
 	}
 	for _, con := range out {
-		if _, ok := pl.given[con]; ok {
-			pl.lines = append(pl.lines, "It can't use this one yet, whose list of who may use it doesn't name it: "+names[con])
+		if _, ok := pl.given[con.ID]; ok || c.EveryShared {
+			pl.lines = append(pl.lines, "It can't use this one yet, whose list of who may use it doesn't name it: "+con.Label+" ("+con.Connector+", "+con.ID+")")
 		}
 	}
 	return pl, nil
@@ -262,7 +262,7 @@ func resetLines(a store.Agent, lives bool) []string {
 		return []string{ofWorkspaceLine(a), "Its access has ended. It gets a new one with the same rights, which ends by the same rules, counted from now",
 			"Stays: its connections, for whoever enters the code on its machine within 10 minutes"}
 	}
-	return []string{ofWorkspaceLine(a), "Stops at once: its key and logins, what it is doing, and what waits for an approval",
+	return []string{ofWorkspaceLine(a), "Stops at once: its key and logins, what it is doing, what waits for an approval, and its watches",
 		"Stays: its connections, its limits and its end, for whoever enters the code on its machine within 10 minutes"}
 }
 
@@ -328,9 +328,17 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
+	kept, err := q.AgentKeptItems(ctx, string(wsp))
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	drafts := map[string]int{}
+	for _, k := range kept {
+		drafts[k.AgentID] = int(k.Kept)
+	}
 	out := make([]core.WorkspaceAgent, 0, len(agents))
 	for _, a := range agents {
-		v := core.WorkspaceAgent{Responsible: core.UserID(deref(a.Responsible)), EveryShared: a.EveryShared, SignedInDevice: core.SignedInDevice{
+		v := core.WorkspaceAgent{Responsible: core.UserID(deref(a.Responsible)), EveryShared: a.EveryShared, Drafts: drafts[a.ID], SignedInDevice: core.SignedInDevice{
 			ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}}
 		for _, g := range given {
 			if g.AgentID == a.ID {
@@ -342,7 +350,7 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
 		for _, con := range without {
-			v.LeftOut = append(v.LeftOut, core.ConnectionID(con))
+			v.LeftOut = append(v.LeftOut, core.GivenConnection{ID: core.ConnectionID(con.ID), Label: con.Label, Connector: con.Connector})
 		}
 		fams, err := q.ListLiveTokenFamiliesByRoot(ctx, string(wsp), &a.ID)
 		if err != nil {
@@ -387,8 +395,6 @@ func (s *Service) CreateWorkspaceAgent(ctx context.Context, p core.Principal, re
 	switch {
 	case l.scopes == nil:
 		l.scopes = slices.Clone(agentDefaultScopes)
-	case slices.Contains(l.scopes, core.ScopeEventsWatch), slices.Contains(l.scopes, core.ScopeEventsRead):
-		return out, kelso.New(problem.InsufficientScope, "scopes"+core.NoEventsForWorkspaceAgents)
 	case !subsetScopes(l.scopes, WorkspaceAgentScopes):
 		return out, kelso.New(problem.InsufficientScope, "scopes beyond what an agent of the workspace may have")
 	}

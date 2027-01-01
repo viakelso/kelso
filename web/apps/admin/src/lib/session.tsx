@@ -9,6 +9,8 @@
 import { Api, ApiError, Client, dpop, keystore, type Schemas, webauthn } from "@kelso/sdk-ts";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import { usePoll } from "./use-async";
+
 /** The idle timeout when the gateway names none (its default, 05 Lifetimes). */
 export const defaultIdleMs = 2 * 60 * 60 * 1000;
 
@@ -37,9 +39,10 @@ export class Core {
   private async newKey() {
     this.key = await dpop.createDPoPKey();
   }
-  /** keep stores the key a sign-in just bound, so a reload continues the session. */
-  private async keep(me: Me): Promise<Me> {
+  /** A failed metadata read must not undo a successful sign-in or spend an enrol code again. */
+  private async keep(signedIn: Me): Promise<Me> {
     if (this.key) await this.store.save(this.key);
+    const me = await this.api.getMe().catch(() => signedIn);
     this.workspace = me.workspace;
     return me;
   }
@@ -190,6 +193,9 @@ export function useSession(): Session {
   return s;
 }
 
+/** useInstall is how the gateway is installed; undefined while nobody is signed in, and outside a session. */
+export const useInstall = (): Schemas["GatewayInstall"] | undefined => useContext(Ctx)?.me?.install;
+
 function channel(): BroadcastChannel | undefined {
   try {
     return typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(channelName);
@@ -215,6 +221,13 @@ export function SessionProvider({
   const [restoring, setRestoring] = useState(true);
   const [signOutUnconfirmed, setSignOutUnconfirmed] = useState(false);
   const bc = useRef<BroadcastChannel | undefined>(undefined);
+
+  usePoll(() => {
+    if (me && !me.install) void core.api.background.getMe().then(
+      (full) => setMe((now) => now === me ? full : now),
+      () => undefined,
+    );
+  }, 5000);
 
   // At load: continue the session the stored key is bound to, if the gateway still has it.
   useEffect(() => {

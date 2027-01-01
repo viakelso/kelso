@@ -21,8 +21,8 @@ import { allUsers, isManager, TeamTabs } from "./users";
 type Agent = Schemas["WorkspaceAgent"];
 type Choice = { every: boolean; ids: string[]; readOnly: string[] };
 
-/** What such an agent may hold: nothing that decides or administers, and for now no watches. */
-const scopeChoices = [...defaultScopes, "http:raw", "graphql:raw", "content:release"];
+/** What such an agent may hold: nothing that decides or administers. */
+const scopeChoices = [...defaultScopes, "http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 const none: Choice = { every: false, ids: [], readOnly: [] };
 
 /** bodyOf is a choice as the API takes it. A limit counts only for a connection that is chosen. */
@@ -141,7 +141,7 @@ export function WorkspaceAgents() {
 
 const reachOf = (a: Agent) =>
   a.every_shared
-    ? "every shared one, also those made later"
+    ? `every shared one, also those made later${a.left_out?.length ? `, but not ${a.left_out.map((c) => c.label).join(", ")}: their list of who may use them doesn't name it` : ""}`
     : a.connections.map((c) => `${c.label}${c.may ? (c.may.length === 1 ? " (read only)" : " (limited)") : ""}${c.usable ? "" : " (not usable now)"}`).join(", ") || "none: it reaches no connection";
 
 function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: string | undefined; shared: Schemas["Connection"][]; onDone: () => void }) {
@@ -268,7 +268,8 @@ function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: stri
           </div>
         </div>
       </Dialog>
-      <Dialog open={open === "end"} onClose={close} title={`End ${a.name}?`} description="It ends for good: the agent, its logins and helpers, and what waits for an approval. Nothing brings it back.">
+      <Dialog open={open === "end"} onClose={close} title={`End ${a.name}?`} description="It ends for good: the agent, its logins and helpers, its watches and subscriptions, and what waits for an approval. Nothing brings it back.">
+        {a.drafts ? <p className="text-sm" data-testid="agent-drafts">{a.drafts === 1 ? "A draft that it made stays" : `${a.drafts} drafts that it made stay`}: kelso goes on keeping {a.drafts === 1 ? "it" : "them"} until somebody sends or deletes {a.drafts === 1 ? "it" : "them"}.</p> : null}
         <ErrorAlert error={end.error} />
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" onClick={close}>
@@ -391,7 +392,7 @@ function Make({ shared, error, onMade }: { shared: Schemas["Connection"][] | und
                 </span>
               </label>
             ))}
-            <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call. Where it asks, those whom the rule names decide; such an agent has no person of its own to ask. It can decide and administer nothing, and has no watches yet.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call. Where it asks, those whom the rule names decide; such an agent has no person of its own to ask. It can decide and administer nothing.</p>
           </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Its login ends" htmlFor="workspace-agent-end" hint="An access that isn't used for the set time ends; a new key brings it back. An owner or admin can end the agent at any time.">

@@ -3540,7 +3540,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/watches/{watch}/pause (the `PauseWatch` operationId).
 	PauseWatch(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResumeWatch Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+	// ResumeWatch Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes).
 	//
 	// Corresponds with POST /v1/watches/{watch}/resume (the `ResumeWatch` operationId).
 	ResumeWatch(ctx context.Context, watch WatchPath, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8095,7 +8095,7 @@ func (c *ClientWithResponses) DeleteWatchWithResponse(ctx context.Context, watch
 	return ParseDeleteWatchResponse(rsp)
 }
 
-// ResumeWatchWithResponse Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes).
+// ResumeWatchWithResponse Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes).
 //
 // Returns a wrapper object for the known response body format(s).
 //

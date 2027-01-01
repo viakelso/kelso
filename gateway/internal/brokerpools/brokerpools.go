@@ -429,7 +429,8 @@ func (r *Records) Want(ctx context.Context, wsp core.WorkspaceID, pool core.Brok
 
 // replaceable reports whether the workspace may get another store in place of st.
 func replaceable(ctx context.Context, q *identitydb.Queries, st Store, app string) (bool, error) {
-	pools, err := q.PoolGet(ctx, st.PoolID)
+	// The store is locked first. Its pool cannot reconnect before the confirmation is copied to the former-store record.
+	pools, err := q.PoolReadLock(ctx, st.PoolID)
 	if err != nil {
 		return false, err
 	}
@@ -456,9 +457,29 @@ func (r *Records) Former(ctx context.Context, wsp core.WorkspaceID, enrolment st
 	return f, nil
 }
 
-// FormerGone notes that nothing is left of a former store.
-func (r *Records) FormerGone(ctx context.Context, wsp core.WorkspaceID, enrolment string) error {
-	return r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error { return q.FormerPoolStoreGone(ctx, enrolment) })
+// FormerGone notes that nothing is left of a former store. epoch is that of the connection at which its pool said it.
+func (r *Records) FormerGone(ctx context.Context, wsp core.WorkspaceID, enrolment string, epoch int64) error {
+	return r.changeFormer(ctx, wsp, enrolment, epoch, func(q *identitydb.Queries) error { return q.FormerPoolStoreGone(ctx, enrolment, epoch) })
+}
+
+// FormerBack notes that a former store is there, although its pool called it gone before. epoch is as for FormerGone.
+func (r *Records) FormerBack(ctx context.Context, wsp core.WorkspaceID, enrolment string, epoch int64) error {
+	return r.changeFormer(ctx, wsp, enrolment, epoch, func(q *identitydb.Queries) error { return q.FormerPoolStoreBack(ctx, enrolment, epoch) })
+}
+
+func (r *Records) changeFormer(ctx context.Context, wsp core.WorkspaceID, enrolment string, epoch int64, change func(*identitydb.Queries) error) error {
+	return r.db.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		stores, err := q.FormerPoolStoreLock(ctx, enrolment)
+		if err != nil || len(stores) != 1 || stores[0].WorkspaceID != string(wsp) {
+			return err
+		}
+		// As for a present store, lock the store before its pool and keep the epoch unchanged through the update.
+		pools, err := q.PoolReadLock(ctx, stores[0].PoolID)
+		if err != nil || len(pools) != 1 || pools[0].Status != Active || pools[0].Epoch != epoch {
+			return err
+		}
+		return change(q)
+	})
 }
 
 // Offer is what a pool offers as a workspace's store.

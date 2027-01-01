@@ -4275,12 +4275,17 @@ type SlotConsents struct {
 	Pasted       bool                   `protobuf:"varint,4,opt,name=pasted,proto3" json:"pasted,omitempty"`         // somebody entered the credential: no sign-in made it
 	// Who uses the connection: "named" (whom the grant names), "sole" (a managed workspace's one consumer, whoever is named) or
 	// "unknown" (one that the host's list doesn't name). The gateway takes a value it doesn't know as "unknown".
-	Caller        string         `protobuf:"bytes,5,opt,name=caller,proto3" json:"caller,omitempty"`
-	Scopes        []string       `protobuf:"bytes,6,rep,name=scopes,proto3" json:"scopes,omitempty"`                      // all of the credential's, as the service named them
-	NoScopes      bool           `protobuf:"varint,7,opt,name=no_scopes,json=noScopes,proto3" json:"no_scopes,omitempty"` // tells none from not known
-	Consents      []*SlotConsent `protobuf:"bytes,8,rep,name=consents,proto3" json:"consents,omitempty"`
-	Standalone    bool           `protobuf:"varint,9,opt,name=standalone,proto3" json:"standalone,omitempty"` // StateReport.install_mode as it was for this
-	Occupied      bool           `protobuf:"varint,10,opt,name=occupied,proto3" json:"occupied,omitempty"`    // the slot holds a credential, so an MCP action that can use several goes no further
+	Caller     string         `protobuf:"bytes,5,opt,name=caller,proto3" json:"caller,omitempty"`
+	Scopes     []string       `protobuf:"bytes,6,rep,name=scopes,proto3" json:"scopes,omitempty"`                      // all of the credential's, as the service named them
+	NoScopes   bool           `protobuf:"varint,7,opt,name=no_scopes,json=noScopes,proto3" json:"no_scopes,omitempty"` // tells none from not known
+	Consents   []*SlotConsent `protobuf:"bytes,8,rep,name=consents,proto3" json:"consents,omitempty"`
+	Standalone bool           `protobuf:"varint,9,opt,name=standalone,proto3" json:"standalone,omitempty"` // StateReport.install_mode as it was for this
+	Occupied   bool           `protobuf:"varint,10,opt,name=occupied,proto3" json:"occupied,omitempty"`    // the slot holds a credential, so an MCP action that can use several goes no further
+	// Whose OAuth app made the credential: "own" (the workspace's), "shared" (the host's), "product" (that of the managed
+	// workspace's one consumer) or "other" (another product's). Empty: not known, as for a pasted token, or a broker from before
+	// this field. The gateway takes a value it doesn't know as not known.
+	App           string `protobuf:"bytes,11,opt,name=app,proto3" json:"app,omitempty"`
+	OwnHistories  bool   `protobuf:"varint,12,opt,name=own_histories,json=ownHistories,proto3" json:"own_histories,omitempty"` // the host opened long reads at this service to the organisations' own apps
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4381,6 +4386,20 @@ func (x *SlotConsents) GetStandalone() bool {
 func (x *SlotConsents) GetOccupied() bool {
 	if x != nil {
 		return x.Occupied
+	}
+	return false
+}
+
+func (x *SlotConsents) GetApp() string {
+	if x != nil {
+		return x.App
+	}
+	return ""
+}
+
+func (x *SlotConsents) GetOwnHistories() bool {
+	if x != nil {
+		return x.OwnHistories
 	}
 	return false
 }
@@ -5776,7 +5795,7 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	" \x01(\v2\x1e.kelso.broker.v1.ConsentReportR\bconsents\"\\\n" +
 	"\rConsentReport\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x123\n" +
-	"\x05slots\x18\x02 \x03(\v2\x1d.kelso.broker.v1.SlotConsentsR\x05slots\"\xc2\x02\n" +
+	"\x05slots\x18\x02 \x03(\v2\x1d.kelso.broker.v1.SlotConsentsR\x05slots\"\xf9\x02\n" +
 	"\fSlotConsents\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x12\n" +
 	"\x04slot\x18\x02 \x01(\tR\x04slot\x12\x1e\n" +
@@ -5792,7 +5811,9 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"standalone\x18\t \x01(\bR\n" +
 	"standalone\x12\x1a\n" +
 	"\boccupied\x18\n" +
-	" \x01(\bR\boccupied\"\xc0\x01\n" +
+	" \x01(\bR\boccupied\x12\x10\n" +
+	"\x03app\x18\v \x01(\tR\x03app\x12#\n" +
+	"\rown_histories\x18\f \x01(\bR\fownHistories\"\xc0\x01\n" +
 	"\vSlotConsent\x12\x1c\n" +
 	"\tworkspace\x18\x01 \x01(\bR\tworkspace\x12\x12\n" +
 	"\x04sole\x18\x02 \x01(\bR\x04sole\x12\x12\n" +

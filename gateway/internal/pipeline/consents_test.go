@@ -93,6 +93,30 @@ func TestAWorkspaceAgentsCallNeedsTheWorkspacesConsent(t *testing.T) {
 	}
 }
 
+// A long read that the service ties to the app is refused like that too where the host hasn't opened it, and runs where somebody
+// uses their own app on their own installation: no approval and no request is spent on it.
+func TestATiedHistoryIsntHeldWhereItIsClosed(t *testing.T) {
+	for mode, want := range map[appuse.Mode]appuse.Reason{appuse.Hosted: appuse.OwnAppNotEnabled, appuse.Standalone: appuse.Permitted} {
+		w := newWorldWith(t, nil, func(m *manifest.Manifest) {
+			m.TiedUses = []string{manifest.UseHistory}
+		})
+		w.consents = consents.Known{w.conn.Ref.ID: {"default": {Mode: mode, Occupied: true, Caller: appuse.CallerNamed, App: appuse.OwnApp,
+			Entries: []appuse.SlotEntry{{Workspace: true}}}}}
+		w.policy.Func = func(d core.Descriptor, dc core.DecisionContext) core.Decision {
+			return core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"ask"}}
+		}
+		_, err := w.call("github.repo.activity.list", map[string]any{"owner": "acme", "name": "api", "since": "2026-01-01T00:00:00Z"})
+		got := consents.Withheld(err)
+		if want == appuse.Permitted && got != nil || want != appuse.Permitted && (got == nil || got.Reason != string(want) || len(w.router.Requests) != 0) {
+			t.Errorf("%s: %v after %d requests, want %q", mode, err, len(w.router.Requests), want)
+		}
+		held, _, err := w.approvals.List(t.Context(), w.principal(), core.ApprovalFilter{})
+		if err != nil || (len(held) == 1) != (want == appuse.Permitted) {
+			t.Errorf("%s: held %d, %v", mode, len(held), err)
+		}
+	}
+}
+
 // agreed says for whom people agreed to the connection's own credential, in place of what was said before.
 func (w *world) agreed(entries ...appuse.SlotEntry) {
 	w.consents = consents.Known{w.conn.Ref.ID: {"default": {Mode: appuse.Hosted, Occupied: true, Caller: appuse.CallerNamed, Entries: entries}}}

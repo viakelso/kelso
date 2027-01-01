@@ -1643,6 +1643,30 @@ func (e ConnectionScope) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionAbilityApp.
+const (
+	ConnectionAbilityAppOther   ConnectionAbilityApp = "other"
+	ConnectionAbilityAppOwn     ConnectionAbilityApp = "own"
+	ConnectionAbilityAppProduct ConnectionAbilityApp = "product"
+	ConnectionAbilityAppShared  ConnectionAbilityApp = "shared"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionAbilityApp enum.
+func (e ConnectionAbilityApp) Valid() bool {
+	switch e {
+	case ConnectionAbilityAppOther:
+		return true
+	case ConnectionAbilityAppOwn:
+		return true
+	case ConnectionAbilityAppProduct:
+		return true
+	case ConnectionAbilityAppShared:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectionAdoptScope.
 const (
 	ConnectionAdoptScopePersonal ConnectionAdoptScope = "personal"
@@ -3151,16 +3175,16 @@ func (e ManagedConnectorNotOffered) Valid() bool {
 
 // Defines values for ManagedConnectorOauthApp.
 const (
-	Host ManagedConnectorOauthApp = "host"
-	Own  ManagedConnectorOauthApp = "own"
+	ManagedConnectorOauthAppHost ManagedConnectorOauthApp = "host"
+	ManagedConnectorOauthAppOwn  ManagedConnectorOauthApp = "own"
 )
 
 // Valid indicates whether the value is a known member of the ManagedConnectorOauthApp enum.
 func (e ManagedConnectorOauthApp) Valid() bool {
 	switch e {
-	case Host:
+	case ManagedConnectorOauthAppHost:
 		return true
-	case Own:
+	case ManagedConnectorOauthAppOwn:
 		return true
 	default:
 		return false
@@ -5370,10 +5394,19 @@ type Approval struct {
 		ActingUser *ActingUser `json:"acting_user,omitempty"`
 
 		// App The registered app the request came through (its id), if any (ADR-0031).
-		App   *string  `json:"app,omitempty"`
-		Chain []string `json:"chain"`
-		Leaf  string   `json:"leaf"`
-		Root  string   `json:"root"`
+		App *string `json:"app,omitempty"`
+
+		// AppName See leaf_name.
+		AppName *string  `json:"app_name,omitempty"`
+		Chain   []string `json:"chain"`
+		Leaf    string   `json:"leaf"`
+
+		// LeafName The name that leaf is registered with, as root_name and app_name are root's and app's. A device or an agent was named by whoever registered it, so a name says who is meant and proves nothing: show the id too. Display-escaped. Only for a person (a web session or one of their devices); absent when there is none.
+		LeafName *string `json:"leaf_name,omitempty"`
+		Root     string  `json:"root"`
+
+		// RootName See leaf_name.
+		RootName *string `json:"root_name,omitempty"`
 	} `json:"requester"`
 
 	// ResultCode Once the approved call ran: the error code of a failed or unknown execution (broker_refused, forbidden, file_too_large, …); absent when it executed.
@@ -5869,6 +5902,9 @@ type BrowserHost struct {
 
 	// Id "brh_" and a random part.
 	Id string `json:"id"`
+
+	// LastConnection The number of the last worker link accepted by the gateway, or zero when none is recorded. Increases only on acceptance, not on pause or withdrawal. A larger value than before a start proves a new acceptance; it does not promise that the link is still open.
+	LastConnection int64 `json:"last_connection"`
 
 	// Machine The machine that the local token of its last registration named.
 	Machine *string `json:"machine,omitempty"`
@@ -6793,6 +6829,9 @@ type ConnectedAppPage struct {
 
 // Connection defines model for Connection.
 type Connection struct {
+	// Abilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+	Abilities *ConnectionAbilities `json:"abilities,omitempty"`
+
 	// AccountAdmin Chat actors: the identity probe found the account to be the service's administrator (a Mattermost system admin), whose token reads and can change everything on the server. A warning only: nothing is refused.
 	AccountAdmin *bool `json:"account_admin,omitempty"`
 
@@ -6920,6 +6959,36 @@ type ConnectionOrigin string
 
 // ConnectionScope defines model for Connection.Scope.
 type ConnectionScope string
+
+// ConnectionAbilities On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use.
+type ConnectionAbilities struct {
+	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
+	History *ConnectionAbility `json:"history,omitempty"`
+}
+
+// ConnectionAbility history: reading everything from a date on in one go. Ordinary reads don't depend on it.
+type ConnectionAbility struct {
+	// App Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+	App *ConnectionAbilityApp `json:"app,omitempty"`
+
+	// Detail The same as a sentence that says who can change it.
+	Detail *string `json:"detail,omitempty"`
+
+	// Needed The scopes of which the sign-in needs one.
+	Needed *[]string `json:"needed,omitempty"`
+
+	// Permitted It may be done for whoever asks. An operation that isn't possible and permitted isn't listed.
+	Permitted bool `json:"permitted"`
+
+	// Possible The connector can do it with this account and sign-in.
+	Possible bool `json:"possible"`
+
+	// Reason Why not, when one of both is false. not_supported, the connector can't or not with this kind of account. missing_scope, the sign-in lacks a scope, and needed names it. person_token_shared, as on the connection. Any other is the reason of use_not_permitted, with which a call would be refused. broker_state_unknown means the broker has not reported app-use state or could not read it; app_not_verified means the credential's app is unknown. Others may be added.
+	Reason *string `json:"reason,omitempty"`
+}
+
+// ConnectionAbilityApp Whose OAuth app the account was connected with: the workspace's own, one that whoever runs kelso shares between workspaces, that of the product that manages the workspace, or another product's. Absent when it isn't known.
+type ConnectionAbilityApp string
 
 // ConnectionAdopt defines model for ConnectionAdopt.
 type ConnectionAdopt struct {
@@ -7874,6 +7943,15 @@ type FollowBundle struct {
 	Version int32 `json:"version"`
 }
 
+// GatewayInstall How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it.
+type GatewayInstall struct {
+	// Compose kelso-gateway and kelso-broker are only in containers on the gateway's host; the install folder has a script of each name.
+	Compose bool `json:"compose"`
+
+	// PrivateCa No public authority vouches for the certificate the gateway serves here, so a CLI needs --tls-binding-only with the gateway identity. False too when a proxy serves the certificate: the gateway doesn't see that one.
+	PrivateCa bool `json:"private_ca"`
+}
+
 // GivenConnection defines model for GivenConnection.
 type GivenConnection struct {
 	Connector string `json:"connector"`
@@ -8767,8 +8845,11 @@ type Me struct {
 	// EndingSoon The caller's accesses whose end is near: their devices, agents and apps, the nearest end first. Only for the person themselves (a web session or one of their devices), never for an agent or an app. Absent when there is none.
 	EndingSoon *[]EndingAccess `json:"ending_soon,omitempty"`
 	Handle     *string         `json:"handle,omitempty"`
-	Kind       MeKind          `json:"kind"`
-	Level      Level           `json:"level"`
+
+	// Install How this gateway is installed, so that a page gives its commands in the form that works there. Only a web session learns it.
+	Install *GatewayInstall `json:"install,omitempty"`
+	Kind    MeKind          `json:"kind"`
+	Level   Level           `json:"level"`
 
 	// PasskeyNeeded The caller confirms with a passkey and has none yet (ADR-0027 §1): the web admin asks them to add one
 	// right after they sign in, with an enrol code (a sign-in alone never adds a passkey). Absent when false.
@@ -10715,12 +10796,18 @@ type WorkspaceAgent struct {
 	// Connections What it was given by name; empty with every_shared.
 	Connections []GivenConnection `json:"connections"`
 	CreatedAt   Time              `json:"created_at"`
-	EveryShared bool              `json:"every_shared"`
-	Id          string            `json:"id"`
+
+	// Drafts How many drafts that it made kelso keeps at a service. They stay when it ends, until somebody sends or deletes them. Absent when none.
+	Drafts      *int   `json:"drafts,omitempty"`
+	EveryShared bool   `json:"every_shared"`
+	Id          string `json:"id"`
 
 	// LastAddress The address of its last token refresh. Display-escaped.
 	LastAddress *string `json:"last_address,omitempty"`
 	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
+
+	// LeftOut With every_shared, the shared connections that it can't use, because their list of members doesn't name it. Absent when none.
+	LeftOut *[]GivenConnection `json:"left_out,omitempty"`
 
 	// Name Display-escaped.
 	Name string `json:"name"`
@@ -10743,7 +10830,7 @@ type WorkspaceAgentChoice struct {
 	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
 	EveryShared *bool `json:"every_shared,omitempty"`
 
-	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. Refused with every_shared.
 	May *ConnectionRights `json:"may,omitempty"`
 }
 
@@ -10758,7 +10845,7 @@ type WorkspaceAgentCreate struct {
 	// Jkt RFC 7638 thumbprint of the agent's DPoP key
 	Jkt string `json:"jkt"`
 
-	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. Refused with every_shared.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// Name Letters, digits and . _ -

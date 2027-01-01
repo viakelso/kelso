@@ -20,6 +20,9 @@ import (
 // Known is what the brokers of some connections reported.
 type Known map[core.ConnectionID]map[string]appuse.Slot
 
+// BrokerStateUnknown says that a broker hasn't reported the app-use state, or couldn't read it.
+const BrokerStateUnknown appuse.Reason = "broker_state_unknown"
+
 // Load reads it in q's transaction.
 func Load(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, cons ...core.ConnectionID) (Known, error) {
 	out, ids := Known{}, make([]string, 0, len(cons))
@@ -73,20 +76,45 @@ var errNoOrigin = kelso.New(problem.Internal, "content is kept without what it c
 
 // ToCome refuses a call that the broker would refuse. slot is the one that the call will use, "" while that isn't known.
 func (k Known) ToCome(u core.SlotUse) (slot string, err error) {
+	slot, s := k.slotFor(u)
+	if u.History && (slot == "" || s.NoList) {
+		return slot, Refusal(BrokerStateUnknown)
+	}
+	if slot == "" {
+		return "", nil
+	}
+	if why := s.Decide(u.Consumer, appuse.UseFor(u.History, u.Scopes)); why != appuse.Permitted {
+		err = Refusal(why)
+	}
+	return slot, err
+}
+
+// App is whose app made the credential that u will use, "" while that isn't known.
+func (k Known) App(u core.SlotUse) appuse.Whose {
+	_, s := k.slotFor(u)
+	if s.NoList {
+		return ""
+	}
+	switch s.App {
+	case appuse.OwnApp, appuse.SharedApp, appuse.SoleApp, appuse.OtherApp:
+		return s.App
+	default:
+		return ""
+	}
+}
+
+// slotFor is the first slot for u that holds a credential, else the first that is known.
+func (k Known) slotFor(u core.SlotUse) (slot string, of appuse.Slot) {
 	for _, name := range orDefault(u.Slots) {
 		s, ok := k[u.Connection][name]
-		if !ok || slot != "" && !s.Occupied {
-			continue
+		if ok && (slot == "" || s.Occupied) {
+			slot, of = name, s
 		}
-		slot, err = name, nil
-		if why := s.Decide(u.Consumer, u.Scopes); why != appuse.Permitted {
-			err = Refusal(why)
-		}
-		if s.Occupied {
+		if ok && s.Occupied {
 			break
 		}
 	}
-	return slot, err
+	return slot, of
 }
 
 func orDefault(slots []string) []string {
@@ -116,9 +144,16 @@ var whoChanges = map[appuse.Reason]string{
 	appuse.SharedAppOutsideProduct: "the app behind this connection is shared, and this use of it isn't permitted; whoever runs kelso can permit it",
 	appuse.AppOfAnotherProduct: "the app behind this connection belongs to another product; whoever runs kelso may permit it, " +
 		"or the account is connected through another app",
-	appuse.AppNotVerified:   "the app that this connection was signed in with isn't known; whoever may reconnect the account signs in again",
-	appuse.OwnAppNotStated:  "an owner has to state that the app behind this connection is their own",
-	appuse.AppNotAuthorized: "this isn't enabled for the app behind this connection; whoever runs kelso can enable it",
+	BrokerStateUnknown: "kelso doesn't know whether whole histories are permitted yet; check whether its broker is connected and wait for its report; " +
+		"there is no permission setting to change",
+	appuse.AppNotVerified: "the app behind this connection isn't known; this use needs a known app on a hosted installation, " +
+		"and this version has no way for an owner to state that the app is theirs",
+	appuse.AppNotAuthorized: "reading a whole history is not enabled for this app; it needs the service's permission and the operator to enable it, " +
+		"and this version has no setting to do that",
+	appuse.OwnAppNotEnabled: "reading a whole history through an app of your own isn't open here; whoever runs kelso can open it, and the " +
+		"same works today on an installation of your own",
+	appuse.OwnAppOutsideProduct: "reading a whole history for an outside product needs the service's permission for that product, also through your own app; " +
+		"this version has no setting to enable it",
 }
 
 // Refusal is the answer to who may not use a connection's credential. A reason that this gateway doesn't know isn't passed on:

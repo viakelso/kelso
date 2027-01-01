@@ -9,6 +9,7 @@ import { useMemo, useState } from "react";
 import { methodOf, useConfirmWords } from "../lib/confirm-words";
 import { allConnections } from "../lib/connection-names";
 import { useSession } from "../lib/session";
+import { onlyThisComputer } from "../lib/install";
 import { Empty, ErrorAlert, Loading, newKey, Page, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { allUsers, Held, heldOf, isManager, roleWords, TeamTabs } from "./users";
@@ -139,6 +140,11 @@ export function Invites() {
   return (
     <Page title="Invites" description="Invite someone with a role. kelso sends no mail: you pass the link on yourself.">
       <TeamTabs current="invites" />
+      {onlyThisComputer(window.location.hostname) ? (
+        <Alert variant="warning" data-testid="invite-localhost">
+          Nobody on another computer can open an invite: kelso runs at {window.location.host}, which only this computer reaches. Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation. Passkeys belong to the address where they were made.
+        </Alert>
+      ) : null}
       <Card>
         <form
           onSubmit={(e) => {

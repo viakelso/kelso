@@ -234,10 +234,12 @@ func (a *app) wire(ctx context.Context) error {
 	var limits *store.Limits
 	var list func() (brokerlocal.HostList, error)
 	var lists func() ([]store.ListChange, error)
+	var oauthApp func(connector, client string) (string, bool, error)
 	if a.in != nil {
 		limits, list, lists = a.in.host.limits, a.in.host.reg.HostList, a.in.host.reg.HostListChanges
+		oauthApp = a.in.host.reg.OAuthApp
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err

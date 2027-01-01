@@ -182,7 +182,20 @@ func TestTextNeverStays(t *testing.T) {
 		}
 	}
 	for i, r := range e.logged(t, entries...) {
-		if strings.Contains(strings.ToLower(string(r.Entry)), "zoe") || !strings.Contains(strings.ToLower(string(r.Content)), "zoe") {
+		var entry map[string]json.RawMessage
+		if err := json.Unmarshal(r.Entry, &entry); err != nil {
+			t.Fatal(err)
+		}
+		// The workspace id is metadata and may contain the needle; all supplied text is checked below.
+		if got := string(entry["tenant"]); got != fmt.Sprintf("%q", e.wsp) {
+			t.Fatalf("workspace: %s", got)
+		}
+		delete(entry, "tenant")
+		body, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(body)), "zoe") || !strings.Contains(strings.ToLower(string(r.Content)), "zoe") {
 			t.Errorf("%v: %s", entries[i].Fields, r.Entry)
 		}
 	}

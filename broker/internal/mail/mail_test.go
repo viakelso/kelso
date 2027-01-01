@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
+	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/mailwire"
@@ -682,4 +683,4 @@ func TestUIDFromBounded(t *testing.T) {
 }
 
 // anybody lets everybody use every credential.
-func anybody(store.Credential, []string, []string) error { return nil }
+func anybody(store.Credential, []string, appuse.Use) error { return nil }
