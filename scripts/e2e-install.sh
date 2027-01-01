@@ -100,6 +100,7 @@ routed() {
 
 for d in "${distros[@]}"; do
 	image=kelso-e2e-install:$d
+	KELSO_CONTAINER_ENGINE=docker scripts/pull-image.sh "${base[$d]}"
 	docker build -q --build-arg BASE="${base[$d]}" -t "$image" deploy/e2e-install >/dev/null
 
 	# An internal network with a subnet of its own, so the container keeps its address across the reboot. Docker
