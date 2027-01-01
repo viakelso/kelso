@@ -96,6 +96,29 @@ type Instance struct {
 	CreatedAt         time.Time
 }
 
+type ManagedWorkspace struct {
+	WorkspaceID         string
+	AppID               string
+	ExternalID          *string
+	State               string
+	SuspendedByApp      bool
+	SuspendedByOperator bool
+	DeletedBy           *string
+	RestorableUntil     *time.Time
+	Stops               int64
+	CreatedAt           time.Time
+	ChangedAt           time.Time
+	StateBefore         *string
+	PolicyRead          string
+	PolicyWrite         string
+	PolicyOutward       string
+	PolicyHighRisk      string
+	PolicySeq           int64
+	UnsettledSince      *time.Time
+	NextSettle          *time.Time
+	SettleTries         int32
+}
+
 type ManagingApp struct {
 	ID                    string
 	Name                  string

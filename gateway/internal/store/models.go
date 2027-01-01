@@ -995,6 +995,14 @@ type ManagedWorkspace struct {
 	CreatedAt           time.Time
 	ChangedAt           time.Time
 	StateBefore         *string
+	PolicyRead          string
+	PolicyWrite         string
+	PolicyOutward       string
+	PolicyHighRisk      string
+	PolicySeq           int64
+	UnsettledSince      *time.Time
+	NextSettle          *time.Time
+	SettleTries         int32
 }
 
 type ManagingApp struct {
@@ -1675,6 +1683,7 @@ type WorkspaceKeyMaterial struct {
 type WorkspaceManager struct {
 	WorkspaceID string
 	AppID       string
+	PolicySeq   int64
 }
 
 type WorkspaceRemoval struct {

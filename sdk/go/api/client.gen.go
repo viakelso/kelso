@@ -2517,6 +2517,71 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 	InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+	//
+	// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+	// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+	// there is nothing to delete, because a create may still be on its way.
+	// An empty list is no refusal and ends no access.
+	//
+	// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+	ListManagedWorkspaces(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateManagedWorkspaceWithBody Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateManagedWorkspace Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+	GetManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateManagedWorkspaceWithBody Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithBody(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateManagedWorkspace Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListManagingAppKeys The app's own keys, both sets.
 	//
 	// Corresponds with GET /v1/managing-app/keys (the `ListManagingAppKeys` operationId).
@@ -7957,6 +8022,131 @@ func (c *Client) InviteRegisterOptionsWithBody(ctx context.Context, contentType 
 // Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewInviteRegisterOptionsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListManagedWorkspaces The app's workspaces, or the one of a customer.
+//
+// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+// there is nothing to delete, because a create may still be on its way.
+// An empty list is no refusal and ends no access.
+//
+// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+func (c *Client) ListManagedWorkspaces(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagedWorkspacesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateManagedWorkspaceWithBody Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *Client) CreateManagedWorkspaceWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateManagedWorkspaceRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateManagedWorkspace Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *Client) CreateManagedWorkspace(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateManagedWorkspaceRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetManagedWorkspace One workspace, in every state; after its deletion, the proof of it.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+func (c *Client) GetManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetManagedWorkspaceRequest(c.Server, ws)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateManagedWorkspaceWithBody Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *Client) UpdateManagedWorkspaceWithBody(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateManagedWorkspaceRequestWithBody(c.Server, ws, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateManagedWorkspace Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *Client) UpdateManagedWorkspace(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateManagedWorkspaceRequest(c.Server, ws, body)
 	if err != nil {
 		return nil, err
 	}
@@ -17519,6 +17709,217 @@ func NewInviteRegisterOptionsRequestWithBody(server string, contentType string, 
 	return req, nil
 }
 
+// NewListManagedWorkspacesRequest constructs an http.Request for the ListManagedWorkspaces method
+func NewListManagedWorkspacesRequest(server string, params *ListManagedWorkspacesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ExternalId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "external_id", *params.ExternalId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.State != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "state", *params.State, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateManagedWorkspaceRequest calls the generic CreateManagedWorkspace builder with application/json body
+func NewCreateManagedWorkspaceRequest(server string, body CreateManagedWorkspaceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateManagedWorkspaceRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateManagedWorkspaceRequestWithBody constructs an http.Request for the CreateManagedWorkspace method, with any body, and a specified content type
+func NewCreateManagedWorkspaceRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetManagedWorkspaceRequest constructs an http.Request for the GetManagedWorkspace method
+func NewGetManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateManagedWorkspaceRequest calls the generic UpdateManagedWorkspace builder with application/json body
+func NewUpdateManagedWorkspaceRequest(server string, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateManagedWorkspaceRequestWithBody(server, ws, "application/json", bodyReader)
+}
+
+// NewUpdateManagedWorkspaceRequestWithBody constructs an http.Request for the UpdateManagedWorkspace method, with any body, and a specified content type
+func NewUpdateManagedWorkspaceRequestWithBody(server string, ws ManagedWorkspacePath, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListManagingAppKeysRequest constructs an http.Request for the ListManagingAppKeys method
 func NewListManagingAppKeysRequest(server string) (*http.Request, error) {
 	var err error
@@ -22608,6 +23009,75 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 	InviteRegisterOptionsWithResponse(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*InviteRegisterOptionsResponse, error)
+
+	// ListManagedWorkspacesWithResponse The app's workspaces, or the one of a customer.
+	//
+	// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+	// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+	// there is nothing to delete, because a create may still be on its way.
+	// An empty list is no refusal and ends no access.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+	ListManagedWorkspacesWithResponse(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*ListManagedWorkspacesResponse, error)
+
+	// CreateManagedWorkspaceWithBodyWithResponse Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
+
+	// CreateManagedWorkspaceWithResponse Create a workspace for one customer of the app.
+	//
+	// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+	// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+	// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+	// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+	//
+	// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+	// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+	CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
+
+	// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+	GetManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*GetManagedWorkspaceResponse, error)
+
+	// UpdateManagedWorkspaceWithBodyWithResponse Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
+
+	// UpdateManagedWorkspaceWithResponse Change a workspace's policy.
+	//
+	// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+	// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
 
 	// ListManagingAppKeysWithResponse The app's own keys, both sets.
 	//
@@ -31333,6 +31803,205 @@ func (r InviteRegisterOptionsResponse) ContentType() string {
 	return ""
 }
 
+type ListManagedWorkspacesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspacePage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagedWorkspacesResponse) GetJSON200() *ManagedWorkspacePage {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListManagedWorkspacesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListManagedWorkspacesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListManagedWorkspacesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListManagedWorkspacesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListManagedWorkspacesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CreateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CreateManagedWorkspaceResponse) GetJSON202() *ManagedWorkspaceAnswer {
+	return r.JSON202
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateManagedWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ManagedWorkspaceAnswer
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UpdateManagedWorkspaceResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateManagedWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateManagedWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateManagedWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateManagedWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListManagingAppKeysResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -37994,6 +38663,111 @@ func (c *ClientWithResponses) InviteRegisterOptionsWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseInviteRegisterOptionsResponse(rsp)
+}
+
+// ListManagedWorkspacesWithResponse The app's workspaces, or the one of a customer.
+//
+// Oldest first, in every state, deleted ones included. With external_id there is at most one, and never a deleted
+// one: nothing is kept of a deleted workspace's external_id, so know it by its id. Finding none doesn't prove that
+// there is nothing to delete, because a create may still be on its way.
+// An empty list is no refusal and ends no access.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces (the `ListManagedWorkspaces` operationId).
+func (c *ClientWithResponses) ListManagedWorkspacesWithResponse(ctx context.Context, params *ListManagedWorkspacesParams, reqEditors ...RequestEditorFn) (*ListManagedWorkspacesResponse, error) {
+	rsp, err := c.ListManagedWorkspaces(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListManagedWorkspacesResponse(rsp)
+}
+
+// CreateManagedWorkspaceWithBodyWithResponse Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *ClientWithResponses) CreateManagedWorkspaceWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error) {
+	rsp, err := c.CreateManagedWorkspaceWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateManagedWorkspaceResponse(rsp)
+}
+
+// CreateManagedWorkspaceWithResponse Create a workspace for one customer of the app.
+//
+// `external_id` decides alone, so a repeat is safe and no Idempotency-Key is needed: while the app has a workspace
+// with this id that isn't deleted, the answer is that workspace as it is now (200) and nothing changes, the policy
+// included. Once it is deleted, the id is free and a new workspace gets a new kelso id. So a create that arrives
+// after the deletion makes a new workspace: send none after it, and use a new external_id for a customer who comes back.
+//
+// The answer comes before the workspace is ready (state creating). Users and connect sessions can be made at once.
+// A policy looser than the ceiling is refused with ceiling_denied, detail the permission's name.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
+func (c *ClientWithResponses) CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error) {
+	rsp, err := c.CreateManagedWorkspace(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateManagedWorkspaceResponse(rsp)
+}
+
+// GetManagedWorkspaceWithResponse One workspace, in every state; after its deletion, the proof of it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/managed-workspaces/{ws} (the `GetManagedWorkspace` operationId).
+func (c *ClientWithResponses) GetManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, reqEditors ...RequestEditorFn) (*GetManagedWorkspaceResponse, error) {
+	rsp, err := c.GetManagedWorkspace(ctx, ws, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetManagedWorkspaceResponse(rsp)
+}
+
+// UpdateManagedWorkspaceWithBodyWithResponse Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *ClientWithResponses) UpdateManagedWorkspaceWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error) {
+	rsp, err := c.UpdateManagedWorkspaceWithBody(ctx, ws, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateManagedWorkspaceResponse(rsp)
+}
+
+// UpdateManagedWorkspaceWithResponse Change a workspace's policy.
+//
+// In creating, active and suspended. The permissions left out stay as they are, unless a shortcut sets them. The
+// last write wins. A value looser than the ceiling is refused with ceiling_denied and nothing changes.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
+func (c *ClientWithResponses) UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error) {
+	rsp, err := c.UpdateManagedWorkspace(ctx, ws, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateManagedWorkspaceResponse(rsp)
 }
 
 // ListManagingAppKeysWithResponse The app's own keys, both sets.
@@ -44834,6 +45608,145 @@ func ParseInviteRegisterOptionsResponse(rsp *http.Response) (*InviteRegisterOpti
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest WebAuthnCreation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListManagedWorkspacesResponse parses an HTTP response from a ListManagedWorkspacesWithResponse call
+func ParseListManagedWorkspacesResponse(rsp *http.Response) (*ListManagedWorkspacesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagedWorkspacesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspacePage
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateManagedWorkspaceResponse parses an HTTP response from a CreateManagedWorkspaceWithResponse call
+func ParseCreateManagedWorkspaceResponse(rsp *http.Response) (*CreateManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetManagedWorkspaceResponse parses an HTTP response from a GetManagedWorkspaceWithResponse call
+func ParseGetManagedWorkspaceResponse(rsp *http.Response) (*GetManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateManagedWorkspaceResponse parses an HTTP response from a UpdateManagedWorkspaceWithResponse call
+func ParseUpdateManagedWorkspaceResponse(rsp *http.Response) (*UpdateManagedWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateManagedWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedWorkspaceAnswer
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

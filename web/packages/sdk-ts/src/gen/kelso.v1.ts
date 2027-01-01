@@ -7821,7 +7821,7 @@ export interface components {
          * @enum {string}
          */
         ManagedWorkspaceState: "creating" | "active" | "suspended" | "deleting" | "deleted";
-        /** @description The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. outward and high_risk count for the app's direct calls; a call with a derived token, an agent's included, never gets more than ask for them. */
+        /** @description The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included. */
         ManagedPolicy: {
             shortcut?: components["schemas"]["Shortcut"];
             read?: components["schemas"]["Permission"];

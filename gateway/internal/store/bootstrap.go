@@ -68,6 +68,8 @@ func (s *Store) OnNewWorkspace(f Provision) { s.made = f }
 
 // WorkspaceParams describe a workspace without its people.
 type WorkspaceParams struct {
+	// ID is for a workspace that is known elsewhere before it is made. Left empty, a new one is drawn.
+	ID   ids.WorkspaceID
 	Name string
 	// Slug and Provision are as in BootstrapParams.
 	Slug      string
@@ -113,7 +115,10 @@ func (s *Store) CreateWorkspace(ctx context.Context, idn *Identity, p WorkspaceP
 	if err := p.validate(); err != nil {
 		return "", err
 	}
-	wsp := ids.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	wsp := p.ID
+	if wsp == "" {
+		wsp = ids.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	}
 	if err := idn.AddWorkspace(ctx, wsp); err != nil {
 		return "", fmt.Errorf("store: list the new workspace: %w", err)
 	}

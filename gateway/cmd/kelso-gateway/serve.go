@@ -329,6 +329,7 @@ type gateway struct {
 	jobs     *jobs.Runner        // the background work of every workspace
 	removal  *removal.Remover    // the deletions of workspaces
 	accounts *accounts.Remover
+	managed  *managed.Workspaces
 	inUse    core.InUse     // whether background work may use a workspace, and under which numbers
 	keys     *keys.Manager  // ExpireRetired in the sweep
 	rewrap   *rewrap.Runner // the re-wrap jobs of rotated data keys, in the sweep (ADR-0053)
@@ -656,6 +657,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	if err != nil {
 		return err
 	}
+	g.managed = managed.NewWorkspaces(managing, st, provisionKeys(km), pstore)
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
@@ -939,7 +941,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
-		Managing: tok, ManagingApps: managing,
+		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,

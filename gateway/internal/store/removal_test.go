@@ -115,7 +115,9 @@ var identityOthers = map[string]string{
 	"in a row that is found by its workspace_id": `session_grants.session_id session_grants.method session_grants.ended_reason
 		memberships.account_id memberships.status audit_outbox.entry audit_outbox.last_error audit_outbox.passkey_id
 		credential_locators.kind credential_locators.public_id managed_workspaces.app_id managed_workspaces.external_id
-		managed_workspaces.state managed_workspaces.state_before managed_workspaces.deleted_by`,
+		managed_workspaces.state managed_workspaces.state_before managed_workspaces.deleted_by
+		managed_workspaces.policy_read managed_workspaces.policy_write managed_workspaces.policy_outward
+		managed_workspaces.policy_high_risk`,
 	"in a row that is found by its invite or enrolment code, or is of no workspace": `webauthn_ceremonies.id webauthn_ceremonies.kind
 		webauthn_ceremonies.challenge webauthn_ceremonies.account_id webauthn_ceremonies.session_id
 		webauthn_ceremonies.new_account_id webauthn_ceremonies.new_account_name`,

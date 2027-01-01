@@ -99,8 +99,9 @@ type Config struct {
 	Executor func(fn func())
 	// Managing admits the management token of a managing app, and ManagingApps keeps the apps (managing.go). Optional:
 	// without them the management routes refuse every caller.
-	Managing     ManagingTokens
-	ManagingApps ManagingApps
+	Managing          ManagingTokens
+	ManagingApps      ManagingApps
+	ManagedWorkspaces ManagedWorkspaces
 	// Refusals appends an audit entry for a request refused before the pipeline (EventRequestRefused), in its own
 	// transaction in the entry's workspace; optional (no entry without it).
 	Refusals func(ctx context.Context, e core.AuditEntry) error

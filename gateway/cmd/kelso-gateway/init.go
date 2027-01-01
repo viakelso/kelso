@@ -247,13 +247,7 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	// The instance record (RP ID, origin, operator workspace), the default workspace, the owner's account and the
 	// owner's membership on both sides.
 	boot, err := authn.InitInstance(ctx, db, idn, u.Hostname(), o, store.BootstrapParams{WorkspaceName: *workspaceName, Slug: store.DefaultSlug,
-		OwnerHandle: *owner, Provision: func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
-			// The keyring creates no key by itself: the workspace's first version of each purpose is made here.
-			if err := km.Backend(ctx, wsp); err != nil {
-				return err
-			}
-			return km.Provision(ctx, q, wsp)
-		}})
+		OwnerHandle: *owner, Provision: provisionKeys(km)})
 	if err != nil {
 		return err
 	}
@@ -369,4 +363,15 @@ func hhmm(s string) string {
 		return s
 	}
 	return t.UTC().Format("15:04 MST")
+}
+
+// provisionKeys gives a new workspace its keys. The keyring creates no key by itself: the workspace's first version of each
+// purpose is made here.
+func provisionKeys(km *keys.Manager) store.Provision {
+	return func(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID) error {
+		if err := km.Backend(ctx, wsp); err != nil {
+			return err
+		}
+		return km.Provision(ctx, q, wsp)
+	}
 }

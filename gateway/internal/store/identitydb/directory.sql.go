@@ -21,11 +21,13 @@ func (q *Queries) AddDirectoryWorkspace(ctx context.Context, workspaceID string)
 }
 
 const dropDirectoryWorkspace = `-- name: DropDirectoryWorkspace :execrows
-DELETE FROM workspace_directory
-WHERE workspace_id = $1 AND created_at < now() - make_interval(secs => $2::float8)
+DELETE FROM workspace_directory d
+WHERE d.workspace_id = $1 AND d.created_at < now() - make_interval(secs => $2::float8)
+  AND NOT EXISTS (SELECT 1 FROM managed_workspaces m WHERE m.workspace_id = d.workspace_id AND m.unsettled_since IS NOT NULL)
 `
 
-// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made.
+// Only a row older than age_secs, by the database's time: a younger one may belong to a workspace that is being made. A
+// managed one is being made for as long as that takes.
 func (q *Queries) DropDirectoryWorkspace(ctx context.Context, workspaceID string, ageSecs float64) (int64, error) {
 	result, err := q.db.Exec(ctx, dropDirectoryWorkspace, workspaceID, ageSecs)
 	if err != nil {
