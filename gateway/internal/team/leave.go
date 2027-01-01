@@ -2,7 +2,6 @@ package team
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -173,12 +172,17 @@ func (s *Service) leave(ctx context.Context, p core.Principal, id core.UserID, h
 		if err := keeper.MarkEnding(ctx, q, p.Workspace, stringIDs(out.Connections), now); err != nil {
 			return err
 		}
+		if how.app != nil && s.cfg.Destroy != nil {
+			if err := s.cfg.Destroy(ctx, q, p.Workspace, conns); err != nil {
+				return err
+			}
+		}
 		slices.Sort(out.RevokeAt)
 		f := map[string]any{"user": user, "removed": how.removal, "families_revoked": out.Families,
 			"owner_offers_dropped": offers,
 			"connections_disabled": out.Connections, "revoke_at": out.RevokeAt}
 		if how.app != nil {
-			maps.Copy(f, appFields(*how.app))
+			how.app.Fields(f)
 		} else if !how.removal {
 			f["chain"] = map[string]any{"root": user, "leaf": string(p.ID)}
 		}

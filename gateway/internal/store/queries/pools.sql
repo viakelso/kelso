@@ -20,7 +20,10 @@ UPDATE store_standings SET permit = @permit::bytea, epoch = @epoch::bigint
 WHERE workspace_id = @workspace_id AND (epoch IS NULL OR epoch <= @epoch);
 
 -- name: CredentialOrders :many
-SELECT connection_id, slot, up_to, changed_at, confirmed_epoch, confirmed_at FROM credential_orders WHERE workspace_id = @workspace_id ORDER BY connection_id, slot;
+-- stands: somebody ordered this, and the gateway numbered no newer sign-in in the slot since. The others are what a store reported.
+SELECT o.connection_id, o.slot, o.up_to, o.changed_at, o.confirmed_epoch, o.confirmed_at, (o.ordered > coalesce(p.after, 0))::boolean AS stands
+FROM credential_orders o LEFT JOIN sign_in_places p USING (workspace_id, connection_id, slot)
+WHERE o.workspace_id = @workspace_id ORDER BY o.connection_id, o.slot;
 
 -- name: CredentialOrderGet :many
 SELECT up_to, ordered FROM credential_orders WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND slot = @slot;

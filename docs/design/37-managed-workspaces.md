@@ -8,12 +8,12 @@
 > at every request, token and background job of a managed workspace and before each grant, and holds every decision to
 > the [ceiling](#policy-within-the-ceiling). An app gets its [own token](#acting-for-a-user). With it
 > it can list and retire its keys, create, read, list, suspend, delete and restore its workspaces and set their policy, add and
-> remove their users, and ask what became of a request.
+> remove their users, list and disconnect their connections, and ask what became of a request.
 > A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too. A deletion doesn't get past its grace period:
 > the gateway [holds it there](11-data-model-and-keys.md#deletion-and-crypto-shredding) until every part of it is built.
 > The workspace stays `deleting`, and no connection is stopped, no draft ended and no credential destroyed. While the grace
 > period runs, the deletion can be taken back as described. Afterwards it can't, although nothing has gone yet, and with
-> `grace=none` it can't at all. Of the hourly limits only the one for destructions is in use, for deleting a workspace and removing a user. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
+> `grace=none` it can't at all. Of the hourly limits only the one for destructions is in use, for deleting a workspace, removing a user and disconnecting an account. The rest needs the runtime part of several workspaces per gateway, slice W2a of [29](29-workspaces-and-teams.md#what-is-built), which
 > isn't built either.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
@@ -974,10 +974,17 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
 
 | State | Meaning |
 |---|---|
-| `disabled` | the gateway refuses every use, and an order is recorded |
+| `disabled` | the gateway refuses every use, and an order is recorded. It waits until the scheduled drafts kelso made with the credential are deleted |
 | `destruction_pending` | the broker hasn't confirmed, for example because it is offline or its key store failed; the order is repeated |
 | `destroyed` | the broker confirmed it |
 
+- **"At once" means every use,** in the step that records the order. The credential goes after the scheduled drafts: a service
+  posts those by itself, and only this credential can delete them. That is mostly a matter of seconds. It is two days at most
+  while the broker is away. In a workspace that is suspended or in its grace period they wait until it may be used again, or go with
+  the deletion. Whoever asks can choose not to wait (`wait=none`): then the credential goes now, and the answer names the drafts
+  that are left and post by themselves. Ending the access at the service too will come between the two steps.
+- If the pool connects anew while an order waits for drafts, its store hears that order with all others before it is used. Drafts
+  that are left then are reported as left.
 - **What `destroyed` means:** the credential can no longer be read through the store and its key backend, by anybody.
   The same holds for a replaced credential and for a staged one that was dropped. It is **no** promise about
   - a call that already runs, which ends with the credential it has read. Other copies in the broker's memory go with the
@@ -1044,7 +1051,7 @@ Today only the broker host destroys a credential. In a pool the gateway may orde
   changes the key. The broker's change log has one entry, with the number, for what went. Each order has its
   receipt.
 - Copies in the operator's backups last as long as those backups do. The operator states how long that is, in days, and
-  the API passes it on as `backup_days`. It covers backups of the stores and of their keys, whichever last longer. It
+  the API passes it on as `backup_days` (`kelso-gateway serve --backup-days`, `KELSO_BACKUP_DAYS`). It covers backups of the stores and of their keys, whichever last longer. It
   stands with a connection that is `destroyed`, counted from `destroyed_at`, and with a workspace in deletion once all
   its credentials are destroyed, counted from `credentials_destroyed_at`. It is absent when the operator states
   nothing, and 0 when none is kept. Until when a backup may still hold a deleted workspace's rows is another fact,
@@ -1691,8 +1698,8 @@ allow is refused with that state's code:
   `limit_exceeded`. Only the operator changes that number, with `kelso-gateway admin managed-workspaces limit`, because the
   app's key must not lift a limit. A lower one removes nobody.
 - **Removing a user** runs the [leave procedure](14-team-mode.md#members-leaving), which stops their personal connections, and
-  destroys the credentials of those. The destruction isn't built yet. Until it is, removing them again changes nothing and answers the one
-  removed last; afterwards it repeats the destruction. The same `external_id` later makes a new
+  destroys the credentials of those. The order is recorded in the step that ends their access. Removing them
+  again orders it once more and answers the one removed last. The same `external_id` later makes a new
   user, with a new `usr_…` id and without the old one's connections, approvals or tokens. So a removal whose answer was lost is
   repeated before the name is added again.
 - **The product's names stay in the workspace.** kelso's logs outside it, the gateway's own and the home workspace's, name a request to

@@ -4317,11 +4317,11 @@ export interface paths {
         post?: never;
         /**
          * Remove a user and destroy the credentials of their connections.
-         * @description Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
-         *     is, the connections go through the states of ManagedConnection.state.
+         * @description Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
+         *     The connections go through the states of ManagedConnection.state.
          *
-         *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
-         *     changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+         *     When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
+         *     destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
          *     there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
          *     in which you have already destroyed something within the hour takes no further place. A repeat takes none.
          */
@@ -4492,10 +4492,15 @@ export interface paths {
         post?: never;
         /**
          * Disconnect an account and destroy its credential.
-         * @description Every use is refused at once. The user's open connect sessions that name this connection, or are signed in to its
-         *     account already, end cancelled with access_ended; a session that isn't signed in yet and names no connection stays
-         *     open. A repeat carries the order out again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the
-         *     token at the service (provider_revocation). Counts for the hourly limit of destructions.
+         * @description Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+         *     kelso made with it are deleted at the service, which needs it: mostly within seconds, two days at most while the
+         *     broker is away, and in a workspace that is suspended or being deleted not before it may be used again. Until then the
+         *     state is disabled. wait says not to wait for them.
+         *
+         *     The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+         *     with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+         *     destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+         *     (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
          */
         delete: operations["deleteManagedConnection"];
         options?: never;
@@ -5683,7 +5688,7 @@ export interface components {
             channel?: string;
             /** @description When it posts by itself. */
             posts_at?: components["schemas"]["Time"];
-            /** @description Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise. */
+            /** @description Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. disconnected: whoever disconnected the account didn't wait for it. timeout, credential_refused, a problem code or a broker's refusal code otherwise. */
             code: string;
             /** @description Whether the gateway goes on trying to delete it: while its broker is away until two days before the draft posts, and for some minutes once the broker is there. If that fails, or when false, a person deletes it at the service. */
             retrying: boolean;
@@ -8554,7 +8559,8 @@ export interface components {
             user: components["schemas"]["ManagedExternalId"];
             connector: string;
             /**
-             * @description active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+             * @description active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+             *     but the credential still has to delete scheduled drafts, or goes with its workspace.
              *     destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
              *     repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
              *     no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
@@ -8578,6 +8584,8 @@ export interface components {
             destroyed_at?: components["schemas"]["Time"];
             /** @description In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing. */
             backup_days?: components["schemas"]["BackupDays"];
+            /** @description In the answer to a disconnection that found scheduled drafts. */
+            drafts?: components["schemas"]["ConnectionDrafts"];
             /**
              * @description Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
              * @enum {string}
@@ -15501,7 +15509,10 @@ export interface operations {
     };
     deleteManagedConnection: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description none: destroy the credential now. Drafts that are left post by themselves; drafts.left in the answer names them. */
+                wait?: "none";
+            };
             header?: never;
             path: {
                 /** @description The workspace's kelso id. Another app's is workspace_unknown. */

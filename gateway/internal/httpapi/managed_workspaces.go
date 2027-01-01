@@ -266,6 +266,78 @@ func managedUser(u core.ExternalUser) gen.ManagedUser {
 	return out
 }
 
+// ListManagedConnections lists the accounts that the workspace's users connected.
+func (s *Server) ListManagedConnections(ctx context.Context, req gen.ListManagedConnectionsRequestObject) (gen.ListManagedConnectionsResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var f core.ManagedConnectionFilter
+	if v := req.Params.User; v != nil {
+		if f.User = *v; f.User == "" { // it would name everybody
+			return nil, kelso.New(problem.InvalidInput, "user")
+		}
+	}
+	if v := req.Params.Limit; v != nil {
+		f.Limit = *v
+	}
+	if v := req.Params.Cursor; v != nil {
+		if f.After = core.ConnectionID(*v); ids.Check(ids.PrefixConnection, *v) != nil {
+			return nil, kelso.New(problem.InvalidInput, "cursor")
+		}
+	}
+	list, more, err := ws.ListConnections(ctx, by, core.WorkspaceID(req.Ws), f)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListManagedConnections200JSONResponse{Items: make([]gen.ManagedConnection, len(list)), Complete: !more}
+	for i, c := range list {
+		out.Items[i] = s.managedConnection(c)
+	}
+	if more {
+		out.Next = nonEmpty(string(list[len(list)-1].ID))
+	}
+	return out, nil
+}
+
+// DeleteManagedConnection disconnects an account.
+func (s *Server) DeleteManagedConnection(ctx context.Context, req gen.DeleteManagedConnectionRequestObject) (gen.DeleteManagedConnectionResponseObject, error) {
+	by, ws, err := s.managedWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if v := req.Params.Wait; v != nil && !v.Valid() {
+		return nil, kelso.New(problem.InvalidInput, "wait")
+	}
+	c, err := ws.Disconnect(ctx, by, core.WorkspaceID(req.Ws), core.ConnectionID(req.Connection), req.Params.Wait != nil)
+	if err != nil {
+		return nil, err
+	}
+	if out := s.managedConnection(c); c.State == core.ManagedDestroyed {
+		return gen.DeleteManagedConnection200JSONResponse(out), nil
+	} else {
+		return gen.DeleteManagedConnection202JSONResponse(out), nil
+	}
+}
+
+func (s *Server) managedConnection(c core.ManagedConnection) gen.ManagedConnection {
+	out := gen.ManagedConnection{Id: string(c.ID), User: c.User, Connector: c.Connector, State: gen.ManagedConnectionState(c.State), AccountId: c.AccountID,
+		AccountIdSteady: c.AccountIDSteady, AccountHost: nonEmpty(c.AccountHost), AccountLabel: c.AccountLabel, Limited: c.Limited, CreatedAt: c.Created,
+		DestroyedAt: c.Destroyed, Drafts: DraftsView(c.Drafts)}
+	if c.Health != "" {
+		h := gen.ConnectionState(c.Health)
+		out.Health = &h
+	}
+	if c.State == core.ManagedDestroyed {
+		out.BackupDays = s.cfg.BackupDays
+	}
+	if c.Ordered {
+		r := gen.NotAttempted
+		out.ProviderRevocation = &r
+	}
+	return out
+}
+
 // GetManagedOutcome says what became of a request that the app sent with a user's own token.
 func (s *Server) GetManagedOutcome(ctx context.Context, req gen.GetManagedOutcomeRequestObject) (gen.GetManagedOutcomeResponseObject, error) {
 	by, ws, err := s.managedWorkspaces(ctx)

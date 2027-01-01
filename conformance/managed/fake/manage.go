@@ -432,8 +432,13 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 	if k == nil {
 		return 0, nil, no(problem.NotFound, "connection")
 	}
-	if bad := g.destroys(c); bad != nil {
-		return 0, nil, bad
+	if wait := c.r.URL.Query(); wait.Has("wait") && wait.Get("wait") != "none" {
+		return 0, nil, no(problem.InvalidInput, "wait")
+	}
+	if k.State == "active" || k.State == "disabled" { // a repeat isn't counted
+		if bad := g.destroys(c); bad != nil {
+			return 0, nil, bad
+		}
 	}
 	c.e.User = k.User
 	if k.State == "active" { // a repeated order leaves later sessions alone

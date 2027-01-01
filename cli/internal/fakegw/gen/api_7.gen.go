@@ -4071,6 +4071,28 @@ type UpdateManagedWorkspaceResponseObject interface {
 	VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error
 }
 
+type ListManagedConnections200JSONResponse struct {
+	Complete bool                `json:"complete"`
+	Items    []ManagedConnection `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+}
+
+type DeleteManagedConnection200JSONResponse ManagedConnection
+
+func (response DeleteManagedConnection200JSONResponse) VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetManagedOutcomeRequestObject struct {
 	Ws     ManagedWorkspacePath `json:"ws"`
 	Params GetManagedOutcomeParams
@@ -5052,6 +5074,12 @@ type StrictServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(ctx context.Context, request UpdateManagedWorkspaceRequestObject) (UpdateManagedWorkspaceResponseObject, error)
+	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+	// (GET /v1/managed-workspaces/{ws}/connections)
+	ListManagedConnections(ctx context.Context, request ListManagedConnectionsRequestObject) (ListManagedConnectionsResponseObject, error)
+	// DeleteManagedConnection Disconnect an account and destroy its credential.
+	// (DELETE /v1/managed-workspaces/{ws}/connections/{connection})
+	DeleteManagedConnection(ctx context.Context, request DeleteManagedConnectionRequestObject) (DeleteManagedConnectionResponseObject, error)
 	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
 	// (GET /v1/managed-workspaces/{ws}/outcome)
 	GetManagedOutcome(ctx context.Context, request GetManagedOutcomeRequestObject) (GetManagedOutcomeResponseObject, error)

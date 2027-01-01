@@ -4763,6 +4763,21 @@ func (e DeleteManagedWorkspaceParamsGrace) Valid() bool {
 	}
 }
 
+// Defines values for DeleteManagedConnectionParamsWait.
+const (
+	DeleteManagedConnectionParamsWaitNone DeleteManagedConnectionParamsWait = "none"
+)
+
+// Valid indicates whether the value is a known member of the DeleteManagedConnectionParamsWait enum.
+func (e DeleteManagedConnectionParamsWait) Valid() bool {
+	switch e {
+	case DeleteManagedConnectionParamsWaitNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StreamSubscriptionParamsAck.
 const (
 	OnResume StreamSubscriptionParamsAck = "on_resume"
@@ -7409,7 +7424,7 @@ type DraftLeft struct {
 	// Channel The conversation it is in.
 	Channel *string `json:"channel,omitempty"`
 
-	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
+	// Code Why it is left. rescheduled: a person set it to post sooner, so it is theirs. unsure: the service never said whether it saved it. acted: its time had come. not_reached and in_progress: this request's limits, or a renewal had it. workspace_deleting: it is deleted once the workspace's deletion is final, or after a restore. workspace_suspended and app_stopped: once the workspace may be used again. broker_revoked: its broker never comes back. disconnected: whoever disconnected the account didn't wait for it. timeout, credential_refused, a problem code or a broker's refusal code otherwise.
 	Code       string `json:"code"`
 	Connection string `json:"connection"`
 
@@ -8136,6 +8151,9 @@ type ManagedConnection struct {
 	// DestroyedAt In destroyed.
 	DestroyedAt *Time `json:"destroyed_at,omitempty"`
 
+	// Drafts In the answer to a disconnection that found scheduled drafts.
+	Drafts *ConnectionDrafts `json:"drafts,omitempty"`
+
 	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
 	Health  *ConnectionState `json:"health,omitempty"`
 	Id      string           `json:"id"`
@@ -8144,7 +8162,8 @@ type ManagedConnection struct {
 	// ProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 	ProviderRevocation *ManagedConnectionProviderRevocation `json:"provider_revocation,omitempty"`
 
-	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+	// but the credential still has to delete scheduled drafts, or goes with its workspace.
 	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 	// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 	// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
@@ -8158,7 +8177,8 @@ type ManagedConnection struct {
 // ManagedConnectionProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 type ManagedConnectionProviderRevocation string
 
-// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+// but the credential still has to delete scheduled drafts, or goes with its workspace.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
@@ -11430,6 +11450,22 @@ type UpdateManagedWorkspaceJSONBody struct {
 	// Policy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
 	Policy ManagedPolicy `json:"policy"`
 }
+
+// ListManagedConnectionsParams defines parameters for ListManagedConnections.
+type ListManagedConnectionsParams struct {
+	User   *ManagedExternalId `form:"user,omitempty" json:"user,omitempty"`
+	Limit  *Limit             `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor            `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DeleteManagedConnectionParams defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParams struct {
+	// Wait none: destroy the credential now. Drafts that are left post by themselves; drafts.left in the answer names them.
+	Wait *DeleteManagedConnectionParamsWait `form:"wait,omitempty" json:"wait,omitempty"`
+}
+
+// DeleteManagedConnectionParamsWait defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParamsWait string
 
 // GetManagedOutcomeParams defines parameters for GetManagedOutcome.
 type GetManagedOutcomeParams struct {

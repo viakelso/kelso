@@ -29,6 +29,8 @@ type Order struct {
 	ConfirmedAt *time.Time
 	// Unheard: the store has never confirmed it.
 	Unheard bool
+	// Stands: somebody ordered it, and nobody has signed in there since. Otherwise it is what the store itself reported.
+	Stands bool
 }
 
 // StoreOrders are the orders for a workspace's store.
@@ -290,7 +292,7 @@ func (h *Hub) Orders(ctx context.Context, wsp core.WorkspaceID) (out StoreOrders
 		out.Epoch = link.Epoch
 	}
 	for _, r := range rows {
-		o := Order{Connection: r.ConnectionID, Slot: r.Slot, UpTo: uint64(r.UpTo), Since: r.ChangedAt, Unheard: r.ConfirmedAt == nil} //nolint:gosec // G115: > 0 by the schema
+		o := Order{Connection: r.ConnectionID, Slot: r.Slot, UpTo: uint64(r.UpTo), Since: r.ChangedAt, Unheard: r.ConfirmedAt == nil, Stands: r.Stands} //nolint:gosec // G115: > 0 by the schema
 		if link != nil && r.ConfirmedEpoch != nil && *r.ConfirmedEpoch == link.Epoch {
 			o.ConfirmedAt = r.ConfirmedAt
 		}

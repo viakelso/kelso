@@ -800,6 +800,31 @@ func (c *Client) InviteRegisterWithBody(ctx context.Context, contentType string,
 	return c.Client.Do(req)
 }
 
+// DeleteManagedConnection Disconnect an account and destroy its credential.
+//
+// Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+// kelso made with it are deleted at the service, which needs it: mostly within seconds, two days at most while the
+// broker is away, and in a workspace that is suspended or being deleted not before it may be used again. Until then the
+// state is disabled. wait says not to wait for them.
+//
+// The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+// with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+// destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+// (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws}/connections/{connection} (the `DeleteManagedConnection` operationId).
+func (c *Client) DeleteManagedConnection(ctx context.Context, ws ManagedWorkspacePath, connection string, params *DeleteManagedConnectionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteManagedConnectionRequest(c.Server, ws, connection, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // AddMyAppConnection Let an app the caller connected use one more connection.
 //
 // Only the user themselves, through kelso (as revokeMyApp). The connection is one the consent page would offer. It joins the consent and the tokens the app holds at once, within the scopes the user consented to; the app's own subscriptions get connection.granted. One the app may use already changes nothing.
@@ -3454,6 +3479,22 @@ func (r DeleteManagedWorkspaceResponse) ContentType() string {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
 	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r ListManagedConnectionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteManagedConnectionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
 }
 
 type RestoreManagedWorkspaceResponse struct {

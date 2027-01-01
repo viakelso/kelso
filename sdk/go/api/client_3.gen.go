@@ -673,6 +673,23 @@ func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterO
 	return c.Client.Do(req)
 }
 
+// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+//
+// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+func (c *Client) ListManagedConnections(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagedConnectionsRequest(c.Server, ws, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetManagedUser A user of the workspace, a disabled one too; user_unknown when there is none under this id.
 //
 // Corresponds with GET /v1/managed-workspaces/{ws}/users/{external_id} (the `GetManagedUser` operationId).
@@ -3981,6 +3998,22 @@ func (r UpdateManagedWorkspaceResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagedConnectionsResponse) GetJSON200() *struct {
+	Complete bool                `json:"complete"`
+	Items    []ManagedConnection `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+} {
+	return r.JSON200
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteManagedConnectionResponse) GetJSON200() *ManagedConnection {
+	return r.JSON200
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response

@@ -2115,6 +2115,12 @@ type ServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+	// (GET /v1/managed-workspaces/{ws}/connections)
+	ListManagedConnections(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params ListManagedConnectionsParams)
+	// DeleteManagedConnection Disconnect an account and destroy its credential.
+	// (DELETE /v1/managed-workspaces/{ws}/connections/{connection})
+	DeleteManagedConnection(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, connection string, params DeleteManagedConnectionParams)
 	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
 	// (GET /v1/managed-workspaces/{ws}/outcome)
 	GetManagedOutcome(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params GetManagedOutcomeParams)

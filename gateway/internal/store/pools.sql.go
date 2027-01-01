@@ -70,7 +70,9 @@ func (q *Queries) CredentialOrderGet(ctx context.Context, workspaceID string, co
 }
 
 const credentialOrders = `-- name: CredentialOrders :many
-SELECT connection_id, slot, up_to, changed_at, confirmed_epoch, confirmed_at FROM credential_orders WHERE workspace_id = $1 ORDER BY connection_id, slot
+SELECT o.connection_id, o.slot, o.up_to, o.changed_at, o.confirmed_epoch, o.confirmed_at, (o.ordered > coalesce(p.after, 0))::boolean AS stands
+FROM credential_orders o LEFT JOIN sign_in_places p USING (workspace_id, connection_id, slot)
+WHERE o.workspace_id = $1 ORDER BY o.connection_id, o.slot
 `
 
 type CredentialOrdersRow struct {
@@ -80,8 +82,10 @@ type CredentialOrdersRow struct {
 	ChangedAt      time.Time
 	ConfirmedEpoch *int64
 	ConfirmedAt    *time.Time
+	Stands         bool
 }
 
+// stands: somebody ordered this, and the gateway numbered no newer sign-in in the slot since. The others are what a store reported.
 func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error) {
 	rows, err := q.db.Query(ctx, credentialOrders, workspaceID)
 	if err != nil {
@@ -98,6 +102,7 @@ func (q *Queries) CredentialOrders(ctx context.Context, workspaceID string) ([]C
 			&i.ChangedAt,
 			&i.ConfirmedEpoch,
 			&i.ConfirmedAt,
+			&i.Stands,
 		); err != nil {
 			return nil, err
 		}

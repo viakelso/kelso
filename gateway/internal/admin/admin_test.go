@@ -125,6 +125,8 @@ type fakeBroker struct {
 	ordered      error                // SignInNumbered answers this
 	orders       tunnelhub.StoreOrders
 	refuses      map[string]string // a connection's order to destroy is refused with this
+	noOrder      error             // OrderDestroyed answers this
+	orderNumber  uint64            // the last one that it gave
 }
 
 func (f *fakeBroker) SignInBegins(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, con, slot string) (core.SignInStart, error) {
@@ -158,6 +160,21 @@ func (f *fakeBroker) Orders(context.Context, core.WorkspaceID) (tunnelhub.StoreO
 	out := f.orders
 	out.Orders = slices.Clone(out.Orders)
 	return out, nil
+}
+
+func (f *fakeBroker) OrderDestroyed(_ context.Context, _ *store.Queries, _ core.WorkspaceID, con string, slots []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.noOrder != nil {
+		return f.noOrder
+	}
+	f.orders.Broker, f.orders.Epoch = f.brk, 4
+	for _, s := range slots {
+		f.orderNumber++
+		o := tunnelhub.Order{Connection: con, Slot: s, UpTo: f.orderNumber, Since: f.now(), Unheard: true, Stands: true}
+		f.orders.Orders = append(slices.DeleteFunc(f.orders.Orders, func(h tunnelhub.Order) bool { return h.Connection == con && h.Slot == s }), o)
+	}
+	return nil
 }
 
 func (f *fakeBroker) OrderConfirmed(_ context.Context, _ core.WorkspaceID, of tunnelhub.StoreOrders, o tunnelhub.Order, newer uint64) (bool, error) {

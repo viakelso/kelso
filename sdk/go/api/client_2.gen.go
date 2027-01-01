@@ -5092,6 +5092,32 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /v1/managed-workspaces/{ws} (the `UpdateManagedWorkspace` operationId).
 	UpdateManagedWorkspaceWithResponse(ctx context.Context, ws ManagedWorkspacePath, body UpdateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateManagedWorkspaceResponse, error)
 
+	// ListManagedConnectionsWithResponse The workspace's connections, the ones being destroyed and destroyed included.
+	//
+	// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+	ListManagedConnectionsWithResponse(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*ListManagedConnectionsResponse, error)
+
+	// DeleteManagedConnectionWithResponse Disconnect an account and destroy its credential.
+	//
+	// Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+	// kelso made with it are deleted at the service, which needs it: mostly within seconds, two days at most while the
+	// broker is away, and in a workspace that is suspended or being deleted not before it may be used again. Until then the
+	// state is disabled. wait says not to wait for them.
+	//
+	// The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+	// with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+	// destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+	// (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/managed-workspaces/{ws}/connections/{connection} (the `DeleteManagedConnection` operationId).
+	DeleteManagedConnectionWithResponse(ctx context.Context, ws ManagedWorkspacePath, connection string, params *DeleteManagedConnectionParams, reqEditors ...RequestEditorFn) (*DeleteManagedConnectionResponse, error)
+
 	// GetManagedOutcomeWithResponse What became of a request the app sent for a user, by its Idempotency-Key.
 	//
 	// As getIdempotencyKey, for the keys of requests with the user's own token (not an agent's), and with the token of
@@ -5141,11 +5167,11 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteManagedUserWithResponse Remove a user and destroy the credentials of their connections.
 	//
-	// Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
-	// is, the connections go through the states of ManagedConnection.state.
+	// Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
+	// The connections go through the states of ManagedConnection.state.
 	//
-	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
-	// changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+	// When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
+	// destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
 	// there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
 	// in which you have already destroyed something within the hour takes no further place. A repeat takes none.
 	//
@@ -8923,6 +8949,45 @@ func ParseInviteRegisterOptionsResponse(rsp *http.Response) (*InviteRegisterOpti
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest WebAuthnCreation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListManagedConnectionsResponse parses an HTTP response from a ListManagedConnectionsWithResponse call
+func ParseListManagedConnectionsResponse(rsp *http.Response) (*ListManagedConnectionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagedConnectionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Complete bool                `json:"complete"`
+			Items    []ManagedConnection `json:"items"`
+
+			// Next Opaque cursor; absent when complete.
+			Next *string `json:"next,omitempty"`
+		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

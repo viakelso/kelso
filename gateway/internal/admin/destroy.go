@@ -24,15 +24,29 @@ const orderLate = time.Hour
 
 // SendOrders sends the store of a workspace every order to destroy a credential that it hasn't confirmed at its pool's present
 // connection (37 Destroying a credential), and reports whether one is left. A store that hasn't caught up gets none: it hears all of
-// them before it is used. One that is away is no error.
+// them before it is used. One that is away is no error. An order waits while what kelso keeps with its connection is still to be
+// deleted at the service, which needs the credential.
 func (a *Admin) SendOrders(ctx context.Context, wsp core.WorkspaceID) (left bool, err error) {
+	return a.sendOrders(ctx, wsp, "")
+}
+
+// sendOrders is SendOrders for one connection, or for all with "".
+func (a *Admin) sendOrders(ctx context.Context, wsp core.WorkspaceID, only string) (left bool, err error) {
 	of, err := a.cfg.Hub.Orders(ctx, wsp)
 	if err != nil {
 		return false, err
 	}
 	send, late := of.Epoch != 0, 0
 	for _, o := range of.Orders {
-		if o.ConfirmedAt != nil {
+		if o.ConfirmedAt != nil || only != "" && o.Connection != only {
+			continue
+		}
+		held := false
+		if herr := a.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+			held, err = q.KeptHoldsStop(ctx, string(wsp), o.Connection)
+			return err
+		}); herr != nil || held {
+			left, err = true, errors.Join(err, herr)
 			continue
 		}
 		if send && ctx.Err() == nil {

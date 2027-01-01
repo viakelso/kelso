@@ -275,6 +275,39 @@ type ExternalUser struct {
 	Removed    *time.Time
 }
 
+// The states of a ManagedConnection (37 Destroying a credential).
+const (
+	ManagedActive             = "active"
+	ManagedDisabled           = "disabled" // it has ended, and its credential isn't ordered destroyed yet, or still deletes its drafts
+	ManagedDestructionPending = "destruction_pending"
+	ManagedDestroyed          = "destroyed"
+)
+
+// ManagedConnection is an account of a managed workspace's user as the managing app sees it.
+type ManagedConnection struct {
+	ID              ConnectionID
+	User            string // the app's own name for them
+	Connector       string
+	State           string
+	Health          string // in ManagedActive: an OpenAPI ConnectionState
+	AccountID       string
+	AccountIDSteady *bool
+	AccountHost     string
+	AccountLabel    string
+	Limited         bool // the pool's host limits it further
+	Created         time.Time
+	Destroyed       *time.Time // in ManagedDestroyed: when the pool confirmed the last of it
+	Ordered         bool       // its destruction is ordered
+	Drafts          KeptEnded  // what became of its drafts, in the answer to whoever ended it
+}
+
+// ManagedConnectionFilter chooses among them. The zero value is all.
+type ManagedConnectionFilter struct {
+	User  string // the app's own name
+	After ConnectionID
+	Limit int
+}
+
 // Invite is an invitation as the admin API shows it; the token is shown once, at creation.
 type Invite struct {
 	ID         InviteID   `json:"id"`

@@ -2957,6 +2957,14 @@ type CreateManagedWorkspaceResponseObject interface {
 
 type DeleteManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
 
+type ListManagedConnectionsResponseObject interface {
+	VisitListManagedConnectionsResponse(w http.ResponseWriter) error
+}
+
+type DeleteManagedConnectionResponseObject interface {
+	VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error
+}
+
 type RestoreManagedWorkspaceRequestObject struct {
 	Ws ManagedWorkspacePath `json:"ws"`
 }

@@ -69,6 +69,23 @@ RETURNING *;
 UPDATE connections SET end_stop = 0
 WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]) AND end_stop IS NULL;
 
+-- name: ConnectionEndsAtOnce :exec
+-- Nothing holds the end of a connection back any more: who ended it doesn't wait for what is kept with it.
+UPDATE connections SET end_stop = 0 WHERE workspace_id = @workspace_id AND id = @id AND end_stop IS NOT NULL;
+
+-- name: ManagedConnections :many
+-- The connections of a managed workspace's users as its app sees them, removed ones included: never one without an account.
+SELECT sqlc.embed(c), u.external_id::text AS external_id
+FROM connections c JOIN users u ON u.workspace_id = c.workspace_id AND u.id = c.owner_user_id
+WHERE c.workspace_id = @workspace_id AND c.scope = 'personal' AND c.account_id IS NOT NULL AND u.external_id IS NOT NULL
+  AND (@external_id::text = '' OR u.external_id = @external_id) AND (@id::text = '' OR c.id = @id)
+  AND c.id > @after::text
+ORDER BY c.id LIMIT @lim;
+
+-- name: ConnectionsOwnedBy :many
+-- A user's personal connections, removed ones included.
+SELECT * FROM connections WHERE workspace_id = @workspace_id AND scope = 'personal' AND owner_user_id = @user_id::text ORDER BY id;
+
 -- name: ConnectionKeeps :many
 -- The connection if something may still be kept with it (zero or one row). Locked, so that a removal comes before the
 -- check or after what the caller records.

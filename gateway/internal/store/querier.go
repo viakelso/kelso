@@ -530,6 +530,8 @@ type Querier interface {
 	// label for good: policy entries name connections by label, so a new connection under the same
 	// label would inherit them.
 	ConnectionEnd(ctx context.Context, now time.Time, workspaceID string, iD string) ([]Connection, error)
+	// Nothing holds the end of a connection back any more: who ended it doesn't wait for what is kept with it.
+	ConnectionEndsAtOnce(ctx context.Context, workspaceID string, iD string) error
 	// A connection by id or label.
 	ConnectionGet(ctx context.Context, workspaceID string, ref string) ([]Connection, error)
 	ConnectionGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Connection, error)
@@ -642,6 +644,8 @@ type Querier interface {
 	// (KeptHoldsStop). In pages by id
 	// (@after), and only of @brokers, those that can be told: however many wait for another broker, they hide none of these.
 	ConnectionsOwed(ctx context.Context, arg ConnectionsOwedParams) ([]ConnectionsOwedRow, error)
+	// A user's personal connections, removed ones included.
+	ConnectionsOwnedBy(ctx context.Context, workspaceID string, userID string) ([]Connection, error)
 	// Stops those of ConnectionsStopLost again, which the caller has locked. By a new number: a late confirmation of the old
 	// stop doesn't count, and nothing kept holds it back (KeptHoldsStop), since that was ended before the old one was confirmed.
 	ConnectionsStopAgain(ctx context.Context, arg ConnectionsStopAgainParams) (int64, error)
@@ -682,6 +686,7 @@ type Querier interface {
 	// The store carried out one order that was sent to it. No row when a higher one came meanwhile.
 	CredentialOrderConfirm(ctx context.Context, arg CredentialOrderConfirmParams) (int64, error)
 	CredentialOrderGet(ctx context.Context, workspaceID string, connectionID string, slot string) ([]CredentialOrderGetRow, error)
+	// stands: somebody ordered this, and the gateway numbered no newer sign-in in the slot since. The others are what a store reported.
 	CredentialOrders(ctx context.Context, workspaceID string) ([]CredentialOrdersRow, error)
 	// The store carried out every order of the workspace. The first confirmation of an epoch stays. Where a sign-in is under way
 	// (CredentialOrdersRaise), the order stays open: it is sent again until it is known whether what the slot holds is that sign-in's.
@@ -1180,6 +1185,8 @@ type Querier interface {
 	MCPUsagePrune(ctx context.Context, workspaceID string, keepFrom string) error
 	// Every connection's counts from the day @since on, with the connector: a limit may be one for several connections.
 	MCPUsageSince(ctx context.Context, workspaceID string, since string) ([]MCPUsageSinceRow, error)
+	// The connections of a managed workspace's users as its app sees them, removed ones included: never one without an account.
+	ManagedConnections(ctx context.Context, arg ManagedConnectionsParams) ([]ManagedConnectionsRow, error)
 	// Claims the delivery of an identity-side audit outbox entry to this workspace's log, in the transaction that appends
 	// it: 0 rows when it was delivered before, so it isn't appended twice.
 	MarkAuditOutboxDelivered(ctx context.Context, workspaceID string, outboxID int64, now time.Time) (int64, error)
