@@ -132,10 +132,10 @@ export function reportOf(w: HealthWorld, c: S["Connection"], help: Help = () => 
     issues: [],
   };
   if (c.status === "pending" || c.status === "disabled") {
-    r.state = "inactive";
+    r.state = c.status === "pending" ? "attention" : "inactive";
     r.issues.push(
       c.status === "pending"
-        ? issue("pending", "info", t.pending[0], "adopt", t.pending[1])
+        ? issue("pending", "warning", t.pending[0], "adopt", t.pending[1])
         : issue("disabled", "info", t.disabled[0], "enable", t.disabled[1], `kelso-broker connection enable ${c.id}`),
     );
     return r;
