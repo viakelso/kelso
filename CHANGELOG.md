@@ -320,6 +320,8 @@ This will be the first public release. **There is no upgrade path from an instal
   `member` only. With the rule off nothing changes.
 - Raising an approval limit while the two-person rule holds waits for a second owner or admin. It failed with an internal
   error before, so it couldn't be raised at all.
+- Whoever asked for a change that waits for somebody else can take it back on the approval's page. Until now only the CLI
+  (`kelso approvals cancel`) and the API could.
 - Loosening the permission settings is no longer refused because of somebody's personal connection. The connections of
   others keep the settings they had, by name in the answer (`keeps_settings`), and tightening holds for them as before.
   Their owner can let them follow the workspace again on the connection's page or with `kelso connections policy follow`.
