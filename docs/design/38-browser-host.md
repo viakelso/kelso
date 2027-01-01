@@ -4,9 +4,10 @@
 > [provider](38-browser-sessions.md#providers-and-what-they-can-do). The draft contract `kelso.browserhost.v1` follows this
 > text. The code in `browser/` and the cases in `conformance/browserhost` cover the control part (wanted state, leases,
 > events), the container, the worker's own process in its container, and the agent's CDP as a stream on the worker's side.
-> Pictures and input, the lease from the gateway's settings, setup and
+> Pictures and input, the lease from the gateway's settings, the profile and sign-in part of setup, and
 > presence are planned or in review, and so are the tests this text names for them. A worker enrols itself
-> (`kelso-browserd -enrol`), and no image is published.
+> (`kelso-browserd -enrol`), `kelso browser setup` sets one up as far as its enrolment and `kelso browser remove` takes it
+> away, and no image is published.
 
 This annex describes a machine you run yourself with Docker and kelso's worker on it. What it says about leases, control,
 streams, files and the journal holds for this provider only. Who may open a profile, the queue and the approval are the same
@@ -85,6 +86,22 @@ worker, any member for a personal one ([Enrolment](#enrolment)):
   and opens the live view for signing in;
 - **never** installs Docker, uses `sudo`, changes Docker's settings, adds anybody to a group, opens or publishes a port, or
   deletes a profile without asking.
+
+**What exists of it.** `kelso browser setup` builds the images from a checkout of kelso (the one it runs in, or
+`--source`), in a stage of `browser/image/Dockerfile`, so the machine needs Docker and no Go. A person without a checkout will
+get the images that belong to the CLI's release, pinned by digest as the gateway's installation takes its own; until a
+release has them, setup says that none is published yet. The name and the number of browsers have defaults from the
+machine, asked for on a terminal; the memory of a browser and of the worker are flags (`--memory`, 2 GiB, and
+`--worker-memory`, 256 MiB). It says first what it makes, how much memory that takes and that the worker gets Docker's
+socket, and asks once; the step-up of the local token is the one touch. It then enrols the worker and starts it, and ends
+when the worker runs, saying whether Chromium's sandbox works. If the start fails after the token was made, the token is not
+withdrawn: it lasts ten minutes and only that worker's key can use it. It reaches Docker only through its default socket,
+which is the one the worker gets, and refuses another. The profile, the sites question and the live view come with the
+routes for profiles.
+
+`kelso browser remove` stops the worker, which ends its browsers first, and removes its container. It keeps the profiles and
+the worker's state volume, so that setup brings the same worker back, unless the person says yes to deleting them, with the
+profiles named, or gives `--delete-profiles`. In kelso the worker stays listed until somebody withdraws it.
 
 Updating builds a new image and starts the worker anew, which stops every browser cleanly first. Profiles stay. Three words
 are kept apart in every text, each with one sentence about what stays:

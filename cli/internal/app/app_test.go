@@ -67,6 +67,8 @@ type harness struct {
 	// clock, when set by fakeClock, is the CLI's time: its sleeps advance it instead of returning at once, so a poll
 	// that never ends runs into its deadline at once instead of hanging the test.
 	clock *fakeClock
+	// machine, when set, is the machine that `kelso browser` works on.
+	machine machine
 }
 
 // fakeClock is a time that moves only when the CLI sleeps.
@@ -128,6 +130,7 @@ func (h *harness) runIn(stdin string, args ...string) result {
 		HTTPClient: h.httpClient(),
 		Sleep:      sleep,
 		Now:        now,
+		machine:    h.machine,
 		OpenURL: func(u string) error {
 			mu.Lock()
 			opened = append(opened, u)

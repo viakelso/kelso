@@ -182,10 +182,12 @@ type Gateway struct {
 	PublicURL string
 	// JoinTokenGID, when set, is the gateway identity hash join tokens carry instead of the fake's own.
 	JoinTokenGID []byte
-	id           *identity
-	Puts         []gen.PutConnectionCredentialJSONRequestBody
-	Adopts       []gen.ConnectionAdopt
-	Creates      []gen.ConnectionCreate
+	// BrowserHostTokens are the bodies of the browser hosts' join tokens made (browsers.go).
+	BrowserHostTokens []gen.BrowserHostTokenRequest
+	id                *identity
+	Puts              []gen.PutConnectionCredentialJSONRequestBody
+	Adopts            []gen.ConnectionAdopt
+	Creates           []gen.ConnectionCreate
 	// Connectors is what listConnectors answers; config hosts outside its well-known patterns are refused with
 	// fence_requires_local, as the gateway refuses them without an owner confirmation.
 	// Without a DefaultScope it is shared; with NoDefaultScope the answer names none, as an older gateway's.
