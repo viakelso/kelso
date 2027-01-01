@@ -55,6 +55,10 @@ ends it instead. If the gateway cannot report sign-ins, update the gateway first
 A page opened during the update may need reopening. An unclean worker stop warns that some profiles may not have been
 saved; check their profile pages before relying on them.
 
+A rebuild installs the Chromium and Debian packages of the dates that the checkout names, not those of today. For newer
+security updates before kelso moves those dates, run `scripts/browser-image-snapshot.sh` in the checkout, on Linux or
+macOS, and then setup ([Building browser images](../../browser/image/README.md)).
+
 `kelso browser remove` stops and removes the local worker, keeping saved profiles and its state by default.
 `--delete-profiles` explicitly chooses destruction of that data and the worker's key. Local removal leaves the worker's
 record in the gateway; withdrawal or marking that it will not return is separate. The profile page supports pausing,

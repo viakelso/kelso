@@ -180,20 +180,17 @@ func TestImageSavingPromptsPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	var policy struct {
-		PasswordManagerEnabled *bool
-		AutofillSettings       []struct {
-			URLPattern   string   `json:"url_pattern"`
-			BlockedTypes []string `json:"blocked_types"`
-		}
+		PasswordManagerEnabled    *bool
+		AutofillAddressEnabled    *bool
+		AutofillCreditCardEnabled *bool
 	}
 	if err := json.Unmarshal(b, &policy); err != nil {
 		t.Fatal(err)
 	}
-	if policy.PasswordManagerEnabled == nil || *policy.PasswordManagerEnabled {
-		t.Fatal("password saving is enabled")
-	}
-	if len(policy.AutofillSettings) != 1 || policy.AutofillSettings[0].URLPattern != "*" || strings.Join(policy.AutofillSettings[0].BlockedTypes, ",") != "contact_info,payments" {
-		t.Fatal("address or card saving is not disabled for every site")
+	for name, setting := range map[string]*bool{"passwords": policy.PasswordManagerEnabled, "addresses": policy.AutofillAddressEnabled, "cards": policy.AutofillCreditCardEnabled} {
+		if setting == nil || *setting {
+			t.Errorf("%s saving is enabled", name)
+		}
 	}
 	var all map[string]json.RawMessage
 	if err := json.Unmarshal(b, &all); err != nil {

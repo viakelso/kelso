@@ -1,9 +1,5 @@
 {
   "PasswordManagerEnabled": false,
-  "AutofillSettings": [
-    {
-      "url_pattern": "*",
-      "blocked_types": ["contact_info", "payments"]
-    }
-  ]
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false
 }

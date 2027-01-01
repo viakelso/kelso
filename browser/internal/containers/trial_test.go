@@ -931,6 +931,100 @@ func TestViewers(t *testing.T) {
 	}
 }
 
+// A viewer can't take control by asking Neko for it: only the keeper gives it. The viewer's own sign-in asks in every way
+// that Neko has, over HTTP and its WebSocket, while somebody else has control and while nobody has.
+func TestViewerCannotTakeControl(t *testing.T) {
+	r := start(t)
+	var mu sync.Mutex
+	seen := "" // the newest sign-in that came through
+	direct := unixClient(r.socket(backend.View))
+	proxy := &httputil.ReverseProxy{Transport: direct.Transport, Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(&url.URL{Scheme: "http", Host: "neko"})
+	}}
+	socket := r.door("viewer-sign-in")
+	serve(t, socket, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if a := q.Header.Get("Authorization"); a != "" {
+			mu.Lock()
+			seen = a
+			mu.Unlock()
+		}
+		proxy.ServeHTTP(w, q)
+	}))
+	k := r.keeper(func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "unix", socket) })
+	ann, bob := r.viewer(k), r.viewer(k)
+	if _, err := ann.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.picture(ann)
+	r.picture(bob)
+	mu.Lock()
+	sign := seen
+	mu.Unlock()
+	ws, resp, err := websocket.Dial(t.Context(), "ws://127.0.0.1/api/ws", &websocket.DialOptions{HTTPClient: direct,
+		HTTPHeader: http.Header{"Authorization": {sign}}})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	ws.SetReadLimit(1 << 20)
+	go func() {
+		for {
+			if _, _, err := ws.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
+	say := func(event string, payload any) {
+		b, _ := json.Marshal(map[string]any{"event": event, "payload": payload})
+		if err := ws.Write(t.Context(), websocket.MessageText, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grab := func() (codes []int) {
+		say("control/request", nil)
+		for _, path := range []string{"request", "take", "give/" + bob.Name()} {
+			q, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1/api/room/control/"+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q.Header.Set("Authorization", sign)
+			a, err := direct.Do(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = a.Body.Close()
+			codes = append(codes, a.StatusCode)
+		}
+		for range 3 {
+			say("control/keypress", map[string]uint32{"keysym": 'b'})
+		}
+		return codes
+	}
+	_ = r.site.keys()
+	codes := grab()
+	time.Sleep(time.Second)
+	if got := r.site.keys(); got != "" {
+		t.Fatalf("a viewer took free control (%v): %q", codes, got)
+	}
+	if err := k.Give(t.Context(), ann); err != nil {
+		t.Fatal(err)
+	}
+	codes = grab()
+	if got := r.types(map[*screen.Viewer]uint32{ann: 'a'}); got == "" || strings.Trim(got, "a") != "" {
+		t.Fatalf("a viewer took control from another (%v): %q", codes, got)
+	}
+	// The same sign-in types once the keeper gives it control: the refusals above weren't a dead connection.
+	if err := k.Give(t.Context(), bob); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.site.keys()
+	say("control/keypress", map[string]uint32{"keysym": 'b'})
+	r.until(5*time.Second, "the viewer that was given control types", func() bool { return strings.Contains(r.site.keys(), "b") })
+}
+
 // A WebSocket held before admission gets neither pictures nor control if its viewer is removed before it arrives.
 func TestEndedWhileConnecting(t *testing.T) {
 	r := start(t)

@@ -6,7 +6,7 @@ historical indexes' expiry is ignored. A build on a later day does not silently 
 have traceable inputs, inventories and output digests; they do not promise byte-identical rebuilds. The gateway's and
 broker's release reproducibility is unchanged.
 
-On Linux, advance both package sources after reviewing Debian's Chromium security update:
+On Linux or macOS, advance both package sources after reviewing Debian's Chromium security update:
 
 ```sh
 scripts/browser-image-snapshot.sh                         # snapshots as of now, UTC
@@ -16,7 +16,10 @@ make browser-sign-in
 make browser-worker
 ```
 
-The refresh script needs Bash, GNU date and curl. It checks both archive locations before replacing either default.
+Rebuilding with unchanged dates installs the same Chromium and security packages again, whatever the day.
+
+The refresh script needs Bash and curl. It checks both archive locations before replacing either default. The archive can
+refuse a date whose import isn't complete yet; nothing changes then, and an earlier time works.
 Base-image and Neko source pins are reviewed separately. Images remain local; these commands publish nothing.
 Independent browser revision delivery is separate work. There is no automatic browser update here.
 
@@ -61,7 +64,9 @@ The image's managed Chromium policy disables new password saving and blocks addr
 on every site. This keeps browser dialogs from covering the person's sign-in picture. Previously saved passwords,
 website cookies and site storage are retained. The worker operator can change the image's policy; a page or agent
 cannot change this machine policy inside a session. The isolated `TestBrowserSavingPrompts` submits a refused sign-in,
-checks cookies and local storage, and reads only these policies from Chromium's own policy page.
+checks cookies and local storage, and reads only the effective managed preferences from Chromium's settings. The
+pinned Chromium enforces these three policies without experimental feature flags.
 
 The settings follow Chromium's [password policy](https://chromeenterprise.google/policies/#PasswordManagerEnabled)
-and [autofill policy](https://chromeenterprise.google/policies/#AutofillSettings).
+and its [address](https://chromeenterprise.google/policies/#AutofillAddressEnabled) and
+[card](https://chromeenterprise.google/policies/#AutofillCreditCardEnabled) policies.

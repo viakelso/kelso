@@ -49,30 +49,25 @@ func TestBrowserSavingPrompts(t *testing.T) {
 	if !kept {
 		t.Fatal("the image stopped website cookies or storage")
 	}
-	if !p.Go("chrome://policy") {
-		t.Fatal("Chromium's policy page did not open")
+	if !p.Go("chrome://settings") {
+		t.Fatal("Chromium's settings did not open")
 	}
-	var flags struct{ PasswordKnown, AutofillKnown, PasswordAccepted, AutofillAccepted, PasswordDisabled, AutofillDisabled bool }
+	var flags struct{ Known, Managed, Disabled bool }
 	t.Cleanup(func() {
 		if t.Failed() {
-			t.Logf("managed policy flags: %+v", flags)
+			t.Logf("managed preference flags: %+v", flags)
 		}
 	})
-	// Read only the two relevant policy values, never the form's content or a profile's other settings.
+	// Read only effective saving settings, never the form's content or a profile's other settings.
 	r.until(15*time.Second, "Chromium enforces the saving policies", func() bool {
-		p.JS(&flags, `(() => {
-			const roots=[document], rows=[];
-			while (roots.length) for (const n of roots.pop().querySelectorAll('*')) {
-				if (n.shadowRoot) roots.push(n.shadowRoot);
-				if (n.tagName === 'POLICY-ROW' && n.policy) rows.push(n.policy);
-			}
-			const password=rows.find(p => p.name === 'PasswordManagerEnabled');
-			const autofill=rows.find(p => p.name === 'AutofillSettings');
-			const valid=p => !!(p && p.link && !p.error && !p.ignored && !p.future);
-			return {passwordKnown:!!password?.link, autofillKnown:!!autofill?.link,
-				passwordAccepted:valid(password), autofillAccepted:valid(autofill), passwordDisabled:password?.value === false,
-				autofillDisabled:Array.isArray(autofill?.value) && autofill.value.some(rule => rule.url_pattern === '*' && rule.blocked_types.includes('contact_info') && rule.blocked_types.includes('payments'))};
+		p.JS(&flags, `(async () => {
+			if (!globalThis.chrome?.settingsPrivate?.getPref) return {known:false, managed:false, disabled:false};
+			const names=['credentials_enable_service','autofill.profile_enabled','autofill.credit_card_enabled'];
+			const prefs=await Promise.all(names.map(name => new Promise(resolve =>
+				chrome.settingsPrivate.getPref(name, p => resolve(chrome.runtime.lastError ? null : p)))));
+			return {known:prefs.every(p => p !== null), managed:prefs.every(p => p?.enforcement === 'ENFORCED'),
+				disabled:prefs.every(p => p?.value === false)};
 		})()`)
-		return flags.PasswordKnown && flags.AutofillKnown && flags.PasswordAccepted && flags.AutofillAccepted && flags.PasswordDisabled && flags.AutofillDisabled
+		return flags.Known && flags.Managed && flags.Disabled
 	})
 }
