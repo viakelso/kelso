@@ -93,7 +93,7 @@ func (s *Service) Decide(ctx context.Context, p core.Principal, in core.Decision
 	if err != nil {
 		return core.Approval{}, err
 	}
-	return rec.view(decs, true), nil
+	return s.shown(ctx, rec.view(decs, true))
 }
 
 // lockOpen locks an approval for a decision and checks it is still open and p may decide it.

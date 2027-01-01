@@ -315,6 +315,7 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 					WorkspaceID: string(wsp), ID: c.GetConnectionId(), BrokerID: string(brk)}))
 			}
 		}
+		errs = append(errs, consents(ctx, q, wsp, brk, run, r.GetConsents()))
 		return errors.Join(errs...)
 	})
 	if err != nil {

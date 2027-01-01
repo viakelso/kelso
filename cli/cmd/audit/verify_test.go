@@ -405,6 +405,27 @@ func redactFor(hide func(seq uint64, entry map[string]any) bool) func(uint64, ma
 	}
 }
 
+// An entry whose content the gateway withholds from everybody verifies as any redacted one does: the reason it gives beside it is
+// no part of the log, and doesn't make the log unreadable.
+func TestVerifyWithheldEntry(t *testing.T) {
+	l := audittest.New(t)
+	for range 3 {
+		l.Append(map[string]any{"event": "other"})
+	}
+	l.Checkpoint()
+	srv := audittest.NewServer(l)
+	redact := redactFor(func(seq uint64, _ map[string]any) bool { return seq == 2 })
+	srv.Edit = func(seq uint64, w map[string]any) {
+		if redact(seq, w); seq == 2 {
+			w["withheld"] = map[string]any{"reason": "withdrawn", "detail": "x"}
+		}
+	}
+	res, err := verify(t, srv, pinned(t, l), &config.AuditState{}, audit.VerifyOptions{})
+	if err != nil || !res.OK || !slices.Equal(res.Report.Redacted, []uint64{2}) || len(res.Report.Problems) != 0 {
+		t.Errorf("verify: %+v %v", res, err)
+	}
+}
+
 // Entries the gateway redacts for the reader verify and are named as such; one missing its body without the mark, or
 // a redacted one that isn't what was signed, still fails.
 func TestVerifyRedactedEntries(t *testing.T) {

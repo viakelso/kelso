@@ -57,6 +57,8 @@ type recordContext struct {
 	ReadEnded bool `json:"read_ended,omitempty"`
 	// ReadAccount is the connection's core.ConnectionRef.AccountKey when a long read was held.
 	ReadAccount string `json:"read_account,omitempty"`
+	// Origin is what the preview's content came by (HoldRequest.Origin).
+	Origin *core.Origin `json:"origin,omitempty"`
 }
 
 // record is a decoded approvals row.
@@ -108,6 +110,7 @@ func unmarshalJSON(b []byte, v any) error {
 // logged is f, the members of an entry about r, with the access of the request.
 func (r record) logged(f map[string]any) map[string]any {
 	audit.AddAccess(f, r.ctx.Access)
+	audit.AddOrigin(f, r.origin())
 	return f
 }
 
@@ -115,6 +118,14 @@ func (r record) id() core.ApprovalID           { return core.ApprovalID(r.row.ID
 func (r record) workspace() core.WorkspaceID   { return core.WorkspaceID(r.row.WorkspaceID) }
 func (r record) status() core.ApprovalStatus   { return core.ApprovalStatus(r.row.Status) }
 func (r record) connection() core.ConnectionID { return core.ConnectionID(deref(r.row.ConnectionID)) }
+
+// origin is what the approval's content came by, zero if nothing in it is of a service.
+func (r record) origin() core.Origin {
+	if r.ctx.Origin == nil {
+		return core.Origin{}
+	}
+	return *r.ctx.Origin
+}
 
 func (r record) target() string { return core.ApprovalTarget(r.workspace(), r.connection()) }
 
@@ -265,5 +276,6 @@ func (r record) view(decisions []store.ApprovalDecision, withPreview bool) core.
 	a.Categories, a.DecidedAs = slices.Clone(r.ctx.Categories), slices.Clone(r.ctx.DecidedAs)
 	a.Group = r.group()
 	a.Group.ConnectionLabel = a.ConnectionLabel
+	a.Origin = r.origin()
 	return a
 }

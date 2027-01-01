@@ -42,6 +42,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/approvals"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/callstart"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -200,6 +201,10 @@ type Config struct {
 	// Activity (optional) notes each call's outcome on its connection in the transaction of the call's audit entry,
 	// for the connection's health view; StoreActivity implements it. Nil records nothing.
 	Activity ActivityRecorder
+
+	// Consents refuses content, and a call before anybody is asked to approve it, whose consumer may no longer use the
+	// connection's credential (40 Where it is decided). The gateway always sets it; the broker refuses each request anyway.
+	Consents consents.Checker
 
 	// Starts records each call before its first request leaves, so that one whose gateway ends has its entry all the same.
 	// The gateway always sets it; nil records nothing.
@@ -566,6 +571,9 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 	r.enter(StepDecide)
 	r.decision = p.cfg.Policy.Decide(ctx, desc, core.DecisionContext{DryRun: req.DryRun})
 	r.decided = true
+	if err := r.usable(ctx); err != nil {
+		return nil, err
+	}
 	if r.def.LongRead {
 		if r.read = opruntime.ReadApproval(r.input); r.read != "" && needsApproval(r.decision) {
 			if r.decision, r.covered, err = r.coversPage(ctx, desc, r.decision, false); err != nil {
@@ -609,6 +617,20 @@ func (r *run) call1to6(ctx context.Context, req CallRequest) (*CallResponse, err
 	}
 	r.emit(ctx, Event{Type: "approval.requested", Approval: a.ID})
 	return &CallResponse{Call: r.call, Status: StatusApprovalRequired, Decision: r.decision, DH: r.dh, Approval: &a}, nil
+}
+
+// origin is what the run's answer and the preview of its approval come by.
+func (r *run) origin() core.Origin {
+	return core.Origin{Connection: r.def.Connection.ID, Slots: r.desc.Slots, Consumer: r.pr.Consumer(), Scopes: r.def.Scopes}
+}
+
+// usable refuses a call that the policy doesn't deny if its caller may not use the connection's credential. The policy comes
+// first, so that a caller without access learns nothing more.
+func (r *run) usable(ctx context.Context) error {
+	if r.p.cfg.Consents == nil || r.decision.Outcome == core.OutcomeDeny {
+		return nil
+	}
+	return r.p.cfg.Consents(ctx, r.pr.Workspace, r.origin())
 }
 
 // dryRunChecks applies to a dry run the op's own input checks that the real call would apply before it is held or
@@ -791,6 +813,7 @@ func (r *run) hold(ctx context.Context) (_ core.Approval, err error) {
 		h.Preview = r.maskPreview(ctx, h.Preview) // the notes quote the file's name
 		h.Descriptor = r.maskStage(ctx, h.Descriptor)
 	}
+	h.Origin = r.origin()
 	a, err := p.cfg.Approvals.Hold(ctx, h)
 	if err != nil {
 		return core.Approval{}, err
@@ -1094,7 +1117,8 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	// (audit.Ran), so a stalled database doesn't hold the request, or the shutdown, forever.
 	record := func(ctx context.Context, q *store.Queries) error {
 		if len(scr.Withheld) > 0 && p.cfg.Withheld != nil && r.pr.Session != "" {
-			if err := p.cfg.Withheld.Put(ctx, q, r.pr.Workspace, core.WithheldOwner{Session: r.pr.Session, Call: r.call, Connection: r.def.Connection.ID}, scr.Withheld); err != nil {
+			if err := p.cfg.Withheld.Put(ctx, q, r.pr.Workspace, core.WithheldOwner{Session: r.pr.Session, Call: r.call, Connection: r.def.Connection.ID,
+				Origin: r.origin()}, scr.Withheld); err != nil {
 				return err
 			}
 		}
@@ -1182,9 +1206,7 @@ func (r *run) entry(kind core.AuditKind, event string) core.AuditEntry {
 	if r.pr.ClientID != "" {
 		f["client_id"] = r.pr.ClientID
 	}
-	if c := r.pr.Consumer(); c != "" {
-		f["consumer"] = c
-	}
+	audit.AddOrigin(f, core.Origin{Consumer: r.pr.Consumer(), Slots: r.desc.Slots})
 	if r.def.Connection.ID != "" {
 		f["connection"] = string(r.def.Connection.ID)
 		f["connector"] = r.def.Connection.Connector

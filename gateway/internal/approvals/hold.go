@@ -165,6 +165,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		Service:   d.Connection.Connector, Rule: rule, TwoPerson: s.ruleOp(op),
 		LongRead: h.LongRead,
 	}
+	if h.Origin.Connection != "" {
+		rc.Origin = &h.Origin
+	}
 	if h.LongRead {
 		rc.ReadAccount = d.Connection.AccountKey
 	}
@@ -324,11 +327,12 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 
 // joinable reports whether a new call may join the pending approval rec instead of making its own (08 rule 4). The
 // descriptor hash and chain root already match; the call must also come from the same session (sameSession) with the same
-// taint, web session and app, and ask under the same approver rule: spec, quorum and floor. A call
+// taint, web session and app, for the same consumer, and ask under the same approver rule: spec, quorum and floor. A call
 // under a stricter rule, or in a different session, gets its own approval, so it is never decided under the
 // weaker rule of the one it would join.
 func joinable(rec record, rc recordContext, spec core.ApproverSpec, quorum int) bool {
 	return rec.ctx.Taint == rc.Taint && rec.ctx.WebSession == rc.WebSession && rec.ctx.App == rc.App &&
+		rec.origin().Consumer == (record{ctx: rc}).origin().Consumer &&
 		rec.ctx.Floor == rc.Floor && rec.ctx.NoBatch == rc.NoBatch && int(rec.row.Quorum) == quorum && sameSpec(rec.spec, spec)
 }
 

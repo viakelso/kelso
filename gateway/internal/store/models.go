@@ -353,6 +353,13 @@ type BrokerCa struct {
 	CreatedAt   time.Time
 }
 
+type BrokerConsent struct {
+	WorkspaceID string
+	BrokerID    string
+	Run         int64
+	Number      int64
+}
+
 type BrokerGroup struct {
 	WorkspaceID       string
 	ID                string
@@ -743,6 +750,13 @@ type ContentSessionEvent struct {
 	SessionID   string
 	EventID     string
 	ExpiresAt   time.Time
+}
+
+type CredentialConsent struct {
+	WorkspaceID  string
+	ConnectionID string
+	Slot         string
+	Consents     json.RawMessage
 }
 
 type CredentialLocator struct {
@@ -1654,6 +1668,7 @@ type WithheldItem struct {
 	SubscriptionID *string
 	EventID        *string
 	ShreddedAt     *time.Time
+	Origin         json.RawMessage
 }
 
 type WorkSession struct {

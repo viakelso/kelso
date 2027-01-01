@@ -5,9 +5,9 @@
 
 -- name: WithheldInsert :exec
 INSERT INTO withheld_items (workspace_id, id, connection_id, session_id, call_id, subscription_id, event_id, path, reason,
-                            value_enc, value_wdek, value_kref, created_at, expires_at)
+                            value_enc, value_wdek, value_kref, created_at, expires_at, origin)
 VALUES (@workspace_id, @id, @connection_id, sqlc.narg(session_id), sqlc.narg(call_id), sqlc.narg(subscription_id),
-        sqlc.narg(event_id), @path, @reason, @value_enc, @value_wdek, @value_kref, @now, @expires_at);
+        sqlc.narg(event_id), @path, @reason, @value_enc, @value_wdek, @value_kref, @now, @expires_at, @origin);
 
 -- name: WithheldGet :many
 -- One withheld item with the owner of its subscription (event items), locked for the rest of the transaction.

@@ -305,5 +305,8 @@ The same machinery covers non-write approvals ([10](10-content-pipeline.md)):
   keep, so a broader mask under them still masks. The rules are re-checked at release and at each preview: the
   stricter of those recorded with the request and the current ones, so tightening a rule while a release waits
   applies to it and loosening one does not.
+- **No approval is asked for when the caller may not [use the connection's
+  credential](40-oauth-app-use.md#where-it-is-decided)** (`use_not_permitted`). If that ends while one is open, its
+  preview and result aren't shown: `withheld` says why and who can change it. It can be denied and not approved.
 - `detokenize`: a write carrying pseudonyms to a target other than their origin. The preview shows the
   real values highlighted.

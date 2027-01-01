@@ -119,6 +119,12 @@ This will be the first public release. **There is no upgrade path from an instal
 - `kelso-broker consent list` shows for whom people agreed to the use of each credential, and `consent withdraw` ends
   that for one product or for the workspace. The service isn't told and the credential stays. After a restore from an
   older copy, withdraw again: the command prints how.
+- What the gateway has already follows a withdrawn consent too: results that wait, previews, withheld values, queued events
+  and the log's content came by the connection's credential, and are handed out only while whoever they came for may use
+  it. It isn't erased, and comes back when they agree again; only queued events are dropped, and a `subscription.gap` with
+  the reason `use_not_permitted` says so. An approval and a log entry have `withheld` with the `reason` and who can change
+  it, and nobody is asked to approve a call that the broker would refuse. `kelso audit reconcile` lists such entries in
+  `withheld_receipts` with the `reason`. An export on the gateway's host holds everything.
 - `kelso-broker ceiling apply`, `settings apply` and `connection add` refuse an input with anything after the JSON
   document.
 - A sign-in that begins in the admin page or the CLI is recorded as the workspace's, if gateway and broker are both of

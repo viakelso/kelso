@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
@@ -133,6 +134,9 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 		return core.Approval{}, err
 	}
 	w := row.WithheldItem
+	if err := s.permitted(ctx, wsp, w, p.Consumer()); err != nil {
+		return core.Approval{}, err
+	}
 	con, err := s.cfg.Connections.Get(ctx, wsp, w.ConnectionID)
 	if err != nil {
 		if kelso.CodeOf(err) == problem.NotFound {
@@ -182,7 +186,7 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 	}
 	appr, err := s.cfg.Approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d,
 		Decision: dec, DH: [32]byte(dh), Bind: map[string]string{"withheld_id": w.ID}, N: 1,
-		Summary: summary(w, con.Ref.Label), Preview: storedPreview(), Input: input})
+		Summary: summary(w, con.Ref.Label), Preview: storedPreview(), Input: input, Origin: originOf(w, p.Consumer())})
 	if err != nil {
 		return core.Approval{}, err
 	}
@@ -215,6 +219,20 @@ func (s *Service) Request(ctx context.Context, p core.Principal, id core.Withhel
 		return core.Approval{}, kelso.Wrap(problem.Internal, err, "")
 	}
 	return appr, nil
+}
+
+// originOf is what a withheld value came by. One from before that was kept came for whoever may ask for it.
+func originOf(w store.WithheldItem, asks string) core.Origin {
+	var o core.Origin
+	if json.Unmarshal(w.Origin, &o) != nil || o.Connection == "" {
+		return core.Origin{Connection: core.ConnectionID(w.ConnectionID), Consumer: asks}
+	}
+	return o
+}
+
+// permitted refuses a value whose consumer may no longer use the connection's credential (40 Where it is decided).
+func (s *Service) permitted(ctx context.Context, wsp core.WorkspaceID, w store.WithheldItem, asks string) error {
+	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error { return consents.Check(ctx, q, wsp, originOf(w, asks)) })
 }
 
 // humanOnly makes a release decidable by a person only, whatever the asking rules allow: no reviewer agent (the
@@ -269,6 +287,9 @@ func (s *Service) Execute(ctx context.Context, q *store.Queries, a core.Approval
 	if string(a.Connection) != w.ConnectionID {
 		return nil, kelso.New(problem.Conflict, "the release does not match its approval")
 	}
+	if err := consents.Check(ctx, q, wsp, a.Origin); err != nil {
+		return nil, err
+	}
 	now := s.cfg.Clock.Now()
 	if w.ShreddedAt != nil || !now.Before(w.ExpiresAt) {
 		return nil, expired()
@@ -322,6 +343,9 @@ func (s *Service) Release(ctx context.Context, q *store.Queries, wsp core.Worksp
 	}
 	if w.ShreddedAt != nil || !s.cfg.Clock.Now().Before(w.ExpiresAt) {
 		return nil, expired()
+	}
+	if err := consents.Check(ctx, q, wsp, originOf(w, "")); err != nil {
+		return nil, err
 	}
 	// No request recorded who asks or the connection's rules: the connection's current rules screen the value, for
 	// an agent, and rules that can't be read refuse it (as at Execute, a short read of their own).

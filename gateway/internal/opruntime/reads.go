@@ -1116,6 +1116,9 @@ func (rd *reader) entry(ctx context.Context, kind core.AuditKind, event string, 
 	}
 	if ro != nil {
 		f["op"] = manifest.OpRef(*ro)
+		if byTool, _ := rd.m.ByTool(*ro, string(rd.p.Use()), rd.rt.cfg.Clock.Now()); byTool {
+			audit.AddOrigin(f, core.Origin{Slots: toolSlots(rd.m, *ro)})
+		}
 	}
 	if rd.source != nil {
 		f["actor"] = "system"

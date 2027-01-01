@@ -1070,16 +1070,22 @@ func TestApprovalEvidenceOfAPersonalConnection(t *testing.T) {
 	}
 }
 
-// Without a way to tell whose connection an entry is on, the log can't be redacted, so the API isn't served.
-func TestNewNeedsAuditMembers(t *testing.T) {
+// Without a way to tell whose connection an entry is on, or for whom its content came, the log can't be redacted, so the API isn't
+// served.
+func TestNewNeedsWhatRedactsTheLog(t *testing.T) {
 	var cfg httpapi.Config
 	newWorld(t, func(c *httpapi.Config) { cfg = *c })
 	if _, err := httpapi.New(cfg); err != nil {
 		t.Fatal(err)
 	}
-	cfg.AuditMembers = nil
-	if _, err := httpapi.New(cfg); err == nil || !strings.Contains(err.Error(), "AuditMembers") {
-		t.Fatalf("a server without AuditMembers: %v", err)
+	for name, without := range map[string]func(*httpapi.Config){
+		"AuditMembers": func(c *httpapi.Config) { c.AuditMembers = nil }, "Consents": func(c *httpapi.Config) { c.Consents = nil },
+	} {
+		c := cfg
+		without(&c)
+		if _, err := httpapi.New(c); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("a server without %s: %v", name, err)
+		}
 	}
 }
 

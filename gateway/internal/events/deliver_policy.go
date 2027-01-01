@@ -1,12 +1,17 @@
 package events
 
 import (
+	"cmp"
 	"context"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // Deliverable implements DeliveryPolicy (23 Who sees what): an event of src goes to p only when p may run the
@@ -15,8 +20,9 @@ import (
 // connection. For a reader that can no longer see the connection, the kind or the op, or that the policy refuses, the event is
 // held: the watch may go on, or another access may read next. So it is where the policy has paused every watch of the
 // subscription on the source: the reader's own rights say nothing of those of the watch. One that is paused for anything else
-// holds nothing back. It is refused when the subscription has no watch on the source any more, or without the consent. Only
-// internal failures are errors.
+// holds nothing back. It is refused when the subscription has no watch on the source any more, or without the consent. It is
+// withheld when whoever it came for may no longer use the connection's credential; the error says why. Any other error is an
+// internal failure.
 func (s *Watches) Deliverable(ctx context.Context, p core.Principal, sub core.SubscriptionID, src core.SourceID) (Verdict, error) {
 	var rows []store.WatchArgsOfSourceRow
 	if err := s.cfg.Tx(ctx, p.Workspace, func(q *store.Queries) (err error) {
@@ -40,6 +46,12 @@ func (s *Watches) Deliverable(ctx context.Context, p core.Principal, sub core.Su
 	if err != nil {
 		return Hold, internalOnly(err)
 	}
+	if err := s.permitted(ctx, p.Workspace, k, r); err != nil {
+		if consents.Withheld(err) != nil {
+			return Withhold, err
+		}
+		return Hold, err
+	}
 	if err := s.consent(ctx, p, con.ID); err != nil {
 		if kelso.CodeOf(err) == problem.ConsentRequired {
 			return Refuse, nil
@@ -54,6 +66,38 @@ func (s *Watches) Deliverable(ctx context.Context, p core.Principal, sub core.Su
 		return Hold, nil
 	}
 	return Allow, nil
+}
+
+// permitted refuses a source's events whose consumer may no longer use the connection's credentials: the connection's own and
+// that of the kind's stream, as the broker does for the source (40 Where it is decided).
+func (s *Watches) permitted(ctx context.Context, wsp core.WorkspaceID, k *Kind, r store.WatchArgsOfSourceRow) error {
+	o := core.Origin{Connection: core.ConnectionID(r.ConnectionID), Consumer: cmp.Or(r.Consumer, grant.ConsumerPrograms)}
+	slots := []string{brokerlocal.SlotDefault}
+	if k.Manifest != nil {
+		for _, op := range k.Manifest.Ops {
+			if manifest.OpRef(op) == k.Spec.Op {
+				o.Scopes = op.Scopes
+			}
+		}
+		for _, st := range k.Manifest.Streams {
+			if st.Kind == k.Spec.Stream && st.Slot != "" {
+				slots = append(slots, st.Slot)
+			}
+		}
+	}
+	return s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		known, err := consents.Load(ctx, q, wsp, o.Connection)
+		if err != nil {
+			return err
+		}
+		for _, slot := range slots {
+			o.Slots = []string{slot}
+			if err := known.Check(o); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 var _ DeliveryPolicy = (*Watches)(nil)

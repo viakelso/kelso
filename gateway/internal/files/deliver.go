@@ -370,7 +370,8 @@ func (dl *Deliverer) commit(ctx context.Context, d core.FileDelivery, pl *plan) 
 		}
 		if put {
 			return dl.cfg.Withheld.Put(ctx, q, d.Workspace, core.WithheldOwner{Session: d.Session, Call: d.Call,
-				Connection: d.Def.Connection.ID}, pl.values) // the seal binds the connection
+				Connection: d.Def.Connection.ID, Origin: core.Origin{Connection: d.Def.Connection.ID,
+					Consumer: d.Principal.Consumer(), Scopes: d.Def.Scopes}}, pl.values) // the seal binds the connection
 		}
 		return nil
 	})

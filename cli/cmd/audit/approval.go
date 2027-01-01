@@ -226,7 +226,7 @@ var ErrUpstreamNeedsExport = errors.New("audit: the approval was confirmed upstr
 // ErrEvidenceWithheld: the gateway shows the caller the decision without what verifies it. It doesn't say why: the
 // decision is about another member's personal connection, was confirmed at the identity provider and the caller is an
 // agent or an app, or its statement is only for those who may decide the approval. Nothing was verified and nothing failed to verify, so it isn't an ErrApproval.
-var ErrEvidenceWithheld = errors.New("audit: the gateway withholds this approval's evidence from you: only the owner of a personal connection reads it, an agent or app doesn't read one confirmed at the identity provider, and some statements are only for who reads the whole log or may decide the approval; nothing was verified")
+var ErrEvidenceWithheld = errors.New("audit: the gateway withholds this approval's evidence from you: only the owner of a personal connection reads it, an agent or app doesn't read one confirmed at the identity provider, some statements are only for who reads the whole log or may decide the approval, and nobody reads one while whoever the call is for may not use the connection's credential; nothing was verified")
 
 // upstreamInBundle reports whether a decision of the bundle carries an upstream evidence.
 func upstreamInBundle(b tlog.ApprovalBundle) bool {

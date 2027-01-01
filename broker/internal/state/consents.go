@@ -171,56 +171,56 @@ func (s *State) notePaste(tx *store.Tx, c Commit) (goesOn bool, err error) {
 // MayUse says whether whoever a grant or source names may use a slot's credential for an operation with these scopes
 // (manifest.Op.Scopes), none for a raw request or an MCP tool. An error means that it can't be told, and refuses too.
 func (s *State) MayUse(c store.Credential, signed string, scopes []string) (appuse.Reason, error) {
-	list, lerr := s.HostList()
-	mode := appuse.Hosted
-	if lerr == nil && !list.Hosted && !s.st.Managed() {
-		mode = appuse.Standalone
+	slot, err := s.slotOf(c)
+	if err != nil {
+		return "", err
 	}
-	var states []store.ConsentState
-	if err := s.st.View(func(tx *store.Tx) (err error) {
-		states, err = tx.Consents(c.Connection, c.Slot, c.Consents)
-		return err
-	}); err != nil {
-		return "", refuse(grant.RefusalStoreUnavailable, "")
-	}
-	cred := appuse.Credential{Scopes: c.Scopes, Pasted: c.Kind == store.KindToken}
-	who, only := s.asks(list, signed), s.st.TakesOrders() && len(c.Consents) == 0
-	for _, e := range states {
-		if only && e.Withdrawn && e.Consumer.Kind == store.ConsumerProduct && who != (appuse.Consumer{}) {
-			// A managed workspace has one consumer, and this credential doesn't say which product that was. Otherwise naming
-			// another product in the host's list would end a withdrawal.
-			cred.Entries = append(cred.Entries, appuse.Entry{Consumer: who, Withdrawn: true, Earlier: true})
-			continue
-		}
-		// A pasted token is the workspace's, so its withdrawal is one of that token.
-		own := !e.Earlier || cred.Pasted && e.Consumer == store.Workspace
-		cred.Entries = append(cred.Entries, appuse.Entry{Consumer: appuse.Consumer{Kind: e.Consumer.Kind, ID: e.Consumer.ID},
-			Scopes: brokerlocal.ScopesOf(e.Scopes, e.NoScopes), Withdrawn: e.Withdrawn, Earlier: !own})
-	}
-	// No service's uses are bound to its app yet (40 Turning a service on), so the app is left out: nothing asks for it.
-	r := appuse.Decide(cred, who, appuse.Use{Free: true, Scopes: scopes}, appuse.Host{Read: lerr == nil}, mode)
-	if lerr != nil && r != appuse.Permitted {
+	r := slot.Decide(signed, scopes)
+	if slot.NoList && r != appuse.Permitted {
 		// With the list it may be permitted, so nobody is told to sign in for it.
 		return "", refuse(grant.RefusalStoreUnavailable, "the host's list")
 	}
 	return r, nil
 }
 
-// asks is who uses a connection, as SignInConsumer is who signs in to it. In a managed workspace whose product the list doesn't
-// name, or while the list can't be read, that is nobody known, so that a withdrawal of any consumer holds.
-func (s *State) asks(list brokerlocal.HostList, signed string) appuse.Consumer {
+// slotOf is what decides who may use c's slot. The gateway is told the same (Report).
+func (s *State) slotOf(c store.Credential) (appuse.Slot, error) {
+	list, lerr := s.HostList()
+	out := appuse.Slot{Mode: appuse.Hosted, NoList: lerr != nil, Pasted: c.Kind == store.KindToken, Caller: appuse.CallerNamed, Scopes: c.Scopes}
+	if lerr == nil && !list.Hosted && !s.st.Managed() {
+		out.Mode = appuse.Standalone
+	}
+	sole := ""
 	if s.st.TakesOrders() {
-		product := list.ProductManagedBy(s.st.ManagingApp())
-		if product == "" {
-			return appuse.Consumer{}
+		// A managed workspace has one consumer. While nobody knows which product that is, a withdrawal of any holds.
+		out.Caller = appuse.CallerUnknown
+		if sole = list.ProductManagedBy(s.st.ManagingApp()); sole != "" {
+			out.Caller = appuse.CallerSole
 		}
-		return appuse.Consumer{Kind: appuse.Product, ID: product}
 	}
-	switch signed {
-	case "":
-		return appuse.Consumer{}
-	case grant.ConsumerKelso, grant.ConsumerPrograms:
-		return appuse.Consumer{Kind: signed}
+	var states []store.ConsentState
+	if err := s.st.View(func(tx *store.Tx) (err error) {
+		states, err = tx.Consents(c.Connection, c.Slot, c.Consents)
+		return err
+	}); err != nil {
+		return appuse.Slot{}, refuse(grant.RefusalStoreUnavailable, "")
 	}
-	return appuse.Consumer{Kind: appuse.Product, ID: list.ProductOf(signed)}
+	for _, e := range states {
+		product := e.Consumer.Kind == store.ConsumerProduct
+		if sole != "" && len(c.Consents) == 0 && e.Withdrawn && product {
+			// This credential doesn't say which product the workspace's one consumer was. Otherwise naming another product in the
+			// host's list would end a withdrawal.
+			out.Entries = append(out.Entries, appuse.SlotEntry{Sole: true, Withdrawn: true, Earlier: true})
+			continue
+		}
+		entry := appuse.SlotEntry{Workspace: e.Consumer == store.Workspace, Sole: product && sole != "" && e.Consumer.ID == sole,
+			Scopes: brokerlocal.ScopesOf(e.Scopes, e.NoScopes), Withdrawn: e.Withdrawn,
+			// A pasted token is the workspace's, so its withdrawal is one of that token.
+			Earlier: e.Earlier && (!out.Pasted || e.Consumer != store.Workspace)}
+		if product && sole == "" {
+			entry.Apps = list.AppsOf(e.Consumer.ID)
+		}
+		out.Entries = append(out.Entries, entry)
+	}
+	return out, nil
 }

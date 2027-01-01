@@ -94,7 +94,14 @@ func (e *env) mayUse(st *store.Store, when string, want map[string]bool, scopes 
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	told, known := e.told()
+	if known == e.noList {
+		e.t.Errorf("%s: the gateway is told: %v, without a list: %v", when, known, e.noList)
+	}
 	for who, may := range want {
+		if known && (told.Decide(who, scopes) == appuse.Permitted) != may {
+			e.t.Errorf("%s: by the report %q may use it: %q, want %v", when, who, told.Decide(who, scopes), may)
+		}
 		got, err := e.st.MayUse(c, who, scopes)
 		if e.noList {
 			if state.Code(err) == grant.RefusalStoreUnavailable != !may || may && got != appuse.Permitted {
@@ -106,6 +113,30 @@ func (e *env) mayUse(st *store.Store, when string, want map[string]bool, scopes 
 			e.t.Errorf("%s: %q may use it: %q, %v, want %v", when, who, got, err, may)
 		}
 	}
+}
+
+// told is what the gateway knows of the slot from the report, as it reads it (gateway/internal/routing); false when the report
+// says nothing of any.
+func (e *env) told() (appuse.Slot, bool) {
+	r := e.st.ConsentReport(context.Background())
+	if r == nil {
+		return appuse.Slot{}, false
+	}
+	out := appuse.Slot{Mode: appuse.Hosted, Caller: appuse.CallerNamed} // nobody agreed or withdrew
+	for _, s := range r.GetSlots() {
+		if s.GetConnectionId() != conA || s.GetSlot() != "default" {
+			continue
+		}
+		out = appuse.Slot{Mode: appuse.Hosted, Pasted: s.GetPasted(), Caller: appuse.Caller(s.GetCaller()), Scopes: brokerlocal.ScopesOf(s.GetScopes(), s.GetNoScopes())}
+		if s.GetStandalone() {
+			out.Mode = appuse.Standalone
+		}
+		for _, c := range s.GetConsents() {
+			out.Entries = append(out.Entries, appuse.SlotEntry{Workspace: c.GetWorkspace(), Sole: c.GetSole(), Apps: c.GetApps(),
+				Scopes: brokerlocal.ScopesOf(c.GetScopes(), c.GetNoScopes()), Withdrawn: c.GetWithdrawn(), Earlier: c.GetEarlier()})
+		}
+	}
+	return out, true
 }
 
 var everybody = map[string]bool{"": true, grant.ConsumerKelso: true, grant.ConsumerPrograms: true, "app_1": true, "app_unlisted": true}

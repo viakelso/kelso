@@ -705,6 +705,43 @@ message StateReport {
   // broker host; a pool's store is always hosted. The gateway has no setting of its own and takes a value it doesn't know as
   // hosted. Not in the state digest. Empty: a broker before this field, which can't be hosted.
   string install_mode = 9;
+  // For whom people agreed to the credentials, and who withdrew (40 Where it is decided): the gateway decides by it about
+  // content that it has already. Absent: a broker from before this field, or one that can't read its host's list now. The
+  // gateway then keeps what it knows. Not in the state digest.
+  ConsentReport consents = 10;
+}
+
+// ConsentReport is the consents of all slots. It names the gateway's own apps and no product of the host's list.
+message ConsentReport {
+  // Orders the reports of one run of the broker (Hello.run), whichever tunnel brings them: a later one has a higher number.
+  // Never 0.
+  uint64 number = 1;
+  // The slots in which somebody agreed or withdrew, with or without a credential. In every other one nobody is refused.
+  repeated SlotConsents slots = 2;
+}
+
+message SlotConsents {
+  string connection_id = 1;
+  string slot = 2;
+  bool unreadable = 3; // the credential can't be read, so nothing else is said: the gateway keeps what it knows of the slot
+  bool pasted = 4; // somebody entered the credential: no sign-in made it
+  // Who uses the connection: "named" (whom the grant names), "sole" (a managed workspace's one consumer, whoever is named) or
+  // "unknown" (one that the host's list doesn't name). The gateway takes a value it doesn't know as "unknown".
+  string caller = 5;
+  repeated string scopes = 6; // all of the credential's, as the service named them
+  bool no_scopes = 7; // tells none from not known
+  repeated SlotConsent consents = 8;
+  bool standalone = 9; // StateReport.install_mode as it was for this
+}
+
+message SlotConsent {
+  bool workspace = 1; // the workspace's, else a product's
+  bool sole = 2; // that of the managed workspace's one consumer
+  repeated string apps = 3; // the product's apps in this gateway (app_…)
+  repeated string scopes = 4;
+  bool no_scopes = 5;
+  bool withdrawn = 6;
+  bool earlier = 7; // not one of this credential's own: it says only that its consumer withdrew
 }
 
 // CredentialSlotState is the stored credential of one slot of a connection (metadata only).

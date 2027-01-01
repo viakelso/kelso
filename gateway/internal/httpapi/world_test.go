@@ -271,7 +271,8 @@ func newWorldPipeline(t *testing.T, ops []kit.AnyOp, alter func(*pipeline.Config
 		Approvals: w.approvals, Audit: w.audit, AuditMembers: &fakes.Membership{}, Catalog: cat, Describer: rt, Pipeline: p, Results: results,
 		RP: webauthn.RelyingParty{ID: "gw.test", Origin: "https://gw.test"}, Executor: func(fn func()) { fn() },
 		Clock: w.clock, Log: slog.New(slog.NewTextHandler(tlog{t}, nil)),
-		Accounts: routing.NewAccounts(cat, nil)}
+		Accounts: routing.NewAccounts(cat, nil),
+		Consents: func(context.Context, core.WorkspaceID, core.Origin) error { return nil }}
 	for _, o := range opts {
 		o(&cfg)
 	}

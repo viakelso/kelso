@@ -398,7 +398,7 @@ func (s *Service) clientDecide(ctx context.Context, p core.Principal, id core.Ap
 		return core.Approval{}, err
 	}
 	s.emit(ctx, p.Workspace, r.audience(), SystemDecided, id, map[string]any{"verdict": verdict})
-	return r.view(decs, true), nil
+	return s.shown(ctx, r.view(decs, true))
 }
 
 // clientDecideTx is ClientDecide's transaction.

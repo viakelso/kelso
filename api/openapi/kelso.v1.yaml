@@ -9515,6 +9515,20 @@ components:
             Once the approved call ran: a short, value-free reason (for broker_refused the refusal code first, as in
             "ceiling_denied: …").
         file: { $ref: "#/components/schemas/ApprovalFile" }
+        withheld:
+          $ref: "#/components/schemas/Withheld"
+          description: >-
+            Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use
+            the connection's credential.
+    Withheld:
+      type: object
+      description: Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again.
+      required: [detail]
+      properties:
+        reason:
+          type: string
+          description: Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason.
+        detail: { type: string, description: 'What is the matter, and who can change it. Never content.' }
     ApprovalGroup:
       type: object
       description: >-
@@ -10931,6 +10945,11 @@ components:
             statement, which only those who may decide the approval see (getApprovalEvidence). The salts are withheld then,
             so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's
             place in the log still verifies. Absent when the body is whole, pruned or erased.
+        withheld:
+          $ref: "#/components/schemas/Withheld"
+          description: >-
+            Set when `content` is left out because whoever the entry's call was for may no longer use the connection's
+            credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata.
         # Inclusion proof against the checkpoint of the response, when it names one (approval evidence).
         inclusion: { $ref: "#/components/schemas/Proof" }
     AuditEntryPage:

@@ -156,6 +156,8 @@ type world struct {
 	patterns  *ownerPatterns           // The owner's request patterns (raw_test.go)
 	pins      *toolPins                // 2r: the owner's pinned vendor tools (mcp_test.go)
 	outbound  pipeline.OutboundChecker // step 4; nil checks nothing (outbound_test.go)
+	app       string                   // for whom the principal calls, "" for the person
+	permits   func(core.Origin) error  // may they use the credential (consents_test.go); nil permits
 
 	mu    sync.Mutex
 	steps map[core.CallID][]pipeline.Step
@@ -266,6 +268,12 @@ func newWorldReg(t *testing.T, connector string, conn func(*catalog.Connection),
 		Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy, Approvals: w.approvals, Filter: w.filter,
 		FieldMaps: w.cat, Audit: w.audit, Results: w.results, Activity: w.activity,
 		RawConnections: w.cat, RawClassifier: w.rt, Patterns: w.patterns, MCPServers: w.rt, Pins: w.pins, Outbound: worldOutbound{w},
+		Consents: func(_ context.Context, _ core.WorkspaceID, o core.Origin) error {
+			if w.permits == nil {
+				return nil
+			}
+			return w.permits(o)
+		},
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error {
 			if err := ctx.Err(); err != nil {
 				return err // as the database: a transaction doesn't begin on a context that ended
@@ -289,7 +297,7 @@ func (w *world) principal(scopes ...string) core.Principal {
 		scopes = []string{core.ScopeOpsRead, core.ScopeOpsWrite}
 	}
 	return core.Principal{Workspace: w.wsp, ID: w.user, Kind: ids.KindUser, Level: core.LevelStandard, Scopes: scopes,
-		Access: "fam_root", Chain: core.Chain{IDs: []core.PrincipalID{w.user}}}
+		App: w.app, Access: "fam_root", Chain: core.Chain{IDs: []core.PrincipalID{w.user}}}
 }
 
 func (w *world) call(op string, input any) (pipeline.CallResponse, error) {

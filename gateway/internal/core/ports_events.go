@@ -776,6 +776,7 @@ type WithheldOwner struct {
 	// Connection is the connection the value was read from: the seal binds it, and the data rule that withheld the
 	// value (its ttl) is looked up on it. Put refuses an owner without it.
 	Connection ConnectionID
+	Origin     Origin // what the value came by
 }
 
 // TaintTracker tracks taint by provenance (23 Taint). Without it only the stored work session taint counts.

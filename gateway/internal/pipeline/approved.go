@@ -75,7 +75,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 		if after == nil {
 			return
 		}
-		p.cfg.Results.put(wsp, id, resultEntry{resp: resp, err: err, read: r.isRead(), desc: r.desc, shown: r.shown,
+		p.cfg.Results.put(wsp, id, resultEntry{resp: resp, err: err, read: r.isRead(), desc: r.desc, origin: r.origin(), shown: r.shown,
 			failed: r.hidErrors, size: int64(len(r.input))})
 		after(ctx)
 	}
@@ -303,6 +303,8 @@ type resultEntry struct {
 	err  error
 	read bool // the call was a read (Look)
 	desc core.Descriptor
+	// origin is what the answer came by (mayHave).
+	origin core.Origin
 	// shown are the reads that filled the answer beside the call itself (run.answerReads), and failed says that the service
 	// reported errors in what was left out of it.
 	shown  []core.OpRef
@@ -602,6 +604,9 @@ func (p *Pipeline) mayHave(ctx context.Context, by core.Principal, made bool, e 
 		if dec := p.cfg.Policy.Decide(ctx, asRead(d, read), core.DecisionContext{Latest: true, KeepTaint: true}); dec.Outcome != core.OutcomeAllow {
 			return core.Denial(dec)
 		}
+	}
+	if p.cfg.Consents != nil {
+		return p.cfg.Consents(ctx, by.Workspace, e.origin)
 	}
 	return nil
 }

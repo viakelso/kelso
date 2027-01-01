@@ -102,7 +102,7 @@ func (e *capEnv) ways(t *testing.T) string {
 }
 
 // The reads of an operation take its way, whichever that is: its preview's, screened like any, and its check before the write.
-// Each is a read of the read op under a grant and an entry of its own, and counts towards the service's limit as often as the
+// Each is a read of the read op under a grant and an entry of its own, which names the slots of a tool's sign-in, and counts towards the service's limit as often as the
 // broker sent it.
 func TestReadsTakeTheOpsWay(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -154,6 +154,9 @@ func TestReadsTakeTheOpsWay(t *testing.T) {
 		for _, a := range sink.all() {
 			if a.Event == opruntime.EventRead && a.Fields["op"] == "demo.page.get@1" && a.Fields["grant"] != nil {
 				reads++
+				if slots, _ := a.Fields["slots"].([]string); (len(slots) > 0) == c.early {
+					t.Errorf("%s: logged as by the slots %v", name, slots)
+				}
 			}
 		}
 		if reads != 2 {

@@ -103,7 +103,7 @@ func (q *Queries) ContentReleaseOf(ctx context.Context, workspaceID string, appr
 }
 
 const contentReleasePreview = `-- name: ContentReleasePreview :many
-SELECT w.workspace_id, w.id, w.session_id, w.call_id, w.path, w.reason, w.value_enc, w.value_wdek, w.value_kref, w.created_at, w.expires_at, w.released_at, w.connection_id, w.subscription_id, w.event_id, w.shredded_at, r.screen FROM content_releases r
+SELECT w.workspace_id, w.id, w.session_id, w.call_id, w.path, w.reason, w.value_enc, w.value_wdek, w.value_kref, w.created_at, w.expires_at, w.released_at, w.connection_id, w.subscription_id, w.event_id, w.shredded_at, w.origin, r.screen FROM content_releases r
 JOIN withheld_items w ON w.workspace_id = r.workspace_id AND w.id = r.withheld_id
 WHERE r.workspace_id = $1 AND r.approval_id = $2
 `
@@ -141,6 +141,7 @@ func (q *Queries) ContentReleasePreview(ctx context.Context, workspaceID string,
 			&i.WithheldItem.SubscriptionID,
 			&i.WithheldItem.EventID,
 			&i.WithheldItem.ShreddedAt,
+			&i.WithheldItem.Origin,
 			&i.Screen,
 		); err != nil {
 			return nil, err
@@ -249,7 +250,7 @@ func (q *Queries) WithheldDelete(ctx context.Context, workspaceID string, iD str
 }
 
 const withheldGet = `-- name: WithheldGet :many
-SELECT w.workspace_id, w.id, w.session_id, w.call_id, w.path, w.reason, w.value_enc, w.value_wdek, w.value_kref, w.created_at, w.expires_at, w.released_at, w.connection_id, w.subscription_id, w.event_id, w.shredded_at, s.root_principal_id AS sub_root, s.client AS sub_client, s.reader_session_id AS sub_reader
+SELECT w.workspace_id, w.id, w.session_id, w.call_id, w.path, w.reason, w.value_enc, w.value_wdek, w.value_kref, w.created_at, w.expires_at, w.released_at, w.connection_id, w.subscription_id, w.event_id, w.shredded_at, w.origin, s.root_principal_id AS sub_root, s.client AS sub_client, s.reader_session_id AS sub_reader
 FROM withheld_items w LEFT JOIN subscriptions s ON s.workspace_id = w.workspace_id AND s.id = w.subscription_id
 WHERE w.workspace_id = $1 AND w.id = $2
 FOR UPDATE OF w
@@ -289,6 +290,7 @@ func (q *Queries) WithheldGet(ctx context.Context, workspaceID string, iD string
 			&i.WithheldItem.SubscriptionID,
 			&i.WithheldItem.EventID,
 			&i.WithheldItem.ShreddedAt,
+			&i.WithheldItem.Origin,
 			&i.SubRoot,
 			&i.SubClient,
 			&i.SubReader,
@@ -306,9 +308,9 @@ func (q *Queries) WithheldGet(ctx context.Context, workspaceID string, iD string
 const withheldInsert = `-- name: WithheldInsert :exec
 
 INSERT INTO withheld_items (workspace_id, id, connection_id, session_id, call_id, subscription_id, event_id, path, reason,
-                            value_enc, value_wdek, value_kref, created_at, expires_at)
+                            value_enc, value_wdek, value_kref, created_at, expires_at, origin)
 VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9, $10, $11, $12, $13, $14)
+        $7, $8, $9, $10, $11, $12, $13, $14, $15)
 `
 
 type WithheldInsertParams struct {
@@ -326,6 +328,7 @@ type WithheldInsertParams struct {
 	ValueKref      string
 	Now            time.Time
 	ExpiresAt      time.Time
+	Origin         json.RawMessage
 }
 
 // Content release (gateway/internal/content; docs/design/08-approvals.md, Withheld-content release). Every query runs
@@ -348,6 +351,7 @@ func (q *Queries) WithheldInsert(ctx context.Context, arg WithheldInsertParams) 
 		arg.ValueKref,
 		arg.Now,
 		arg.ExpiresAt,
+		arg.Origin,
 	)
 	return err
 }
