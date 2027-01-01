@@ -5,11 +5,29 @@ import (
 	"strings"
 )
 
-// PastedLink is a link somebody pasted without what often comes with one: white space around it, and <…>.
+// PastedLink is a link somebody pasted without what often comes with one: white space around it, <…>, a name after | in those,
+// and &amp; for & in its query.
 func PastedLink(link string) string {
 	link = strings.TrimSpace(link)
 	if s, ok := strings.CutPrefix(link, "<"); ok {
-		link = strings.TrimSuffix(s, ">")
+		link, _, _ = strings.Cut(s, ">")
+		link, _, _ = strings.Cut(link, "|")
+	}
+	if i := strings.IndexByte(link, '?'); i >= 0 {
+		link = link[:i] + strings.ReplaceAll(link[i:], "&amp;", "&")
+	}
+	return link
+}
+
+// CutLinkEnd leaves off the full stops and brackets of the text that a link stood in. It is for a link whose own end can't be one
+// of them. Dots that are a part of the path by themselves stay, since they change it (LinkPathMoves).
+func CutLinkEnd(link string) string {
+	s := strings.TrimRight(link, ".)]>")
+	if s == "" {
+		return link
+	}
+	if c := s[len(s)-1]; c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
+		return s
 	}
 	return link
 }

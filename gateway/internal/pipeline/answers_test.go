@@ -215,6 +215,7 @@ func TestRawAnswerFollowsWhatTheServiceShows(t *testing.T) {
 		{"telegram", "GET", "/getChat", url.Values{"chat_id": {"7"}}, "", "telegram.update.list"},
 		{"slack", "POST", "/conversations.open", nil, `{"channel":"D1","return_im":true}`, message},
 		{"slack", "GET", "/conversations.info", url.Values{"channel": {"D1"}}, "", message},
+		{"slack", "GET", "/auth.test", nil, "", message}, // shows no message, so no rule on one holds
 		{"atlassian", "PUT", "/rest/api/2/issue/ENG-1", url.Values{"returnIssue": {"true"}}, `{"fields":{}}`, issue},
 	} {
 		for _, read := range []core.Outcome{core.OutcomeAllow, core.OutcomeAsk, core.OutcomeDeny} {
@@ -239,9 +240,9 @@ func TestRawAnswerFollowsWhatTheServiceShows(t *testing.T) {
 				t.Errorf("%s %s: %v", c.method, c.path, err)
 				continue
 			}
-			if read == core.OutcomeAllow {
+			if read == core.OutcomeAllow || c.path == "/auth.test" {
 				if !strings.Contains(string(resp.Output), "secret plan") {
-					t.Errorf("%s %s with the read allowed: %s", c.method, c.path, resp.Output)
+					t.Errorf("%s %s with the read set to %s: %s", c.method, c.path, read, resp.Output)
 				}
 				continue
 			}

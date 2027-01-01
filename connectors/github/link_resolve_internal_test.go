@@ -1,6 +1,17 @@
 package github
 
-import "testing"
+import (
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// linkPattern is the input's pattern, which refuses a link before parseLink sees it.
+var linkPattern = regexp.MustCompile(func() string {
+	_, p, _ := strings.Cut(reflect.TypeFor[LinkIn]().Field(0).Tag.Get("jsonschema"), "pattern=")
+	return p
+}())
 
 // What a link says is taken apart as GitHub's own pages write it. An item that can't be read from it is never guessed: the link
 // then points to some page of the repository, or to the issue or pull request without the comment.
@@ -27,6 +38,12 @@ func TestParseLink(t *testing.T) {
 		base + "/issues/7#issuecomment-501:~:text=look%20here": {kind: linkComment, number: 7, itemID: 501},
 		base + "/issues/7#:~:text=look":                        {kind: linkIssue, number: 7},
 
+		"<" + base + "|the code>":             {kind: linkRepo},
+		"<" + base + "/issues/7|Widgets > 7>": {kind: linkIssue, number: 7},
+		base + "/issues/7.":                   {kind: linkIssue, number: 7},
+		base + "/pull/3#discussion_r701).":    {kind: linkReviewComment, number: 3, itemID: 701},
+		base + ").":                           {kind: linkRepo},
+
 		base + "/issues/7#discussion_r701":                   {kind: linkIssue, number: 7},
 		base + "/issues/7#issuecomment-x":                    {kind: linkIssue, number: 7},
 		base + "/issues/7#issuecomment-99999999999999999999": {kind: linkIssue, number: 7},
@@ -40,9 +57,16 @@ func TestParseLink(t *testing.T) {
 		base + "#https://github.com/other/place/pull/7":      {kind: linkRepo},
 	} {
 		want.RepoRef = RepoRef{Owner: "kelso-test", Name: "widgets"}
+		if !linkPattern.MatchString(link) {
+			t.Errorf("%s doesn't fit the input's pattern", link)
+		}
 		if got := parseLink(link); got != want {
 			t.Errorf("%s: %+v, want %+v", link, got, want)
 		}
+	}
+	// A repository's name can end in a full stop, so one after it stays.
+	if got := parseLink("https://github.com/kelso-test/widgets."); got.Name != "widgets." {
+		t.Errorf("a name with a full stop: %+v", got)
 	}
 }
 

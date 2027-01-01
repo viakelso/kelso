@@ -135,3 +135,44 @@ func TestRawRequestsForAFilesContent(t *testing.T) {
 		}
 	}
 }
+
+// slack.link.resolve asks Slack who the connection is before it reads a conversation. A raw request for that shows neither a
+// conversation nor a message, so it stays slack.auth.get alone, for the rules and for a token.
+func TestRawRequestForWhoTheConnectionIs(t *testing.T) {
+	ms := catalogManifests(t)
+	ix := NewCoverIndex(ms...)
+	m := ms[slices.IndexFunc(ms, func(m *manifest.Manifest) bool { return m.ID == "slack" })]
+	router, err := manifest.NewRouter(*m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = "version: 1\nconnections: { github-org: {} }\npermissions: { shortcut: full-access }\n"
+	rule := func(op, outcome string) string {
+		return head + "rules: [ { id: r, match: { op: { id: [" + op + "] } }, outcome: " + outcome + " } ]\n"
+	}
+	for _, c := range []struct {
+		path, src string
+		ops       []string // the token's
+		want      core.Outcome
+	}{
+		{"/auth.test", rule("slack.channel.get", "deny"), nil, core.OutcomeAllow},
+		{"/auth.test", rule("slack.channel.get", "ask"), nil, core.OutcomeAllow},
+		{"/auth.test", rule("slack.link.resolve", "deny"), nil, core.OutcomeAllow},
+		{"/auth.test", rule("slack.auth.get", "deny"), nil, core.OutcomeDeny},
+		{"/auth.test", head, []string{"slack.auth.get"}, core.OutcomeAllow},
+		{"/auth.test", head, []string{"slack.link.resolve"}, core.OutcomeDeny},
+		{"/conversations.info", rule("slack.channel.get", "deny"), nil, core.OutcomeDeny},
+	} {
+		call, err := reach.HTTP(m, router, nil, reach.HTTPRequest{Method: "GET", Path: c.path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := desc(op("", "read", 1))
+		d.Connection.Connector = "slack"
+		d.Tier, d.Op, d.HTTP = core.TierHTTP, &call.Op, call.HTTP
+		d.Principal.Constraints.Ops = c.ops
+		if got := decide(coversPolicy(t, ix, c.src), d); got.Outcome != c.want {
+			t.Errorf("GET %s with a token for %v under %s: %+v, want %s", c.path, c.ops, c.src, got, c.want)
+		}
+	}
+}
