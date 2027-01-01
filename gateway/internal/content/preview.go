@@ -45,10 +45,10 @@ type screenProfile struct {
 // agentProfile screens for an agent nothing more is known about (the WithheldStore port).
 var agentProfile = screen.Op{ID: OpID, Version: OpVersion, PrincipalKind: string(ids.KindAgent)}
 
-// profileOf is p's screening profile for a released value: p's kind, roles and app, so rules scoped to them apply
+// profileOf is p's screening profile for a released value: p's kind, roles, app and whose it is, so rules scoped to them apply
 // as to any read of p's. The op is the original read's (screenValue takes it from the value's context).
 func profileOf(p core.Principal) screen.Op {
-	return screen.Op{ID: OpID, Version: OpVersion, PrincipalKind: string(p.Kind), Roles: p.Roles, App: p.App}
+	return screen.Op{ID: OpID, Version: OpVersion, PrincipalKind: string(p.Kind), Roles: p.Roles, App: p.App, Of: p.Of()}
 }
 
 // currentStricter is the stricter of then (the configuration a request recorded) and the connection's current one.

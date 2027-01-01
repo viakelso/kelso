@@ -395,6 +395,25 @@ Delegation is how a user hands work to devices and agents. Rules:
 5. **Root binding:** personal connections are usable only by chains rooted at their owner; no policy can change
    that ([14](14-team-mode.md#shared-and-personal-connections)).
 
+<a id="agents-of-the-workspace"></a>**Agents of the workspace.** A chain starts at a person, or at an agent that belongs to
+the workspace (`agt_…`) and has no person behind it. Nothing makes such an agent yet; what follows is how the gateway treats
+one:
+
+- It is the root by itself. Its access names it as principal and as root, and a chain in which an agent has another owner than
+  the root is refused. A helper that it registers belongs to the workspace too, ends with it and has it as root.
+- It has no role. In place of the bound by roles, its scopes never exceed a fixed list: reading the catalog, reads and writes on
+  connections, `http:raw`, `graphql:raw`, `content:release`, and `approvals:read` and `approvals:wait` for its own requests. It
+  decides nothing, administers nothing, and has no watches or subscriptions.
+- It reaches the shared connections that it was given, each by its id or all of them, those added later included. A list that is
+  empty gives none. Where a connection lists its members, the list has to name the agent as well. It never reaches a personal
+  connection. All of this is read at each use, so a token that exists already loses a connection at once.
+- It has no app, and an app that manages a workspace vouches only for the people in it: there is no such agent in a managed
+  workspace.
+- No identity provider is asked about it, and it goes on when the person who made it leaves. `responsible` names the person to
+  ask about it, at first who made it; it gives that person no right.
+- Policy rules can name it with `principal.of`, and rules about roles treat it with care
+  ([07](07-policy-model.md#no-role)).
+
 Minting an agent token from a CLI session. The device first starts a work session for the agent
 (`POST /v1/sessions {"ttl":"1h"}` → `ws_…`), then exchanges once per resource, each family joining that session:
 

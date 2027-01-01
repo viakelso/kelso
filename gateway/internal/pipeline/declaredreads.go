@@ -34,7 +34,7 @@ func (p *Pipeline) ScreenRead(ctx context.Context, pr core.Principal, con core.C
 	if err != nil {
 		return nil, err
 	}
-	op := screen.Op{ID: def.Op.ID, Version: def.Op.Version, PrincipalKind: string(pr.Kind), Roles: pr.Roles, App: pr.App}
+	op := screen.Op{ID: def.Op.ID, Version: def.Op.Version, PrincipalKind: string(pr.Kind), Roles: pr.Roles, App: pr.App, Of: pr.Of()}
 	filtered, _ := p.cfg.Filter.FilterResponse(core.WithScreening(ctx, pr.Workspace), fc, op, fm, out)
 	return filtered.JSON, nil
 }

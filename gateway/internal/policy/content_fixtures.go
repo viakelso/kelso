@@ -58,6 +58,7 @@ type ContentFixturePrincipal struct {
 	Kind  string `yaml:"kind"`
 	Roles List   `yaml:"roles"`
 	App   string `yaml:"app"`
+	Of    string `yaml:"of"` // whose the caller is: person (also when empty), or workspace
 }
 
 // ScreenContent screens an op output on a connection with p's content configuration, as pipeline.ScreenItems does
@@ -102,6 +103,9 @@ func (f *ContentFixture) check(path string) error {
 	if pr := f.Principal; pr != nil && pr.Kind != "" && !slices.Contains(principalKinds(), pr.Kind) {
 		return perr(path+".principal.kind", "unknown principal kind")
 	}
+	if pr := f.Principal; pr != nil && pr.Of != "" && !slices.Contains(principalOwners, pr.Of) {
+		return perr(path+".principal.of", "must be person or workspace")
+	}
 	if err := normScope(path+".partition", f.Partition); err != nil {
 		return err
 	}
@@ -121,10 +125,13 @@ func (f *ContentFixture) run(p *Policy) (passed bool, message string) {
 		return false, "output: must be a JSON value"
 	}
 	con := core.ConnectionRef{ID: core.ConnectionID(f.Connection.ID), Label: f.Connection.Label, Connector: f.Connection.Connector}
-	op := screen.Op{ID: f.Op, Version: f.OpVersion, PrincipalKind: "agent"}
+	op := screen.Op{ID: f.Op, Version: f.OpVersion, PrincipalKind: "agent", Of: core.OfPerson}
 	if pr := f.Principal; pr != nil {
 		if pr.Kind != "" {
 			op.PrincipalKind = pr.Kind
+		}
+		if pr.Of != "" {
+			op.Of = pr.Of
 		}
 		op.Roles, op.App = slices.Clone([]string(pr.Roles)), pr.App
 	}

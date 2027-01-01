@@ -25,7 +25,7 @@ const RemovalBatch = 1000
 // RemovalOrder are the workspace's tables in an order in which their rows can go, and LogRemovalOrder those that wait for the
 // audit log's time.
 var (
-	RemovalOrder = strings.Fields(`access_bundle_entries agent_actor_jtis agent_bundles agent_key_codes app_consents approval_decisions approval_statements authorization_codes broker_cas
+	RemovalOrder = strings.Fields(`access_bundle_entries agent_actor_jtis agent_bundles agent_connections agent_key_codes app_consents approval_decisions approval_statements authorization_codes broker_cas
 		broker_join_tokens broker_keysets broker_runs broker_sessions browser_profiles browser_runs call_starts change_set_items
 		confirm_challenges connection_activity connection_budget_shares connection_members connection_policies
 		content_releases content_session_events credentials_sealed device_authorizations devices enrol_codes

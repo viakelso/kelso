@@ -1384,9 +1384,9 @@ settings:
 - **Within the ceiling, the broker runs what the gateway signs.** In v1 the broker checks no human approval, so a
   compromised gateway can execute any request the ceiling and fence allow. That includes every read
   ([04](04-threat-model.md#compromised-gateway)). Narrow `ops`, `access` and `raw` to what the agents need.
-- **`root_principals`** is checked against the chain the gateway signs. It lists users, agents or apps. Today the gateway
-  sends only chains that start at a user, so an entry of another kind admits nobody. A broker accepts all three because it
-  keeps its rule until it is updated. A record with `scope: personal` admits only
+- **`root_principals`** is checked against the chain the gateway signs. It lists users, agents or apps. A chain starts at
+  a user or at an [agent of the workspace](05-identity-and-tokens.md#agents-of-the-workspace), so an entry that names an
+  app, or an agent of a person, admits nobody. A record with `scope: personal` admits only
   chains rooted at its `owner` whatever the list says (except the `oauth.complete` of a flow begun on the broker
   host, recognised by its pending state), and its creation writes `root_principals: [owner]`. So the
   personal binding holds against members who are not admins, not against whoever controls the gateway

@@ -426,7 +426,7 @@ func (q *Queries) MemberPersonalConnections(ctx context.Context, workspaceID str
 }
 
 const memberRevokeAgents = `-- name: MemberRevokeAgents :execrows
-UPDATE agents SET status = 'revoked' WHERE workspace_id = $1 AND owner_user_id = $2 AND status = 'active'
+UPDATE agents SET status = 'revoked' WHERE workspace_id = $1 AND owner_user_id = $2::text AND status = 'active'
 `
 
 func (q *Queries) MemberRevokeAgents(ctx context.Context, workspaceID string, userID string) (int64, error) {
@@ -640,7 +640,8 @@ SELECT c.scope, c.owner_user_id,
                                        WHERE b.workspace_id = c.workspace_id AND b.user_id = $1::text
                                          AND b.scope = 'workspace')))::bool AS member,
        EXISTS (SELECT 1 FROM users u
-               WHERE u.workspace_id = c.workspace_id AND u.id = $1::text AND u.status = 'active')::bool AS active
+               WHERE u.workspace_id = c.workspace_id AND u.id = $1::text AND u.status = 'active')::bool AS active,
+       ($1::text LIKE 'agt\_%' AND kelso_agent_has(c.workspace_id, $1::text, c.id))::bool AS given
 FROM connections c
 WHERE c.workspace_id = $2 AND c.id = $3
 `
@@ -651,15 +652,17 @@ type MemberVisibilityRow struct {
 	Listed      bool
 	Member      bool
 	Active      bool
+	Given       bool
 }
 
 // Team core, connection membership and the leave procedure (14 Shared and personal connections, Members leaving). Every
 // query filters by workspace_id explicitly.
-// What Membership.Visible needs about one connection for one user: its scope and owner, whether it lists members at all
-// (none: every member of the workspace may use it), whether the user is one of them (by user or by a role the user
-// holds workspace-wide), and whether the user is an active member of the workspace.
-func (q *Queries) MemberVisibility(ctx context.Context, userID string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error) {
-	rows, err := q.db.Query(ctx, memberVisibility, userID, workspaceID, connectionID)
+// What Membership.Visible needs about one connection for the root of a chain, a user or an agent of the workspace: its scope and
+// owner, whether it lists members at all (none: every member of the workspace may use it), whether the root is one of them (by
+// itself, or by a role that the user holds workspace-wide), whether a user is an active member of the workspace, and whether an
+// agent of the workspace was given the connection.
+func (q *Queries) MemberVisibility(ctx context.Context, root string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error) {
+	rows, err := q.db.Query(ctx, memberVisibility, root, workspaceID, connectionID)
 	if err != nil {
 		return nil, err
 	}
@@ -673,6 +676,7 @@ func (q *Queries) MemberVisibility(ctx context.Context, userID string, workspace
 			&i.Listed,
 			&i.Member,
 			&i.Active,
+			&i.Given,
 		); err != nil {
 			return nil, err
 		}

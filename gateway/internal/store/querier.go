@@ -1092,10 +1092,10 @@ type Querier interface {
 	ListUnsequencedAuditEntries(ctx context.Context, workspaceID string, maxRows int32) ([]ListUnsequencedAuditEntriesRow, error)
 	// The refresh tokens that a user's accesses of a holder go on with, and what was exchanged from them or lent.
 	ListUnusedRefreshTokens(ctx context.Context, workspaceID string, rootPrincipalID *string, holder string) ([]string, error)
-	// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
-	// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
-	// role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
-	ListUsableConnections(ctx context.Context, workspaceID string, removed bool, refs []string, userID string) ([]ListUsableConnectionsRow, error)
+	// The connections that a user or an agent of the workspace (@root) can use, of refs (ids or labels) or, with NULL, all of them, in
+	// label order, by the rule of MemberVisibility. A disabled one too, since it may be enabled again, and a removed one with
+	// @removed.
+	ListUsableConnections(ctx context.Context, workspaceID string, removed bool, refs []string, root string) ([]ListUsableConnectionsRow, error)
 	// The active agents owned by a user, newest first.
 	ListUserAgents(ctx context.Context, workspaceID string, ownerUserID string) ([]Agent, error)
 	// ---------------------------------------------------------------------------------------------------------------
@@ -1209,10 +1209,11 @@ type Querier interface {
 	MemberSpendInviteLinkChallenge(ctx context.Context, now time.Time, workspaceID string, iD string) ([]MemberSpendInviteLinkChallengeRow, error)
 	// Team core, connection membership and the leave procedure (14 Shared and personal connections, Members leaving). Every
 	// query filters by workspace_id explicitly.
-	// What Membership.Visible needs about one connection for one user: its scope and owner, whether it lists members at all
-	// (none: every member of the workspace may use it), whether the user is one of them (by user or by a role the user
-	// holds workspace-wide), and whether the user is an active member of the workspace.
-	MemberVisibility(ctx context.Context, userID string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error)
+	// What Membership.Visible needs about one connection for the root of a chain, a user or an agent of the workspace: its scope and
+	// owner, whether it lists members at all (none: every member of the workspace may use it), whether the root is one of them (by
+	// itself, or by a role that the user holds workspace-wide), whether a user is an active member of the workspace, and whether an
+	// agent of the workspace was given the connection.
+	MemberVisibility(ctx context.Context, root string, workspaceID string, connectionID string) ([]MemberVisibilityRow, error)
 	// The requests of the user, their agents and their apps that wait for a decision.
 	MemberWaitingRequests(ctx context.Context, workspaceID string, userID string, now time.Time) ([]string, error)
 	MissAgentKeyCode(ctx context.Context, workspaceID string, agentID string) error

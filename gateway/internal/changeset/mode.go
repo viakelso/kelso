@@ -110,7 +110,7 @@ func (s *Service) OpenMode(ctx context.Context, wsp core.WorkspaceID, opener cor
 	}
 	err = s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		a, err := q.GetAgent(ctx, string(wsp), agentID)
-		if store.IsNotFound(err) || (err == nil && (a.OwnerUserID != string(opener.ID) || a.Status != "active")) {
+		if store.IsNotFound(err) || (err == nil && (a.OwnerUserID == nil || *a.OwnerUserID != string(opener.ID) || a.Status != "active")) {
 			return kelso.New(problem.NotFound, "agent: one of your active agents")
 		}
 		if err != nil {

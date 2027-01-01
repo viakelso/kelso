@@ -52,7 +52,8 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
-       coalesce(ru.status, '')::text AS root_status,
+       coalesce(ru.status, CASE ra.status WHEN 'active' THEN 'active' END, '')::text AS root_status,
+       (a.id IS NULL OR a.owner_user_id IS NOT DISTINCT FROM ru.id)::boolean AS agent_of_root,
        (CASE WHEN f.app_id IS NULL THEN d.without_agent_at IS NOT NULL
              ELSE oc.without_agent_at IS NOT NULL AND coalesce(oc.automation = 'interactive', false) END)::boolean AS without_agent
 FROM chain c
@@ -62,6 +63,8 @@ LEFT JOIN users u ON u.workspace_id = f.workspace_id AND u.id = f.principal_id
 LEFT JOIN devices d ON d.workspace_id = f.workspace_id AND d.id = f.principal_id
 LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
 LEFT JOIN users ru ON ru.workspace_id = f.workspace_id AND ru.id = f.root_principal_id
+LEFT JOIN agents ra ON ra.workspace_id = f.workspace_id AND ra.id = f.root_principal_id
+  AND ra.owner_user_id IS NULL AND ra.parent_id = ra.workspace_id
 LEFT JOIN workspace_manager m ON m.workspace_id = f.workspace_id
 LEFT JOIN token_families acc ON acc.workspace_id = f.workspace_id AND acc.id = f.counts_for
 LEFT JOIN oauth_clients oc ON oc.workspace_id = f.workspace_id AND oc.app_id = f.app_id
@@ -220,7 +223,7 @@ LIMIT 1;
 
 -- name: InsertAgent :one
 INSERT INTO agents (workspace_id, id, parent_id, app_id, owner_user_id, name, jkt)
-VALUES (@workspace_id, @id, @parent_id, @app_id, @owner_user_id, @name, @jkt)
+VALUES (@workspace_id, @id, @parent_id, @app_id, sqlc.narg(owner_user_id), @name, @jkt)
 RETURNING *;
 
 -- name: GetAgent :one
@@ -249,7 +252,7 @@ WHERE t.workspace_id = @workspace_id AND t.agent_id = old.agent_id AND t.jti_has
 
 -- name: ListAgentsByOwner :many
 SELECT * FROM agents
-WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND status = 'active' AND id > @after
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id::text AND status = 'active' AND id > @after
 ORDER BY id
 LIMIT @lim;
 
@@ -263,14 +266,14 @@ LIMIT @lim;
 -- Those that a device registered, and those with an access of their own, which belong to its person. None of an app.
 SELECT * FROM agents
 WHERE workspace_id = @workspace_id AND (parent_id = @device OR parent_id = owner_user_id AND app_id IS NULL)
-  AND owner_user_id = @owner_user_id AND status = 'active' AND id > @after
+  AND owner_user_id = @owner_user_id::text AND status = 'active' AND id > @after
 ORDER BY id
 LIMIT @lim;
 
 -- name: AgentToOwner :execrows
 -- The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
 UPDATE agents SET parent_id = owner_user_id
-WHERE workspace_id = @workspace_id AND id = @id AND parent_id = @parent_id AND status = 'active';
+WHERE workspace_id = @workspace_id AND id = @id AND parent_id = @parent_id AND owner_user_id IS NOT NULL AND status = 'active';
 
 -- name: HasOwnAgentNamed :one
 -- Whether a person has another active agent of that name that belongs to them.
@@ -458,7 +461,7 @@ WHERE workspace_id = @workspace_id AND id = @id AND user_id = @user_id AND statu
 -- name: ListUserAgents :many
 -- The active agents owned by a user, newest first.
 SELECT * FROM agents
-WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id AND status = 'active'
+WHERE workspace_id = @workspace_id AND owner_user_id = @owner_user_id::text AND status = 'active'
 ORDER BY created_at DESC
 LIMIT 500;
 
@@ -721,22 +724,24 @@ WHERE workspace_id = @workspace_id AND id = @id AND status = 'active'
 FOR UPDATE SKIP LOCKED;
 
 -- name: ListUsableConnections :many
--- The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
--- MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
--- role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
+-- The connections that a user or an agent of the workspace (@root) can use, of refs (ids or labels) or, with NULL, all of them, in
+-- label order, by the rule of MemberVisibility. A disabled one too, since it may be enabled again, and a removed one with
+-- @removed.
 SELECT c.id, c.label, c.connector, c.status FROM connections c
 WHERE c.workspace_id = @workspace_id AND (c.status <> 'removed' OR @removed::bool)
   AND (sqlc.narg('refs')::text[] IS NULL OR c.id = ANY(sqlc.narg('refs')::text[]) OR c.label = ANY(sqlc.narg('refs')::text[]))
-  AND (c.scope <> 'personal' AND NOT EXISTS (SELECT 1 FROM connection_members m
-                                             WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
-       OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = @user_id::text AND u.status = 'active')
-          AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = @user_id::text
-                   ELSE EXISTS (SELECT 1 FROM connection_members m
-                                WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
-                                  AND (m.principal_id = @user_id::text
-                                       OR m.role_id IN (SELECT b.role_id FROM role_bindings b
-                                                        WHERE b.workspace_id = c.workspace_id AND b.user_id = @user_id::text
-                                                          AND b.scope = 'workspace'))) END)
+  AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = @root::text
+             AND EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = @root::text AND u.status = 'active')
+           ELSE (@root::text NOT LIKE 'agt\_%' OR kelso_agent_has(c.workspace_id, @root::text, c.id))
+             AND (NOT EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
+                  OR EXISTS (SELECT 1 FROM connection_members m
+                             WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
+                               AND (m.principal_id = @root::text
+                                    OR m.role_id IN (SELECT b.role_id FROM role_bindings b
+                                                     WHERE b.workspace_id = c.workspace_id AND b.user_id = @root::text
+                                                       AND b.scope = 'workspace')))
+                     AND (@root::text LIKE 'agt\_%'
+                          OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = @root::text AND u.status = 'active'))) END
 ORDER BY c.label, c.id;
 
 -- name: LockAgent :one

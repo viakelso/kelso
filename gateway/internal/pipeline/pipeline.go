@@ -895,7 +895,7 @@ func (r *run) maskPreview(ctx context.Context, pv kit.Preview) kit.Preview {
 
 func (r *run) screenOp() screen.Op {
 	return screen.Op{ID: r.def.Op.ID, Version: r.def.Op.Version, PrincipalKind: string(r.pr.Kind), Roles: r.pr.Roles,
-		App: r.pr.App}
+		App: r.pr.App, Of: r.pr.Of()}
 }
 
 func (r *run) filterConnection(ctx context.Context) (screen.Connection, error) {

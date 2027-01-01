@@ -277,6 +277,10 @@ func (s *Service) Execute(ctx context.Context, q *store.Queries, a core.Approval
 	if err := errors.Join(json.Unmarshal(link.Requester, &sp.op), json.Unmarshal(link.Screen, &sp.conn)); err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "release profile")
 	}
+	if sp.op.Of == "" {
+		// A request recorded before requesters said whose they are was a person's: no other could ask.
+		sp.op.Of = core.OfPerson
+	}
 	// The rules are re-checked now: the stricter of what the request recorded and the connection's current rules
 	// (a short read of its own; the policy store keeps the compiled policy).
 	if sp.conn, err = s.currentStricter(ctx, wsp, sp.conn); err != nil {

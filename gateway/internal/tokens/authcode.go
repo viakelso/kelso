@@ -563,7 +563,7 @@ func (s *Service) grantAuthorizationCode(ctx context.Context, wsp ids.WorkspaceI
 			return oauthInternal(err)
 		}
 		spec := familySpec{
-			wsp: wsp, id: famID, principal: core.PrincipalID(ac.UserID), root: core.UserID(ac.UserID), level: level,
+			wsp: wsp, id: famID, principal: core.PrincipalID(ac.UserID), root: core.PrincipalID(ac.UserID), level: level,
 			scopes: ac.Scopes, jkt: jkt, clientID: c.ID, aud: ac.Resource, refreshable: true, grant: "authorization_code",
 		}
 		if level == core.LevelTop {

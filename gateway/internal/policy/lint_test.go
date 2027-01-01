@@ -41,6 +41,8 @@ func TestLintFindings(t *testing.T) {
 		want  []string // codes, in order
 		fix   *LintFix
 	}{
+		{"of workspace with an app", "{ principal: { of: workspace, app: [" + string(appTriage) + "] } }", []string{LintNeverMatches}, nil},
+		{"of either with an app", "{ principal: { of: [workspace, person], app: [" + string(appTriage) + "] } }", nil, nil},
 		{"kind app with an app", "{ principal: { kind: [app], app: [" + string(appTriage) + "] } }", []string{LintNeverMatches}, nil},
 		{"kind app alone", "{ principal: { kind: [app] } }", []string{LintNeverMatches}, nil},
 		{"kind app among others", "{ principal: { kind: [app, agent] } }", []string{LintKindApp}, nil},
@@ -93,6 +95,19 @@ func TestLintWithoutApps(t *testing.T) {
 	got := lintOf(t, "version: 1\nrules:\n  - { id: r, match: { principal: { app: [triage-bot, "+string(appGone)+"] } }, outcome: deny }\n", nil)
 	if len(got) != 1 || got[0].Code != LintAppName || got[0].Fix != nil {
 		t.Fatalf("findings = %+v", got)
+	}
+}
+
+// A rule about roles that refuses holds for an agent of the workspace, and one that allows never does.
+func TestLintAllowByRoleForAnAgentOfTheWorkspace(t *testing.T) {
+	for _, c := range []struct {
+		outcome, of string
+		want        int
+	}{{"allow", "workspace", 1}, {"deny", "workspace", 0}, {"ask", "workspace", 0}, {"allow", "[workspace, person]", 0}} {
+		got := lintOf(t, "version: 1\nrules:\n  - { id: r, match: { principal: { of: "+c.of+", roles: [member] } }, outcome: "+c.outcome+" }\n", testApps)
+		if len(got) != c.want || (c.want == 1 && got[0].Code != LintNeverMatches) {
+			t.Errorf("%s of %s: %+v", c.outcome, c.of, got)
+		}
 	}
 }
 

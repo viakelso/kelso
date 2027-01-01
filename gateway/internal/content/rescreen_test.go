@@ -164,6 +164,32 @@ func TestPortReleaseUsesTheConnectionsRules(t *testing.T) {
 	}
 }
 
+// A release that waited across the update recorded no owner of its requester. It is a person's, so a rule for people still masks.
+func TestWaitingReleaseWithoutAnOwnerIsAPersons(t *testing.T) {
+	w := newWorld(t)
+	const addr = "judy@example.com"
+	w.rules = []screen.DataRule{{Name: "emails", Match: screen.Match{Principal: &screen.PrincipalMatch{Of: []string{screen.OfPerson}},
+		Detector: &screen.DetectorMatch{Kind: screen.KindEmail}}, Action: screen.ActionMask}}
+	id := w.withhold(w.agent, "mail "+addr+" today")
+	a, err := w.svc.Request(w.ctx, w.agent, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.exec("UPDATE content_releases SET requester = requester - 'of'")
+	w.approve(a.ID)
+	resp, err := w.p.ExecuteApproved(w.ctx, w.wsp, a.ID)
+	if err != nil || resp.Internal == nil {
+		t.Fatalf("execute: %v", err)
+	}
+	var rel content.Released
+	if err := json.Unmarshal(resp.Internal.Result, &rel); err != nil {
+		t.Fatal(err)
+	}
+	if txt := plain(t, rel); strings.Contains(txt, addr) || !strings.Contains(txt, "today") {
+		t.Fatalf("released %q", txt)
+	}
+}
+
 // A rule added while a release waits applies to the preview and the release; a rule removed while it waits still
 // applies.
 func TestRuleChangesWhileAReleaseWaits(t *testing.T) {

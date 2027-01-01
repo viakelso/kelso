@@ -37,7 +37,7 @@ func (q *Queries) AgentAwaitsKey(ctx context.Context, workspaceID string, agentI
 
 const agentToOwner = `-- name: AgentToOwner :execrows
 UPDATE agents SET parent_id = owner_user_id
-WHERE workspace_id = $1 AND id = $2 AND parent_id = $3 AND status = 'active'
+WHERE workspace_id = $1 AND id = $2 AND parent_id = $3 AND owner_user_id IS NOT NULL AND status = 'active'
 `
 
 // The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
@@ -364,7 +364,7 @@ func (q *Queries) FollowUse(ctx context.Context, workspaceID string, iD string, 
 }
 
 const getAgent = `-- name: GetAgent :one
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) GetAgent(ctx context.Context, workspaceID string, iD string) (Agent, error) {
@@ -382,6 +382,8 @@ func (q *Queries) GetAgent(ctx context.Context, workspaceID string, iD string) (
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
 		&i.AppID,
+		&i.Responsible,
+		&i.EveryShared,
 	)
 	return i, err
 }
@@ -722,7 +724,8 @@ SELECT f.id, f.principal_id, f.parent_family_id, f.root_principal_id, f.level, f
        coalesce(clock_timestamp() > acc.last_used_at + make_interval(secs => least(acc.use_lag_s, kelso_use_lag(acc, w))), false)::boolean AS use_due,
        kelso_history()::text AS history, coalesce(m.app_id, '')::text AS manager,
        coalesce(u.status, d.status, a.status, '')::text AS principal_status,
-       coalesce(ru.status, '')::text AS root_status,
+       coalesce(ru.status, CASE ra.status WHEN 'active' THEN 'active' END, '')::text AS root_status,
+       (a.id IS NULL OR a.owner_user_id IS NOT DISTINCT FROM ru.id)::boolean AS agent_of_root,
        (CASE WHEN f.app_id IS NULL THEN d.without_agent_at IS NOT NULL
              ELSE oc.without_agent_at IS NOT NULL AND coalesce(oc.automation = 'interactive', false) END)::boolean AS without_agent
 FROM chain c
@@ -732,6 +735,8 @@ LEFT JOIN users u ON u.workspace_id = f.workspace_id AND u.id = f.principal_id
 LEFT JOIN devices d ON d.workspace_id = f.workspace_id AND d.id = f.principal_id
 LEFT JOIN agents a ON a.workspace_id = f.workspace_id AND a.id = f.principal_id
 LEFT JOIN users ru ON ru.workspace_id = f.workspace_id AND ru.id = f.root_principal_id
+LEFT JOIN agents ra ON ra.workspace_id = f.workspace_id AND ra.id = f.root_principal_id
+  AND ra.owner_user_id IS NULL AND ra.parent_id = ra.workspace_id
 LEFT JOIN workspace_manager m ON m.workspace_id = f.workspace_id
 LEFT JOIN token_families acc ON acc.workspace_id = f.workspace_id AND acc.id = f.counts_for
 LEFT JOIN oauth_clients oc ON oc.workspace_id = f.workspace_id AND oc.app_id = f.app_id
@@ -773,6 +778,7 @@ type GetTokenFamilyChainRow struct {
 	Manager            string
 	PrincipalStatus    string
 	RootStatus         string
+	AgentOfRoot        bool
 	WithoutAgent       bool
 }
 
@@ -824,6 +830,7 @@ func (q *Queries) GetTokenFamilyChain(ctx context.Context, workspaceID string, i
 			&i.Manager,
 			&i.PrincipalStatus,
 			&i.RootStatus,
+			&i.AgentOfRoot,
 			&i.WithoutAgent,
 		); err != nil {
 			return nil, err
@@ -934,7 +941,7 @@ func (q *Queries) HoldAccessesOff(ctx context.Context, noticeS int32, workspaceI
 const insertAgent = `-- name: InsertAgent :one
 INSERT INTO agents (workspace_id, id, parent_id, app_id, owner_user_id, name, jkt)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id
+RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared
 `
 
 type InsertAgentParams struct {
@@ -942,7 +949,7 @@ type InsertAgentParams struct {
 	ID          string
 	ParentID    string
 	AppID       *string
-	OwnerUserID string
+	OwnerUserID *string
 	Name        string
 	Jkt         string
 }
@@ -970,6 +977,8 @@ func (q *Queries) InsertAgent(ctx context.Context, arg InsertAgentParams) (Agent
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
 		&i.AppID,
+		&i.Responsible,
+		&i.EveryShared,
 	)
 	return i, err
 }
@@ -1412,7 +1421,7 @@ func (q *Queries) ListAgentAccessFamilies(ctx context.Context, workspaceID strin
 }
 
 const listAgentsByApp = `-- name: ListAgentsByApp :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
 WHERE workspace_id = $1 AND parent_id = $2 AND app_id = $3 AND status = 'active' AND id > $4
 ORDER BY id
 LIMIT $5
@@ -1454,6 +1463,8 @@ func (q *Queries) ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
 			&i.AppID,
+			&i.Responsible,
+			&i.EveryShared,
 		); err != nil {
 			return nil, err
 		}
@@ -1466,8 +1477,8 @@ func (q *Queries) ListAgentsByApp(ctx context.Context, arg ListAgentsByAppParams
 }
 
 const listAgentsByOwner = `-- name: ListAgentsByOwner :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
-WHERE workspace_id = $1 AND owner_user_id = $2 AND status = 'active' AND id > $3
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
+WHERE workspace_id = $1 AND owner_user_id = $2::text AND status = 'active' AND id > $3
 ORDER BY id
 LIMIT $4
 `
@@ -1498,6 +1509,8 @@ func (q *Queries) ListAgentsByOwner(ctx context.Context, workspaceID string, own
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
 			&i.AppID,
+			&i.Responsible,
+			&i.EveryShared,
 		); err != nil {
 			return nil, err
 		}
@@ -1510,7 +1523,7 @@ func (q *Queries) ListAgentsByOwner(ctx context.Context, workspaceID string, own
 }
 
 const listAgentsByParent = `-- name: ListAgentsByParent :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
 WHERE workspace_id = $1 AND parent_id = $2 AND status = 'active' AND id > $3
 ORDER BY id
 LIMIT $4
@@ -1542,6 +1555,8 @@ func (q *Queries) ListAgentsByParent(ctx context.Context, workspaceID string, pa
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
 			&i.AppID,
+			&i.Responsible,
+			&i.EveryShared,
 		); err != nil {
 			return nil, err
 		}
@@ -1554,9 +1569,9 @@ func (q *Queries) ListAgentsByParent(ctx context.Context, workspaceID string, pa
 }
 
 const listAgentsForDevice = `-- name: ListAgentsForDevice :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
 WHERE workspace_id = $1 AND (parent_id = $2 OR parent_id = owner_user_id AND app_id IS NULL)
-  AND owner_user_id = $3 AND status = 'active' AND id > $4
+  AND owner_user_id = $3::text AND status = 'active' AND id > $4
 ORDER BY id
 LIMIT $5
 `
@@ -1597,6 +1612,8 @@ func (q *Queries) ListAgentsForDevice(ctx context.Context, arg ListAgentsForDevi
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
 			&i.AppID,
+			&i.Responsible,
+			&i.EveryShared,
 		); err != nil {
 			return nil, err
 		}
@@ -2141,16 +2158,18 @@ const listUsableConnections = `-- name: ListUsableConnections :many
 SELECT c.id, c.label, c.connector, c.status FROM connections c
 WHERE c.workspace_id = $1 AND (c.status <> 'removed' OR $2::bool)
   AND ($3::text[] IS NULL OR c.id = ANY($3::text[]) OR c.label = ANY($3::text[]))
-  AND (c.scope <> 'personal' AND NOT EXISTS (SELECT 1 FROM connection_members m
-                                             WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
-       OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = $4::text AND u.status = 'active')
-          AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = $4::text
-                   ELSE EXISTS (SELECT 1 FROM connection_members m
-                                WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
-                                  AND (m.principal_id = $4::text
-                                       OR m.role_id IN (SELECT b.role_id FROM role_bindings b
-                                                        WHERE b.workspace_id = c.workspace_id AND b.user_id = $4::text
-                                                          AND b.scope = 'workspace'))) END)
+  AND CASE WHEN c.scope = 'personal' THEN c.owner_user_id = $4::text
+             AND EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = $4::text AND u.status = 'active')
+           ELSE ($4::text NOT LIKE 'agt\_%' OR kelso_agent_has(c.workspace_id, $4::text, c.id))
+             AND (NOT EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
+                  OR EXISTS (SELECT 1 FROM connection_members m
+                             WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id
+                               AND (m.principal_id = $4::text
+                                    OR m.role_id IN (SELECT b.role_id FROM role_bindings b
+                                                     WHERE b.workspace_id = c.workspace_id AND b.user_id = $4::text
+                                                       AND b.scope = 'workspace')))
+                     AND ($4::text LIKE 'agt\_%'
+                          OR EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = c.workspace_id AND u.id = $4::text AND u.status = 'active'))) END
 ORDER BY c.label, c.id
 `
 
@@ -2161,15 +2180,15 @@ type ListUsableConnectionsRow struct {
 	Status    string
 }
 
-// The connections a user can use, of refs (ids or labels) or, with NULL, all of them, in label order. By the rule of
-// MemberVisibility: a personal one is its active owner's, and a shared one that lists members is theirs, by user or by a
-// role held workspace-wide. A disabled one too, since it may be enabled again, and a removed one with @removed.
-func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string, removed bool, refs []string, userID string) ([]ListUsableConnectionsRow, error) {
+// The connections that a user or an agent of the workspace (@root) can use, of refs (ids or labels) or, with NULL, all of them, in
+// label order, by the rule of MemberVisibility. A disabled one too, since it may be enabled again, and a removed one with
+// @removed.
+func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string, removed bool, refs []string, root string) ([]ListUsableConnectionsRow, error) {
 	rows, err := q.db.Query(ctx, listUsableConnections,
 		workspaceID,
 		removed,
 		refs,
-		userID,
+		root,
 	)
 	if err != nil {
 		return nil, err
@@ -2195,8 +2214,8 @@ func (q *Queries) ListUsableConnections(ctx context.Context, workspaceID string,
 }
 
 const listUserAgents = `-- name: ListUserAgents :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents
-WHERE workspace_id = $1 AND owner_user_id = $2 AND status = 'active'
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
+WHERE workspace_id = $1 AND owner_user_id = $2::text AND status = 'active'
 ORDER BY created_at DESC
 LIMIT 500
 `
@@ -2223,6 +2242,8 @@ func (q *Queries) ListUserAgents(ctx context.Context, workspaceID string, ownerU
 			&i.LastSeenAt,
 			&i.LastSeenAddress,
 			&i.AppID,
+			&i.Responsible,
+			&i.EveryShared,
 		); err != nil {
 			return nil, err
 		}
@@ -2338,7 +2359,7 @@ func (q *Queries) LockActiveDevice(ctx context.Context, workspaceID string, iD s
 }
 
 const lockAgent = `-- name: LockAgent :one
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id FROM agents WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents WHERE workspace_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 // An agent, locked: a reset, the binding of its new key and a new login of it wait for each other.
@@ -2357,6 +2378,8 @@ func (q *Queries) LockAgent(ctx context.Context, workspaceID string, iD string) 
 		&i.LastSeenAt,
 		&i.LastSeenAddress,
 		&i.AppID,
+		&i.Responsible,
+		&i.EveryShared,
 	)
 	return i, err
 }

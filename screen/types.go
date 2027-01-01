@@ -113,6 +113,7 @@ type PrincipalMatch struct {
 	Kinds []string `json:"kinds,omitempty" yaml:"kinds,omitempty"`
 	Roles []string `json:"roles,omitempty" yaml:"roles,omitempty"`
 	Apps  []string `json:"apps,omitempty" yaml:"apps,omitempty"`
+	Of    []string `json:"of,omitempty" yaml:"of,omitempty"` // OfPerson, OfWorkspace
 }
 
 // Lock is a never-pass rule for partitions of a connection: inside the scope no keep, flag or mask rule applies to
@@ -239,7 +240,14 @@ type Op struct {
 	PrincipalKind string   `json:"principal_kind"`
 	Roles         []string `json:"roles,omitempty"`
 	App           string   `json:"app,omitempty"`
+	Of            string   `json:"of,omitempty"` // whose the caller is
 }
+
+// Values of Op.Of and PrincipalMatch.Of.
+const (
+	OfPerson    = "person"
+	OfWorkspace = "workspace" // it has no role: a rule that names roles holds for it, and one that keeps doesn't
+)
 
 // FilteredOutput is the transformed output and the values withheld from it.
 type FilteredOutput struct {

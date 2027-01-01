@@ -120,7 +120,7 @@ func newCSWorld(t *testing.T, more ...func(*csWorld, *httpapi.Config)) *csWorld 
 	err = st.WithWorkspace(ctx, res.WorkspaceID, func(q *store.Queries) error {
 		for _, a := range []*core.PrincipalID{&c.agent, &c.other} {
 			row, err := q.InsertAgent(ctx, store.InsertAgentParams{WorkspaceID: string(res.WorkspaceID), ID: ids.New(ids.PrefixAgent),
-				ParentID: string(res.OwnerID), OwnerUserID: string(res.OwnerID), Name: "agent-" + ids.New(ids.PrefixChallenge), Jkt: "jkt-" + ids.New(ids.PrefixChallenge)})
+				ParentID: string(res.OwnerID), OwnerUserID: new(string(res.OwnerID)), Name: "agent-" + ids.New(ids.PrefixChallenge), Jkt: "jkt-" + ids.New(ids.PrefixChallenge)})
 			if err != nil {
 				return err
 			}

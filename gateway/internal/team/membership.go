@@ -13,12 +13,17 @@ import (
 //
 //   - a personal connection is visible only to chains rooted at its owner, while the owner is an active member (the
 //     catalog's own check and the policy engine's invariant stay);
-//   - a shared connection that lists no members is visible to every chain rooted in the workspace;
+//
+//   - a shared connection that lists no members is visible to every chain of a person of the workspace;
+//
 //   - a shared connection that lists members is visible only to chains rooted at a listed user, or at a user holding
 //     a listed role workspace-wide, while that user is an active member. A member who leaves stays listed (the leave
 //     procedure keeps the row), so a list whose members all left admits nobody; it never becomes "no list".
 //
-// An unknown connection, or any error, is not visible (the catalog fails closed).
+//   - a chain of an agent of the workspace sees the shared connections that the agent was given, by id or all of them, and of
+//     those that list members only the ones that list the agent itself. It never sees a personal one.
+//
+// A chain with any other root sees nothing. An unknown connection, or any error, is not visible (the catalog fails closed).
 type Membership struct {
 	st *store.Store
 }
@@ -46,15 +51,19 @@ func (m *Membership) Visible(ctx context.Context, p core.Principal, con core.Con
 		return false, nil
 	}
 	r := rows[0]
-	user := root.Kind() == ids.KindUser
-	switch {
-	case r.Scope == "personal":
-		return user && r.Active && r.OwnerUserID != nil && *r.OwnerUserID == string(root), nil
-	case !r.Listed:
-		return true, nil
-	default:
-		return user && r.Active && r.Member, nil
+	switch root.Kind() {
+	case ids.KindUser:
+		switch {
+		case r.Scope == "personal":
+			return r.Active && r.OwnerUserID != nil && *r.OwnerUserID == string(root), nil
+		case !r.Listed:
+			return true, nil
+		}
+		return r.Active && r.Member, nil
+	case ids.KindAgent:
+		return r.Scope == "shared" && r.Given && (!r.Listed || r.Member), nil
 	}
+	return false, nil
 }
 
 // Personal implements core.Membership: a personal connection's owner.

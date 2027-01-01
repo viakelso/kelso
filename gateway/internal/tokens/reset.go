@@ -39,7 +39,7 @@ func ownAgentOf(ctx context.Context, q *store.Queries, p core.Principal, agent c
 	}
 	a, err := q.GetAgent(ctx, string(p.Workspace), string(agent))
 	switch {
-	case store.IsNotFound(err), err == nil && (a.OwnerUserID != user || a.Status != "active"):
+	case store.IsNotFound(err), err == nil && (deref(a.OwnerUserID) != user || a.Status != "active"):
 		return store.Agent{}, errNotFound("agent")
 	case err != nil:
 		return store.Agent{}, kelso.Wrap(problem.Internal, err, "")
@@ -276,7 +276,7 @@ func (s *Service) BindAgentKey(ctx context.Context, wsp core.WorkspaceID, agent 
 		if err := q.DropAgentKeyCode(ctx, string(wsp), a.ID); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
 		}
-		return s.appendAudit(ctx, q, wsp, "agent.key_bound", map[string]any{"agent": a.ID, "user": a.OwnerUserID, "jkt": a.Jkt, "jkt_before": was})
+		return s.appendAudit(ctx, q, wsp, "agent.key_bound", withOwner("user", a, map[string]any{"agent": a.ID, "jkt": a.Jkt, "jkt_before": was}))
 	})
 	if err != nil {
 		return nil, st.Fault(asKelso(err), true)

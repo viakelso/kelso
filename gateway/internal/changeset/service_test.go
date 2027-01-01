@@ -68,7 +68,7 @@ func newEnv(t *testing.T) *env {
 		Passkeys: e.passkeys})
 	e.tx(func(q *store.Queries) error {
 		a, err := q.InsertAgent(ctx, store.InsertAgentParams{WorkspaceID: string(e.wsp), ID: ids.New(ids.PrefixAgent),
-			ParentID: string(e.owner), OwnerUserID: string(e.owner), Name: "setup-agent", Jkt: "jkt"})
+			ParentID: string(e.owner), OwnerUserID: new(string(e.owner)), Name: "setup-agent", Jkt: "jkt"})
 		if err != nil {
 			return err
 		}

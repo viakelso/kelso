@@ -33,7 +33,7 @@ There are no custom roles. Finer distinctions are expressed in policy rules
 |---|---|---|
 | Owned by | the workspace | one user |
 | Credential | a team account, bot or app installation | the user's own account (their mail, their GitHub) |
-| Who can use it | principals listed in `connection_members` (users, roles), and agents those principals mint, under policy | **only act chains rooted at the owner** |
+| Who can use it | principals listed in `connection_members` (users, roles), and agents those principals mint; an [agent of the workspace](05-identity-and-tokens.md#agents-of-the-workspace) that was given it and, where members are listed, is one of them; under policy | **only act chains rooted at the owner** |
 | Who can manage it | admins | the owner. Admins can disable or delete it (e.g. when someone leaves) but **cannot use it, see its content or change its policy to admit others** |
 | Broker group | any group the admin chooses | any group the owner may use; policy may require a group labelled `owner=<user>` (their laptop broker) |
 | Audit visibility | admins, auditors, and members for their own calls | the owner; admins and auditors see metadata entries (op, time, outcome) but not summaries, statements or evidence, in the list and in an approval's evidence (`GET /v1/audit/approvals/{approval}`) |

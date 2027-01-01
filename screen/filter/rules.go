@@ -128,7 +128,7 @@ func specificity(m screen.Match) int {
 		n++
 	}
 	if m.Principal != nil {
-		for _, l := range [][]string{m.Principal.Kinds, m.Principal.Roles, m.Principal.Apps} {
+		for _, l := range [][]string{m.Principal.Kinds, m.Principal.Roles, m.Principal.Apps, m.Principal.Of} {
 			if len(l) > 0 {
 				n++
 			}
@@ -305,7 +305,7 @@ func (r *rule) opMatches(op screen.Op) bool {
 			return false
 		}
 		if len(pm.Roles) > 0 {
-			ok := false
+			ok := op.Of == screen.OfWorkspace && r.Action != screen.ActionKeep
 			for _, have := range op.Roles {
 				if anyGlob(pm.Roles, have) {
 					ok = true
@@ -314,6 +314,9 @@ func (r *rule) opMatches(op screen.Op) bool {
 			if !ok {
 				return false
 			}
+		}
+		if len(pm.Of) > 0 && !slices.Contains(pm.Of, op.Of) {
+			return false
 		}
 		if len(pm.Apps) > 0 && (op.App == "" || !anyGlob(pm.Apps, op.App)) {
 			return false

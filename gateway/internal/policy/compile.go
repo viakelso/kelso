@@ -157,7 +157,7 @@ type compiledRule struct {
 	hasMCP                                    bool
 	mcpServers, mcpTools                      globs
 	hasPrincipal                              bool
-	pKinds, pLevels, pRoles, pApps            set
+	pKinds, pLevels, pRoles, pApps, pOf       set
 	sessTaints                                set
 	targets                                   map[string]set
 	args                                      map[string]*compiledComparison
@@ -259,7 +259,7 @@ func compileRule(o *options, r *Rule, id, scope, path string) (*compiledRule, er
 	}
 	if p := m.Principal; p != nil {
 		c.hasPrincipal = true
-		c.pKinds, c.pLevels, c.pRoles, c.pApps = newSet(p.Kind), newSet(p.Level), newSet(p.Roles), newSet(p.App)
+		c.pKinds, c.pLevels, c.pRoles, c.pApps, c.pOf = newSet(p.Kind), newSet(p.Level), newSet(p.Roles), newSet(p.App), newSet(p.Of)
 	}
 	if s := m.Session; s != nil {
 		c.sessTaints = newSet(s.Taint)
@@ -439,7 +439,8 @@ func (c *compiledRule) mayReach(d *core.Descriptor) bool {
 func (c *compiledRule) callerMatches(d *core.Descriptor) bool {
 	if c.hasPrincipal {
 		p := d.Principal
-		if !c.pKinds.ok(string(p.Kind)) || !c.pLevels.ok(string(p.Level)) || !c.pRoles.any(p.Roles) || !c.pApps.ok(p.App) {
+		if !c.pKinds.ok(string(p.Kind)) || !c.pLevels.ok(string(p.Level)) || !c.rolesMatch(p) ||
+			!c.pApps.ok(p.App) || !c.pOf.ok(p.Of()) {
 			return false
 		}
 	}
@@ -461,6 +462,15 @@ func (c *compiledRule) callerMatches(d *core.Descriptor) bool {
 		}
 	}
 	return true
+}
+
+// rolesMatch reports whether p has one of the rule's roles. An agent of the workspace has no role to compare: a rule that restricts
+// holds for it, and one that allows doesn't.
+func (c *compiledRule) rolesMatch(p core.Principal) bool {
+	if c.pRoles != nil && p.Of() == core.OfWorkspace {
+		return c.restrictive
+	}
+	return c.pRoles.any(p.Roles)
 }
 
 // rootsMatch applies the list rule to GraphQL roots: an allow needs every root to match, a restrictive rule any.
