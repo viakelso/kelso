@@ -377,7 +377,7 @@ func (p connectPort) ensureActivatedPolicy(ctx context.Context, wsp core.Workspa
 		}
 		c = rows[0]
 		if c.OwnerUserID == nil || *c.OwnerUserID != string(b.Owner) || c.BrokerID == nil || *c.BrokerID != string(b.Broker) ||
-			c.Scope != brokerlocal.ScopePersonal || c.Connector != b.Connector || int64(c.ConnectorMajor) != int64(b.Major) ||
+			c.Scope != brokerlocal.ScopePersonal || c.Connector != b.Connector ||
 			c.Status == "removed" || c.Status == "disabled" || c.EndStop != nil {
 			return kelso.New(problem.Conflict, "connect target changed")
 		}

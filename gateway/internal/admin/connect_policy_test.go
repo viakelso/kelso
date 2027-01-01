@@ -175,6 +175,18 @@ func TestConnectPortPendingCanonicalTargetNeedsPolicy(t *testing.T) {
 	})
 	w.binding = second
 	beginPortProposal(t, w)
+	// The test registry has only major 1. This stored attempt stands for one made when major 2 was available.
+	second.Major = 2
+	raw, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storetest.Exec(t, w.db, `UPDATE connect_sessions SET binding=$1 WHERE workspace_id=$2 AND id=$3`, raw, string(w.wsp), second.Session); err != nil {
+		t.Fatal(err)
+	}
+	if err = storetest.Exec(t, w.db, `UPDATE connections SET connector_major=2 WHERE workspace_id=$1 AND id=$2`, string(w.wsp), string(second.Connection)); err != nil {
+		t.Fatal(err)
+	}
 	completing(second, "2")
 	if _, err = port.Action(w.ctx, w.wsp, activated(second, 2, "activated")); err == nil {
 		t.Fatal("canonical activation bypassed the failed policy write")
@@ -183,7 +195,7 @@ func TestConnectPortPendingCanonicalTargetNeedsPolicy(t *testing.T) {
 		t.Fatal("canonical account published before policy")
 	}
 	policy.fail = false
-	result, err := port.Action(w.ctx, w.wsp, activated(second, 2, "already_activated"))
+	result, err := port.Action(w.ctx, w.wsp, activated(second, 2, "activated"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +221,7 @@ func TestConnectPortPendingCanonicalTargetNeedsPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err = a.ConnectPort().Action(w.ctx, w.wsp, activated(first, 1, "already_activated"))
+	result, err = a.ConnectPort().Action(w.ctx, w.wsp, activated(first, 1, "activated"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,5 +232,70 @@ func TestConnectPortPendingCanonicalTargetNeedsPolicy(t *testing.T) {
 	}
 	if before.Version != after.Version {
 		t.Fatal("first attempt rewrote the canonical account's policy")
+	}
+}
+
+// A published canonical account keeps its settings even when its major is no longer in this gateway's registry.
+// A cancelled attempt can still retrieve its durable activation receipt without requiring that old manifest.
+func TestConnectPortPublishedCanonicalTargetMayUseAnotherMajor(t *testing.T) {
+	w := newPortWorldFor(t, "google")
+	beginPortProposal(t, w)
+	target := w.binding
+	if err := storetest.Exec(t, w.db, `UPDATE connect_sessions SET state='completing', action='activate', generation='1', accepted_user='u1' WHERE workspace_id=$1 AND id=$2`, string(w.wsp), target.Session); err != nil {
+		t.Fatal(err)
+	}
+	w.broker.result = &brokerv1.StagingResult{Session: target.Session, Generation: 1, Status: "activated", Connection: string(target.Connection), Account: &brokerv1.StagingAccount{Id: "42", Label: "Account"}}
+	result, err := w.port.Action(w.ctx, w.wsp, managed.StagingAction{Op: grant.OpStagingActivate, Binding: target, Generation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.q(func(q *store.Queries) error { return w.port.Activated(w.ctx, q, w.wsp, target, result) })
+	// The canonical record can belong to another major without changing its account or policy identity.
+	if err = storetest.Exec(t, w.db, `UPDATE connections SET connector_major=2 WHERE workspace_id=$1 AND id=$2`, string(w.wsp), string(target.Connection)); err != nil {
+		t.Fatal(err)
+	}
+	next := target
+	next.Session, next.Connection = ids.New(ids.PrefixConnectSession), core.ConnectionID(ids.New(ids.PrefixConnection))
+	w.q(func(q *store.Queries) error {
+		if err := w.port.Prepare(w.ctx, q, w.wsp, &next); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		return q.ConnectSessionInsert(w.ctx, store.ConnectSessionInsertParams{WorkspaceID: string(w.wsp), ID: next.Session, AppID: "app_product", UserID: string(w.owner), ExternalUser: "u1", Connector: next.Connector, Binding: raw, Deadline: w.clock.Now().Add(10 * time.Minute), CreatedAt: w.clock.Now(), Epoch: 7, Narrowings: 3, LinkHash: []byte{1}, PrivateEnc: []byte{1}, PrivateWdek: []byte{1}, PrivateKref: "test"})
+	})
+	w.binding = next
+	beginPortProposal(t, w)
+	if err = storetest.Exec(t, w.db, `UPDATE connect_sessions SET state='completing', action='activate', generation='2', accepted_user='u1' WHERE workspace_id=$1 AND id=$2`, string(w.wsp), next.Session); err != nil {
+		t.Fatal(err)
+	}
+	before, err := w.policy.Active(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.broker.result = &brokerv1.StagingResult{Session: next.Session, Generation: 2, Status: "activated", Connection: string(target.Connection), Reconnected: true, Account: &brokerv1.StagingAccount{Id: "42", Label: "Account"}}
+	result, err = w.port.Action(w.ctx, w.wsp, managed.StagingAction{Op: grant.OpStagingActivate, Binding: next, Generation: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.q(func(q *store.Queries) error { return w.port.Activated(w.ctx, q, w.wsp, next, result) })
+	if err = storetest.Exec(t, w.db, `UPDATE connect_sessions SET state='cancelled', ended_at=$1, action='drop' WHERE workspace_id=$2 AND id=$3`, w.clock.Now(), string(w.wsp), next.Session); err != nil {
+		t.Fatal(err)
+	}
+	w.broker.result.Status = "already_activated"
+	if _, err = w.port.Action(w.ctx, w.wsp, managed.StagingAction{Op: grant.OpStagingDrop, Binding: next, Generation: 2}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := w.policy.Active(w.ctx, w.wsp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Version != after.Version {
+		t.Fatal("another-major reconnect or cancel changed the published target's policy")
+	}
+	if c := w.connection(string(target.Connection)); c.Status != "active" || c.ConnectorMajor != 2 {
+		t.Fatal("canonical target changed")
 	}
 }
