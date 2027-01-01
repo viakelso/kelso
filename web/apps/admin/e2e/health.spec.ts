@@ -15,13 +15,14 @@ test("the health page shows each connection's state, facts and fixes", async ({ 
 
   const tiles = page.getByRole("group", { name: "Show connections" });
   await expect(tiles.getByRole("button", { name: /^All/ })).toContainText("3");
-  await expect(tiles.getByRole("button", { name: /^Needs attention/ })).toContainText("1");
-  await expect(tiles.getByRole("button", { name: /^Inactive/ })).toContainText("2");
+  await expect(tiles.getByRole("button", { name: /^Needs attention/ })).toContainText("2");
+  await expect(tiles.getByRole("button", { name: /^Inactive/ })).toContainText("1");
 
-  // Broken first: the GitHub connection needs attention, and the inactive ones come last.
+  // Both the pending connection and GitHub need attention; the disabled connection stays inactive.
   const cards = page.getByTestId("health-card");
   await expect(cards).toHaveCount(3);
-  const card = cards.first();
+  await expect(cards.first().getByRole("heading", { name: "team-slack" })).toBeVisible();
+  const card = cards.filter({ has: page.getByRole("heading", { name: "work-github" }) });
   await expect(card).toHaveAttribute("data-state", "attention");
   await expect(card.getByRole("heading", { name: "work-github" })).toBeVisible();
   await expect(card.getByTestId("health-state")).toHaveText("Needs attention");
@@ -41,12 +42,16 @@ test("the health page shows each connection's state, facts and fixes", async ({ 
   const { log } = await mockLog();
   expect(log.some((x) => x.method === "POST" && x.path === `/v1/admin/connections/${github}/check` && x.status === 200)).toBe(true);
 
-  // The filter: only the inactive ones, each with its own fix.
+  // A pending connection needs somebody to review it; it is not merely inactive.
+  await tiles.getByRole("button", { name: /^Needs attention/ }).click();
+  await expect(cards).toHaveCount(2);
+  await expect(page.locator('[data-code="pending"]').getByRole("link", { name: "Adopt it" })).toHaveAttribute("href", "/connections");
+  // The inactive filter contains only the disabled connection.
   await tiles.getByRole("button", { name: /^Inactive/ }).click();
   await expect(tiles.getByRole("button", { name: /^Inactive/ })).toHaveAttribute("aria-pressed", "true");
-  await expect(cards).toHaveCount(2);
+  await expect(cards).toHaveCount(1);
   await expect(page.locator('[data-code="disabled"] [data-command]')).toHaveText("kelso-broker connection enable con_gmailgmailgmailgmailgmailg");
-  await expect(page.locator('[data-code="pending"]').getByRole("link", { name: "Adopt it" })).toHaveAttribute("href", "/connections");
+  await expect(page.locator('[data-code="pending"]')).toHaveCount(0);
   await axe(page, "health, inactive only");
   await tiles.getByRole("button", { name: /^Working/ }).click();
   await expect(page.getByText("No connection is working.")).toBeVisible();
@@ -95,7 +100,7 @@ test("a rate limit says until when, and the issue goes once a later call works",
   await go(page, "/health");
   const limited = page.locator('[data-code="rate_limited"]');
   await expect(limited.getByTestId("health-fix-text")).toContainText("Wait for the retry time (until");
-  await expect(page.getByTestId("health-facts").first()).toContainText("calls are limited until");
+  await expect(page.getByTestId("health-card").filter({ has: page.getByRole("heading", { name: "work-github" }) }).getByTestId("health-facts")).toContainText("calls are limited until");
 
   await setActivity(page, { connection: github, source: "oauth", last_ok_at: new Date(Date.now() + 1000).toISOString(), last_error: { at: new Date().toISOString(), code: "rate_limited" } });
   await page.getByRole("button", { name: "Refresh" }).click();

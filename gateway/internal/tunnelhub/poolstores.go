@@ -355,7 +355,8 @@ func names(st brokerpools.Store, pool core.BrokerID, ref *brokerv1.StoreRef) boo
 	return st.PoolID == string(pool) && st.EnrolmentID != nil && *st.EnrolmentID == ref.GetEnrolmentId() && st.BrokerID != nil && *st.BrokerID == ref.GetBrokerId()
 }
 
-// former answers a frame about a store that the workspace had before its present one, and reports whether it is about one.
+// former answers a frame about a store that the workspace had before its present one, and reports whether it is about one. The pool has
+// it, whatever it said before, so a deletion doesn't count it as gone until the pool has said so again.
 func (l *poolLink) former(ctx context.Context, ref *brokerv1.StoreRef) (bool, error) {
 	f, err := l.h.cfg.Pools.Former(ctx, core.WorkspaceID(ref.GetWorkspace()), ref.GetEnrolmentId())
 	if err != nil || f == nil {
@@ -364,7 +365,13 @@ func (l *poolLink) former(ctx context.Context, ref *brokerv1.StoreRef) (bool, er
 	switch {
 	case f.PoolID != string(l.p.brk) || f.BrokerID != ref.GetBrokerId():
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_CONFLICT)
-	case f.AppID == "": // its host removes it
+		return true, nil
+	}
+	if err := l.h.cfg.Pools.FormerBack(ctx, core.WorkspaceID(ref.GetWorkspace()), f.EnrolmentID, l.epoch); err != nil {
+		return false, err
+	}
+	switch f.AppID {
+	case "": // its host removes it
 		l.refuse(ref, brokerv1.StoreRefusal_CODE_REMOVED)
 	default:
 		l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Remove{Remove: &brokerv1.RemoveStore{Store: ref}}})
@@ -690,7 +697,7 @@ func (l *poolLink) formerRemoved(ctx context.Context, ref *brokerv1.StoreRef) er
 	if err != nil || f == nil || f.PoolID != string(l.p.brk) || f.BrokerID != ref.GetBrokerId() {
 		return err
 	}
-	if err := l.h.cfg.Pools.FormerGone(ctx, wsp, f.EnrolmentID); err != nil {
+	if err := l.h.cfg.Pools.FormerGone(ctx, wsp, f.EnrolmentID, l.epoch); err != nil {
 		return err
 	}
 	if st, err := l.h.cfg.Pools.Store(ctx, wsp); err != nil {

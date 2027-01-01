@@ -97,7 +97,12 @@ type Querier interface {
 	ForgetReachable(ctx context.Context) (int64, error)
 	ForgetUnreachable(ctx context.Context, accountID string) error
 	FormerPoolStore(ctx context.Context, enrolmentID string, brokerID string) ([]FormerPoolStore, error)
-	FormerPoolStoreGone(ctx context.Context, enrolmentID string) error
+	// The pool has it again, from a backup. Once the workspace is sealed, its deletion has recorded what was true before, and the row
+	// takes no change any more.
+	FormerPoolStoreBack(ctx context.Context, enrolmentID string, epoch int64) error
+	// Only by a word of the pool's present connection: a late one of an older may be from before the store came back.
+	FormerPoolStoreGone(ctx context.Context, enrolmentID string, epoch int64) error
+	FormerPoolStoreLock(ctx context.Context, enrolmentID string) ([]FormerPoolStore, error)
 	GetAccount(ctx context.Context, id string) (Account, error)
 	GetAccountPasskey(ctx context.Context, id string) (AccountPasskey, error)
 	// A credential id names one passkey on the instance for good, removed or not.
@@ -230,6 +235,7 @@ type Querier interface {
 	PoolList(ctx context.Context) ([]BrokerPool, error)
 	PoolLock(ctx context.Context, id string) ([]BrokerPool, error)
 	PoolOfToken(ctx context.Context, joinTokenID string) ([]BrokerPool, error)
+	PoolReadLock(ctx context.Context, id string) ([]BrokerPool, error)
 	// Binds the token to the first who uses it.
 	PoolRegister(ctx context.Context, arg PoolRegisterParams) error
 	PoolRevoke(ctx context.Context, id string) (int64, error)
@@ -241,7 +247,8 @@ type Querier interface {
 	PoolStoreGet(ctx context.Context, workspaceID string) ([]PoolStore, error)
 	// The pool said it at this epoch. Said again there, it keeps its time.
 	PoolStoreGone(ctx context.Context, epoch int64, now time.Time, workspaceID string) error
-	// Before PoolStoreForget. A store that was never offered leaves nothing.
+	// Before PoolStoreForget. A store that was never offered leaves nothing. One that the operator settled isn't kept as removed: nobody
+	// knows what became of it, and a deletion of the workspace would call its credentials destroyed.
 	PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error
 	PoolStoreLock(ctx context.Context, workspaceID string) ([]PoolStore, error)
 	// Said again at the same epoch, it keeps its time. A late word of an older connection changes nothing.
