@@ -77,6 +77,27 @@ func (e ActionCategory) Valid() bool {
 	}
 }
 
+// Defines values for AgentPairingChoiceReach.
+const (
+	PairingAll        AgentPairingChoiceReach = "all"
+	PairingConnection AgentPairingChoiceReach = "connection"
+	PairingPersonal   AgentPairingChoiceReach = "personal"
+)
+
+// Valid indicates whether the value is a known member of the AgentPairingChoiceReach enum.
+func (e AgentPairingChoiceReach) Valid() bool {
+	switch e {
+	case PairingAll:
+		return true
+	case PairingConnection:
+		return true
+	case PairingPersonal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AppStatus.
 const (
 	AppStatusActive   AppStatus = "active"
@@ -3016,9 +3037,10 @@ func (e Level) Valid() bool {
 
 // Defines values for LoginReach.
 const (
-	All     LoginReach = "all"
-	Bundles LoginReach = "bundles"
-	Fixed   LoginReach = "fixed"
+	All              LoginReach = "all"
+	Bundles          LoginReach = "bundles"
+	Fixed            LoginReach = "fixed"
+	PersonalAccounts LoginReach = "personal"
 )
 
 // Valid indicates whether the value is a known member of the LoginReach enum.
@@ -3029,6 +3051,8 @@ func (e LoginReach) Valid() bool {
 	case Bundles:
 		return true
 	case Fixed:
+		return true
+	case PersonalAccounts:
 		return true
 	default:
 		return false
@@ -5119,6 +5143,9 @@ type AgentLimits struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
+	PersonalOnly *bool `json:"personal_only,omitempty"`
+
 	// ReadOnly The agent may change nothing, on any connection.
 	ReadOnly bool `json:"read_only"`
 }
@@ -5140,6 +5167,9 @@ type AgentLimitsView struct {
 	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
 	May *ConnectionRights `json:"may,omitempty"`
 
+	// PersonalOnly Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused.
+	PersonalOnly *bool `json:"personal_only,omitempty"`
+
 	// ReadOnly The agent may change nothing, on any connection.
 	ReadOnly bool `json:"read_only"`
 }
@@ -5160,7 +5190,7 @@ type AgentLogin struct {
 	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
@@ -5249,6 +5279,36 @@ type AgentPage struct {
 	// Next Opaque cursor; absent when complete.
 	Next *string `json:"next,omitempty"`
 }
+
+// AgentPairing defines model for AgentPairing.
+type AgentPairing struct {
+	// Connection Optional account offered for a login limited to that account.
+	Connection *string `json:"connection,omitempty"`
+
+	// Id The agent id reserved by the gateway; no agent login exists until collection.
+	Id string `json:"id"`
+
+	// Jkt The thumbprint of the key that proved the pairing request; compare it with the terminal.
+	Jkt string `json:"jkt"`
+
+	// Machine Requester-chosen machine label, display-escaped; compare it with the terminal.
+	Machine string `json:"machine"`
+
+	// Name Requester-chosen agent name, display-escaped.
+	Name string `json:"name"`
+}
+
+// AgentPairingChoice defines model for AgentPairingChoice.
+type AgentPairingChoice struct {
+	// Reach personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+	Reach AgentPairingChoiceReach `json:"reach"`
+
+	// UntilEnded Keep until ended, within operator limits; absent or false uses the default limit without use.
+	UntilEnded *bool `json:"until_ended,omitempty"`
+}
+
+// AgentPairingChoiceReach personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+type AgentPairingChoiceReach string
 
 // AgentRule defines model for AgentRule.
 type AgentRule struct {
@@ -7835,6 +7895,7 @@ type DeviceAuthorization struct {
 	// CreatedAt When the device asked; the confirm page shows it ("was this you, just now?").
 	CreatedAt      *Time                     `json:"created_at,omitempty"`
 	ExpiresAt      Time                      `json:"expires_at"`
+	Pairing        *AgentPairing             `json:"pairing,omitempty"`
 	RequestedLevel *Level                    `json:"requested_level,omitempty"`
 	Scopes         []string                  `json:"scopes"`
 	Status         DeviceAuthorizationStatus `json:"status"`
@@ -7846,12 +7907,22 @@ type DeviceAuthorizationStatus string
 
 // DeviceAuthorizationForm defines model for DeviceAuthorizationForm.
 type DeviceAuthorizationForm struct {
-	ClientId string  `json:"client_id"`
-	Scope    *string `json:"scope,omitempty"`
+	// AgentConnection Agent pairing only: an optional connection id offered beside all of the approving person's own accounts.
+	AgentConnection *string `json:"agent_connection,omitempty"`
+
+	// AgentMachine Agent pairing only: a machine label chosen by the requester, not a verified identity.
+	AgentMachine *string `json:"agent_machine,omitempty"`
+
+	// AgentName Agent pairing only: the agent whose local key proves this request. Requires agent_machine and the key-bound kelso CLI client.
+	AgentName *string `json:"agent_name,omitempty"`
+	ClientId  string  `json:"client_id"`
+	Scope     *string `json:"scope,omitempty"`
 }
 
 // DeviceAuthorizationResponse defines model for DeviceAuthorizationResponse.
 type DeviceAuthorizationResponse struct {
+	// AgentPairing True only when this request will create an agent login, never a personal device login.
+	AgentPairing            *bool   `json:"agent_pairing,omitempty"`
 	DeviceCode              string  `json:"device_code"`
 	ExpiresIn               int     `json:"expires_in"`
 	Interval                *int    `json:"interval,omitempty"`
@@ -8576,7 +8647,7 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
-// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+// LoginReach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.
@@ -10355,7 +10426,7 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// Scopes The scopes of its live families
@@ -10682,7 +10753,7 @@ type TokenFamily struct {
 	Parent           *string `json:"parent,omitempty"`
 	Principal        string  `json:"principal"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach     LoginReach `json:"reach"`
 	RevokedAt *Time      `json:"revoked_at,omitempty"`
 	Scopes    []string   `json:"scopes"`
@@ -12244,7 +12315,8 @@ type RequestContentReleaseParams struct {
 
 // DecideDeviceAuthorizationJSONBody defines body for DecideDeviceAuthorization for application/json ContentType.
 type DecideDeviceAuthorizationJSONBody struct {
-	DeviceName *string `json:"device_name,omitempty"`
+	DeviceName *string             `json:"device_name,omitempty"`
+	Pairing    *AgentPairingChoice `json:"pairing,omitempty"`
 
 	// Scopes Approve only: the scopes to grant, a non-empty subset of the request's scopes as the confirm page
 	// shows them (within the approver's roles). Absent: all of them. The device's token carries exactly

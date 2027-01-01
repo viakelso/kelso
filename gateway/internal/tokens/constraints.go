@@ -181,6 +181,7 @@ func inOrder(cats []string) []string {
 // nil (unrestricted) apart from present lists, and holds an absolute ceiling instead of a TTL. May is as in
 // core.Constraints, and only holds connections of the list.
 type constraintSet struct {
+	Personal    bool
 	Connections []string
 	May         map[string][]string
 	Ops         []string
@@ -192,6 +193,7 @@ type constraintSet struct {
 // storedConstraints is how a constraintSet is stored. What a login may do on a connection stands in the connection's entry:
 // a gateway that doesn't know it can't read the entry and refuses the login, where it would skip a field beside the list.
 type storedConstraints struct {
+	Personal    bool               `json:"personal_only,omitempty"`
 	Connections []storedConnection `json:"connections"`
 	Ops         []string           `json:"ops"`
 	IPAllow     []string           `json:"ip_allow"`
@@ -232,7 +234,7 @@ func (c *storedConnection) UnmarshalJSON(b []byte) error {
 }
 
 func (c constraintSet) MarshalJSON() ([]byte, error) {
-	out := storedConstraints{Ops: c.Ops, IPAllow: c.IPAllow, Except: c.Except}
+	out := storedConstraints{Ops: c.Ops, IPAllow: c.IPAllow, Except: c.Except, Personal: c.Personal}
 	if c.Connections != nil {
 		out.Connections = make([]storedConnection, 0, len(c.Connections))
 	}
@@ -248,7 +250,7 @@ func (c *constraintSet) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &in); err != nil {
 		return err
 	}
-	*c = constraintSet{Ops: in.Ops, IPAllow: in.IPAllow, Except: in.Except}
+	*c = constraintSet{Ops: in.Ops, IPAllow: in.IPAllow, Except: in.Except, Personal: in.Personal}
 	if in.Connections != nil {
 		c.Connections = make([]string, 0, len(in.Connections))
 	}
@@ -279,7 +281,9 @@ func reached(stored []byte, reach string, followed []string) (constraintSet, err
 		return constraintSet{}, err
 	}
 	switch {
-	case reach == core.ReachAll && c.Connections == nil, reach == core.ReachFixed && c.Connections != nil:
+	case reach == core.ReachAll && c.Connections == nil && !c.Personal,
+		reach == core.ReachPersonal && c.Connections == nil && c.Personal,
+		reach == core.ReachFixed && c.Connections != nil:
 	case reach == core.ReachBundles && c.Connections != nil:
 		c.Connections = append(slices.Clone(c.Connections), followed...)
 		c.Connections = slices.DeleteFunc(c.Connections, func(id string) bool { return slices.Contains(c.Except, id) })
@@ -451,6 +455,7 @@ func narrow(parent constraintSet, req ConstraintRequest) (constraintSet, error) 
 // intersect is the effective set of a and b: every member is allowed by both.
 func intersect(a, b constraintSet) constraintSet {
 	out := constraintSet{
+		Personal:    a.Personal || b.Personal,
 		Connections: intersectLists(a.Connections, b.Connections, func(x string, list []string) bool { return slices.Contains(list, x) }),
 		Ops:         intersectLists(a.Ops, b.Ops, func(g string, list []string) bool { return globsCovered([]string{g}, list) }),
 		IPAllow:     intersectLists(a.IPAllow, b.IPAllow, func(p string, list []string) bool { return prefixesCovered([]string{p}, list) }),

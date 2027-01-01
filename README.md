@@ -84,11 +84,18 @@ identify service content and keep its words distinct from kelso's instructions.
 
 ## Connect an agent
 
-Create a login in a separate directory, then add its MCP server to Claude Code or codex. Keep `kelso` on PATH in the
-shell that starts the client. Replace `work-github` with your connection's label from `kelso connections list`.
+On the agent's machine, pair it with kelso in a directory of its own. No personal CLI sign-in is needed. Compare the
+name, machine and key fingerprint in your terminal with the pairing page, then confirm with your passkey. The default
+reaches all of your own accounts, including later ones. Add `--connection ID` to offer **Only this account** on the
+page; copy its id from the connection page. Workspace accounts and other people's accounts need a separate choice.
+Permission settings and broker limits still apply.
+
+Use the gateway address and identity printed by the installer. For the default local-CA install, include
+`--tls-binding-only`, as below. Keep `kelso` on PATH in the shell that starts the client.
 
 ```sh
-kelso agent token my-agent --connections work-github --out "$HOME/.config/kelso-agent"
+kelso agent pair my-agent --out "$HOME/.config/kelso-agent" \
+  --gateway https://localhost:8443 --gateway-identity kelso-gw:… --tls-binding-only
 
 # Claude Code
 claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transport stdio -- kelso mcp
@@ -96,6 +103,11 @@ claude mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" --transp
 # codex
 codex mcp add kelso --env KELSO_CONFIG_DIR="$HOME/.config/kelso-agent" -- kelso mcp
 ```
+
+The command offers to add itself to installed Claude Code and codex clients after showing the exact commands.
+It asks before replacing an entry named `kelso`; `--no-prompts` only prints the commands. Rerun an interrupted pairing
+with the same arguments to keep its key and pending request. If you already have a personal CLI sign-in,
+`kelso agent token` remains available for a login with named connections.
 
 The login stays in that directory. **Connect a CLI or agent** can also make a login file: import it where the agent
 runs, delete the file, and use the same imported directory in `KELSO_CONFIG_DIR`. An API-only login uses `kelso call`.

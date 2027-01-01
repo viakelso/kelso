@@ -16,6 +16,20 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Valid indicates whether the value is a known member of the AgentPairingChoiceReach enum.
+func (e AgentPairingChoiceReach) Valid() bool {
+	switch e {
+	case PairingAll:
+		return true
+	case PairingConnection:
+		return true
+	case PairingPersonal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Valid indicates whether the value is a known member of the AppPatchStatus enum.
 func (e AppPatchStatus) Valid() bool {
 	switch e {
@@ -1419,7 +1433,7 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+	// Reach personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// Scopes The scopes of its live families

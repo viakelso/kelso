@@ -144,6 +144,16 @@ Until they connect their first device or agent, a new member's Home links direct
 when the person cannot decide it, and **Review and approve** when they can. A device's address is labelled as what
 reached the gateway; it may belong to a container or proxy and does not identify a computer or person.
 
+### Pair an agent
+
+`kelso agent pair` opens the existing device confirmation page with `agent=1`. It shows the name and machine as
+quoted text chosen by the requester, then the reserved id and key fingerprint. The person compares these with their
+terminal; **This wasn't me** ends the request. Personal accounts, including later ones, are selected by default;
+**Only this account** is one click away when the command offered an account. Including workspace or other people's
+accounts is a separate choice. One passkey confirmation shows the gateway's exact rights, reach, machine and key.
+The agent's machine then collects its own login and offers the shown Claude Code and codex setup commands. A personal
+CLI login is not a prerequisite. The existing login-file flow remains available.
+
 ### Agent permissions
 
 Built in the web admin ([30](30-agent-permissions.md#permission-settings),

@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,6 +41,9 @@ import (
 
 // Gateway is the fake. Fields may be set before the first request.
 type Gateway struct {
+	// MeUnavailable simulates a failed session read after a grant was collected.
+	MeUnavailable atomic.Bool
+
 	gen.StrictServerInterface // nil: unimplemented operations fail
 
 	T       testing.TB
@@ -647,7 +651,8 @@ func (g *Gateway) OauthDeviceAuthorization(_ context.Context, req gen.OauthDevic
 	}
 	complete := base + "/device?user_code=" + uc
 	return gen.OauthDeviceAuthorization200JSONResponse{
-		DeviceCode: dc, UserCode: uc, VerificationUri: base + "/device",
+		AgentPairing: new(req.Body.AgentName != nil),
+		DeviceCode:   dc, UserCode: uc, VerificationUri: base + "/device",
 		VerificationUriComplete: &complete, ExpiresIn: 600, Interval: &interval,
 	}, nil
 }
@@ -884,6 +889,9 @@ func (g *Gateway) FamilyRevoked() bool {
 
 // GetMe returns a fixed device principal, or its user at the top level for a top-level token.
 func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
+	if g.MeUnavailable.Load() {
+		return gen.GetMedefaultApplicationProblemPlusJSONResponse{Body: Prob("unavailable", 503, ""), StatusCode: 503}, nil
+	}
 	if top, _ := ctx.Value(topKey{}).(bool); top {
 		chain := []string{"usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"}
 		return gen.GetMe200JSONResponse{

@@ -291,6 +291,9 @@ func mayOf(may *gen.ConnectionRights) map[string][]string {
 
 func limitsOfAgent(b gen.AgentLimits) core.LimitsOfAgent {
 	l := core.LimitsOfAgent{May: mayOf(b.May), ReadOnly: b.ReadOnly}
+	if b.PersonalOnly != nil {
+		l.PersonalOnly = *b.PersonalOnly
+	}
 	if b.Connections != nil {
 		l.Connections = append([]string{}, *b.Connections...) // an empty list is refused, not taken as every connection
 	}
@@ -314,6 +317,9 @@ func limitsVersion(ifMatch *string) string { return strings.Trim(str(ifMatch), `
 
 func agentLimitsView(l core.AgentLimits) (gen.AgentLimitsView, *string) {
 	v := gen.AgentLimitsView{May: genMay(l.May), ReadOnly: l.ReadOnly, Differ: l.Differ, Following: l.Following}
+	if l.PersonalOnly {
+		v.PersonalOnly = &l.PersonalOnly
+	}
 	if l.Connections != nil {
 		v.Connections = &l.Connections
 	}

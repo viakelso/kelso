@@ -102,6 +102,18 @@ func (s *Server) OauthDeviceAuthorization(ctx context.Context, req gen.OauthDevi
 	if b.Scope != nil {
 		dr.Scope = *b.Scope
 	}
+	if b.AgentName != nil || b.AgentMachine != nil || b.AgentConnection != nil {
+		dr.Pairing = &core.AgentPairingRequest{}
+		if b.AgentName != nil {
+			dr.Pairing.Name = *b.AgentName
+		}
+		if b.AgentMachine != nil {
+			dr.Pairing.Machine = *b.AgentMachine
+		}
+		if b.AgentConnection != nil {
+			dr.Pairing.Connection = *b.AgentConnection
+		}
+	}
 	g, err := s.cfg.AS.DeviceAuthorization(ctx, s.cfg.Workspace, dr)
 	if err != nil {
 		if status, oe, ok := s.oauthError(ctx, err); ok {
@@ -116,6 +128,9 @@ func (s *Server) OauthDeviceAuthorization(ctx context.Context, req gen.OauthDevi
 	out := gen.DeviceAuthorizationResponse{DeviceCode: g.DeviceCode, UserCode: g.UserCode,
 		VerificationUri: g.VerificationURI, VerificationUriComplete: nonEmpty(g.VerificationURIComplete),
 		ExpiresIn: g.ExpiresIn}
+	if g.AgentPairing {
+		out.AgentPairing = &g.AgentPairing
+	}
 	if g.Interval > 0 {
 		iv := g.Interval
 		out.Interval = &iv

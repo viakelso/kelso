@@ -67,6 +67,7 @@ func (s *Service) limitsOf(ctx context.Context, q *store.Queries, wsp ids.Worksp
 	var fams []ownedFamily
 	out := core.AgentLimits{}
 	out.ReadOnly = true
+	out.PersonalOnly = true
 	var version []string
 	var first *ownedFamily
 	var all bool
@@ -100,17 +101,37 @@ func (s *Service) limitsOf(ctx context.Context, q *store.Queries, wsp ids.Worksp
 		}
 		out.Differ = out.Differ || !sameLimits(*first, o)
 		out.ReadOnly = out.ReadOnly && o.readOnly()
-		all = all || o.cons.Connections == nil
-		for _, c := range o.cons.Connections {
-			if c == emptyMark {
-				continue
-			}
-			m, limited := o.cons.May[c]
-			conns[c], open[c], may[c] = true, open[c] || !limited, inOrder(append(may[c], m...))
-		}
+		out.PersonalOnly = out.PersonalOnly && o.cons.Personal
+
 	}
 	if first == nil {
 		return nil, core.AgentLimits{}, errNoLoginToLimit
+	}
+	for _, f := range fams {
+		if f.parent != "" {
+			continue
+		}
+		c := f.cons
+		// A mixed union has no dynamic selector of its own. Show its current accounts rather than all accounts.
+		if c.Personal && !out.PersonalOnly {
+			own, err := q.PersonalConnectionIDs(ctx, string(wsp), deref(a.OwnerUserID))
+			if err != nil {
+				return nil, core.AgentLimits{}, err
+			}
+			version = append(version, fmt.Sprintf("personal accounts %q", own))
+			if len(own) == 0 {
+				own = []string{emptyMark}
+			}
+			c = intersect(c, constraintSet{Connections: own})
+		}
+		all = all || c.Connections == nil
+		for _, con := range c.Connections {
+			if con == emptyMark {
+				continue
+			}
+			m, limited := c.May[con]
+			conns[con], open[con], may[con] = true, open[con] || !limited, inOrder(append(may[con], m...))
+		}
 	}
 	if !all {
 		out.Connections = slices.AppendSeq([]string{}, maps.Keys(conns)) // empty, and not nil, for a login that reaches none now
@@ -133,7 +154,7 @@ func sameLimits(a, b ownedFamily) bool {
 
 func sameConnections(a, b constraintSet) bool {
 	x, y := slices.Sorted(slices.Values(a.Connections)), slices.Sorted(slices.Values(b.Connections))
-	return (a.Connections == nil) == (b.Connections == nil) && slices.Equal(x, y) &&
+	return a.Personal == b.Personal && (a.Connections == nil) == (b.Connections == nil) && slices.Equal(x, y) &&
 		maps.EqualFunc(a.May, b.May, func(x, y []string) bool { return slices.Equal(inOrder(x), inOrder(y)) })
 }
 
@@ -171,7 +192,7 @@ func gained(was, next constraintSet) (on map[string][]string, all bool) {
 			on[con] = more
 		}
 	}
-	return on, next.Connections == nil && was.Connections != nil
+	return on, next.Connections == nil && was.Connections != nil || was.Personal && !next.Personal
 }
 
 // ability is a kind of action on a connection through one scope: the operations, a raw door, or another use of what is there.
@@ -340,9 +361,22 @@ func (s *Service) planLimits(ctx context.Context, q *store.Queries, p core.Princ
 	giver := ownedFamily{scopes: bound}
 	if c.lin != nil { // a login that was narrowed hands out no more than it holds
 		giver.scopes, giver.cons = intersectScopes(bound, c.lin.scopes), c.lin.eff
+		if giver.cons.Personal {
+			own, e := q.PersonalConnectionIDs(ctx, string(p.Workspace), string(c.root))
+			if e != nil {
+				return pl, e
+			}
+			if len(own) == 0 {
+				own = []string{emptyMark}
+			}
+			giver.cons = intersect(giver.cons, constraintSet{Connections: own})
+		}
 	}
 	pl.agent, pl.was = a, was
-	pl.next = core.LimitsOfAgent{ReadOnly: want.ReadOnly}
+	pl.next = core.LimitsOfAgent{ReadOnly: want.ReadOnly, PersonalOnly: want.PersonalOnly}
+	if want.PersonalOnly && want.Connections != nil {
+		return pl, kelso.New(problem.InvalidInput, "personal_only needs no connection list")
+	}
 	if want.Connections == nil && len(want.May) > 0 {
 		return pl, kelso.New(problem.InvalidInput, mayError("name the connections in connections too").Error())
 	}
@@ -391,9 +425,10 @@ func (s *Service) planLimits(ctx context.Context, q *store.Queries, p core.Princ
 	for _, f := range fams {
 		n := f
 		if !following {
+			n.cons.Personal = pl.next.PersonalOnly
 			n.cons.Connections, n.cons.May = pl.next.Connections, pl.next.May // its other limits stay
 		} else if takes {
-			n.cons = intersect(f.cons, constraintSet{Connections: pl.next.Connections, May: pl.next.May})
+			n.cons = intersect(f.cons, constraintSet{Personal: pl.next.PersonalOnly, Connections: pl.next.Connections, May: pl.next.May})
 		}
 		// What the person saw is what the logins may do together. Sent back beside other connections, it must not give a login that only
 		// reads what another one has.
@@ -485,8 +520,8 @@ func withWrite(scopes []string, write bool) []string {
 
 // describe says before and after of what changes, for a person who may read it on a phone.
 func (pl limitsPlan) describe(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, root core.PrincipalID) ([]string, error) {
-	was := constraintSet{Connections: pl.was.Connections, May: pl.was.May}
-	next := constraintSet{Connections: pl.next.Connections, May: pl.next.May}
+	was := constraintSet{Personal: pl.was.PersonalOnly, Connections: pl.was.Connections, May: pl.was.May}
+	next := constraintSet{Personal: pl.next.PersonalOnly, Connections: pl.next.Connections, May: pl.next.May}
 	out := []string{"Agent: " + pl.agent.Name + " (" + pl.agent.ID + ")"}
 	rights := func(readOnly bool) string {
 		if readOnly {
@@ -545,6 +580,44 @@ func (w reachWords) on(c constraintSet, con string) string {
 // the agent's logins (differ) it says only what comes. With
 // again it names what stays too.
 func (w reachWords) changed(was, next constraintSet, differ, again bool, names map[string]string) []string {
+	if was.Personal || next.Personal {
+		personal := "all of your own accounts, later ones too; no workspace accounts or other people's accounts"
+		var out []string
+		if was.Personal && next.Personal && !differ {
+			return []string{"Still " + personal}
+		}
+		if was.Personal && !differ {
+			out = append(out, "Before: "+personal)
+		}
+		if next.Personal {
+			if !differ && !was.Personal {
+				if was.Connections == nil {
+					out = append(out, "Before: "+w.every)
+				} else {
+					out = append(out, fmt.Sprintf("Before: %d chosen connections", len(was.Connections)))
+				}
+			}
+			out = append(out, "After: "+personal)
+			if len(was.May) > 0 {
+				out = append(out, "Limits on single connections end")
+			}
+			return out
+		}
+		if next.Connections == nil {
+			return append(out, "After: "+w.every)
+		}
+		for _, con := range next.Connections {
+			if con == emptyMark {
+				continue
+			}
+			name := names[con]
+			if name == "" {
+				name = con + " (you can't use it now)"
+			}
+			out = append(out, "After: "+name+", "+w.on(next, con))
+		}
+		return out
+	}
 	var out []string
 	switch {
 	case differ && next.Connections == nil:
@@ -647,7 +720,7 @@ func (s *Service) SetAgentLimits(ctx context.Context, p core.Principal, agent co
 				return errLimitsChanged
 			}
 		}
-		if !sameConnections(constraintSet{Connections: pl.was.Connections, May: pl.was.May}, constraintSet{Connections: pl.next.Connections, May: pl.next.May}) {
+		if !sameConnections(constraintSet{Personal: pl.was.PersonalOnly, Connections: pl.was.Connections, May: pl.was.May}, constraintSet{Personal: pl.next.PersonalOnly, Connections: pl.next.Connections, May: pl.next.May}) {
 			if err := q.ForgetAgentBundles(ctx, string(p.Workspace), pl.agent.ID); err != nil {
 				return kelso.Wrap(problem.Internal, err, "")
 			}
@@ -663,6 +736,9 @@ func (s *Service) SetAgentLimits(ctx context.Context, p core.Principal, agent co
 
 func auditLimits(l core.LimitsOfAgent) map[string]any {
 	out := map[string]any{"connections": l.Connections, "read_only": l.ReadOnly}
+	if l.PersonalOnly {
+		out["personal_only"] = true
+	}
 	if len(l.May) > 0 {
 		out["may"] = l.May
 	}

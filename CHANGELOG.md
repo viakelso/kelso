@@ -578,6 +578,11 @@ This will be the first public release. **There is no upgrade path from an instal
   `authorization_expired`, and the token endpoint names them beside `invalid_grant`: only signing in or connecting again
   helps. `GET /v1/me` and the token answer have the date in `authorization_expires_at`. In the first 7 days after the update
   nothing ends for lack of use.
+- An agent can pair from its own machine with `kelso agent pair`, without a personal CLI sign-in. Its default follows
+  all of its person's own accounts, including later ones; workspace and other people's accounts need an explicit
+  choice. The browser confirms its name, machine, key and reach with a passkey, and the CLI offers the shown setup
+  commands for installed Claude Code and codex clients. Existing login directories are never silently replaced.
+
 - An agent with a login from the web admin no longer loses it when the answer to a renewal is lost and it asks again within
   30 seconds.
 - Time in which kelso itself was off for more than a day doesn't count as time without use. An end that was chosen isn't moved.

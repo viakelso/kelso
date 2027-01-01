@@ -1970,6 +1970,25 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return reg.ChangeStepUpDetails(ctx, p, core.AppID(req.Params["app"]), patch)
+		case "POST /v1/device-authorizations/{user_code}/decision":
+			var body struct {
+				Verdict string                   `json:"verdict"`
+				Scopes  []string                 `json:"scopes"`
+				Pairing *core.AgentPairingChoice `json:"pairing"`
+			}
+			if err := json.Unmarshal(req.Body, &body); err != nil {
+				return nil, kelso.New(problem.InvalidInput, "pairing decision")
+			}
+			if body.Pairing == nil {
+				return nil, nil
+			}
+			pairer, ok := logins.(interface {
+				AgentPairingStepUpDetails(context.Context, core.Principal, string, core.DeviceDecision) ([]string, error)
+			})
+			if !ok {
+				return nil, kelso.New(problem.Internal, "agent pairing unavailable")
+			}
+			return pairer.AgentPairingStepUpDetails(ctx, p, req.Params["user_code"], core.DeviceDecision{Verdict: body.Verdict, Scopes: body.Scopes, Pairing: body.Pairing})
 		case "POST /v1/agents/{agent}/login":
 			lr, err := httpapi.AgentLoginRequestOf(req.Body)
 			if err != nil {

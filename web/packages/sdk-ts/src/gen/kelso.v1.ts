@@ -5219,8 +5219,16 @@ export interface components {
         DeviceAuthorizationForm: {
             client_id: string;
             scope?: string;
+            /** @description Agent pairing only: the agent whose local key proves this request. Requires agent_machine and the key-bound kelso CLI client. */
+            agent_name?: string;
+            /** @description Agent pairing only: a machine label chosen by the requester, not a verified identity. */
+            agent_machine?: string;
+            /** @description Agent pairing only: an optional connection id offered beside all of the approving person's own accounts. */
+            agent_connection?: string;
         };
         DeviceAuthorizationResponse: {
+            /** @description True only when this request will create an agent login, never a personal device login. */
+            agent_pairing?: boolean;
             readonly device_code: string;
             user_code: string;
             verification_uri: string;
@@ -5268,7 +5276,29 @@ export interface components {
             /** @description Only to a managing app: the history the answer was read from. */
             history?: components["schemas"]["HistoryId"];
         };
+        AgentPairingChoice: {
+            /**
+             * @description personal: all of your own accounts, later ones too; connection: only the account offered; all: every account you can use, including workspace and other people's accounts, later ones too. The last choice must be explicit.
+             * @enum {string}
+             */
+            reach: "personal" | "connection" | "all";
+            /** @description Keep until ended, within operator limits; absent or false uses the default limit without use. */
+            until_ended?: boolean;
+        };
+        AgentPairing: {
+            /** @description The agent id reserved by the gateway; no agent login exists until collection. */
+            id: string;
+            /** @description Requester-chosen agent name, display-escaped. */
+            name: string;
+            /** @description Requester-chosen machine label, display-escaped; compare it with the terminal. */
+            machine: string;
+            /** @description The thumbprint of the key that proved the pairing request; compare it with the terminal. */
+            jkt: string;
+            /** @description Optional account offered for a login limited to that account. */
+            connection?: string;
+        };
         DeviceAuthorization: {
+            pairing?: components["schemas"]["AgentPairing"];
             user_code: string;
             client_id: string;
             /** @description The registered client's display name. Display-escaped. */
@@ -5575,6 +5605,8 @@ export interface components {
             [key: string]: components["schemas"]["ActionCategory"][];
         };
         AgentLimits: {
+            /** @description Without a connection list, follow only the person's own accounts, including later ones; no workspace accounts or other people's accounts. A list and personal_only: true together are refused. */
+            personal_only?: boolean;
             /** @description The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too. */
             connections?: string[];
             /** @description What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. */
@@ -5900,10 +5932,10 @@ export interface components {
             version: number;
         };
         /**
-         * @description fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
+         * @description personal - all of the root person's own accounts, including later ones, excluding shared accounts and other people's accounts. fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
          * @enum {string}
          */
-        LoginReach: "fixed" | "all" | "bundles";
+        LoginReach: "fixed" | "all" | "bundles" | "personal";
         AccessBundleEntry: {
             /** @description The connection's id. */
             connection: string;
@@ -10725,6 +10757,7 @@ export interface operations {
                     /** @enum {string} */
                     verdict: "approve" | "deny";
                     device_name?: string;
+                    pairing?: components["schemas"]["AgentPairingChoice"];
                     /**
                      * @description Approve only: the scopes to grant, a non-empty subset of the request's scopes as the confirm page
                      *     shows them (within the approver's roles). Absent: all of them. The device's token carries exactly

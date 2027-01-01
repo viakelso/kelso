@@ -780,6 +780,10 @@ export function handlers(w: World) {
     if (target.method === "PUT" && target.route === "/v1/admin/permissions") {
       const cons = [...w.connections.values()].map((x) => ({ id: x.id, label: x.label, connector: x.connector, ops: opsOf(x.connector), other: x.scope === "personal" && x.owner !== w.user }));
       details = permissionDetails(w.permissions, cons, target.body, target.expected_version, lang);
+    } else if (target.method === "POST" && target.route === "/v1/device-authorizations/{user_code}/decision") {
+      const d = w.devices.get(target.params.user_code ?? "");
+      const body = target.body as { pairing?: S["AgentPairingChoice"] };
+      if (d?.pairing && body.pairing) details = [`Agent: ${JSON.stringify(d.pairing.name)}`, `Machine: ${JSON.stringify(d.pairing.machine)}`, `Agent id: ${d.pairing.id}`, `Key fingerprint: ${d.pairing.jkt}`, "Use: kelso API and MCP, within the granted rights", body.pairing.reach === "personal" ? "Accounts: all of your own accounts, later ones too; no workspace accounts or other people's accounts" : body.pairing.reach === "all" ? "Accounts: every account you can use, including workspace accounts and other people's accounts, later ones too" : "Account: only this account"];
     } else if (target.method === "POST" && target.route === "/v1/admin/policies/{version}/activate") {
       const v = w.policy.versions.find((x) => String(x.version) === target.params.version);
       if (v?.personal_refusal) throw new MockError(403, "personal_connection", v.personal_refusal.reasons.join("; "));
@@ -946,12 +950,13 @@ export function handlers(w: World) {
   route("POST", "/v1/device-authorizations/{user_code}/decision", {}, async (c) => {
     const d = w.devices.get(c.params.user_code!);
     if (!d) throw new MockError(404, "not_found");
-    const b = B<{ verdict: "approve" | "deny"; scopes?: string[] }>(c);
+    const b = B<{ verdict: "approve" | "deny"; scopes?: string[]; pairing?: S["AgentPairingChoice"] }>(c);
     if (b.scopes !== undefined) {
       // Narrowing only, as at the gateway: a non-empty subset of what the device asked for, on an approval.
       if (b.verdict !== "approve" || b.scopes.length === 0 || new Set(b.scopes).size !== b.scopes.length || b.scopes.some((x) => !d.scopes.includes(x))) throw new MockError(400, "invalid_input", "scopes");
     }
     if (b.verdict === "approve") {
+      if (d.pairing && !b.pairing) throw new MockError(400, "invalid_input", "pairing reach");
       // Approving widens (a new token family): the step-up is checked here, on this route's own template.
       const inner = handlersStepUpCheck(w, c, "/v1/device-authorizations/{user_code}/decision");
       await inner;
@@ -1725,7 +1730,7 @@ export function handlers(w: World) {
   const limited = (c: Ctx) => {
     const d = w.signedIn.find((x) => x.id === c.params.agent && x.kind === "agent" && x.access);
     if (!d) throw new MockError(409, "conflict", "the agent has no login of its own");
-    const view: S["AgentLimitsView"] = { ...(d.connections ? { connections: d.connections } : {}), ...(d.may ? { may: d.may } : {}), read_only: !d.scopes.includes("ops:write"), differ: false, following: false };
+    const view: S["AgentLimitsView"] = { ...(d.reach === "personal" ? { personal_only: true } : {}), ...(d.connections ? { connections: d.connections } : {}), ...(d.may ? { may: d.may } : {}), read_only: !d.scopes.includes("ops:write"), differ: false, following: false };
     const etag = JSON.stringify(b64url.encode(new TextEncoder().encode(JSON.stringify(view))));
     return { d, view, answer: () => new Response(JSON.stringify(view), { headers: { "Content-Type": "application/json", ETag: etag } }), etag };
   };
@@ -1736,10 +1741,10 @@ export function handlers(w: World) {
     if (c.req.headers.get("If-Match") !== etag) throw new MockError(409, "conflict", "the agent's limits changed in the meantime; look at them again");
     const every = ["read", "write", "outward", "high_risk"];
     const allowed = (l: S["AgentLimits"], x: string): readonly string[] => (l.connections && !l.connections.includes(x) ? [] : (l.may?.[x] ?? every));
-    const more = (view.read_only && !b.read_only) || (view.connections && !b.connections) || b.connections?.some((x) => allowed(b, x).some((k) => !allowed(view, x).includes(k)));
+    const more = (view.personal_only && !b.personal_only) || (view.read_only && !b.read_only) || (view.connections && !b.connections) || b.connections?.some((x) => allowed(b, x).some((k) => !allowed(view, x).includes(k)));
     if (more && !(await stepUpCheck(w, c, "PUT", "/v1/agents/{agent}/limits"))) throw new MockError(401, "step_up_required");
     d.scopes = [...d.scopes.filter((x) => x !== "ops:write"), ...(b.read_only ? [] : ["ops:write"])];
-    d.reach = b.connections ? "fixed" : "all";
+    d.reach = b.connections ? "fixed" : b.personal_only ? "personal" : "all";
     if (JSON.stringify([view.connections, view.may]) !== JSON.stringify([b.connections, b.may])) delete d.bundles; // no longer what was in them
     delete d.connections;
     delete d.may;
@@ -1879,6 +1884,11 @@ export function handlers(w: World) {
         delete x.local_enable_command;
         delete x.local_delete_command;
       }
+      return json({});
+    }),
+    http.post("*/__mock/agent-pairing", async ({ request }) => {
+      const d = (await request.json()) as S["DeviceAuthorization"];
+      w.devices.set(d.user_code, d);
       return json({});
     }),
     // More signed-in devices and agents for the Devices page's tests: a CLI without a name, an agent under it.

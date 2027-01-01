@@ -528,6 +528,17 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage,
 	if err != nil {
 		return core.Principal{}, err
 	}
+	effective := l.eff
+	if effective.Personal {
+		own, err := q.PersonalConnectionIDs(ctx, string(l.wsp), string(l.root))
+		if err != nil {
+			return core.Principal{}, kelso.Wrap(problem.Internal, err, "")
+		}
+		if len(own) == 0 {
+			own = []string{emptyMark}
+		}
+		effective.Connections = intersectLists(effective.Connections, own, func(id string, list []string) bool { return slices.Contains(list, id) })
+	}
 	p := core.Principal{
 		Workspace:   l.wsp,
 		ID:          core.PrincipalID(leaf.PrincipalID),
@@ -542,7 +553,7 @@ func (s *Service) principalOf(ctx context.Context, q *store.Queries, l *lineage,
 		ClientID:    deref(leaf.ClientID),
 		App:         string(l.app()),
 		DPoP:        leaf.DpopJkt != nil,
-		Constraints: l.eff.toCore(l.now, l.notAfter),
+		Constraints: effective.toCore(l.now, l.notAfter),
 		CountsFor:   core.FamilyID(leaf.CountsFor),
 		UseDue:      leaf.UseDue,
 		AccessEnds:  l.accessEnd(),

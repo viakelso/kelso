@@ -691,6 +691,7 @@ func handoverLimits(stored []byte, every bool, given map[string][]string) (json.
 		return nil, errOfferLimited
 	}
 	choice := reachOfChoice(every, given)
+	limits.Personal = false
 	limits.Connections, limits.Except = choice.Connections, nil
 	limits = intersect(limits, choice)
 	slices.Sort(limits.Connections)
