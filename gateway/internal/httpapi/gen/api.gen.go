@@ -1727,6 +1727,9 @@ type BuildApprovalStatementJSONRequestBody BuildApprovalStatementJSONBody
 // CompleteStepUpHandOffJSONRequestBody defines body for CompleteStepUpHandOff for application/json ContentType.
 type CompleteStepUpHandOffJSONRequestBody = StepUpAssertion
 
+// BeginBrowserProfileSignInJSONRequestBody defines body for BeginBrowserProfileSignIn for application/json ContentType.
+type BeginBrowserProfileSignInJSONRequestBody BeginBrowserProfileSignInJSONBody
+
 // OpenBrowserSessionJSONRequestBody defines body for OpenBrowserSession for application/json ContentType.
 type OpenBrowserSessionJSONRequestBody OpenBrowserSessionJSONBody
 
@@ -2455,6 +2458,82 @@ func (siw *ServerInterfaceWrapper) DeleteBrowserProfile(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteBrowserProfile(w, r, profile, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginBrowserProfileSignIn operation middleware
+func (siw *ServerInterfaceWrapper) BeginBrowserProfileSignIn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "profile" -------------
+	var profile string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "profile", r.PathValue("profile"), &profile, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginBrowserProfileSignInParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginBrowserProfileSignIn(w, r, profile, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndBrowserProfileSignIn operation middleware
+func (siw *ServerInterfaceWrapper) EndBrowserProfileSignIn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "profile" -------------
+	var profile string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "profile", r.PathValue("profile"), &profile, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndBrowserProfileSignIn(w, r, profile)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4540,6 +4619,36 @@ func (response ReleaseBrowserProfiledefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+func (response GetBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse) VisitGetBrowserProfileSignInResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginBrowserProfileSignIn200JSONResponse BrowserPersonSession
+
+type OpenBrowserProfileViewerRequestObject struct {
+	Profile string `json:"profile"`
+}
+
+func (response OpenBrowserProfileViewer200JSONResponse) VisitOpenBrowserProfileViewerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 func (response GetBrowserProfileUncertaindefaultApplicationProblemPlusJSONResponse) VisitGetBrowserProfileUncertainResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -6198,6 +6307,66 @@ func (sh *strictHandler) DeleteBrowserProfile(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DeleteBrowserProfileResponseObject); ok {
 		if err := validResponse.VisitDeleteBrowserProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginBrowserProfileSignIn operation middleware
+func (sh *strictHandler) BeginBrowserProfileSignIn(w http.ResponseWriter, r *http.Request, profile string, params BeginBrowserProfileSignInParams) {
+	var request BeginBrowserProfileSignInRequestObject
+
+	request.Profile = profile
+	request.Params = params
+
+	var body BeginBrowserProfileSignInJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BeginBrowserProfileSignIn(ctx, request.(BeginBrowserProfileSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginBrowserProfileSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BeginBrowserProfileSignInResponseObject); ok {
+		if err := validResponse.VisitBeginBrowserProfileSignInResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EndBrowserProfileSignIn operation middleware
+func (sh *strictHandler) EndBrowserProfileSignIn(w http.ResponseWriter, r *http.Request, profile string) {
+	var request EndBrowserProfileSignInRequestObject
+
+	request.Profile = profile
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.EndBrowserProfileSignIn(ctx, request.(EndBrowserProfileSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndBrowserProfileSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndBrowserProfileSignInResponseObject); ok {
+		if err := validResponse.VisitEndBrowserProfileSignInResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

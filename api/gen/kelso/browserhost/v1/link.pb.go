@@ -1173,9 +1173,12 @@ type Reached struct {
 	// Unspecified: reached.
 	Failure Failure `protobuf:"varint,3,opt,name=failure,proto3,enum=kelso.browserhost.v1.Failure" json:"failure,omitempty"`
 	// True only after Deleted has removed the profile data, without starting a browser.
-	DataDeleted   bool `protobuf:"varint,4,opt,name=data_deleted,json=dataDeleted,proto3" json:"data_deleted,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DataDeleted bool `protobuf:"varint,4,opt,name=data_deleted,json=dataDeleted,proto3" json:"data_deleted,omitempty"`
+	// For Stopped only: this session's browser answered a graceful close and ended successfully after writing its profile.
+	// An absent value confirms only the end, not the last sign-in's save.
+	SavedSessionId string `protobuf:"bytes,5,opt,name=saved_session_id,json=savedSessionId,proto3" json:"saved_session_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Reached) Reset() {
@@ -1234,6 +1237,13 @@ func (x *Reached) GetDataDeleted() bool {
 		return x.DataDeleted
 	}
 	return false
+}
+
+func (x *Reached) GetSavedSessionId() string {
+	if x != nil {
+		return x.SavedSessionId
+	}
+	return ""
 }
 
 // DeleteProfiles is the order, in the final step of the deletion of the worker's workspace, to delete everything the
@@ -3501,13 +3511,14 @@ const file_kelso_browserhost_v1_link_proto_rawDesc = "" +
 	"\x0emax_file_bytes\x18\x06 \x01(\x03R\fmaxFileBytes\x12#\n" +
 	"\rempty_profile\x18\a \x01(\bR\femptyProfileB\t\n" +
 	"\acontrol\"\a\n" +
-	"\x05Agent\"\x9c\x01\n" +
+	"\x05Agent\"\xc6\x01\n" +
 	"\aReached\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x04R\x06number\x127\n" +
 	"\afailure\x18\x03 \x01(\x0e2\x1d.kelso.browserhost.v1.FailureR\afailure\x12!\n" +
-	"\fdata_deleted\x18\x04 \x01(\bR\vdataDeleted\"n\n" +
+	"\fdata_deleted\x18\x04 \x01(\bR\vdataDeleted\x12(\n" +
+	"\x10saved_session_id\x18\x05 \x01(\tR\x0esavedSessionId\"n\n" +
 	"\x0eDeleteProfiles\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12!\n" +

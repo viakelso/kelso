@@ -587,6 +587,14 @@ type ApprovalPage struct {
 	Next *string `json:"next,omitempty"`
 }
 
+// BrowserViewerGrant defines model for BrowserViewerGrant.
+type BrowserViewerGrant struct {
+	// Address One-time secret in the fragment. Open only in the signed-in page, never log or persist.
+	Address   string `json:"address"`
+	ExpiresAt Time   `json:"expires_at"`
+	Viewer    string `json:"viewer"`
+}
+
 // CLIDownload defines model for CLIDownload.
 type CLIDownload struct {
 	Arch CLIDownloadArch `json:"arch"`
@@ -2007,6 +2015,32 @@ func (siw *ServerInterfaceWrapper) StepUpOptions(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetBrowserProfileSignIn operation middleware
+func (siw *ServerInterfaceWrapper) GetBrowserProfileSignIn(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "profile" -------------
+	var profile string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "profile", r.PathValue("profile"), &profile, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBrowserProfileSignIn(w, r, profile)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetCatalog operation middleware
 func (siw *ServerInterfaceWrapper) GetCatalog(w http.ResponseWriter, r *http.Request) {
 
@@ -2932,6 +2966,14 @@ type UpdateBrowserProfileRequestObject struct {
 	Body    *UpdateBrowserProfileJSONRequestBody
 }
 
+type BeginBrowserProfileSignInResponseObject interface {
+	VisitBeginBrowserProfileSignInResponse(w http.ResponseWriter) error
+}
+
+type EndBrowserProfileSignInRequestObject struct {
+	Profile string `json:"profile"`
+}
+
 type GetBrowserProfileUncertainRequestObject struct {
 	Profile string `json:"profile"`
 }
@@ -3677,6 +3719,32 @@ func (sh *strictHandler) StepUpOptions(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StepUpOptionsResponseObject); ok {
 		if err := validResponse.VisitStepUpOptionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBrowserProfileSignIn operation middleware
+func (sh *strictHandler) GetBrowserProfileSignIn(w http.ResponseWriter, r *http.Request, profile string) {
+	var request GetBrowserProfileSignInRequestObject
+
+	request.Profile = profile
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBrowserProfileSignIn(ctx, request.(GetBrowserProfileSignInRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBrowserProfileSignIn")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBrowserProfileSignInResponseObject); ok {
+		if err := validResponse.VisitGetBrowserProfileSignInResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

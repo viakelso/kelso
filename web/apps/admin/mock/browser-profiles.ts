@@ -8,9 +8,11 @@ type Route = (method: "GET" | "POST" | "DELETE", template: string, opts: { stepU
 
 export class BrowserProfilesWorld {
   items = new Map<string, Profile>();
+  signIns = new Map<string, Schemas["BrowserPersonSession"]>();
   workers: Schemas["BrowserProfileWorker"][] = [];
   seed() {
     this.items.clear();
+    this.signIns.clear();
     this.workers = [{ id: "brh_homehomehomehomehomehomeho", name: "home", scope: "personal" }];
   }
 }
@@ -22,6 +24,24 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
     if (!v) throw new MockError(404, "not_found", "browser profile");
     return v;
   };
+  route("GET", "/v1/browser-profiles/{profile}/sign-in", {}, (c) => {
+    const v = get(c.params.profile!);
+    return w.signIns.get(v.id) ?? { profile: v.id, busy: false, saved: false };
+  });
+  route("POST", "/v1/browser-profiles/{profile}/sign-in", { stepUp: true }, (c) => {
+    const v = get(c.params.profile!);
+    const b = c.body as { length_s?: number };
+    const s: Schemas["BrowserPersonSession"] = { profile: v.id, session: "brs_person", state: "person", ends_at: new Date(Date.now() + (b.length_s ?? 900) * 1000).toISOString(), busy: false, saved: false };
+    w.signIns.set(v.id, s);
+    return s;
+  });
+  route("POST", "/v1/browser-profiles/{profile}/sign-in/end", {}, (c) => {
+    const v = get(c.params.profile!);
+    const s = w.signIns.get(v.id);
+    if (!s) throw new MockError(404, "not_found");
+    s.state = "ended"; s.saved = true;
+    return s;
+  });
   route("GET", "/v1/browser-profiles", {}, () => ({ items: [...w.items.values()].filter((v) => !v.deleted_at && !v.dismissed_at), workers: w.workers }));
   route("GET", "/v1/browser-profiles/{profile}", {}, (c) => get(c.params.profile!));
   route("POST", "/v1/browser-profiles", { stepUp: true, status: 201 }, (c) => {

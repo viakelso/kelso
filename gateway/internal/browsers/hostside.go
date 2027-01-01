@@ -176,6 +176,14 @@ func (s *Service) reached(ctx context.Context, f from, r *v1.Reached) error {
 		switch r.GetFailure() {
 		case v1.Failure_FAILURE_UNSPECIFIED:
 			if run == nil {
+				if p.cur != nil && p.cur.PersonID != nil && r.GetSavedSessionId() == p.cur.ID {
+					if err := p.q.BrowserPersonSessionSaved(p.ctx, p.now, p.row.WorkspaceID, p.cur.ID); err != nil {
+						return err
+					}
+					if err := s.audit(p.ctx, p.q, core.AuditConfig, "browser.person_signed_in", map[string]any{"connection": p.con.ID, "actor": *p.cur.PersonID, "session": p.cur.ID}); err != nil {
+						return err
+					}
+				}
 				return p.finish("ended")
 			}
 			return p.runs(run)
@@ -228,7 +236,7 @@ func (p *profile) save(b *store.BrowserSession) error {
 func (s *Service) renew(ctx context.Context, f from, r *v1.Renew) (ok bool, err error) {
 	held := r.GetProfile()
 	if held == nil {
-		return false, nil // a viewer: there are none
+		return s.renewViewer(ctx, f, r)
 	}
 	err = s.ofHost(ctx, f, held.GetProfileId(), func(p *profile) error {
 		number, valid := numberOf(held.GetNumber())
@@ -258,6 +266,12 @@ func (s *Service) renew(ctx context.Context, f from, r *v1.Renew) (ok bool, err 
 // over says which limit of time the current session has reached, "" for none.
 func (p *profile) over(idle time.Duration) string {
 	b := p.cur
+	if b.PersonID != nil {
+		if !p.now.Before(b.CreatedAt.Add(time.Duration(b.LengthS) * time.Second)) {
+			return "time_up"
+		}
+		return ""
+	}
 	if b.TurnAt == nil {
 		return ""
 	}
@@ -513,6 +527,8 @@ func (s *Service) sweep(ctx context.Context, con string) error {
 			}
 			return p.finish("host_gone") // nobody else will ever say so
 		case p.cur == nil:
+		case p.cur.PersonID != nil && p.cur.State != stateEnding && p.over(0) != "":
+			return p.end(p.cur, p.over(0))
 		case p.row.LeaseEnd != nil && !p.now.Before(*p.row.LeaseEnd):
 			if p.atProvider() {
 				return p.end(p.cur, "time_up") // a provider's browser doesn't stop because kelso's time is over

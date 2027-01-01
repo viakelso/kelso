@@ -178,6 +178,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
       <ErrorAlert error={action.error ?? remove.error ?? release.error} />
       <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v.status)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
+      {v.can_manage && v.status === "active" && v.worker ? <SignInProfile v={v} /> : null}
       {v.status !== "removed" ? <Command label="Open a browser for an agent:" command={`kelso browser open ${v.label} --purpose browse`} /> : null}
       {v.deletion_requested_at ? (
         <p role="status">
@@ -242,4 +243,74 @@ function profileState(status: string) {
   if (status === "disabled") return "Paused";
   if (status === "removed") return "Removed";
   return "Not ready to use";
+}
+
+function SignInProfile({ v }: { v: Profile }) {
+  const { api } = useSession();
+  const stepUp = useStepUp();
+  const session = useLoad(() => api.getBrowserProfileSignIn(v.id), [api, v.id]);
+  const [clean, setClean] = useState(true);
+  const [minutes, setMinutes] = useState("15");
+  const state = session.data;
+  const running = Boolean(state?.session && state.state !== "ended" && state.state !== "ending");
+  usePoll(() => { if (state?.session && state.state !== "ended") session.reload({ background: true }); }, 2_000);
+  const start = useAction(async () => {
+    try {
+      await api.beginBrowserProfileSignIn(v.id, { length_s: Number(minutes) * 60, clean }, stepUp({
+        title: "Sign in to browser profile",
+        lines: [
+          { label: "Profile", value: v.label },
+          { label: "Worker", value: v.worker_name || v.worker },
+          ...(v.operator ? [{ label: "Recorded worker operator", value: v.operator }] : []),
+          { label: "Existing sign-ins", value: clean ? "Destroy existing cookies and site storage and start empty." : "Keep existing cookies and site storage. Websites already signed in may identify you as that account. Scripts left by an agent may read what you enter." },
+          { label: "Session length", value: `${minutes} minutes` },
+          { label: "Access", value: "Sign-ins stay on this worker. Agents allowed to open this profile can act as you." },
+      ],
+      }));
+    } finally {
+      session.reload();
+    }
+  });
+  const finish = useAction(async () => { await api.endBrowserProfileSignIn(v.id); session.reload(); });
+  const view = useAction(async () => {
+    // Open synchronously from the person's click; the secret never goes to an external command or persistent link.
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) throw new Error("Allow this page to open the live browser, then try again.");
+    tab.opener = null;
+    try {
+      const grant = await api.openBrowserProfileViewer(v.id);
+      const address = new URL(grant.address);
+      if (address.origin !== window.location.origin || !address.pathname.startsWith("/browser-view/")) throw new Error("The viewer address does not belong to this gateway.");
+      tab.location.replace(address.href);
+    } catch (e) { tab.close(); throw e; }
+  });
+  return <Card>
+    <CardHeader><CardTitle>Sign in to your accounts</CardTitle></CardHeader>
+    <CardContent className="flex flex-col gap-3">
+      <ErrorAlert error={session.error ?? start.error ?? view.error ?? finish.error} />
+      {v.operator ? <p>The recorded worker operator is <PlainText text={v.operator} />. Whoever runs that machine can read or use its saved sign-ins.</p> : null}
+      <p>Agents cannot use this profile while you sign in. Pictures and keystrokes are passed directly and are never saved in kelso.</p>
+      {state && (running || state.state === "ending") ? <>
+        <p role="status">{state.state === "ending" ? "Closing the browser and waiting for the worker to save your sign-ins." : `This sign-in session ends ${when(state.ends_at)}. Closing the live view does not end it.`}</p>
+        {running ? <>
+          {state.state !== "person" ? <p>The worker is starting your browser. The live view is available when it is ready.</p> : null}
+          <Button disabled={view.busy || state.state !== "person"} onClick={() => void view.run()}>Go on with it</Button>
+          <p>Go on with it opens the live browser again after a reload or lost connection. Finish it closes the browser and saves your sign-ins.</p>
+          <Button variant="outline" disabled={finish.busy} onClick={() => void finish.run()}>Finish it</Button>
+        </> : null}
+      </> : <>
+        {state?.state === "ended" ? <p role="status">{state.saved ? "The worker confirmed your sign-ins are saved. Agents with access can use them." : "The session ended without confirmation that your sign-ins were saved. Open it again to check before relying on them."}</p> : null}
+        <Field label="Existing sign-ins" htmlFor="sign-in-clean">
+          <Select id="sign-in-clean" value={clean ? "clean" : "keep"} onChange={(e) => setClean(e.target.value === "clean")}>
+            <option value="clean">Start empty</option><option value="keep">Keep current sign-ins</option>
+          </Select>
+        </Field>
+        <Field label="Session length (minutes)" htmlFor="sign-in-minutes">
+          <Input id="sign-in-minutes" type="number" min="1" max="240" value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+        </Field>
+        {state?.busy ? <p>A browser already holds this profile. End it before signing in.</p> : null}
+        <Button disabled={start.busy || state?.busy || !Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 240} onClick={() => void start.run()}>Start sign-in</Button>
+      </>}
+    </CardContent>
+  </Card>;
 }

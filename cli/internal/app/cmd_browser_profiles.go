@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
@@ -13,6 +15,25 @@ import (
 )
 
 func init() {
+	for _, action := range []string{"sign-in", "sign-in-status", "finish-sign-in"} {
+		action := action
+		flags := []argv.Flag{}
+		if action == "sign-in" {
+			flags = []argv.Flag{
+				{Name: "length", Kind: argv.String, Help: "session duration, at most 4h; default 15m"},
+				{Name: "keep-sign-ins", Kind: argv.Bool, Help: "keep current cookies and site storage, including scripts an agent may have left behind"},
+				{Name: "no-browser", Kind: argv.Bool, Help: "print the profile page instead of opening a browser"},
+			}
+		}
+		register(&command{name: "browser profiles " + action, summary: map[string]string{
+			"sign-in":        "Start a person's sign-in; open the profile page to view and control its browser",
+			"sign-in-status": "Show when your sign-in session ends and whether the worker saved it",
+			"finish-sign-in": "Close your sign-in browser and ask its worker to save; confirmation may follow later",
+		}[action], spec: argv.Spec{Args: []argv.Arg{{Name: "profile", Required: true}}, Flags: flags}, examples: []string{
+			"kelso browser profiles " + action + " personal", "kelso --json browser profiles " + action + " con_example",
+		}, run: func(ctx context.Context, inv *invocation) error { return runBrowserProfileSignIn(ctx, inv, action) }})
+	}
+
 	register(&command{name: "browser profiles list", summary: "List your browser profiles and their deletion status", examples: []string{"kelso browser profiles list", "kelso --json browser profiles list"}, run: runBrowserProfiles})
 	register(&command{name: "browser profiles create", summary: "Make a browser profile; all public sites and your existing connection permissions apply", spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
 		{Name: "worker", Kind: argv.String, Help: "worker name or id; automatic if only one is available"},
@@ -244,4 +265,68 @@ func releaseBrowserProfile(ctx context.Context, inv *invocation, s *session) err
 		return err
 	}
 	return inv.print(r.JSON200, nil)
+}
+
+func runBrowserProfileSignIn(ctx context.Context, inv *invocation, action string) error {
+	s, err := inv.open()
+	if err != nil {
+		return err
+	}
+	ref := inv.str("profile")
+	if action == "sign-in-status" {
+		r, err := s.admin().GetBrowserProfileSignInWithResponse(ctx, ref)
+		if err := check(r, err, http.StatusOK); err != nil {
+			return err
+		}
+		return inv.print(r.JSON200, nil)
+	}
+	if action == "finish-sign-in" {
+		r, err := s.admin().EndBrowserProfileSignInWithResponse(ctx, ref)
+		if err := check(r, err, http.StatusOK); err != nil {
+			return err
+		}
+		if r.JSON200.Session == nil {
+			inv.note("You have no sign-in session for this profile.")
+		} else if r.JSON200.Saved {
+			inv.note("The worker confirmed your sign-ins are saved.")
+		} else {
+			inv.note("Save is unconfirmed until the worker answers. Check with kelso browser profiles sign-in-status %s.", ref)
+		}
+		return inv.print(r.JSON200, nil)
+	}
+	length := 15 * time.Minute
+	if named := inv.str("length"); named != "" {
+		length, err = time.ParseDuration(named)
+		if err != nil {
+			return clierr.Usage("--length must be a duration such as 15m")
+		}
+	}
+	if length < time.Second || length > 4*time.Hour || length%time.Second != 0 {
+		return clierr.Usage("--length must be whole seconds from 1s to 4h")
+	}
+	v, err := s.admin().GetBrowserProfileWithResponse(ctx, ref)
+	if err := check(v, err, http.StatusOK); err != nil {
+		return err
+	}
+	ref = v.JSON200.Id
+	if v.JSON200.Worker == "" {
+		return clierr.Usage("sign-in is available only for profiles on your own browser workers")
+	}
+	body := api.BeginBrowserProfileSignInJSONRequestBody{LengthS: new(int(length / time.Second)), Clean: new(!inv.flag("keep_sign_ins"))}
+	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/browser-profiles/{profile}/sign-in", map[string]string{"profile": ref}, body,
+		"Sign in to browser profile "+v.JSON200.Label+". A clean start destroys its existing cookies and site storage. Keeping them also keeps scripts an agent may have left behind, which can read what you enter. Sign-ins stay on its worker and agents with access can act as you.")
+	if err != nil {
+		return err
+	}
+	response, err := s.admin().BeginBrowserProfileSignInWithResponse(ctx, ref, &api.BeginBrowserProfileSignInParams{KelsoStepUp: &hdr}, body)
+	if err := check(response, err, http.StatusOK); err != nil {
+		return err
+	}
+	page := strings.TrimRight(s.cfg.Gateway, "/") + "/browser-profiles/" + url.PathEscape(ref)
+	inv.note("Open the profile page and click Open live browser: %s", page)
+	inv.note("The session ends at %s. Closing the live view does not end it. Finish and save from the page or with kelso browser profiles finish-sign-in %s.", response.JSON200.EndsAt.Format(time.RFC3339), ref)
+	if !inv.flag("no_browser") && inv.env.OpenURL != nil && inv.env.StdoutTTY {
+		_ = inv.env.OpenURL(page)
+	}
+	return inv.print(response.JSON200, nil)
 }

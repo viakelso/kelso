@@ -399,7 +399,8 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 		{"hashes and signatures", "getLatestCheckpoint getInclusionProof getConsistencyProof eraseAuditEntry"},
 		{"what a service can do, from its manifest", "getCatalog listConnectors listWatchKinds kelso_ops_search kelso_op_describe"},
 		{"the caller's session", "createSession getSession closeSession kelso_session_info"},
-		{"profile metadata and management without service content", "listBrowserProfiles getBrowserProfile getBrowserProfileUncertain createBrowserProfile updateBrowserProfile deleteBrowserProfile releaseBrowserProfile"},
+		{"profile metadata and management without service content", "getBrowserProfileSignIn beginBrowserProfileSignIn endBrowserProfileSignIn listBrowserProfiles getBrowserProfile getBrowserProfileUncertain createBrowserProfile updateBrowserProfile deleteBrowserProfile releaseBrowserProfile"},
+		{"the person directly opens their exclusive browser viewer; current login, profile management and control are checked at admission, each lease and input; no service content is kept", "openBrowserProfileViewer"},
 		{"the agent's own browser session, its state and its address, which the gateway doesn't keep",
 			"openBrowserSession getBrowserSession getBrowserSessionAddress closeBrowserSession"},
 		{"connections, their state, abilities and their sign-in", "listConnections getConnection createConnection prepareConnectionConfirmation " +

@@ -95,6 +95,7 @@ type profile struct {
 	deleted, deleteTried uint64
 	refused              uint64 // a later number that couldn't be kept, and that the gateway waits for; 0: none
 	busy                 bool   // settle is at work
+	savedSession         string // last browser whose graceful profile write was confirmed
 }
 
 // run is the one browser of a session, from the moment it is wanted until it is certainly gone.
@@ -510,6 +511,10 @@ func (h *Host) step(p *profile) bool {
 	case r != nil && r.over:
 		wait(func() { h.finish(r) })
 		if h.ctx.Err() == nil { // otherwise it may still be there
+			p.savedSession = ""
+			if r.browser != nil && r.browser.Saved() {
+				p.savedSession = r.session
+			}
 			p.run = nil
 		}
 	case r == nil && p.next != nil:
@@ -521,6 +526,7 @@ func (h *Host) step(p *profile) bool {
 			h.lose(p, v1.Failure_FAILURE_NO_SLOT)
 			return true
 		}
+		p.savedSession = ""
 		p.run, p.next = p.next, nil
 		p.run.began = h.cfg.Now()
 		h.ask(p)
@@ -596,7 +602,14 @@ func (h *Host) step(p *profile) bool {
 
 // reached answers a wanted state. The caller holds h.mu.
 func (h *Host) reached(id string, number uint64, f v1.Failure) {
-	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Reached{Reached: &v1.Reached{ProfileId: id, Number: number, Failure: f, DataDeleted: f == 0 && h.profiles[id] != nil && h.profiles[id].deleted == number}}})
+	r := &v1.Reached{ProfileId: id, Number: number, Failure: f}
+	if p := h.profiles[id]; p != nil {
+		r.DataDeleted = f == 0 && p.deleted == number
+		if f == 0 && p.want.GetStopped() != nil && p.want.GetNumber() == number {
+			r.SavedSessionId = p.savedSession
+		}
+	}
+	h.say(&v1.HostFrame{Frame: &v1.HostFrame_Reached{Reached: r}})
 }
 
 // running counts the browsers that aren't certainly gone. The caller holds h.mu.

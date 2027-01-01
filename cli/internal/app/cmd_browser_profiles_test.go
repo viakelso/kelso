@@ -113,3 +113,35 @@ func TestBrowserProfileReleaseRequiresTheShownRunAndWarning(t *testing.T) {
 		t.Fatalf("release bound to %+v", sr)
 	}
 }
+
+// A sign-in binds the profile and destructive choice to the passkey, opens only a nonsecret page, and does not claim an unconfirmed save.
+func TestBrowserProfileSignInUsesOnlyANonsecretPage(t *testing.T) {
+	h := newHarness(t)
+	h.loginAdmin()
+	h.g.StepUpAfter = 1
+	h.g.Profiles = []gen.BrowserProfile{{Id: "con_person", Label: "personal", Worker: "brh_home", Status: "active"}}
+	empty := h.run("browser", "profiles", "finish-sign-in", "personal")
+	if empty.code != 0 || !strings.Contains(empty.err, "no sign-in session") {
+		t.Fatalf("empty finish: %d %s", empty.code, empty.err)
+	}
+	r := h.run("browser", "profiles", "sign-in", "personal", "--keep-sign-ins", "--length", "20m")
+	if r.code != 0 || !strings.Contains(r.err, "/browser-profiles/con_person") {
+		t.Fatalf("start: %d %s", r.code, r.err)
+	}
+	step := h.g.StepUpRequests[len(h.g.StepUpRequests)-1]
+	body := step.Body.(map[string]any)
+	if body["clean"] != false || body["length_s"] != float64(1200) || step.Params == nil || (*step.Params)["profile"] != "con_person" {
+		t.Fatalf("wrong review: %+v", step)
+	}
+	r = h.run("browser", "profiles", "sign-in-status", "personal")
+	if r.code != 0 || !strings.Contains(r.out, "brs_person") {
+		t.Fatalf("status: %d %s %s", r.code, r.out, r.err)
+	}
+	r = h.run("browser", "profiles", "finish-sign-in", "personal")
+	if r.code != 0 || !strings.Contains(r.err, "Save is unconfirmed") {
+		t.Fatalf("finish: %d %s", r.code, r.err)
+	}
+	if len(h.g.StepUpRequests) != 1 {
+		t.Fatal("reading or ending asked for another touch")
+	}
+}

@@ -842,7 +842,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		proxies = append(proxies, pfx)
 	}
 	// Browser sessions (38). Hosts enrol with the hub and are let in by their certificates.
-	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members,
+	if g.browsers, err = browsers.New(browsers.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Tokens: tok, Members: members, Sessions: an, PersonTokens: tok,
 		Policy: tg.Policy(engine), Policies: pstore, Approvals: apr, Taints: g.taint, Outbound: ownTokens, Audit: alog, Clock: clock, Log: log,
 		Leased: func() { g.jobs.Wake(browsersJob, cfg.Workspace) },
 		Origin: cfg.Origin, Proxies: proxies, Host: g.hub.HostIn(cfg.Workspace), Renew: g.hub.RenewHost, Instance: files.InstanceName(),
@@ -1097,6 +1097,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		}
 	}
 	mux.Handle("GET "+browsers.AgentPath, openapi.WorkspaceHome, g.browsers.AgentHandler())
+	mux.Handle(browsers.ViewerPagePath, openapi.WorkspaceHome, g.browsers.ViewerPageHandler())
+	mux.Handle(browsers.ViewerSocketPath, openapi.WorkspaceHome, g.browsers.ViewerHandler())
 	mux.Handle(mcpserver.Path, openapi.WorkspaceHome, srv.WithView(g.mcp.Handler()))
 	admin, err := webadmin.Handler()
 	if err != nil {
@@ -1113,7 +1115,11 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 
 // apiServer serves the API, the web admin and, without a listener of its own, the tunnel.
 func (g *gateway) apiServer(l requestLimits) *http.Server {
-	srv := g.server(g.bodies.Handler(withHSTS(g.cfg.Origin, g.handler), g.proxies...), l)
+	h := g.bodies.Handler(withHSTS(g.cfg.Origin, g.handler), g.proxies...)
+	if g.browsers != nil {
+		h = g.browsers.ProtectViewer(h)
+	}
+	srv := g.server(h, l)
 	if g.tunnelHandler == nil {
 		browsers.Windows(srv)
 	}

@@ -61,7 +61,7 @@ export GOFLAGS := $(strip -trimpath $(filter-out -trimpath,$(shell go env GOFLAG
 GOROOT_SELECTED := $(shell go env GOROOT)
 export PATH := $(GOROOT_SELECTED)/bin:$(PATH)
 
-.PHONY: browser-container browser-worker browser-image tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy \
+.PHONY: browser-sign-in browser-container browser-worker browser-image tools generate gen-proto gen-sqlc gen-manifests gen-openapi gen-sdk gen-ts gen-writeonly gen-webadmin tidy \
         check check-part check-prelude check-lane-leaks check-lane-go check-lane-test check-lane-web check-lane-stack \
         fmt vet lint test test-packages test-hooks test-timing vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard docker-seccomp check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
         e2e-real sdk-ts-dev check-changed links \
@@ -311,6 +311,12 @@ browser-container:
 # Not part of check: kelso-browserd in its own container with a real browser (Docker 28 or later, about 2 GB of memory).
 browser-worker:
 	cd browser && $(ROOT)/scripts/vet.sh -tags kelso_container ./cmd/kelso-browserd && go test -tags kelso_container -count=1 -timeout 20m -v ./cmd/kelso-browserd
+
+# Opt-in person sign-in, save and agent reuse with Chromium and Neko, on the isolated local test page.
+browser-sign-in:
+	scripts/docker-seccomp.sh fetch
+	@$(WITH_PG); \
+	cd gateway && $(ROOT)/scripts/vet.sh -tags kelso_container ./internal/browsers && go test -tags kelso_container -count=1 -timeout 20m -v -run '^TestPersonSignInWithChromiumAndNeko$$' ./internal/browsers
 
 # The tests of the hooks that only the kelso_e2e builds of the broker and the gateway have.
 test-hooks:

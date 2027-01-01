@@ -5053,6 +5053,41 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/browser-profiles/{profile}/settings (the `UpdateBrowserProfile` operationId).
 	UpdateBrowserProfileWithResponse(ctx context.Context, profile string, params *UpdateBrowserProfileParams, body UpdateBrowserProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateBrowserProfileResponse, error)
 
+	// GetBrowserProfileSignInWithResponse Read your latest sign-in session and save confirmation.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/browser-profiles/{profile}/sign-in (the `GetBrowserProfileSignIn` operationId).
+	GetBrowserProfileSignInWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*GetBrowserProfileSignInResponse, error)
+
+	// BeginBrowserProfileSignInWithBodyWithResponse Start an exclusive sign-in session on an own worker (person and step-up).
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/browser-profiles/{profile}/sign-in (the `BeginBrowserProfileSignIn` operationId).
+	BeginBrowserProfileSignInWithBodyWithResponse(ctx context.Context, profile string, params *BeginBrowserProfileSignInParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginBrowserProfileSignInResponse, error)
+
+	// BeginBrowserProfileSignInWithResponse Start an exclusive sign-in session on an own worker (person and step-up).
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/browser-profiles/{profile}/sign-in (the `BeginBrowserProfileSignIn` operationId).
+	BeginBrowserProfileSignInWithResponse(ctx context.Context, profile string, params *BeginBrowserProfileSignInParams, body BeginBrowserProfileSignInJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginBrowserProfileSignInResponse, error)
+
+	// EndBrowserProfileSignInWithResponse End your sign-in session and ask the worker to save the profile.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/browser-profiles/{profile}/sign-in/end (the `EndBrowserProfileSignIn` operationId).
+	EndBrowserProfileSignInWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*EndBrowserProfileSignInResponse, error)
+
+	// OpenBrowserProfileViewerWithResponse Open a one-time live viewer for your sign-in session.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/browser-profiles/{profile}/sign-in/viewer (the `OpenBrowserProfileViewer` operationId).
+	OpenBrowserProfileViewerWithResponse(ctx context.Context, profile string, reqEditors ...RequestEditorFn) (*OpenBrowserProfileViewerResponse, error)
+
 	// GetBrowserProfileUncertainWithResponse Review only the runs that a person may release, without a personal profile's settings.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -7555,6 +7590,23 @@ func (r UpdateBrowserProfileResponse) ContentType() string {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EndBrowserProfileSignInResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type OpenBrowserProfileViewerResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserViewerGrant
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetBrowserProfileUncertainResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
@@ -9836,6 +9888,72 @@ func ParseDeleteBrowserProfileResponse(rsp *http.Response) (*DeleteBrowserProfil
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest BrowserProfile
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseBeginBrowserProfileSignInResponse parses an HTTP response from a BeginBrowserProfileSignInWithResponse call
+func ParseBeginBrowserProfileSignInResponse(rsp *http.Response) (*BeginBrowserProfileSignInResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BeginBrowserProfileSignInResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserPersonSession
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEndBrowserProfileSignInResponse parses an HTTP response from a EndBrowserProfileSignInWithResponse call
+func ParseEndBrowserProfileSignInResponse(rsp *http.Response) (*EndBrowserProfileSignInResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EndBrowserProfileSignInResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BrowserPersonSession
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

@@ -375,11 +375,11 @@ func (w *world) approve(key *webauthntest.Key, id core.ApprovalID) error {
 func session(w *world, p core.Principal, con string) store.BrowserSession {
 	w.Helper()
 	ws := string(p.Session)
-	b := store.BrowserSession{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixBrowserSession), ConnectionID: con, FamilyID: string(p.Family),
-		WorkSessionID: ws, Purpose: "order paper", StartUrl: "https://shop.example/basket", LengthS: 3600, State: stateAsked}
+	b := store.BrowserSession{WorkspaceID: string(w.wsp), ID: ids.New(ids.PrefixBrowserSession), ConnectionID: con, FamilyID: new(string(p.Family)),
+		WorkSessionID: &ws, Purpose: "order paper", StartUrl: "https://shop.example/basket", LengthS: 3600, State: stateAsked}
 	w.tx(func(q *store.Queries) error {
 		return q.BrowserSessionInsert(w.ctx, store.BrowserSessionInsertParams{WorkspaceID: b.WorkspaceID, ID: b.ID, ConnectionID: con,
-			FamilyID: b.FamilyID, WorkSessionID: ws, Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS, Now: w.clock.Now()})
+			FamilyID: b.FamilyID, WorkSessionID: &ws, Purpose: b.Purpose, StartUrl: b.StartUrl, LengthS: b.LengthS, Now: w.clock.Now()})
 	})
 	return b
 }

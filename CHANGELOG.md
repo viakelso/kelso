@@ -41,17 +41,21 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
+- Sign in to browser profiles through an exclusive live viewer, reopen after a lost connection, and wait for the worker
+  to confirm saved sign-ins before agents use them. Each viewer keeps its issuing login; the picture accepts plain-text
+  paste and coalesces pointer movement.
+
+- A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
+  settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
+  no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
+  release, update all gateways of an installation together; running older and newer gateways together is not supported.
+
 - After restoring a gateway database that serves outside products, keep every gateway stopped and run
   `kelso-gateway admin restored` before starting services. It changes both histories, revokes managed token families,
   ends pending managed work and stops every managing app for review. It refuses to lower the recorded cutoff unless
   the operator explicitly corrects a wrongly recorded time. Ordinary-workspace authority is unchanged.
   Products must repeat their removals before serving customers under the new history; the operator and product guides
   describe the sequence. Restoring only a pool store still catches up automatically.
-
-- A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
-  settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
-  no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
-  release, update all gateways of an installation together; running older and newer gateways together is not supported.
 
 - Broker pools now try to end an independently issued GitHub token before destroying a deleted workspace's store.
   The pool host sets `service_ending_for` in `broker.json`: seven days by default, a positive duration such as `24h`, or

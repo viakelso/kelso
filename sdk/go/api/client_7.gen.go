@@ -1879,6 +1879,68 @@ func NewListBrowserProfilesRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewBeginBrowserProfileSignInRequest calls the generic BeginBrowserProfileSignIn builder with application/json body
+func NewBeginBrowserProfileSignInRequest(server string, profile string, params *BeginBrowserProfileSignInParams, body BeginBrowserProfileSignInJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBeginBrowserProfileSignInRequestWithBody(server, profile, params, "application/json", bodyReader)
+}
+
+// NewBeginBrowserProfileSignInRequestWithBody constructs an http.Request for the BeginBrowserProfileSignIn method, with any body, and a specified content type
+func NewBeginBrowserProfileSignInRequestWithBody(server string, profile string, params *BeginBrowserProfileSignInParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "profile", profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/browser-profiles/" + pathParam0 + "/sign-in"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewOpenBrowserSessionRequest calls the generic OpenBrowserSession builder with application/json body
 func NewOpenBrowserSessionRequest(server string, body OpenBrowserSessionJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -3426,6 +3488,31 @@ func (r UpdateBrowserProfileResponse) Status() string {
 		return r.HTTPResponse.Status
 	}
 	return http.StatusText(0)
+}
+
+type BeginBrowserProfileSignInResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BrowserPersonSession
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r EndBrowserProfileSignInResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r OpenBrowserProfileViewerResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
 }
 
 // Status returns HTTPResponse.Status

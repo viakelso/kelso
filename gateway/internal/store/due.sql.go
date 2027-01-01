@@ -86,6 +86,11 @@ SELECT t.name::text AS name, t.at::timestamptz AS at FROM (
       AND (x.provider IS NULL OR NOT EXISTS (SELECT 1 FROM browser_sessions s
              WHERE s.workspace_id = x.workspace_id AND s.id = x.session_id AND s.state = 'ending'))
   UNION ALL
+  SELECT 'browser_person_sessions.ends_at' AS name, min(x.ends_at) AS at FROM browser_person_sessions x
+    JOIN browser_sessions s ON s.workspace_id = x.workspace_id AND s.id = x.session_id
+    WHERE 'browser_person_sessions.ends_at' = ANY ($1::text[]) AND x.workspace_id = $2
+      AND s.state NOT IN ('ending', 'ended')
+  UNION ALL
   SELECT 'browser_sessions.queued_at' AS name, min(x.queued_at) AS at FROM browser_sessions x
     WHERE 'browser_sessions.queued_at' = ANY ($1::text[]) AND x.workspace_id = $2
       AND x.state = 'waiting' AND x.turn_at IS NULL

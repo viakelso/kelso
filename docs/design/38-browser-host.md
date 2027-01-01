@@ -771,11 +771,15 @@ The picture and a person's input go over HTTPS through the gateway, with no port
   while the [wanted state](#wanted-state) gives that viewer control. **Who may type is decided by the gateway and enforced
   by `kelso-browserd`,** not by Neko alone; Neko's own lock for control is on as a second wall. In a trial, Neko let only the
   viewer it was given to type, also over its WebSocket alone.
-- The gateway serves the page for watching, on an origin of its own for each profile, with a strict content security policy.
-  It shows the pictures and sends the input over a WebSocket. kelso's own page opens it with a link that works once, within
-  a minute, and becomes a cookie for one viewer. The secret is in the fragment, so it doesn't reach logs or a `Referer`. A
-  link proves that somebody got it, not who they are: if it was stolen, the thief sees the picture, the person's own page
-  says that the link was used, and they can end that viewer.
+- The gateway serves the viewer on its own origin with an opaque response-header sandbox and a strict CSP, including
+  on errors ([38](38-browser-sessions.md#a-person-signs-in-through-kelsos-worker)). Separate viewer origins may be added
+  later. The signed-in page opens it by a click with a one-time secret in the fragment; the viewer sends it in the first
+  WebSocket message, uses no cookie and calls no API. `Origin: null` is accepted only on that socket and authorizes
+  nothing. A silent socket ends after a few seconds. A new viewer replaces the old one; reconnecting does not end the
+  person's browser session. A stolen link proves possession, not identity, and its viewer can be ended alone.
+- Pictures are decoded from JPEG Blobs with `createImageBitmap`, drawn to a canvas and released, never interpreted as a
+  site's HTML. Pictures and input are neither stored nor logged. The gateway checks control before forwarding input,
+  in addition to the worker's checks.
 - A picture is bounded in size before it is sent on (4096 pixels a side, and no more pixels than 4096×2160), not checked in
   content: the page for watching treats every picture as untrusted.
 - Neko's WebRTC isn't used, so no port, STUN or TURN server is needed, and a viewer who was ended while connecting can't
