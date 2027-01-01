@@ -133,8 +133,8 @@ type Service struct {
 
 	conns map[*conn]bool // every connection of a host to this process, also before its Hello
 
-	recheck, confirmWithin, lookLimit time.Duration // recheckEvery, confirmWithin and lookLimit; shorter in tests
-	afterLook                         func()        // in tests, between the look at a host and its connection's number
+	recheck, retry, confirmWithin, lookLimit time.Duration // recheckEvery, retryEvery, confirmWithin and lookLimit; shorter in tests
+	afterLook                                func()        // in tests, between the look at a host and its connection's number
 
 	starts   sync.WaitGroup       // the browsers that this process is starting
 	searched map[string]time.Time // by provider: when this process last had a complete list of its browsers
@@ -158,7 +158,7 @@ func New(cfg Config) (*Service, error) {
 		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
 	}
 	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, conns: map[*conn]bool{},
-		recheck: recheckEvery, confirmWithin: confirmWithin, lookLimit: lookLimit, searched: map[string]time.Time{}}, nil
+		recheck: recheckEvery, retry: retryEvery, confirmWithin: confirmWithin, lookLimit: lookLimit, searched: map[string]time.Time{}}, nil
 }
 
 // Ops are the internal operations of the package.

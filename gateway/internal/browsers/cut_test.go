@@ -3,8 +3,9 @@ package browsers
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -128,6 +129,7 @@ func TestAGatewayThatMissesTheCut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
 	defer cancel()
 	one, two := w.twoGateways(ctx, "one")
+	two.recheck = time.Hour // it would end the connection while the cut waits for it
 	talks := w.dial(ctx, two, con)
 	if u := one.CutEverywhere(ctx, w.host, w.withdraw()); !slices.Equal(u, []string{"two"}) {
 		t.Errorf("unreached: %v", u)
@@ -205,34 +207,134 @@ func TestAMissedPauseAndResume(t *testing.T) {
 	ended(t, end, 5*time.Second)
 }
 
-// When the database can't be reached, a connection ends once no look within confirmWithin confirmed it, even if a look
-// hangs. A shorter outage ends nothing.
-func TestTheDatabaseAway(t *testing.T) {
+// flaky is a database that can be made to hang: every transaction then waits until its context ends. It notes when the
+// last look at the host that answered began, and can make the next look the first one that hangs.
+type flaky struct {
+	w               *world
+	mu              sync.Mutex
+	away, breakNext bool
+	awayAt          time.Time
+	confirmed       time.Time
+}
+
+func (f *flaky) tx(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
+	began := time.Now()
+	f.mu.Lock()
+	if f.breakNext {
+		f.away, f.breakNext, f.awayAt = true, false, began
+	}
+	away := f.away
+	f.mu.Unlock()
+	if away {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	err := f.w.cfg.Tx(ctx, wsp, fn)
+	if err == nil {
+		f.mu.Lock()
+		f.confirmed = began
+		f.mu.Unlock()
+	}
+	return err
+}
+
+func (f *flaky) set(away bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.away = away
+}
+
+// flakyService is a gateway process on a flaky database, with the times of its checks shorter.
+func (w *world) flakyService(recheck, retry, lookLimit, confirmWithin time.Duration) (*Service, *flaky) {
+	w.Helper()
+	f := &flaky{w: w}
+	cfg := w.cfg
+	cfg.Tx = f.tx
+	s, err := New(cfg)
+	if err != nil {
+		w.Fatal(err)
+	}
+	s.recheck, s.retry, s.lookLimit, s.confirmWithin = recheck, retry, lookLimit, confirmWithin
+	return s, f
+}
+
+// holds reports whether s has a connection of a host.
+func holds(s *Service) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.conns) > 0
+}
+
+// An outage of the database in the worst phase ends no connection, as long as it is shorter than cut.go says: it begins
+// just as a look begins, so the last look that confirmed the connection began a whole recheckEvery earlier, and the look
+// that hangs runs for its whole lookLimit.
+func TestAnOutageInTheWorstPhase(t *testing.T) {
 	w := testWorld(t)
 	con := w.profile("shop")
 	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
 	defer cancel()
-	var away atomic.Bool
-	cfg := w.cfg
-	cfg.Tx = func(ctx context.Context, wsp core.WorkspaceID, fn func(q *store.Queries) error) error {
-		if away.Load() {
-			<-ctx.Done()
-			return ctx.Err()
+	recheck, retry, lookLimit, confirmWithin := 300*time.Millisecond, 20*time.Millisecond, 60*time.Millisecond, time.Second
+	s, db := w.flakyService(recheck, retry, lookLimit, confirmWithin)
+	end := endOf(w.dial(ctx, s, con))
+	time.Sleep(2 * recheck)
+	db.mu.Lock()
+	db.breakNext = true
+	db.mu.Unlock()
+	// What cut.go promises, less time for the database to answer once it is back.
+	outage := confirmWithin - recheck - 2*lookLimit - retry - 100*time.Millisecond
+	for ; ; time.Sleep(time.Millisecond) {
+		db.mu.Lock()
+		away := db.away
+		db.mu.Unlock()
+		if away {
+			break
 		}
-		return w.cfg.Tx(ctx, wsp, fn)
 	}
-	s, err := New(cfg)
-	if err != nil {
+	time.Sleep(outage)
+	db.set(false)
+	alive(t, end, confirmWithin)
+}
+
+// When the database hangs, the connection ends when no look has confirmed it for confirmWithin, also while a look hangs
+// that began just before, and while a frame to the host doesn't get out.
+func TestTheEndComesOnTimeWhileALookHangs(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
+	defer cancel()
+	confirmWithin := 500 * time.Millisecond
+	s, db := w.flakyService(50*time.Millisecond, 20*time.Millisecond, 5*time.Second, confirmWithin)
+	// A host with small windows, which reads nothing after its first frame: the frames below fill the connection, and a
+	// send hangs.
+	url, client := w.serveOne(s)
+	tr := client.Transport.(*http.Transport).Clone()
+	tr.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerConnection: 64 << 10, MaxReceiveBufferPerStream: 64 << 10}
+	st := browserhostv1connect.NewLinkClient(&http.Client{Transport: tr}, url).Connect(ctx)
+	hello := &v1.Hello{Profiles: []*v1.ProfileState{{ProfileId: con, Number: uint64(w.wanted(con).Number)}}}
+	if err := st.Send(&v1.HostFrame{Frame: &v1.HostFrame_Hello{Hello: hello}}); err != nil {
 		t.Fatal(err)
 	}
-	s.recheck, s.lookLimit, s.confirmWithin = 20*time.Millisecond, 50*time.Millisecond, time.Second
-	end := endOf(w.dial(ctx, s, con))
-	away.Store(true)
-	time.Sleep(300 * time.Millisecond)
-	away.Store(false)
-	alive(t, end, 1500*time.Millisecond)
-	away.Store(true)
-	ended(t, end, 5*time.Second)
+	if f, err := st.Receive(); err != nil || f.GetWant() == nil {
+		t.Fatalf("connected: %v, %v", f, err)
+	}
+	hosts := make([]string, 1<<14)
+	for i := range hosts {
+		hosts[i] = fmt.Sprintf("site-%058d.test", i)
+	}
+	for range 10 {
+		s.line(w.host).send(&v1.GatewayFrame{Frame: &v1.GatewayFrame_Want{Want: &v1.Want{ProfileId: con,
+			State: &v1.Want_Running{Running: &v1.Running{SessionId: "ses_x", Hosts: hosts}}}}})
+	}
+	db.set(true)
+	for holds(s) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	db.mu.Lock()
+	late := time.Since(db.confirmed) - confirmWithin
+	db.mu.Unlock()
+	if late > 150*time.Millisecond || late < -50*time.Millisecond {
+		t.Errorf("the connection ended %v after its time", late)
+	}
 }
 
 // A listener that is back after it was away may have missed a cut: every connection looks again at once.

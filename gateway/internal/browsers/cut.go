@@ -25,12 +25,17 @@ const AllOthers = "*"
 const CutWait = 5 * time.Second
 
 // A process that missed a cut, or that can't reach the database, ends a host's connection within confirmWithin: it looks
-// every recheckEvery whether the host is still let in on it, each look for at most lookLimit, and ends the connection
-// when no look that began within confirmWithin confirmed it. An outage of the database shorter than confirmWithin less
-// recheckEvery ends no connection.
+// every recheckEvery whether the host is still let in on it, each look for at most lookLimit, again retryEvery after a
+// look that failed, and ends the connection when no look that began within confirmWithin confirmed it.
+//
+// The last look that confirmed a connection began at most recheckEvery + lookLimit before an outage of the database
+// began. After the outage a look that confirms begins within lookLimit + retryEvery. So an outage of up to confirmWithin
+// - recheckEvery - 2 lookLimit - retryEvery = 18 seconds, less the time the database then takes to answer, ends no
+// connection, whenever it begins.
 const (
-	recheckEvery  = 10 * time.Second
-	lookLimit     = 5 * time.Second
+	recheckEvery  = 5 * time.Second
+	retryEvery    = time.Second
+	lookLimit     = 3 * time.Second
 	confirmWithin = 30 * time.Second
 )
 

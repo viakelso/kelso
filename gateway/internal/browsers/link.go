@@ -372,14 +372,31 @@ func (s *Service) stillIn(ctx context.Context, l *line, host string, c *conn) er
 }
 
 // watch ends c once it can't confirm that its host is still let in on it: at once when the store says it isn't, and
-// confirmWithin after the start of the last look that confirmed it when the store can't say. A host that is paused or
-// withdrawn while this process misses the cut is so cut off within confirmWithin. A shorter outage of the store ends
-// nothing.
+// confirmWithin after the start of the last look that confirmed it when the store can't say. A look runs beside the
+// timer, so a look that hangs doesn't hold up the end, and an answer that comes after the end counts for nothing. After a
+// look that failed the next one comes after retryEvery. So a host that is paused or withdrawn while this process misses the
+// cut is cut off within confirmWithin, and a short outage of the store ends nothing (cut.go).
 func (s *Service) watch(ctx context.Context, l *line, host string, c *conn) {
-	dead := time.NewTimer(s.confirmWithin) // Connect looked just before
+	deadline := time.Now().Add(s.confirmWithin) // Connect looked just before
+	dead := time.NewTimer(s.confirmWithin)
 	defer dead.Stop()
-	every := time.NewTicker(s.recheck)
-	defer every.Stop()
+	next := time.NewTimer(s.recheck)
+	defer next.Stop()
+	type look struct {
+		began time.Time
+		err   error
+	}
+	looked := make(chan look, 1) // one look at a time: its goroutine never waits
+	looking, again := false, false
+	start := func() {
+		if looking {
+			again = true // what made it look again may have come after this look began
+			return
+		}
+		looking, again = true, false
+		began := time.Now()
+		go func() { looked <- look{began, s.stillIn(ctx, l, host, c)} }()
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -388,16 +405,30 @@ func (s *Service) watch(ctx context.Context, l *line, host string, c *conn) {
 			s.cfg.Log.Warn("browser host: its connection can't be confirmed, and ends", "host", host)
 			c.end()
 			return
-		case <-every.C:
+		case <-next.C:
+			start()
 		case <-c.again:
-		}
-		began := time.Now()
-		switch err := s.stillIn(ctx, l, host, c); {
-		case err == nil:
-			dead.Reset(s.confirmWithin - time.Since(began))
-		case errors.Is(err, errNotLetIn):
-			c.end()
-			return
+			start()
+		case r := <-looked:
+			looking = false
+			switch {
+			case !time.Now().Before(deadline):
+				s.cfg.Log.Warn("browser host: its connection can't be confirmed, and ends", "host", host)
+				c.end()
+				return
+			case r.err == nil:
+				deadline = r.began.Add(s.confirmWithin)
+				dead.Reset(time.Until(deadline))
+				next.Reset(s.recheck - time.Since(r.began))
+			case errors.Is(r.err, errNotLetIn):
+				c.end()
+				return
+			default:
+				next.Reset(s.retry)
+			}
+			if again {
+				start()
+			}
 		}
 	}
 }
