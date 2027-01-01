@@ -84,9 +84,11 @@ BEGIN
       IF still IS NOT NULL THEN
         RAISE EXCEPTION 'the workspace can''t be sealed: %%', still USING ERRCODE = 'object_not_in_prerequisite_state';
       END IF;
-      UPDATE %1$I.workspace_removals x SET state = 'sealed', sealed_at = at WHERE x.workspace_id = wsp;
+      -- A settled former store can still be active. Its fence rejects updates once the seal is published, even
+      -- when no receipt was kept. Clear under the store locks before sealing, all in this transaction.
       UPDATE %1$I.pool_stores SET service_endings=NULL WHERE workspace_id=wsp;
       UPDATE %1$I.former_pool_stores SET service_endings=NULL WHERE workspace_id=wsp;
+      UPDATE %1$I.workspace_removals x SET state = 'sealed', sealed_at = at WHERE x.workspace_id = wsp;
     END
     $body$ $fn$, sch, current_setting('kelso.migrate_main_schema'));
   PERFORM set_config('search_path', quote_ident(current_setting('kelso.migrate_main_schema')), true);

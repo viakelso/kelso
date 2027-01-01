@@ -81,3 +81,17 @@ func TestRemovalServiceReceiptsDisappearAtTheSealAndStayGone(t *testing.T) {
 		}
 	}
 }
+
+// Even a settled store with no receipt needs cleanup before the seal closes identity writes.
+func TestTheSealAcceptsSettledStoresWithoutReceipts(t *testing.T) {
+	_, idn, _, fix, wsp := sealRace(t, true)
+	for _, table := range []string{"pool_stores", "former_pool_stores"} {
+		fix.Exec(`UPDATE `+fix.Ident(table)+` SET settled_at=now(), gone_epoch=NULL, gone_at=NULL WHERE workspace_id=$1`, string(wsp))
+	}
+	fix.Exec(`UPDATE `+fix.Ident("former_pool_stores")+` SET state='active' WHERE workspace_id=$1`, string(wsp))
+	must(t, idn.SealRemoval(t.Context(), wsp, 1))
+	must(t, idn.SealRemoval(t.Context(), wsp, 1))
+	if fix.Count(`SELECT count(*) FROM `+fix.Ident("workspace_removals")+` WHERE workspace_id=$1 AND state='sealed'`, string(wsp)) != 1 {
+		t.Fatal("the settled deletion was not sealed")
+	}
+}
