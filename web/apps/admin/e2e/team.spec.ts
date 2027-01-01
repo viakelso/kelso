@@ -584,6 +584,7 @@ test("an owner makes an agent of the workspace, sees which rules about roles hol
   await expect(card).toContainText("every shared one, also those made later");
 
   await card.getByRole("button", { name: "New key for nightly" }).click();
+  await page.getByRole("dialog", { name: "A new key for nightly?" }).getByRole("button", { name: "Take the old key away" }).click();
   await confirmStepUp(page, "Give an agent a new key");
   await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
   await expect(card).toContainText("waits for its new key");
