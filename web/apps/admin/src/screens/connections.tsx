@@ -643,6 +643,14 @@ export function ConnectionDetail({ id }: { id: string }) {
                 </dd>
               </>
             ) : null}
+            {c.abilities?.socket_mode_events ? (
+              <>
+                <dt className="text-muted-foreground">{d.socketModeEvents}</dt>
+                <dd data-testid="connection-socket-mode-events">
+                  <PlainText text={c.abilities.socket_mode_events.detail ?? ""} max={400} />
+                </dd>
+              </>
+            ) : null}
             <dt className="text-muted-foreground">{d.id}</dt>
             <dd>
               <Code>{c.id}</Code>

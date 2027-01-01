@@ -11,9 +11,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"viakelso.com/kelso/broker/internal/oauth"
 	"viakelso.com/kelso/broker/internal/state"
+	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/conformance/fakes"
 	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 )
 
@@ -99,6 +104,7 @@ func TestPoolOAuthApps(t *testing.T) {
 	if out := ok("", "list"); !strings.Contains(out, `"previous_secret_kept": false`) {
 		t.Errorf("list: %s", out)
 	}
+	ok(secret, "set", "slack", "--client-id", "slack-client")
 	ok(secret, "set", "github", "--client-id", "client-2", "--owner", managing)
 	if out := ok("", "list"); !strings.Contains(out, `"owner": "host"`) || !strings.Contains(out, `"owner": "`+managing+`"`) {
 		t.Errorf("the list doesn't say whose each app is: %s", out)
@@ -113,7 +119,6 @@ func TestPoolOAuthApps(t *testing.T) {
 		args  []string
 		words string
 	}{
-		{"Slack's limits are per app", []string{"set", "slack", "--client-id", "x"}, "per OAuth app"},
 		{"no sign-in with an app", []string{"set", "telegram", "--client-id", "x"}, "no sign-in"},
 		{"no such connector", []string{"set", "nothing", "--client-id", "x"}, "unknown connector"},
 		{"no client id", []string{"set", "github"}, "--client-id is required"},
@@ -161,4 +166,57 @@ func (s *syncWriter) Write(b []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.w.Write(b)
+}
+
+// The running pool wires both stores to one provider bucket, using the broker's sign-in metadata for its identity.
+func TestPoolOAuthAppBudgetAcrossStores(t *testing.T) {
+	f, h := newPool(t)
+	h.start(t)
+	var apps []*app
+	ctx := context.Background()
+	const con = "con_same"
+	for range 2 {
+		workspace := h.want(t, f)
+		a := h.inUse(workspace)
+		rec := brokerlocal.ConnectionRecord{V: brokerlocal.Version, ID: con, Connector: "slack", Major: 1, Status: brokerlocal.StatusActive,
+			Account: fakes.SlackTeamID + ":" + fakes.SlackUserID, Slots: []string{brokerlocal.SlotDefault}, Scope: "shared",
+			Fence: map[string][]brokerlocal.FenceEntry{brokerlocal.SlotDefault: {{Scheme: "https", Host: fakes.HostSlack, PathPrefix: "/api"}}},
+			Ceiling: brokerlocal.Ceiling{Access: brokerlocal.AccessRead, Ops: []string{"*"}, Raw: brokerlocal.TierDeny, MCP: brokerlocal.TierDeny,
+				Rate: brokerlocal.Rate{RPS: 1000, Burst: 1000, Concurrency: 10}}}
+		if err := a.st.Update(func(tx *store.Tx) error { return tx.PutRecord(rec) }); err != nil {
+			t.Fatal(err)
+		}
+		generation, err := a.st.NewGeneration()
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret, err := oauth.EncodeTokens(oauth.Tokens{Access: []byte(canary.SlackBot("pool-budget"))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = a.st.CommitRotated(ctx, store.Credential{Connection: con, Slot: brokerlocal.SlotDefault, Kind: store.KindOAuth2,
+			Secret: store.NewSecret(secret), Generation: generation, App: &store.App{Client: fakes.SlackClient.ID, ID: fakes.SlackAppID}}, 0)
+		clear(secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.shareKey(ctx, con)
+		apps = append(apps, a)
+	}
+	m, ok := h.pool.ms.Get("slack", 1)
+	if !ok {
+		t.Fatal("Slack manifest missing")
+	}
+	now := time.Now()
+	for range 20 {
+		if err := apps[0].groups.Call(con, &m.Manifest, "search", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := apps[1].groups.Call(con, &m.Manifest, "search", now); err == nil {
+		t.Fatal("each store got the app's entire provider burst")
+	}
+	if err := apps[1].groups.Call(con, &m.Manifest, "history", now); err != nil {
+		t.Fatal("unrelated method group shared the spent burst")
+	}
 }

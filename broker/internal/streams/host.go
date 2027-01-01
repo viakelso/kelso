@@ -134,14 +134,15 @@ type Outbound interface {
 
 // Config configures a Host.
 type Config struct {
-	State     *state.State
-	Sources   *watch.Sources
-	Scheduler Scheduler
-	Emitter   watch.BatchEmitter // the scheduler's (watch.PollScheduler.Emitter)
-	Summaries watch.Summaries    // the scheduler's (watch.PollScheduler.Summaries)
-	Outbound  Outbound           // the broker's outbound, not the guarded one
-	Scanner   verify.Scanner
-	Receipts  watch.ReceiptLog
+	DisableSocketMode bool // pool stores poll; app sockets are not shared across stores yet
+	State             *state.State
+	Sources           *watch.Sources
+	Scheduler         Scheduler
+	Emitter           watch.BatchEmitter // the scheduler's (watch.PollScheduler.Emitter)
+	Summaries         watch.Summaries    // the scheduler's (watch.PollScheduler.Summaries)
+	Outbound          Outbound           // the broker's outbound, not the guarded one
+	Scanner           verify.Scanner
+	Receipts          watch.ReceiptLog
 	// Guard is the executor's guarded outbound (NewGuard); nil gives the host a guard of its own (Host.Guard).
 	Guard *Guard
 	Clock clock.Clock  // default clock.Real
@@ -329,6 +330,12 @@ func (h *Host) desired(ctx context.Context) (map[streamKey][]brokerlocal.SourceR
 			continue
 		}
 		st, ok := watch.StreamOf(m.Manifest, spec)
+		if ok && h.c.DisableSocketMode && st.Mechanism == manifest.StreamSocketMode {
+			if watch.Hosted(m.Manifest, spec) {
+				stuck[rec.ID] = "socket_mode_unavailable_in_pool"
+			}
+			continue
+		}
 		if !ok || !slices.Contains(conn.Slots, slotOf(st)) || !h.hasCredential(rec.Con, slotOf(st)) {
 			// No stream, or its credential slot is empty: the source is polled at its cap, unless only a stream
 			// reads it, which then can't be served.

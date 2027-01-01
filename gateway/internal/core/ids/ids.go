@@ -59,18 +59,19 @@ const (
 	PrefixExec          Prefix = "exe_" // tunnel exec id
 
 	// Events, apps and content.
-	PrefixWatch        Prefix = "wat_"
-	PrefixSource       Prefix = "src_"
-	PrefixSubscription Prefix = "sub_"
-	PrefixItem         Prefix = "itm_" // item reference (pkg/eventref.ItemRef), derived, never random
-	PrefixCursor       Prefix = "cur_" // subscription cursor: opaque and MAC-bound, not an id of this form
-	PrefixFileHandle   Prefix = "fh_"  // file handle
-	PrefixStage        Prefix = "stg_" // staged upload
-	PrefixNotifyDest   Prefix = "nds_" // staged notification destination (ADR-0054)
-	PrefixBundle       Prefix = "bdl_" // access bundle (05 Access bundles)
-	PrefixAgentOffer   Prefix = "aof_" // an agent offered to the workspace (05 Handing an agent over)
-	PrefixChangeSet    Prefix = "chs_" // change set (30 Agent-driven setup)
-	PrefixSetupMode    Prefix = "stm_" // setup mode (30 Agent-driven setup)
+	PrefixWatch          Prefix = "wat_"
+	PrefixSource         Prefix = "src_"
+	PrefixSubscription   Prefix = "sub_"
+	PrefixItem           Prefix = "itm_" // item reference (pkg/eventref.ItemRef), derived, never random
+	PrefixCursor         Prefix = "cur_" // subscription cursor: opaque and MAC-bound, not an id of this form
+	PrefixFileHandle     Prefix = "fh_"  // file handle
+	PrefixStage          Prefix = "stg_" // staged upload
+	PrefixNotifyDest     Prefix = "nds_" // staged notification destination (ADR-0054)
+	PrefixBundle         Prefix = "bdl_" // access bundle (05 Access bundles)
+	PrefixConnectSession Prefix = "cse_" // accountless product sign-in (37)
+	PrefixAgentOffer     Prefix = "aof_" // an agent offered to the workspace (05 Handing an agent over)
+	PrefixChangeSet      Prefix = "chs_" // change set (30 Agent-driven setup)
+	PrefixSetupMode      Prefix = "stm_" // setup mode (30 Agent-driven setup)
 
 	// 29 Workspaces and teams.
 	PrefixAccount          Prefix = "acc_" // an account: one person on the instance (identity side)

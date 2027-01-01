@@ -13,6 +13,7 @@ import (
 
 // Key names the limits a connection draws on. Its parts are empty when it shares nothing.
 type Key struct {
+	App bool // the provider shares this budget by app, rather than account
 	// Limit is the limit itself: the connections with the same one share a budget for polls and background work, and their
 	// calls count in it.
 	Limit string
@@ -89,7 +90,7 @@ func (k *Keys) Of(ctx context.Context, con string) Key {
 	if !ok {
 		return Key{}
 	}
-	key := Key{Place: rec.Connector + "\x00" + within}
+	key := Key{App: true, Place: rec.Connector + "\x00" + within}
 	if app := k.app(ctx, con); app != "" {
 		key.Limit = rec.Connector + "\x00" + app + "\x00" + within
 	}

@@ -246,7 +246,7 @@ func (e *Executor) executeUpload(ctx context.Context, req *brokerv1.ExecRequest,
 	if l := ck.m.Manifest.Limits; l != nil && l.MaxResponseBytes > 0 {
 		maxb = min(maxb, l.MaxResponseBytes)
 	}
-	resp, err := uo.Upload(sctx, UploadCall{Call: Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Route: ck.route,
+	resp, err := uo.Upload(sctx, UploadCall{Call: Call{RateGroup: ck.group, Grant: ck.g, Record: ck.rec, Manifest: ck.m, Route: ck.route,
 		Slot: ck.slot, Method: hr.GetMethod(), URL: url, Header: ck.header.Clone(), Write: true, MaxResponseBytes: maxb},
 		FileHost: ck.file.host, SendPath: first.SendPath, Body: grant.EncodeBody(ur, *ck.g.Act.Up),
 		ContentLength: int64(ck.g.Act.Up.SentSize())}) //nolint:gosec // G115: ≤ 4/3 × 100 MiB + 128 KiB

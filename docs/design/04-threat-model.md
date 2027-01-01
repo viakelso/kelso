@@ -343,8 +343,25 @@ The pool store separates staged ciphertext from live credentials. Calls, checks,
 the live bucket. Stage and activation check ownership and account limits in their committing transactions; cancellation,
 expiry and numbered destruction retire an attempt, and key cleanup covers staged ciphertext too. Durable retry outcomes
 hold no account metadata. A committed activation remains the decision after replacement or destruction, with current
-access reported separately. These are storage primitives: their staged OAuth/tunnel integration and the public Connect
-routes are not exposed yet.
+access reported separately. The staged OAuth/tunnel handler is built for managed pool stores; the public Connect
+routes remain closed.
+
+The gateway's durable session engine is built behind the closed Connect routes. It binds a one-use link to one
+browser cookie, checks the broker's exact OAuth state, and accepts a completion code only with the named person.
+Links, cookies and completion codes are stored as hashes; private callback inputs and account metadata are encrypted
+under workspace data keys. Disposable callback and unaccepted account data have a separate envelope, erased at every
+final decision, including bulk endings and when a pool is unreachable. Completed sessions keep their accepted account.
+Product reads expose account data only after activation and the final session commit. A lost broker answer repeats
+the original staging binding, without another exchange or a new deadline. A lost browser return can be replaced only
+by a deliberate same-cookie, same-origin POST before acceptance; it invalidates the former code, keeps the deadline,
+and grants no authority to another browser or to the product. Unchanged polls do not write or re-encrypt. Rounds
+enforce all local endings before up to eight concurrent broker calls, dispatch oldest waiting work first and stop
+within their deadline, so one slow pool does not postpone other sessions' local endings. User removal and
+disconnect record cancellation and cleanup with the end of access. Restore can cancel every open session without
+broker contact; a late activation is retired through its generation rather than reviving a cancelled session.
+Host-only settings register exact HTTPS return addresses and permitted connectors, and re-encode bounded logo images.
+They grant no permission to use an OAuth app: the pool host still controls that choice. Browser HTTP protections and
+the live pool adapter must be in place before the Connect routes open.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the
@@ -768,6 +785,19 @@ and identity. Telegram's probe proves a bot identity, not human ownership, and s
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
 guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
 
+### Shared app limits in a broker pool
+
+Stores whose app can be learned and which use one app in one service workspace contend for the provider's method-group budget. The pool counts
+calls, polling and background reads together and gives waiting stores a turn within each class, keeping one pending
+turn per store and class rather than a request queue. While both wait, three calls alternate with one poll (urgent before ordinary);
+background reads can starve behind sustained calls or polls. A service's 429 wait applies to that shared budget,
+capped at ten minutes before a retry; another refusal starts another wait. A store's
+narrower ceiling remains its own. Separate pool processes count independently; restarting resets the in-memory
+count. These limits protect availability within one pool; they don't create a distributed service-wide counter.
+Socket Mode content delivery is disabled in pools until its routing can keep customers apart. Polling remains
+available with its stated coverage. Ending one store's access destroys its credential without uninstalling the
+shared app. Signed lifecycle events and erasure of kept answers after a service-side uninstall remain later work
+([40](40-oauth-app-use.md#the-steps)).
 ## Service revocation after workspace deletion
 
 Only the release manifest supplies manual revocation guidance: neither a workspace's config nor a broker report can

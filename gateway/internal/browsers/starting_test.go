@@ -526,6 +526,7 @@ func TestFree(t *testing.T) {
 	if err := w.s().Free(w.ctx, w.owner, "shop", w.shown("shop")); err != nil {
 		t.Fatal(err)
 	}
+	w.s().starts.Wait() // the next round moves the clock, and a start under way would be too late
 	w.round(notSentPause)
 	w.has(con, "freed", "running held")
 	w.isOver(id, stateReady, "")

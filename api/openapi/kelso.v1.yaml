@@ -9525,6 +9525,7 @@ components:
         isn't active or that the caller can't use.
       properties:
         history: { $ref: "#/components/schemas/ConnectionAbility" }
+        socket_mode_events: { $ref: "#/components/schemas/ConnectionAbility", description: Present when Socket Mode content events are unavailable in a managed broker pool. Polling remains available with its documented gaps. }
     ConnectionAbility:
       type: object
       description: "history: reading everything from a date on in one go. Ordinary reads don't depend on it."

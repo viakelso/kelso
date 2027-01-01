@@ -72,10 +72,15 @@ func TestEveryPlaceThatOpensContentIsDecided(t *testing.T) {
 		"opruntime.reader.openValue":  "a value kelso sealed for itself in something it gives back to the operation",
 		"opruntime.runCtx.OpenCursor": "the service's cursor, for its next request",
 
-		"audit.FilePins.Load":    "the checkpoint that the log was last seen at",
-		"notify.Service.unseal":  "a person's own destination",
-		"tunnelhub.trust.openCA": "kelso's own keys",
-		"upstream.Service.open":  "the identity provider's secret",
+		"audit.FilePins.Load":              "the checkpoint that the log was last seen at",
+		"notify.Service.unseal":            "a person's own destination",
+		"tunnelhub.trust.openCA":           "kelso's own keys",
+		"managed.ConnectSessions.Create":   "management ownership is checked; only the new session's metadata is returned",
+		"managed.ConnectSessions.Get":      "management ownership is checked; account metadata appears only after accepted completion",
+		"managed.ConnectSessions.Cancel":   "the same workspace ownership check; no service content is returned",
+		"managed.ConnectSessions.Complete": "the same, with the session's browser code and accepted person",
+		"managed.ConnectSessions.openPart": "private sign-in protocol state; its caller checks the session and no service content is delivered",
+		"upstream.Service.open":            "the identity provider's secret",
 	}
 	found := map[string]map[string]bool{}
 	eachFunction(t, func(fn string, mentions map[string]bool, body ast.Node) {
@@ -117,15 +122,18 @@ func TestEveryPlaceThatKeepsContentSaysWhatItCameBy(t *testing.T) {
 		"twoperson.Service.hold":   "Origin",
 	}
 	nothing := map[string]string{
-		"audit.FilePins.Save":         "the checkpoint that the log was last seen at",
-		"files.Handles.Seal":          "what a link fetches; the broker decides each request of it",
-		"files.Stages.Create":         "the caller's own upload",
-		"files.Stages.fill":           "the same",
-		"notify.Service.seal":         "a person's own destination",
-		"opruntime.runCtx.SealCursor": "the service's cursor, for its next request",
-		"opruntime.reader.sealValue":  "a value for the operation itself",
-		"tunnelhub.trust.createCA":    "kelso's own keys",
-		"upstream.Service.seal":       "the identity provider's secret",
+		"audit.FilePins.Save":              "the checkpoint that the log was last seen at",
+		"files.Handles.Seal":               "what a link fetches; the broker decides each request of it",
+		"files.Stages.Create":              "the caller's own upload",
+		"files.Stages.fill":                "the same",
+		"notify.Service.seal":              "a person's own destination",
+		"opruntime.runCtx.SealCursor":      "the service's cursor, for its next request",
+		"opruntime.reader.sealValue":       "a value for the operation itself",
+		"tunnelhub.trust.createCA":         "kelso's own keys",
+		"managed.ConnectSessions.Create":   "private return address and product state, not service content",
+		"managed.ConnectSessions.change":   "private sign-in protocol state; account data stays private until accepted completion",
+		"managed.ConnectSessions.sealPart": "private sign-in protocol metadata; only accepted completion publishes account identity",
+		"upstream.Service.seal":            "the identity provider's secret",
 	}
 	found := map[string]bool{}
 	eachFunction(t, func(fn string, mentions map[string]bool, body ast.Node) {

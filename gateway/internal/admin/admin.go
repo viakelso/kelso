@@ -117,7 +117,7 @@ type Config struct {
 	// (*keeper.Keeper). Without it such items stay recorded, and nothing is said of them.
 	Drafts Drafts
 	// Histories, optional, says of connections whether the caller may read whole histories there (*catalog.Catalog.Histories).
-	// Without it connections carry no abilities.
+	// Without it connections carry no history ability.
 	Histories func(ctx context.Context, p core.Principal, cons ...core.ConnectionID) (map[core.ConnectionID]catalog.Ability, error)
 	// Hosts, optional, enrols and changes browser hosts (*tunnelhub.Hub). Without it their routes are unavailable.
 	Hosts BrowserHosts

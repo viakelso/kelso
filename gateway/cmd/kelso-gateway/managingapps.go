@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,7 +39,8 @@ const managingAppsUsage = `usage: kelso-gateway admin managing-apps <command> [f
               goes on moving them on, and says how many there are.
   start       let it act again (--app). Its tokens work again; what waited when it was stopped doesn't run.
   add-key     add a public key to a set (--app, --set manage|act, --jwks-file); a set holds two during a rotation
-  retire-key  end a key for good (--app, --kid)`
+  retire-key  end a key for good (--app, --kid)
+  connect-settings  read, or replace with --file, the product branding, HTTPS return addresses and offered connectors (--app)`
 
 // cmdManagingApps opens the host and runs a managing-apps subcommand.
 func cmdManagingApps(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -125,7 +127,9 @@ func keptDrafts(ctx context.Context, db *store.Store, reg *managed.Registry, app
 	return total, err
 }
 
-func takesKeyFiles(command string) bool { return command == "add" || command == "add-key" }
+func takesKeyFiles(command string) bool {
+	return command == "add" || command == "add-key" || command == "connect-settings"
+}
 
 type managingAppsCommand struct {
 	dir     string
@@ -217,6 +221,48 @@ func parseManagingApps(args []string, readFile func(string) ([]byte, error), std
 		one(func(ctx context.Context, reg *managed.Registry, id core.AppID) (managed.App, error) {
 			return reg.SetCeiling(ctx, id, cl)
 		})
+	case "connect-settings":
+		file := fs.String("file", "", "replace settings with this JSON file; without it, show current settings")
+		if err := parse(); err != nil {
+			return c, err
+		}
+		var settings *managed.ConnectSettings
+		if *file != "" {
+			raw, err := readFile(*file)
+			if err != nil {
+				return c, err
+			}
+			if len(raw) > 4<<20 {
+				return c, errors.New("connect settings file is too large")
+			}
+			dec := json.NewDecoder(strings.NewReader(string(raw)))
+			dec.DisallowUnknownFields()
+			if err = dec.Decode(&settings); err != nil {
+				return c, errors.New("invalid connect settings JSON")
+			}
+			if settings == nil {
+				return c, errors.New("one connect settings object required")
+			}
+			if err = dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+				return c, errors.New("one connect settings object required")
+			}
+		}
+		c.run = func(ctx context.Context, reg *managed.Registry, stdout io.Writer) error {
+			if _, err := reg.Get(ctx, core.AppID(*app)); err != nil {
+				return err
+			}
+			if settings != nil {
+				if err := reg.SetConnectSettings(ctx, core.AppID(*app), *settings); err != nil {
+					return err
+				}
+			}
+			got, err := reg.ConnectSettings(ctx, core.AppID(*app))
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(stdout).Encode(got)
+		}
+		return c, nil
 	case "show":
 		one(func(ctx context.Context, reg *managed.Registry, id core.AppID) (managed.App, error) {
 			return reg.Get(ctx, id)

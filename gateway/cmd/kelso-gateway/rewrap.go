@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/files"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/keys/rewrap"
+	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/notify"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
@@ -28,7 +29,7 @@ import (
 func rewrapSources() []rewrap.Source {
 	return []rewrap.Source{approvals.InputKeys{}, content.ValueKeys{}, tunnelhub.CAKeys{}, events.SubscriptionKeys{}, files.HandleKeys{}, files.StageKeys{},
 		notify.DestKeys{}, notify.StagedKeys{}, upstream.SecretKeys{}, upstream.EventSecretKeys{}, upstream.RefreshKeys{}, upstream.RequestKeys{},
-		upstream.SessionKeys{}}
+		upstream.SessionKeys{}, managed.ConnectSessionKeys{}, managed.ConnectTransientKeys{}}
 }
 
 // runnerName names this process in a job's progress: the host and the process id.
