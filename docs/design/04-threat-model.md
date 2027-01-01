@@ -284,6 +284,16 @@ Also planned: while an authorization can't be ended at the service, the broker k
 7 days](40-oauth-app-use.md#revoking-at-the-service). No grant can use it. Whoever takes over the broker or its keys
 in that time has it, as every other credential there.
 
+**Servers named by a customer need the pool host's admission**
+([37](37-managed-workspaces.md#admission-of-servers-for-typed-sign-in)). The local host list closes mail,
+Mattermost and self-run GitLab by default. It can admit public servers and/or exact trusted origins, including
+private servers. Only a listed protocol/host/port gets a private-address exception; public mode cannot inherit
+one from another connection. Every DNS answer and the address at connect time still pass the network guard,
+including its always-forbidden and operator-added ranges. The setting does not widen a connector's fence or
+turn off TLS. A guarded dialer re-reads admission after resolution and after connecting; a changed admission/private decision
+refuses the result and closes an opened connection before returning it. Each staged adapter must also
+check preparation, activation and use, including reused connections, before its sign-in method is offered.
+
 ### A gateway that serves several workspaces
 
 The gateway process sets the workspace for RLS itself ([11](11-data-model-and-keys.md#workspace-isolation)), so RLS is

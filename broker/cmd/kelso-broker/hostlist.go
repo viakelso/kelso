@@ -12,9 +12,10 @@ import (
 
 // hostListJSON is the host's list as the operator writes it (api/cddl/broker-local.cddl names).
 type hostListJSON struct {
-	Hosted   bool          `json:"hosted"`
-	Products []productJSON `json:"products"`
-	OwnApps  []ownAppJSON  `json:"own_apps,omitempty"`
+	Hosted        bool                        `json:"hosted"`
+	Products      []productJSON               `json:"products"`
+	OwnApps       []ownAppJSON                `json:"own_apps,omitempty"`
+	SignInServers []brokerlocal.SignInServers `json:"sign_in_servers,omitempty"`
 }
 
 type ownAppJSON struct {
@@ -49,6 +50,7 @@ func hostListOut(l brokerlocal.HostList) hostListJSON {
 	for _, o := range l.OwnApps {
 		out.OwnApps = append(out.OwnApps, ownAppJSON(o))
 	}
+	out.SignInServers = l.SignInServers
 	return out
 }
 
@@ -61,6 +63,7 @@ func hostListIn(raw json.RawMessage) (l brokerlocal.HostList, err error) {
 		return l, usagef(`host-list apply: the input has no "products"; to empty the list, give {"products": []}`)
 	}
 	l.Hosted = in.Hosted
+	l.SignInServers = in.SignInServers
 	for _, p := range in.Products {
 		l.Products = append(l.Products, brokerlocal.Product{ID: p.ID, Name: p.Name, ManagingApp: p.ManagingApp, Apps: p.Apps})
 	}
