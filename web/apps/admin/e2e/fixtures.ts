@@ -193,6 +193,7 @@ export async function confirmStepUp(page: Page, title: string | RegExp, details?
   const confirm = dialog.getByRole("button", { name: /^(Confirm|Sign) with passkey$/ });
   await expect(confirm).toBeEnabled();
   const shown = dialog.getByTestId("step-up-details");
+  if (details?.length && await shown.count() === 0) throw new Error("the step-up showed no details from the gateway");
   for (const d of details ?? []) await expect(shown).toContainText(d);
   const done = async () => (next === undefined ? !(await dialog.isVisible()) : await dialog.getByText(next).isVisible());
   await confirm.click();

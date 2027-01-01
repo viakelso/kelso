@@ -95,7 +95,9 @@ describe("StepUpProvider", () => {
     // Cyrillic lines naming Latin identifiers raise no look-alike warning: scripts are checked word by word (a
     // security check, so its fixture keeps non-Latin text although kelso ships English only).
     expect(shown.querySelector("[data-mixed-scripts]")).toBeNull();
-    expect(shown.textContent).toContain("work-github");
+    expect(shown.textContent).not.toContain("work-github");
+    expect(screen.getByTestId("step-up-review").textContent).toContain("work-github");
+    expect(shown.previousElementSibling?.textContent).toBe("What your passkey signs");
     expect(screen.getByTestId("step-up-dialog").querySelectorAll("ul")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Confirm with passkey" })).toBeNull();
     expect(get).not.toHaveBeenCalled();
@@ -163,10 +165,97 @@ describe("StepUpProvider", () => {
     render(<StepUpProvider deps={{ options: async () => optionsReply(), ceremonies: { create: vi.fn(), get } }}><Harness onSigned={signed} with={{ ...change, lines: [{ label: "Every action", value }] }} /></StepUpProvider>);
     fireEvent.click(screen.getByText("go"));
     await screen.findByRole("button", { name: "Confirm with passkey" });
-    expect(screen.getByTestId("step-up-details").textContent).toContain(value);
+    expect(screen.getByTestId("step-up-review").textContent).toContain(value);
     expect(get).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Cancel"));
     await waitFor(() => expect(signed).toHaveBeenCalled());
+  });
+
+  it.each(["expiry expired", "expiry near", "timeout expired", "timeout near"])("refreshes a %s challenge on the single click without asking again for unchanged details", async (kind) => {
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const reply = (id: string, at: number): Options => ({ ...optionsReply(), challenge_id: id, public_key: { ...optionsReply().public_key, timeout: kind.startsWith("expiry") ? 300_000 : 120_000 }, ...(kind.startsWith("expiry") ? { expires_at: new Date(at + 120_000).toISOString() } : {}), details: ["The gateway's account"] });
+      const options = vi.fn().mockImplementationOnce(async () => reply("cch_old", start)).mockImplementationOnce(async () => reply("cch_fresh", Date.now()));
+      const get = vi.fn(async () => fakeCredential());
+      const signed = vi.fn();
+      render(<StepUpProvider deps={{ options, ceremonies: { create: vi.fn(), get } }}><Harness onSigned={signed} /></StepUpProvider>);
+      fireEvent.click(screen.getByText("go"));
+      await screen.findByRole("button", { name: "Sign with passkey" });
+      now.mockReturnValue(start + (kind.endsWith("expired") ? 130_000 : 110_000));
+      fireEvent.click(screen.getByText("Sign with passkey"));
+      await waitFor(() => expect(signed).toHaveBeenCalled());
+      expect(options).toHaveBeenCalledTimes(2);
+      expect(get).toHaveBeenCalledTimes(1);
+      const header = JSON.parse(new TextDecoder().decode(b64url.decode(signed.mock.calls[0]![0] as string)));
+      expect(header.challenge_id).toBe("cch_fresh");
+    } finally { now.mockRestore(); }
+  });
+
+  it("uses the gateway expiry rather than an elapsed options timeout when both are given", async () => {
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const options = vi.fn(async () => ({ ...optionsReply(), public_key: { ...optionsReply().public_key, timeout: 120_000 }, expires_at: new Date(start + 300_000).toISOString() }));
+      const get = vi.fn(async () => fakeCredential());
+      const signed = vi.fn();
+      render(<StepUpProvider deps={{ options, ceremonies: { create: vi.fn(), get } }}><Harness onSigned={signed} /></StepUpProvider>);
+      fireEvent.click(screen.getByText("go"));
+      await screen.findByRole("button", { name: "Confirm with passkey" });
+      now.mockReturnValue(start + 130_000);
+      fireEvent.click(screen.getByText("Confirm with passkey"));
+      await waitFor(() => expect(signed).toHaveBeenCalled());
+      expect(options).toHaveBeenCalledTimes(1);
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally { now.mockRestore(); }
+  });
+
+  it("shows changed gateway details and waits for another confirmation after a refresh", async () => {
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const options = vi.fn().mockImplementationOnce(async () => ({ ...optionsReply(), expires_at: new Date(start + 120_000).toISOString(), details: ["Old gateway details"] })).mockImplementationOnce(async () => ({ ...optionsReply(), challenge_id: "cch_fresh", expires_at: new Date(Date.now() + 120_000).toISOString(), details: ["New gateway details"] }));
+      const get = vi.fn(async () => fakeCredential());
+      const signed = vi.fn();
+      render(<StepUpProvider deps={{ options, ceremonies: { create: vi.fn(), get } }}><Harness onSigned={signed} /></StepUpProvider>);
+      fireEvent.click(screen.getByText("go"));
+      await screen.findByText("Old gateway details");
+      now.mockReturnValue(start + 110_000);
+      fireEvent.click(screen.getByText("Sign with passkey"));
+      await screen.findByText("New gateway details");
+      expect(screen.queryByText("Old gateway details")).toBeNull();
+      expect(screen.getByRole("status").textContent).toContain("changed");
+      expect(get).not.toHaveBeenCalled();
+      expect(signed).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("Sign with passkey"));
+      await waitFor(() => expect(signed).toHaveBeenCalled());
+      expect(options).toHaveBeenCalledTimes(2);
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally { now.mockRestore(); }
+  });
+
+  it.each(["answer", "error"])("cancel during a challenge refresh starts no ceremony with a late %s", async (late) => {
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const fresh = deferred<Options>();
+      const options = vi.fn().mockResolvedValueOnce({ ...optionsReply(), expires_at: new Date(start + 120_000).toISOString() }).mockImplementationOnce(() => fresh.promise);
+      const get = vi.fn();
+      const signed = vi.fn();
+      render(<StepUpProvider deps={{ options, ceremonies: { create: vi.fn(), get } }}><Harness onSigned={signed} /></StepUpProvider>);
+      fireEvent.click(screen.getByText("go"));
+      await screen.findByRole("button", { name: "Confirm with passkey" });
+      now.mockReturnValue(start + 110_000);
+      fireEvent.click(screen.getByText("Confirm with passkey"));
+      await waitFor(() => expect(options).toHaveBeenCalledTimes(2));
+      expect((screen.getByRole("button", { name: "Loading what you will confirm…" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByText("Cancel"));
+      expect(screen.queryByTestId("step-up-dialog")).toBeNull();
+      await act(async () => { if (late === "answer") fresh.resolve(optionsReply()); else fresh.reject(new Error("Unavailable")); });
+      await waitFor(() => expect(signed).toHaveBeenCalled());
+      expect(signed.mock.calls[0]![0]).toBeInstanceOf(StepUpCancelled);
+      expect(get).not.toHaveBeenCalled();
+    } finally { now.mockRestore(); }
   });
 
   it("summaryText is capped at 500 characters", () => {

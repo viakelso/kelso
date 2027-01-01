@@ -529,7 +529,7 @@ export const text = {
     actionsChange: (n: number) => (n === 1 ? "1 action changes" : `${n} actions change`),
     more: (n: number) => `and ${n} more`,
     workspace: "All services",
-    stepUp: { heading: "Confirm with your passkey", description: "Your passkey prompt names only this site. Check here what you are confirming.", cancel: "Cancel", confirm: "Confirm with passkey", loadingReview: "Loading what you will confirm…", waiting: "Waiting for your passkey…", signs: "What your passkey signs", sign: "Sign with passkey" },
+    stepUp: { heading: "Confirm with your passkey", description: "Your passkey prompt names only this site. Check here what you are confirming.", cancel: "Cancel", confirm: "Confirm with passkey", loadingReview: "Loading what you will confirm…", changedReview: "The gateway’s details changed. Review them before confirming.", waiting: "Waiting for your passkey…", signs: "What your passkey signs", sign: "Sign with passkey" },
   },
 };
 

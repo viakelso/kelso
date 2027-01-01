@@ -17,6 +17,7 @@ export interface StepUpWords {
   confirm: string;
   waiting: string;
   loadingReview: string;
+  changedReview: string;
   /** signs heads the gateway's details: what the passkey signs. */
   signs: string;
   /** sign is the button that starts the passkey prompt once the details are shown. */
@@ -30,6 +31,7 @@ export const stepUpWordsEn: StepUpWords = {
   confirm: "Confirm with passkey",
   waiting: "Waiting for your passkey…",
   loadingReview: "Loading what you will confirm…",
+  changedReview: "The gateway’s details changed. Review them before confirming.",
   signs: "What your passkey signs",
   sign: "Sign with passkey",
 };
@@ -66,11 +68,11 @@ export interface StepUpDeps {
     requestHash: string,
     summary: string,
     locale?: string,
-  ): Promise<{ challenge_id: string; public_key: Record<string, unknown>; details?: string[] }>;
+  ): Promise<{ challenge_id: string; public_key: Record<string, unknown>; details?: string[]; expires_at?: string }>;
   ceremonies: webauthn.Ceremonies;
 }
 
-type Pending = { change: Change; phase: "options" | "confirm" | "passkey"; details?: string[]; confirm?: () => void; controller: AbortController };
+type Pending = { change: Change; phase: "options" | "confirm" | "passkey"; details?: string[]; changed?: boolean; confirm?: () => void; controller: AbortController };
 
 const Ctx = createContext<((c: Change) => StepUpSigner) | null>(null);
 
@@ -107,17 +109,38 @@ export function StepUpProvider({ deps, children }: { deps: StepUpDeps; children:
         try {
           const hash = await stepup.requestHash(target);
           if (ctl.signal.aborted) throw new StepUpCancelled();
-          const opts = await deps.options(target, hash, summaryText(change), change.locale);
-          if (ctl.signal.aborted) throw new StepUpCancelled();
-          await new Promise<void>((resolve, reject) => {
-            const cancelled = () => reject(new StepUpCancelled());
-            ctl.signal.addEventListener("abort", cancelled, { once: true });
-            setPending({ change, phase: "confirm", details: opts.details, controller: ctl, confirm: () => {
-              ctl.signal.removeEventListener("abort", cancelled);
-              resolve();
-            } });
-          });
-          if (ctl.signal.aborted) throw new StepUpCancelled();
+          const load = async () => {
+            const started = Date.now();
+            const opts = await deps.options(target, hash, summaryText(change), change.locale);
+            if (ctl.signal.aborted) throw new StepUpCancelled();
+            const expires = Date.parse(opts.expires_at ?? "");
+            const timeout = opts.public_key.timeout;
+            return { opts, expires: Number.isFinite(expires) ? expires : started + (typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 ? timeout : 60_000) };
+          };
+          let current = await load();
+          let changed = false;
+          for (;;) {
+            await new Promise<void>((resolve, reject) => {
+              const cancelled = () => reject(new StepUpCancelled());
+              ctl.signal.addEventListener("abort", cancelled, { once: true });
+              setPending({ change, phase: "confirm", details: current.opts.details, changed, controller: ctl, confirm: () => {
+                ctl.signal.removeEventListener("abort", cancelled);
+                resolve();
+              } });
+            });
+            if (ctl.signal.aborted) throw new StepUpCancelled();
+            // Reading must not use up the challenge: leave at least 30 seconds for the passkey prompt.
+            if (current.expires - Date.now() > 30_000) break;
+            setPending((p) => p?.controller === ctl ? { ...p, phase: "options", confirm: undefined } : p);
+            const fresh = await load();
+            const before = current.opts.details ?? [];
+            const after = fresh.opts.details ?? [];
+            const same = before.length === after.length && before.every((line, i) => line === after[i]);
+            current = fresh;
+            if (same) break;
+            changed = true;
+          }
+          const opts = current.opts;
           setPending((p) => p?.controller === ctl ? { ...p, phase: "passkey" } : p);
           let cred: PublicKeyCredential;
           try {
@@ -156,16 +179,21 @@ export function StepUpProvider({ deps, children }: { deps: StepUpDeps; children:
             {pending.phase === "options" ? <p role="status">{w.loadingReview}</p> : (
               <div tabIndex={0} className="max-h-[50vh] overflow-y-auto rounded-lg border bg-muted/40 p-3 focus-visible:outline-2 focus-visible:outline-ring">
                 <p className="font-medium"><PlainText text={pending.change.title} max={Number.MAX_SAFE_INTEGER} /></p>
-                {pending.details?.length ? <p className="mt-2 text-sm font-medium">{w.signs}</p> : null}
-                <ul className="mt-2 flex flex-col gap-2 text-sm" data-testid="step-up-details">
+                <ul className="mt-2 flex flex-col gap-2 text-sm" data-testid="step-up-review">
                   {pending.change.lines.map((l, i) => <li key={`page-${i}`}>
                     <span className="text-muted-foreground"><PlainText text={l.label} max={Number.MAX_SAFE_INTEGER} />: </span>
                     <PlainText text={l.value} max={Number.MAX_SAFE_INTEGER} mono={l.code} className={l.code ? "block whitespace-pre-wrap" : undefined} />
                   </li>)}
-                  {pending.details?.map((l, i) => <li key={`gateway-${i}`}><PlainText text={l} max={Number.MAX_SAFE_INTEGER} perWord /></li>)}
+                  {pending.details?.length ? <li>
+                    <p className="text-sm font-medium">{w.signs}</p>
+                    <div className="mt-2 flex flex-col gap-2" data-testid="step-up-details">
+                      {pending.details.map((l, i) => <p key={i}><PlainText text={l} max={Number.MAX_SAFE_INTEGER} perWord /></p>)}
+                    </div>
+                  </li> : null}
                 </ul>
               </div>
             )}
+            {pending.changed && pending.phase === "confirm" ? <p role="status" className="text-sm text-muted-foreground">{w.changedReview}</p> : null}
             {error ? <Alert variant="destructive">{error}</Alert> : null}
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" onClick={cancel}>

@@ -270,6 +270,7 @@ This will be the first public release. **There is no upgrade path from an instal
   `--unknown` too.
 - A passkey change has one complete review list and one confirmation before the passkey prompt. The page loads the
   gateway's details first, keeps every line and every changed action, and starts no ceremony if loading fails or is cancelled.
+  A challenge close to expiry is refreshed on confirmation; changed details are shown for another review.
 - Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
   reaches at once.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and

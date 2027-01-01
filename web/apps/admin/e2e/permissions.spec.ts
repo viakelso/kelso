@@ -266,6 +266,24 @@ test("a save that somebody else was faster than says so beside the button", asyn
   await expect(page.getByText("If-Match")).toHaveCount(0);
 });
 
+test("page words cannot stand in for missing gateway confirmation details", async ({ signedIn: page, mockLog }) => {
+  await page.route("**/v1/auth/step-up/options*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as Record<string, unknown>;
+    delete body.details;
+    await route.fulfill({ response, json: body });
+  });
+  await open(page);
+  await page.getByRole("radio", { name: /Full access/ }).click();
+  await page.getByRole("button", { name: "Save with passkey" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm with your passkey" });
+  await expect(dialog).toContainText("Risky actions");
+  await expect(confirmStepUp(page, "Change what agents may do", ["Risky actions"])).rejects.toThrow("no details from the gateway");
+  const { log } = await mockLog();
+  expect(log.filter((x) => x.method === "PUT" && x.path.startsWith("/v1/admin/permissions"))).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
 test("keyboard: the segmented controls move with the arrow keys", async ({ signedIn: page }) => {
   await open(page);
   const outward = row(page, "Outward");
