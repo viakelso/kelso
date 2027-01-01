@@ -6,16 +6,18 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Discovery now advertises `managed_workspaces` with a stable database `history`. Customer-account connection and user assertions remain unavailable on a real gateway.
+
+- The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
+  server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
+  endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
+
 - Managed workspace deletion now records per-service counts of accesses kelso did not end, with the service's manual
   revocation page and instructions. The managed workspace API adds `service_access` entries with `service`, `not_ended`,
   `page` and `instructions`, as specified in [the managed workspace design](docs/design/37-managed-workspaces.md). Every service manifest adds
   `end_access.page` and `end_access.instructions`; GitHub alone also declares the single-token recipe in
   `end_access.single_token`. This change sends no revocation requests and retains no account names. Upgrade brokers before gateways:
   older manifest decoders reject these new fields; update every gateway of the installation together before the first release.
-
-- The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
-  server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
-  endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
 
 - Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
   cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
@@ -33,6 +35,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 This will be the first public release. **There is no upgrade path from an install made before it:** install afresh.
 
 ### Services
+
+- Slack message and DM lists can read from the beginning with a zero start, without sending a timestamp Slack rejects.
 
 - Connectors for Atlassian (Jira and Confluence Cloud), GitHub, GitLab, Google (Gmail and Calendar), Linear, mail over
   IMAP and SMTP, Mattermost, Notion, Slack and Telegram.

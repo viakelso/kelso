@@ -62,7 +62,16 @@ func NewDiscovery(cfg DiscoveryConfig) (*DiscoverySource, error) {
 // key pinned before it co-signed (11 Rotation): a client adds a new log key only through that checkpoint.
 func (d *DiscoverySource) Discovery(ctx context.Context, wsp core.WorkspaceID) (gen.Discovery, error) {
 	wk := d.cfg.Identity.WellKnown()
-	out := gen.Discovery{Version: d.cfg.Version, ApiVersions: []string{APIVersion}, McpRevision: MCPRevision,
+	var history string
+	if err := d.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		side, err := q.GetManagedSide(ctx, string(wsp))
+		history = side.History
+		return err
+	}); err != nil {
+		return gen.Discovery{}, kelso.Wrap(problem.Internal, err, "")
+	}
+	features := []string{"managed_workspaces"}
+	out := gen.Discovery{History: &history, Features: &features, Version: d.cfg.Version, ApiVersions: []string{APIVersion}, McpRevision: MCPRevision,
 		AuditOrigin: d.cfg.Log.Origin(wsp), Issuer: &d.cfg.Issuer, GatewayIdentityPub: &wk.IdentityPub}
 	if d.cfg.BuildDigest != "" {
 		out.BuildDigest = &d.cfg.BuildDigest

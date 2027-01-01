@@ -1,0 +1,73 @@
+package managed
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+)
+
+// Management checks the management part of design 37 without requiring user assertions or connect sessions. Gateway
+// and Product still require the whole contract; passing this suite alone is no claim to customer-account support.
+func Management(ctx context.Context, t Target) ([]Failure, error) {
+	contract, err := LoadContract()
+	if err != nil {
+		return nil, err
+	}
+	if t.URL == "" || t.HTTP == nil || t.Operator == nil || t.App.Manage == nil || t.Other.Manage == nil {
+		return nil, errors.New("a management target needs URL, HTTP, Operator and two apps' manage keys")
+	}
+	dpop, err := NewKey("", "ES256")
+	if err != nil {
+		return nil, err
+	}
+	return runCases(ctx, []Case{{"management discovery", managementDiscovery}, {"client authentication", caseClient},
+		{"proof", caseProof}, {"workspace management", managementWorkspaces}}, func(r *run) {
+		r.Target, r.contract, r.dpop, r.nonces = t, contract, dpop, map[string]string{}
+		for _, app := range []Credentials{t.App, t.Other} {
+			r.order(Order{Do: Start, App: app.ClientID})
+			r.order(Order{Do: SetCeiling, App: app.ClientID, Ceiling: ceiling()})
+		}
+	}), nil
+}
+
+func managementDiscovery(r *run) {
+	a := r.is(r.send("discovery", "getDiscovery", get, r.url("/.well-known/kelso"), func(string) (http.Header, []byte) { return nil, nil }), http.StatusOK)
+	features, _ := a.body["features"].([]any)
+	r.check(slices.Contains(features, any("managed_workspaces")), "discovery does not advertise managed_workspaces")
+	list := r.is(r.manage(get, "", nil), http.StatusOK)
+	r.check(a.text("history") != "" && a.text("history") == list.text("history"), "discovery and management have different histories")
+}
+
+func managementWorkspaces(r *run) {
+	ws := r.workspace()
+	path := "/" + ws
+	first := r.is(r.manage(get, path, nil), http.StatusOK)
+	repeated := r.is(r.manage(post, "", object{"external_id": first.text("external_id"), "policy": object{"read": "deny"}}), http.StatusOK)
+	r.check(repeated.text("id") == ws && repeated.object("policy")["read"] == first.object("policy")["read"], "a repeated create changed the workspace")
+	foreign := r.managing(r.Other)
+	for _, method := range []string{get, del} {
+		r.refused(r.api(foreign, method, "/v1/managed-workspaces"+path, nil), "workspace_unknown", "")
+	}
+	r.is(r.manage("PATCH", path, object{"policy": object{"read": "deny"}}), http.StatusOK)
+	r.check(r.is(r.manage(get, path, nil), http.StatusOK).object("policy")["read"] == "deny", "the policy did not change")
+	r.refused(r.manage("PATCH", path, object{"policy": object{"outward": "allow"}}), "ceiling_denied", "outward")
+	user := path + "/users/u1"
+	before := r.is(r.manage(get, user, nil), http.StatusOK)
+	r.is(r.manage(del, user, nil), http.StatusOK)
+	r.refused(r.manage(get, user, nil), "user_unknown", "")
+	after := r.is(r.manage(put, user, nil), http.StatusCreated)
+	r.check(before.text("id") != after.text("id"), "a removed user came back with its old id")
+	r.is(r.manage(post, path+"/suspend", nil), http.StatusOK)
+	r.check(r.is(r.manage(get, path, nil), http.StatusOK).text("state") == "suspended", "the workspace did not suspend")
+	r.is(r.manage(post, path+"/resume", nil), http.StatusOK)
+	r.is(r.manage(del, path, nil), http.StatusAccepted)
+	r.check(r.is(r.manage(get, path, nil), http.StatusOK).text("state") == "deleting", "the workspace did not enter deletion")
+	r.is(r.manage(post, path+"/restore", nil), http.StatusOK)
+	r.check(r.is(r.manage(get, path, nil), http.StatusOK).text("state") == "active", "restoring did not return the workspace")
+	token := r.managing(r.App)
+	r.order(Order{Do: Stop, App: r.App.ClientID})
+	r.refused(r.api(token, get, "/v1/managed-workspaces"+path, nil), "app_stopped", "")
+	r.order(Order{Do: Start, App: r.App.ClientID})
+	r.is(r.api(token, get, "/v1/managed-workspaces"+path, nil), http.StatusOK)
+}
