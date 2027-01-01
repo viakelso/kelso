@@ -45,7 +45,7 @@ func (p *Pipeline) Browser(ctx context.Context, c core.BrowserCall) (json.RawMes
 	}
 	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), input: c.Input, browser: &c,
 		pr: core.Principal{Workspace: c.Workspace, ID: c.Root, Kind: c.Root.Kind(), Chain: chain}}
-	ctx = core.WithBrowser(core.WithCall(ctx, r.call), c.Role)
+	ctx = core.WithBrowser(r.with(ctx), c.Role)
 	if err := r.browser1to5(ctx); err != nil {
 		return nil, r.refuse(ctx, err)
 	}

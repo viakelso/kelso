@@ -21,6 +21,7 @@ import (
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/taint"
@@ -118,7 +119,7 @@ func TestSecondPageThroughTheCall(t *testing.T) {
 				res.Result.Http.BodySize = uint64(len(res.Body))
 				return res, nil
 			}
-			p, err := pipeline.New(pipeline.Config{Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy,
+			p, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy,
 				Approvals: w.approvals, Filter: &taint.Filter{Inner: filter.New()}, Delimiter: taint.Delimiter{},
 				FieldMaps: w.cat, Audit: w.audit, Results: w.results,
 				Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})

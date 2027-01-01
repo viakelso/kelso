@@ -176,6 +176,7 @@ func ToolAnswer(op manifest.Op, answer []byte) (json.RawMessage, error) {
 	case a.Result == nil:
 		return nil, ErrUpstreamBody
 	case a.Result.IsError:
+		failed.FromTool = true
 		for _, c := range a.Result.Content {
 			if c.Text != "" {
 				failed.Message = Scrub(c.Text, MaxErrorMessage)

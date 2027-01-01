@@ -320,15 +320,20 @@
             "name": "gmail/search_threads",
             "returns": {
               "nextPageToken": "string",
+              "omittedContent.omittedReasonCounts[*].omittedCount": "integer",
               "threads[*].id": "string",
               "threads[*].messageCount": "integer",
+              "threads[*].messages[*].addressDisplayNames[*].displayName": "string",
+              "threads[*].messages[*].addressDisplayNames[*].emailAddress": "string",
+              "threads[*].messages[*].ccRecipients[*]": "string",
               "threads[*].messages[*].date": "string",
               "threads[*].messages[*].id": "string",
-              "threads[*].messages[*].labelIds": "array",
+              "threads[*].messages[*].internalDate": "string",
+              "threads[*].messages[*].labelIds[*]": "string",
               "threads[*].messages[*].sender": "string",
               "threads[*].messages[*].snippet": "string",
               "threads[*].messages[*].subject": "string",
-              "threads[*].messages[*].toRecipients": "array"
+              "threads[*].messages[*].toRecipients[*]": "string"
             }
           }
         },
@@ -445,15 +450,20 @@
             "name": "gmail/search_threads",
             "returns": {
               "nextPageToken": "string",
+              "omittedContent.omittedReasonCounts[*].omittedCount": "integer",
               "threads[*].id": "string",
               "threads[*].messageCount": "integer",
+              "threads[*].messages[*].addressDisplayNames[*].displayName": "string",
+              "threads[*].messages[*].addressDisplayNames[*].emailAddress": "string",
+              "threads[*].messages[*].ccRecipients[*]": "string",
               "threads[*].messages[*].date": "string",
               "threads[*].messages[*].id": "string",
-              "threads[*].messages[*].labelIds": "array",
+              "threads[*].messages[*].internalDate": "string",
+              "threads[*].messages[*].labelIds[*]": "string",
               "threads[*].messages[*].sender": "string",
               "threads[*].messages[*].snippet": "string",
               "threads[*].messages[*].subject": "string",
-              "threads[*].messages[*].toRecipients": "array"
+              "threads[*].messages[*].toRecipients[*]": "string"
             }
           }
         }
@@ -556,19 +566,24 @@
             },
             "name": "gmail/get_message",
             "returns": {
+              "addressDisplayNames[*].displayName": "string",
+              "addressDisplayNames[*].emailAddress": "string",
               "attachments[*].filename": "string",
+              "attachments[*].mimeType": "string",
               "attachments[*].partId": "string",
+              "ccRecipients[*]": "string",
               "date": "string",
               "htmlBody": "string",
               "id": "string",
-              "labelIds": "array",
+              "internalDate": "string",
+              "labelIds[*]": "string",
               "plaintextBody": "string",
               "raw": "string",
               "sender": "string",
               "snippet": "string",
               "subject": "string",
               "threadId": "string",
-              "toRecipients": "array"
+              "toRecipients[*]": "string"
             }
           }
         }
@@ -756,13 +771,18 @@
             "name": "gmail/get_thread",
             "returns": {
               "id": "string",
+              "messageCount": "integer",
+              "messages[*].addressDisplayNames[*].displayName": "string",
+              "messages[*].addressDisplayNames[*].emailAddress": "string",
+              "messages[*].ccRecipients[*]": "string",
               "messages[*].date": "string",
               "messages[*].id": "string",
-              "messages[*].labelIds": "array",
+              "messages[*].internalDate": "string",
+              "messages[*].labelIds[*]": "string",
               "messages[*].sender": "string",
               "messages[*].snippet": "string",
               "messages[*].subject": "string",
-              "messages[*].toRecipients": "array"
+              "messages[*].toRecipients[*]": "string"
             }
           }
         }
@@ -823,6 +843,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -916,6 +943,7 @@
             "returns": {
               "calendars[*].id": "string",
               "calendars[*].summary": "string",
+              "calendars[*].timeZone": "string",
               "nextPageToken": "string"
             }
           }
@@ -979,19 +1007,31 @@
             },
             "name": "calendar/list_events",
             "returns": {
+              "events[*].attendees[*].displayName": "string",
               "events[*].attendees[*].email": "string",
+              "events[*].attendees[*].optionalAttendee": "boolean",
               "events[*].attendees[*].responseStatus": "string",
+              "events[*].attendees[*].self": "boolean",
+              "events[*].conferenceData.videoEntryPoint.uri": "string",
+              "events[*].created": "string",
               "events[*].description": "string",
               "events[*].end.date": "string",
               "events[*].end.dateTime": "string",
+              "events[*].end.timeZone": "string",
+              "events[*].htmlLink": "string",
               "events[*].id": "string",
               "events[*].location": "string",
+              "events[*].organizer.displayName": "string",
               "events[*].organizer.email": "string",
+              "events[*].organizer.self": "boolean",
+              "events[*].recurrence[*]": "string",
               "events[*].recurringEventId": "string",
               "events[*].start.date": "string",
               "events[*].start.dateTime": "string",
+              "events[*].start.timeZone": "string",
               "events[*].status": "string",
               "events[*].summary": "string",
+              "events[*].updated": "string",
               "nextPageToken": "string"
             }
           }
@@ -1053,20 +1093,31 @@
             },
             "name": "calendar/get_event",
             "returns": {
+              "attendees[*].displayName": "string",
               "attendees[*].email": "string",
+              "attendees[*].optionalAttendee": "boolean",
               "attendees[*].responseStatus": "string",
+              "attendees[*].self": "boolean",
+              "conferenceData.videoEntryPoint.uri": "string",
+              "created": "string",
               "description": "string",
               "end.date": "string",
               "end.dateTime": "string",
+              "end.timeZone": "string",
+              "htmlLink": "string",
               "id": "string",
               "location": "string",
+              "organizer.displayName": "string",
               "organizer.email": "string",
-              "recurrence": "array",
+              "organizer.self": "boolean",
+              "recurrence[*]": "string",
               "recurringEventId": "string",
               "start.date": "string",
               "start.dateTime": "string",
+              "start.timeZone": "string",
               "status": "string",
-              "summary": "string"
+              "summary": "string",
+              "updated": "string"
             }
           }
         }
@@ -1298,9 +1349,19 @@
             },
             "name": "drive/get_file_metadata",
             "returns": {
+              "createdTime": "string",
+              "fileSize": "string",
               "id": "string",
               "mimeType": "string",
-              "title": "string"
+              "modifiedTime": "string",
+              "owner": "string",
+              "parentId": "string",
+              "shortcutDetails.targetFileId": "string",
+              "shortcutDetails.targetMimeType": "string",
+              "starred": "boolean",
+              "title": "string",
+              "trashed": "boolean",
+              "viewUrl": "string"
             }
           }
         }
@@ -1431,6 +1492,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -1458,6 +1526,13 @@
       "wire": "single"
     },
     {
+      "answers_with": {
+        "keep": [
+          "id",
+          "thread_id"
+        ],
+        "op": "google.message.get"
+      },
       "bind": [
         "id"
       ],
@@ -2299,7 +2374,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

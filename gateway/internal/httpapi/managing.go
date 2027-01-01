@@ -38,6 +38,8 @@ type ManagedWorkspaces interface {
 	AddUser(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, external string) (u core.ExternalUser, created bool, err error)
 	User(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, external string) (core.ExternalUser, error)
 	RemoveUser(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, external string) (core.ExternalUser, error)
+	ListConnections(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, f core.ManagedConnectionFilter) (list []core.ManagedConnection, more bool, err error)
+	Disconnect(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID, con core.ConnectionID, now bool) (core.ManagedConnection, error)
 	MayReadOutcome(ctx context.Context, by core.ManagingCaller, id core.WorkspaceID) (history string, err error)
 }
 

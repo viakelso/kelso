@@ -3,6 +3,7 @@ package opruntime
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
 	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/appuse"
@@ -64,8 +66,8 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 		}
 	}
 	// Where the connection states that its one app is enough, only the connection's own sign-in can be missing.
-	m := &manifest.Manifest{Fence: map[string][]string{"mcp": {"https://mcp.example.com/mcp"}},
-		MCP: manifest.MCPServers{{URL: "https://mcp.example.com/mcp", Client: manifest.MCPClientOwn, OneClient: "one_app"}}}
+	m := &manifest.Manifest{ID: "demo", Fence: map[string][]string{"mcp": {"https://mcp.example.com/mcp"}},
+		MCP: manifest.MCPServers{{ID: "docs", URL: "https://mcp.example.com/mcp", Client: manifest.MCPClientOwn, OneClient: "one_app"}}}
 	for _, c := range []struct {
 		config map[string]string
 		slot   string
@@ -73,6 +75,15 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 	}{{nil, "mcp", true}, {map[string]string{"one_app": "yes"}, "default", false}} {
 		if slot, own := slotToFill(m, &m.MCP[0], c.config), ownApp(&m.MCP[0], c.config); slot != c.slot || own != c.own {
 			t.Errorf("%v: fill %s, an app of its own: %v", c.config, slot, own)
+		}
+		op := manifest.Op{Routes: []manifest.Route{{Tool: &manifest.ToolRoute{Name: "docs/get"}}}}
+		for name, got := range map[string][]string{
+			"server":    serverSlots(m, "demo/docs", c.config),
+			"operation": toolSlots(m, op, c.config),
+		} {
+			if !slices.Equal(got, []string{c.slot}) {
+				t.Errorf("%v: %s slots %v, want [%s]", c.config, name, got, c.slot)
+			}
 		}
 	}
 	// A credential entered for another server: the broker's detail names the servers, in every kind of call.
@@ -155,7 +166,8 @@ func TestUseNotPermitted(t *testing.T) {
 	for _, why := range []appuse.Reason{appuse.NotAuthorizedForConsumer, appuse.ScopesNotAgreed, appuse.SharedAppOutsideProduct, appuse.AppOfAnotherProduct,
 		appuse.AppNotVerified, appuse.OwnAppNotStated, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
 		r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalUseNotPermitted, RefusalDetail: string(why)}
-		says, known := whoChanges[why]
+		want := consents.Withheld(consents.Refusal(why))
+		says, known := want.Detail, want.Reason != ""
 		for kind, err := range map[string]error{"http": refusalOf(r), "mail": mailRefusal(r), "mcp": mcpRefusal(r)} {
 			var ke *kelso.Error
 			if !errors.As(err, &ke) || ke.Code != problem.UseNotPermitted || ke.Status() != 403 || ke.Refusal != grant.RefusalUseNotPermitted {

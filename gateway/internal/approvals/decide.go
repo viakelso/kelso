@@ -93,7 +93,7 @@ func (s *Service) Decide(ctx context.Context, p core.Principal, in core.Decision
 	if err != nil {
 		return core.Approval{}, err
 	}
-	return rec.view(decs, true), nil
+	return s.shown(ctx, rec.view(decs, true))
 }
 
 // lockOpen locks an approval for a decision and checks it is still open and p may decide it.
@@ -299,6 +299,9 @@ func (s *Service) approveOne(ctx context.Context, q *store.Queries, dec Decider,
 	}
 	if !matches(item, rec) {
 		return kelso.New(problem.Conflict, "the statement does not match the approval")
+	}
+	if err := approvable(ctx, q, rec); err != nil { // somebody may have withdrawn since the statement was made
+		return err
 	}
 	rows, err := q.ApprovalGetStatement(ctx, string(wsp), item.Aid, item.Nonce)
 	if err != nil {

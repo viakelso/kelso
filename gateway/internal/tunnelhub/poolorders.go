@@ -29,6 +29,8 @@ type Order struct {
 	ConfirmedAt *time.Time
 	// Unheard: the store has never confirmed it.
 	Unheard bool
+	// Stands: somebody ordered it, and nobody has signed in there since. Otherwise it is what the store itself reported.
+	Stands bool
 }
 
 // StoreOrders are the orders for a workspace's store.
@@ -36,8 +38,12 @@ type StoreOrders struct {
 	Broker core.BrokerID
 	Orders []Order
 	// Epoch is that of the pool's present connection if the store caught up in it. Only then an order can go over the store's
-	// tunnel. 0: it hears every order before it is used again.
+	// tunnel. 0: it hears every order before it is used again, except one that waits (wordFor).
 	Epoch int64
+	// Behind is since when the pool is connected without the store having caught up, zero if it has or no pool holds it.
+	Behind time.Time
+	// Destroyed is when the store first confirmed that everything of an ended connection is destroyed, for those of which it did.
+	Destroyed map[string]time.Time
 }
 
 // orderErr is what somebody who orders something, or begins a sign-in, is told.
@@ -67,14 +73,18 @@ func (h *Hub) RecordOrder(ctx context.Context, wsp core.WorkspaceID, connection,
 
 // OrderDestroyed orders whatever is in these slots of a connection destroyed, in the caller's transaction, a sign-in under way too.
 // brokerpools.ErrUnknown: the workspace has no store in a pool. An ordinary workspace's store takes no order, and that is a
-// conflict. After the commit the caller wakes the job that sends the order.
-func (h *Hub) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, connection string, slots []string) error {
+// conflict. brk is the connection's broker: if the workspace has another store since, nothing is ordered, because that one never had
+// the credential and would confirm the order all the same. After the commit the caller wakes the job that sends the order.
+func (h *Hub) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk core.BrokerID, connection string, slots []string) (ordered bool, err error) {
 	row, have, err := known(ctx, q, wsp)
 	if err != nil {
-		return orderErr(err)
+		return false, orderErr(err)
+	}
+	if row.BrokerID != string(brk) {
+		return false, nil
 	}
 	if row.Ordinary {
-		return kelso.New(problem.Conflict, "the store of an ordinary workspace takes no order: its host destroys credentials")
+		return false, kelso.New(problem.Conflict, "the store of an ordinary workspace takes no order: its host destroys credentials")
 	}
 	// The next number and not the highest one: so this order differs from one before, and a sign-in under way sees that it came
 	// (SignInNumbered).
@@ -89,7 +99,7 @@ func (h *Hub) OrderDestroyed(ctx context.Context, q *store.Queries, wsp core.Wor
 		}
 		return room(l, places)
 	})
-	return orderErr(err)
+	return err == nil, orderErr(err)
 }
 
 // room returns ErrTooMuch if the orders there are and those that each place is kept for would be more than a store keeps.
@@ -141,7 +151,7 @@ func (h *Hub) openSince() time.Time { return h.cfg.Clock.Now().Add(-SignInTime) 
 // place for the slot's order, and is an error if there is none left or the workspace is being deleted: then nothing may be sent.
 // It counts as under way until SignInNumbered or SignInRefused gets what this returns.
 func (h *Hub) SignInBegins(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string) (began core.SignInStart, err error) {
-	if !brokerlocal.ValidConnectionID(connection) || !brokerlocal.ValidSlot(slot) || slot == brokerlocal.SlotApp {
+	if !brokerlocal.ValidConnectionID(connection) || !brokerlocal.ValidSlot(slot) || brokerlocal.IsAppSlot(slot) {
 		return began, nil // no sign-in is there, and no order can name it
 	}
 	err = h.inStore(ctx, wsp, brk, func(q *store.Queries, have poolwire.List) error {
@@ -191,7 +201,7 @@ func (h *Hub) GiveUpSignIns(ctx context.Context, wsp core.WorkspaceID) error {
 // SignInRefused notes that the store has nothing of a sign-in that began, and gets nothing of it any more. When that isn't known,
 // nobody says so, and the sign-in is given up with the time.
 func (h *Hub) SignInRefused(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string, began core.SignInStart) error {
-	if slot == brokerlocal.SlotApp {
+	if brokerlocal.IsAppSlot(slot) {
 		return nil
 	}
 	return h.inStore(ctx, wsp, brk, func(q *store.Queries, _ poolwire.List) error {
@@ -217,7 +227,7 @@ func orderOf(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, connec
 // since then, the order covers this one too, and that is an error. So is a number that is retired already: the store hadn't heard
 // of that when it gave the number.
 func (h *Hub) SignInNumbered(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID, connection, slot string, began *core.SignInStart, number uint64) error {
-	if slot == brokerlocal.SlotApp {
+	if brokerlocal.IsAppSlot(slot) {
 		return nil
 	}
 	ended := false
@@ -273,6 +283,14 @@ func (h *Hub) Orders(ctx context.Context, wsp core.WorkspaceID) (out StoreOrders
 			return err
 		}
 		out.Broker, permit = core.BrokerID(st[0].BrokerID), st[0].Epoch
+		gone, err := q.DestroyedConnections(ctx, string(wsp))
+		if err != nil {
+			return err
+		}
+		out.Destroyed = make(map[string]time.Time, len(gone))
+		for _, g := range gone {
+			out.Destroyed[g.ConnectionID] = g.DestroyedAt
+		}
 		rows, err = q.CredentialOrders(ctx, string(wsp))
 		return err
 	}); err != nil {
@@ -288,9 +306,11 @@ func (h *Hub) Orders(ctx context.Context, wsp core.WorkspaceID) (out StoreOrders
 	}
 	if link != nil && permit != nil && *permit == link.Epoch {
 		out.Epoch = link.Epoch
+	} else if link != nil {
+		out.Behind = link.Since
 	}
 	for _, r := range rows {
-		o := Order{Connection: r.ConnectionID, Slot: r.Slot, UpTo: uint64(r.UpTo), Since: r.ChangedAt, Unheard: r.ConfirmedAt == nil} //nolint:gosec // G115: > 0 by the schema
+		o := Order{Connection: r.ConnectionID, Slot: r.Slot, UpTo: uint64(r.UpTo), Since: r.ChangedAt, Unheard: r.ConfirmedAt == nil, Stands: r.Stands} //nolint:gosec // G115: > 0 by the schema
 		if link != nil && r.ConfirmedEpoch != nil && *r.ConfirmedEpoch == link.Epoch {
 			o.ConfirmedAt = r.ConfirmedAt
 		}
@@ -335,8 +355,10 @@ func (h *Hub) OrderConfirmed(ctx context.Context, wsp core.WorkspaceID, of Store
 		}
 		n, err := q.CredentialOrderConfirm(ctx, store.CredentialOrderConfirmParams{Epoch: of.Epoch, Now: h.cfg.Clock.Now(), WorkspaceID: string(wsp),
 			ConnectionID: o.Connection, Slot: o.Slot, UpTo: int64(o.UpTo)}) //nolint:gosec // G115: from Orders
-		noted = n == 1
-		return err
+		if noted = n == 1; err != nil || !noted {
+			return err
+		}
+		return q.ConnectionsDestroyed(ctx, h.cfg.Clock.Now(), string(wsp), o.Connection, of.Epoch)
 	})
 	if err != nil {
 		return false, kelso.Wrap(problem.Internal, err, "")

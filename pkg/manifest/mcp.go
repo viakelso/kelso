@@ -272,6 +272,18 @@ func (m *Manifest) SignInSlot(s *MCP) string {
 	return ""
 }
 
+// SlotsOf are the slots that a call of server s can use, the one it prefers first: a credential in the sign-in's own slot goes
+// before the connection's. With one client explicitly stated in config, only the connection's slot is used.
+func (m *Manifest) SlotsOf(s *MCP, config map[string]string) []string {
+	if s.OneClientFor(config) {
+		return []string{s.SlotFor(config)}
+	}
+	if slot := m.SignInSlot(s); slot != "" && slot != s.CredentialSlot() {
+		return []string{slot, s.CredentialSlot()}
+	}
+	return []string{s.CredentialSlot()}
+}
+
 // MCPSignInServer returns the manifest's MCP server with a sign-in of its own, or nil. Lint allows more than one only if
 // they share it (MCPClientOwn).
 func (m *Manifest) MCPSignInServer() *MCP {

@@ -26,6 +26,14 @@ func genProof(p core.AuditProof) gen.Proof {
 	return out
 }
 
+// genWithheld says why content is left out, nil if it isn't.
+func genWithheld(w *core.Withheld) *gen.Withheld {
+	if w == nil {
+		return nil
+	}
+	return &gen.Withheld{Reason: nonEmpty(w.Reason), Detail: w.Detail}
+}
+
 // genAuditEntry renders a record; the entry and its content are the committed JSON, as stored.
 func genAuditEntry(r core.AuditRecord) (gen.AuditEntry, error) {
 	out := gen.AuditEntry{Seq: int(r.Seq), Kind: gen.AuditKind(r.Kind), Time: r.Time, Commit: b64s(r.Commit), //nolint:gosec // seq fits
@@ -45,6 +53,7 @@ func genAuditEntry(r core.AuditRecord) (gen.AuditEntry, error) {
 	if r.Redacted {
 		out.Redacted = &r.Redacted
 	}
+	out.Withheld = genWithheld(r.Withheld)
 	if len(r.Entry) > 0 {
 		e, err := jsonObject(r.Entry)
 		if err != nil {

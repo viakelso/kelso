@@ -41,6 +41,7 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
+#   1.16.0 notion.page.status.update says that it answers with the page's status before (09 answers_with).
 #   1.15.0 Searches, notion.database.query and notion.block.list cover the plain read of one, and notion.discussion.get
 #          covers notion.comment.list. notion.file.upload covers notion.block.append (09 covers).
 #          notion.page.update says that it answers with the page (09 answers_with).
@@ -63,7 +64,7 @@
 #   1.5.0  Raw tier (31 Classify).
 #   1.4.0  Uploads: notion.file.upload. Needs the insert content capability, as notion.block.append.
 id: notion
-version: 1.15.0
+version: 1.16.0
 contract: 1
 title: Notion
 
@@ -430,6 +431,7 @@ ops:
     # declared reads (1.3.0). database, property and status are bound by the held input the gateway runs, not the
     # statement: Notion's routes have nowhere to carry them (it refuses unknown body members).
     bind: [page]
+    answers_with: { op: notion.page.get, keep: [page_id, database, changed] }
     reads: [notion.page.get, notion.database.get]
     routes:
       - { method: PATCH, path: "/pages/{page}" } # only properties.<property> is ever sent

@@ -55,6 +55,12 @@ type ManagingCaller struct {
 	Kid string // the manage key its token was issued with
 }
 
+// Fields adds to an entry of a managed workspace's log which app did this, and with which key.
+func (c ManagingCaller) Fields(f map[string]any) map[string]any {
+	f["app"], f["via"], f["with_kid"] = string(c.App), "app", c.Kid
+	return f
+}
+
 // StoppedSince is the detail of a conflict: the app or the workspace was stopped after the work began, and may be used again.
 const StoppedSince = "stopped_since"
 

@@ -31,7 +31,7 @@ func (n *nearEnds) NearEnds(_ context.Context, _ core.WorkspaceID, u core.UserID
 	return append([]core.NearEnd(nil), n.ends...), n.fail
 }
 
-func (n *nearEnds) ToldEnds(_ context.Context, _ core.WorkspaceID, ends []core.NearEnd) error {
+func (n *nearEnds) ToldEnds(_ context.Context, _ core.WorkspaceID, _ core.UserID, ends []core.NearEnd) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.unrecorded != nil {
@@ -235,4 +235,19 @@ func (e *env) useAccesses(a notify.Accesses) {
 		e.t.Fatal(err)
 	}
 	e.svc = svc
+}
+
+// An agent of the workspace isn't the reader's own: others look after it too, and the message says so.
+func TestAMessageSaysWhatIsTheWorkspaces(t *testing.T) {
+	e, n := newEndsEnv(t)
+	e.put(notify.Update{Dest: e.telegram(), Detail: ptr(notify.DetailNames)})
+	n.add("nightly", time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC))
+	n.ends[0].OfWorkspace = true
+	if e.dispatch() != 1 {
+		t.Fatal("nothing sent")
+	}
+	if text := e.rec.all()[0].Text(); !strings.HasPrefix(text, "kelso: 1 agent of the workspace stops working soon\n") ||
+		!strings.Contains(text, "• nightly (agent of the workspace): 15 December") {
+		t.Errorf("text %q", text)
+	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestBrowserGoneForAWorker(t *testing.T) {
 		t.Fatalf("another workspace's worker is listed: %s, %v", out, err)
 	}
 	out, err := do("--workspace", wsp)
-	if err != nil || !strings.Contains(out, "brh_lost") || !strings.Contains(out, "bank, shop") || !strings.Contains(out, "brh_other") || strings.Contains(out, "brh_idle") {
+	if err != nil || !strings.Contains(out, "brh_lost") || !strings.Contains(out, "bank, shop") || !strings.Contains(out, "brh_other") || !regexp.MustCompile(`brh_idle +active +cellar +news +none`).MatchString(out) {
 		t.Fatalf("the list is %s, %v", out, err)
 	}
 	status := func() string {
@@ -109,6 +110,11 @@ func TestBrowserGoneForAWorker(t *testing.T) {
 	}
 	if out, err := do("--workspace", wsp); err != nil || strings.Contains(out, "brh_lost") || !strings.Contains(out, "brh_other") {
 		t.Errorf("after the word the list is %s, %v", out, err)
+	}
+	// A worker that has confirmed holds nothing up, unless a browser may still run there.
+	storetest.Column(t, db, `UPDATE browser_hosts SET profiles_deleted_at = now() WHERE workspace_id = $1 RETURNING id`, wsp)
+	if out, err := do("--workspace", wsp); err != nil || strings.Contains(out, "brh_idle") || !strings.Contains(out, "brh_other") {
+		t.Errorf("after they confirmed the list is %s, %v", out, err)
 	}
 	if got := storetest.Column(t, db, `SELECT convert_from(content, 'UTF8')::jsonb->>'via' FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = 'browser.host_gone'`, wsp); len(got) != 1 || got[0] != "host" {
 		t.Errorf("the audit log has %q", got)

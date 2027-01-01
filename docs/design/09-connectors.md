@@ -410,9 +410,13 @@ type CommentCreateIn struct {
   fields that stay when the policy doesn't allow that read, as in
   `{ op: github.issue.get, keep: [id, number, state, url] }`. The write isn't decided as the read
   ([07](07-policy-model.md#covered-ops)). `keep` holds what says what was done: ids, state, times, the link. It holds no
-  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence). The manifest check
+  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence), and nothing that was there
+  before the change: no other labels or flags, no former status. A path may lead into a list and then holds for each of its
+  objects (`messages.message_id`). The manifest check
   refuses a field of the content map there, the connector check one the output doesn't have. A field added later is left
-  out until it is listed. A test finds a write that returns every field of a read's item and doesn't declare this.
+  out until it is listed. Tests find a write that returns every field of a read's item and doesn't declare this, and one whose content map names
+  a field that isn't the caller's own input. What the content map doesn't name (a mail's flags, a former status) the
+  author has to see.
 - **`raw_answers_with`**: some services answer a request with more than the op on its route returns, as GitLab does with
   the merge request when one is approved. The op, a read or a write, then names the read that shows this. A raw request
   on the route gets only the status when the policy doesn't allow that read; the op itself isn't affected. No check finds
@@ -475,7 +479,9 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   runs it. It is audited as a declared read of the call with `read.authorized_by` `write_pre_decision`, and the
   broker checks it against the ceiling as any read of the read op. A write's read that isn't bound (another issue,
   another page) is decided as the requester's own read of the read op, as above. Reads in Describe (canonicalisers,
-  before the write's decision) are too: no write target exists yet to bind them to. A preview's `kit.ReadOp` output
+  before the write's decision) are too: no write target exists yet to bind them to. A login's
+  [limit](05-identity-and-tokens.md#limits-on-one-connection) that leaves reading out on the connection doesn't refuse a bound
+  read, nor a lookup in Describe for a write that the limit allows. A preview's `kit.ReadOp` output
   is still screened as the read op's output for the requester.
 - **Limits.** At most 8 declared reads per Describe, per Preview, per Plan and per Run (a held and approved call
   passes through Describe twice, Preview, Plan and Run, so at most 40), and a token bucket per workspace, connection
@@ -602,6 +608,9 @@ whose it is and what the person can do.
 Not covered is the log: an entry holds no body, but it names targets, labels and hosts, and whoever may read the log sees them,
 however they came.
 
+Where the consent for the connection's account was withdrawn as well ([40](40-oauth-app-use.md)), that comes first and is
+the reason that is given: nothing that the rule asks for would help.
+
 What an app does with data it has received, kelso can't follow.
 
 Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
@@ -652,7 +661,7 @@ Lint: `mcp_daily`. **Not built yet:** whoever runs a gateway with several worksp
 | Versions | additive changes keep the major; breaking → `@2` next to `@1` for ≥ 1 minor release; `@1` deprecated with `replaced_by` |
 | MCP tool names | `github_issue_get`; annotations from the definition: `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint: true` |
 | Large catalogs | above 40 visible tools, the MCP surface switches to discovery tools (`kelso_ops_search`, `kelso_op_describe`) and one call tool per class (`kelso_op_read`, `kelso_op_write`, `kelso_op_critical`) so the agent's context isn't flooded and the MCP client can still confirm by class; from R2b: a token budget instead of the count, pinned ops, and a compact one-line catalog for the CLI ([24](24-agent-interface.md#mcp), [ADR-0036](../adr/0036-mcp-shape.md)) |
-| Pagination | input `{limit, cursor}`; output `{items, next, complete}`; `next` is an opaque cursor sealed (AES-GCM) with op, connection, args hash and the service's cursor; replay on another connection or with other args fails with `cursor_invalid`. `complete` is false whenever there is a `next`; a page that is not complete without one says why in `incomplete`, the list of every reason that applies, each once and in this order: `withheld` (the op left items out; `omitted` counts them where a count may be shown), `service_timeout` (the service answered only part of the results: GitHub search's `incomplete_results`), `service_cap` (the service lets no more be read: GitHub search past its 1,000 results). A reason met later is listed beside an earlier one, never dropped: only `["withheld"]` alone means every item the op didn't count in `omitted` is listed, and a page that withheld items and then met a service limit says `["withheld", "service_cap"]` (`kit.Incomplete` in `kit.PageState`, which every page embeds; see [Cut lists](#cut-lists), incomplete pages) |
+| Pagination | input `{limit, cursor}`; output `{items, next, complete}`; `next` is an opaque cursor sealed (AES-GCM) with op, connection, args hash and the service's cursor; replay on another connection or with other args fails with `cursor_invalid`, and so does one of a page that came by the service's API in a call that goes by its MCP server, or the other way round (an operation with both, as when a provider's rule begins between two pages): the refusal says to begin the read again. `complete` is false whenever there is a `next`; a page that is not complete without one says why in `incomplete`, the list of every reason that applies, each once and in this order: `withheld` (the op left items out; `omitted` counts them where a count may be shown), `service_timeout` (the service answered only part of the results: GitHub search's `incomplete_results`), `service_cap` (the service lets no more be read: GitHub search past its 1,000 results). A reason met later is listed beside an earlier one, never dropped: only `["withheld"]` alone means every item the op didn't count in `omitted` is listed, and a page that withheld items and then met a service limit says `["withheld", "service_cap"]` (`kit.Incomplete` in `kit.PageState`, which every page embeds; see [Cut lists](#cut-lists), incomplete pages) |
 | Sealed values | a value of the service that the caller has to give back, but isn't shown, goes out sealed (AES-GCM with a fresh nonce, `kv1.…`, `kit.SealValue`), bound to the connection and the item it is of: `github.file.get`'s and `github.file.put`'s `sha` (the repository and the path) and `gitlab.file.get`'s `blob_id` (the project and the path). Every read gives another one, so it doesn't tell whether a file changed: compare `commit`. `github.file.put` opens the `sha` it is given and sends GitHub the blob sha as its condition; a plain sha, one of another repository or path, or one whose key was retired is `conflict`, before anything is sent, and the caller reads the file again. Commit ids are not sealed |
 | Cut lists | kelso never cuts a list or a text without saying so ([Cut lists](#cut-lists)). A list with a cursor to the rest says it with `complete: false` and `next` (Pagination); every other cut a bound makes (a connection setting such as `max_items`, `max_recipients`, `max_attendees`, `max_body_chars`, or a fixed bound listed with its reason) is named in `truncated` on the object that holds the field: `{"to": 240}`, the field's name and how many the service has, `null` when it doesn't say. A thread read pages from the newest message back |
 | Request cap | one op run sends at most 50 requests of its own (`kit.MaxRequests`; declared reads count apart). The request past it is never sent: a read is refused with `invalid_input` (detail `request_cap`, ask for a smaller `limit`), a write with `unknown_outcome`. An op that sends one request per item (a list, then a read of each) sizes its largest page from the cap so that page always fits (Gmail's message and draft lists: 49); the conformance Ctx enforces the cap, so a suite fails on an op that can exceed it |
@@ -801,7 +810,7 @@ the event description read were lower, and rise to its 200000:
 | `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), the longest text `google.drive.file.text.get` returns (on the same terms) and a file's name, an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts. It saves 8192 characters of a description and 1024 of a title and of a location, and cuts a longer text without saying so (measured in December 2026 with a test account, by the API and by Google's MCP server; counted in UTF-16 units, so most emoji are two). So the typed operations refuse to write a longer one (`invalid_input`), and a read names a text of that length, or one unit less, in `truncated` with `null`: it may be a part. A raw request to Calendar isn't checked for this |
 | `max_recipients` | 100 | the recipients of one message, `to`, `cc` and `bcc` together (send, draft create, update and send), and the addresses a read lists per header (more are named in `truncated`) |
 | `max_attendees` | 200 | the attendees an event write names (create, update, delete) and an event read lists (more are named in `truncated`) |
-| `one_app` (1.25.0) | none | nothing: it states that the connection's one OAuth app is marked for AI agents ([below](#google-reading-by-its-mcp-servers)) |
+| `one_app` (1.26.0) | none | nothing: it states that the connection's one OAuth app is marked for AI agents ([below](#google-reading-by-its-mcp-servers)) |
 
 What 1.10.0 dropped without a setting: the 10 labels of one `google.message.labels.update` and of a list filter
 (Google refuses a label update it won't take, as `invalid_input`; the request size bounds the rest), and the
@@ -842,7 +851,7 @@ first. A name and a text are free text of whoever may edit the file.
 #### Google: reading by its MCP servers
 
 The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
-`google.label.list` (1.23.0), and `google.calendar.list`, `google.calendar.event.list` and `get` (1.24.0) have a second way: the tools
+`google.label.list` (1.24.0), and `google.calendar.list`, `google.calendar.event.list` and `get` (1.25.0) have a second way: the tools
 of Google's MCP servers for Drive, Gmail and Calendar
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
@@ -851,6 +860,9 @@ connection's own sign-in never goes to these servers. **One app is enough if it 
 sign-in too (tried with a test account in December 2026). Whoever sets the connection up states it with `one_app: yes`, and that one
 sign-in then serves the API and the servers. kelso can't find it out by itself, so it never assumes it. Input and output are the same both ways. Google's tools give less than its API in
 places, and the answer says so.
+
+Every tool route declares the fields its projection reads, including optional fields and list elements. A field removed from the
+schema, or a changed type, stops that tool call with `definition_changed` before the tool runs.
 
 Drive:
 
@@ -873,18 +885,22 @@ Mail:
   ([10](10-content-pipeline.md#sensitive-text)).
 - **One message is read in its raw form first while the filter holds sensitive text back,** since only that has the headers. Google
   refuses it for a message with an attachment or a very long text; kelso then reads it without the headers, as a second call.
-  An answer to one of the two calls that is a limit or a failure ends the read. With the filter off there is one call.
+  It knows that refusal by the two values of the tool's `messageFormat` in it, `RAW` and `FULL_CONTENT`. It does the same with a
+  raw form that it can't parse. Any other error, a limit or a failure, ends the read. With the filter off there is one call.
+- **A conversation is read without its drafts.** When Google counts more messages than it gives, `google.thread.get` says so:
+  `total` is Google's count, and no page is `complete` (`service_cap`).
 - **An attachment has no `size`**, and a text of about 1 MB no body: `truncated` names it.
 - **The server's own tools** are closed while the filter holds sensitive text back (`tools: filtered`).
 
 Calendars:
 
 - **There is no `etag`**, no `access` of a listed calendar and no deleted event.
+- **An absent field is unknown.** In particular, omitted `self` or `optional` does not mean another account or required attendance.
 - **A list has the occurrences of a series, never the series** (`occurrences: true`), and at most
   250 events a page.
 - **A list always covers a stated time.** Google's tool covers seven days when it is told no end, and doesn't say so; so kelso
   always names both ends and states them in `range`. Without a `time_max` the list ends a year from now, or from a later `time_min`, and isn't `complete`
-  (`service_cap`), since an endless series has no last occurrence.
+  (`service_cap`), since an endless series has no last occurrence. A start too late for a representable default end is refused before a call; name `time_max` for a bounded range.
 
 **Limits:** each server allows 5,000 calls a day, and a search of mail takes ten of them ([a daily limit](#a-daily-limit)). Google
 doesn't state its limit for each minute; kelso sends at most 30 a minute to each (rate groups `drive_tools`, `gmail_tools`

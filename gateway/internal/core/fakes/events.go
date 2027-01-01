@@ -1261,12 +1261,15 @@ type withheldValue struct {
 }
 
 // Put implements core.WithheldStore.
-func (s *Withheld) Put(_ context.Context, _ *store.Queries, _ core.WorkspaceID, owner core.WithheldOwner, vs []screen.WithheldValue) error {
+func (s *Withheld) Put(_ context.Context, _ *store.Queries, _ core.WorkspaceID, owner core.WithheldOwner, origin core.Origin, vs []screen.WithheldValue) error {
 	if (owner.Session == "") == (owner.Subscription == "") {
 		return kelso.New(problem.Internal, "withheld: a call's session or an event's subscription")
 	}
 	if owner.Connection == "" {
 		return kelso.New(problem.Internal, "withheld: the connection is missing")
+	}
+	if origin.Connection != owner.Connection {
+		return kelso.New(problem.Internal, "withheld: what the values came by is missing")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -18,7 +18,9 @@ import (
 // asked of a message.
 func (e *env) byTool(op kit.AnyOp, input string, unfiltered bool) (any, []string, error) {
 	e.t.Helper()
-	e.b.Tools = fakes.GoogleTools{Env: e.fakes}
+	if e.b.Tools == nil {
+		e.b.Tools = fakes.GoogleTools{Env: e.fakes}
+	}
 	c := e.ctx(op)
 	c.Tools, c.Unfiltered = true, unfiltered
 	out, err := op.Invoke(c, json.RawMessage(input))

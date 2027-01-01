@@ -20,14 +20,14 @@ import (
 
 // rowsOnly are the workspace's tables whose rows stand for nothing outside the database: deleting them is all there is
 // to do.
-var rowsOnly = strings.Fields(`access_bundle_entries access_bundles agent_actor_jtis agent_bundles agent_connections agent_key_codes agents app_consents approval_decisions approval_statements approvals apps
+var rowsOnly = strings.Fields(`access_bundle_entries access_bundles agent_actor_jtis agent_bundles agent_connections agent_ends_told agent_key_codes agents app_consents approval_decisions approval_statements approvals apps
 	audit_cosignatures audit_entries audit_heads audit_outbox_delivered authorization_codes broker_groups
-	broker_join_tokens broker_keysets broker_runs change_set_items change_sets confirm_challenges
-	connection_activity connection_budget_shares connection_members connection_policies content_releases content_session_events
-	device_authorizations devices enrol_codes event_dead_letters event_queue file_handles file_stage_chunks file_stages
+	broker_consents broker_join_tokens broker_keysets broker_runs change_set_items change_sets confirm_challenges
+	connection_activity connection_budget_shares connection_members connection_policies content_releases content_session_events credential_consents
+	destroyed_connections device_authorizations devices enrol_codes event_dead_letters event_queue file_handles file_stage_chunks file_stages
 	gateway_instances idempotency_keys identity_providers invites key_rewrap_jobs mcp_usage notify_settings notify_staged
 	oauth_client_jtis oauth_clients oauth_flows oidc_links owner_offers passkey_enrolments pats policy_active
-	policy_versions read_taints refresh_tokens role_bindings roles services setup_modes subscriptions
+	policy_versions read_taints refresh_tokens role_bindings roles scheduled_left services setup_modes subscriptions
 	taint_reader_sessions token_families token_family_bundles upstream_consumed_tokens upstream_events upstream_keys upstream_requests
 	upstream_sessions users watch_batches watches withheld_items work_sessions workspace_manager write_marks`)
 
@@ -128,7 +128,8 @@ var identityOthers = map[string]string{
 		pool_stores.broker_id pool_stores.sealing_pub pool_stores.follows
 		former_pool_stores.pool_id former_pool_stores.app_id former_pool_stores.state former_pool_stores.broker_id`,
 	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by
-		workspace_removals.log_checkpoint workspace_removals.log_keys workspace_removals.credentials`,
+		workspace_removals.log_checkpoint workspace_removals.log_keys workspace_removals.credentials
+		workspace_removals.unsigned_by workspace_removals.unsigned_why`,
 	"a key's role, which stays for good and names no workspace; a host's id names nothing once its workspace is gone": `key_roles.key_id
 		key_roles.role key_roles.record_id`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,

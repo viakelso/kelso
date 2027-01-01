@@ -168,7 +168,7 @@ client for an AI-powered agent** when you create [the OAuth client](#the-oauth-c
 the connection, tick the setting `one_app`. kelso then uses the one sign-in for Google's API and for its MCP servers. Tick it only if the
 client is marked: kelso can't see that, and Google's servers refuse another one.
 
-A connection that you have already gets it on the broker's host (google 1.25.0 or later; update the connection first). Name its
+A connection that you have already gets it on the broker's host (google 1.26.0 or later; update the connection first). Name its
 other settings too if you changed them, because this replaces them all. Then sign in again: a sign-in from before isn't used for
 the MCP servers.
 
@@ -185,7 +185,7 @@ kelso-broker connection set ID --config one_app=yes
    ticked and the same redirect URI as the first. Leave the first client unmarked: Google asks for a client of its own for each
    kind of use.
 3. On the connection's page, set this client under the app for the MCP servers, then sign in there with the **same account**.
-   Another account is refused (`account_mismatch`). A connection made before google 1.24.0 is updated first (Connector
+   Another account is refused (`account_mismatch`). A connection made before google 1.25.0 is updated first (Connector
    updates, or `kelso connections refresh <connection>`).
 
 Until you have signed in there, calls of Google's MCP servers are refused. Without `one_app`, kelso never uses the first sign-in for them.

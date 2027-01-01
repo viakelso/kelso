@@ -30,7 +30,7 @@ func TestSoleListedMemberLeavingDoesNotWiden(t *testing.T) {
 			carol, _ := e.member("carol", "member")
 			group, brk := e.broker()
 			shared := e.connection(group, brk, "shared", "")
-			if _, err := e.svc.SetMembers(ctx, e.as(e.owner), shared, false, []core.UserID{bob}, nil); err != nil {
+			if _, err := e.svc.SetMembers(ctx, e.as(e.owner), shared, false, []core.UserID{bob}, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			m := team.NewMembership(e.st)
@@ -50,7 +50,7 @@ func TestSoleListedMemberLeavingDoesNotWiden(t *testing.T) {
 				t.Fatalf("members after bob went = %+v %v", got, err)
 			}
 			// Giving it to someone again is a widening, with a step-up.
-			if _, err := e.svc.SetMembers(ctx, e.as(e.owner), shared, false, []core.UserID{carol}, nil); code(err) != problem.StepUpRequired {
+			if _, err := e.svc.SetMembers(ctx, e.as(e.owner), shared, false, []core.UserID{carol}, nil, nil); code(err) != problem.StepUpRequired {
 				t.Fatalf("re-listing without a step-up: %v", err)
 			}
 		})

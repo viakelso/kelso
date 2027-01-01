@@ -5,6 +5,7 @@ import (
 	"errors"
 	"html"
 	"net/mail"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -119,6 +120,20 @@ func (m *toolMessage) payload() *gmailPart {
 // snippetChars is about the length of Gmail's own snippets.
 const snippetChars = 200
 
+// refusesRaw reports whether err is Google's refusal of the raw form, which it gives for a mail with an attachment or a long
+// text. It is a tool error without a code, like a used-up quota. What sets it apart are the values of the tool's own
+// messageFormat in it: the one that was asked for and the one to ask for instead. They are part of the tool's definition, where
+// the words around them may change.
+func refusesRaw(err error) bool {
+	var e *kit.Error
+	return errors.As(err, &e) && e.FromTool && rawFormat.MatchString(e.Message) && fullFormat.MatchString(e.Message)
+}
+
+var (
+	rawFormat  = regexp.MustCompile(`\bRAW\b`)
+	fullFormat = regexp.MustCompile(`\bFULL_CONTENT\b`)
+)
+
 func getMessageByTool(ctx kit.Ctx, in MessageGetIn, limit int, sz summarySizes) (Message, error) {
 	get := func(format string) (*toolMessage, error) {
 		var m toolMessage
@@ -132,20 +147,21 @@ func getMessageByTool(ctx kit.Ctx, in MessageGetIn, limit int, sz summarySizes) 
 	}
 	withBody := in.Fields != kit.FieldsMinimal
 	if kit.HoldsBack(ctx) {
-		// The content filter recognises sign-in mail by its headers too, and only the raw form has them. Google refuses it for a
-		// mail with an attachment or a long text, with an error like any other: that it was the form shows when the next read
-		// works. A limit isn't such an error (rate_limited).
+		// The content filter recognises sign-in mail by its headers too, and only the raw form has them. A second call follows
+		// only when Google refuses that form or gives one that kelso can't parse: a person can read such a mail in Gmail.
 		m, err := get("RAW")
-		if refused := (*kit.Error)(nil); err != nil && (!errors.As(err, &refused) || refused.Class != kit.ErrInvalidInput) {
-			return Message{}, err
-		}
-		if err == nil {
+		switch {
+		case err == nil && m.Raw == "":
+			return Message{}, kit.ErrUpstreamBody
+		case err == nil:
 			if p := m.rawPayload(); p != nil {
 				g := &gmailMessage{ID: m.ID, ThreadID: m.ThreadID, LabelIDs: m.LabelIDs, InternalDate: m.received(), Payload: p}
 				s := summarize(g, sz)
 				s.Snippet, _ = truncateRunes(strings.Join(strings.Fields(bodyText(p).Text), " "), snippetChars) // Google gives none here
 				return messageOf(s, g, withBody, limit), nil
 			}
+		case !refusesRaw(err):
+			return Message{}, err
 		}
 	}
 	format := "MINIMAL"
@@ -341,18 +357,18 @@ func listByTool(ctx kit.Ctx, in MessageListIn) (MailPage, error) {
 
 // --- google.thread.get, google.label.list ---
 
-// threadByTool reads a conversation; the tool leaves drafts out.
-func threadByTool(ctx kit.Ctx, id string, sz summarySizes) (threadID string, msgs []threadMessage, err error) {
+// threadByTool reads a conversation; the tool leaves drafts out. count is the tool's own.
+func threadByTool(ctx kit.Ctx, id string, sz summarySizes) (threadID string, msgs []threadMessage, count int, err error) {
 	var t toolThread
 	if err := kit.CallTool(ctx, toolGetThread, map[string]any{"threadId": id, "messageFormat": "MINIMAL"}, &t); err != nil {
-		return "", nil, err
+		return "", nil, 0, err
 	}
 	for i := range t.Messages {
 		m := &t.Messages[i]
 		m.ThreadID = t.ID
 		msgs = append(msgs, threadMessage{key: m.key(), MessageSummary: m.summary(sz)})
 	}
-	return t.ID, msgs, nil
+	return t.ID, msgs, t.Count, nil
 }
 
 type toolLabels struct {

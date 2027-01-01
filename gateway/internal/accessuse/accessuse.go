@@ -33,8 +33,8 @@ var Routes = kinds(map[Kind][]string{
 		GetDiscovery GetAuthorizationServerMetadata GetProtectedResourceMetadata OauthDeviceAuthorization OauthToken
 		OauthAuthorize OauthRevoke OauthJWKS OauthCallback EnrolOptions EnrolComplete SignInOptions SignIn SignOut
 		StepUpOptions GetStepUp GetStepUpHandOff CompleteStepUpHandOff DenyStepUpHandOff GetConnectionConfirmation
-		ListCLIDownloads BindAgentKey GetMe ListPasskeys AddPasskeyOptions ListSignedInDevices GetNotificationSettings
-		GetDeviceAuthorization StartRemoteSignIn DescribeAuthorization ListTokenFamilies ListAgents GetSession
+		ListCLIDownloads BindAgentKey GetMe ListPasskeys AddPasskeyOptions ListSignedInDevices GetAgentLimits GetNotificationSettings
+		GetDeviceAuthorization StartRemoteSignIn DescribeAuthorization ListTokenFamilies ListAgents ListWorkspaceAgents PreviewAgentRules GetSession
 		GetCatalog ListConnectors ListConnections GetConnection RequestContentRelease CheckApprovalReturn
 		ListPolicyVersions CheckPolicy DraftPolicyRule PolicyCoverage GetActivePolicy GetPolicyVersion GetPermissions
 		PreviewPermissions ListChangeSets GetChangeSet GetSetupMode ExplainPolicy TestPolicy
@@ -62,7 +62,8 @@ var Routes = kinds(map[Kind][]string{
 		KeepAccessUntilEnded KeepAccessWhileUsed RemoveChosenEnd StateDeviceWithoutAgent WithdrawDeviceWithoutAgent
 		SeeEndedAccess PutNotificationSettings
 		DeleteNotificationSettings StageNotificationDestination TestNotification DecideDeviceAuthorization
-		DecideAuthorization CreateAgent CreateAgentLogin ResetAgentKey DeleteAgent CreateSession DecideApproval DecideApprovalBatch
+		DecideAuthorization CreateAgent CreateAgentLogin PutAgentLimits ResetAgentKey DeleteAgent CreateWorkspaceAgent SetWorkspaceAgentConnections
+		ResetWorkspaceAgentKey EndWorkspaceAgent CreateSession DecideApproval DecideApprovalBatch
 		DecideApprovalByClient CancelApproval CreatePolicyVersion ActivatePolicyVersion PutPermissions
 		ProposeChangeSet ConfirmChangeSet DenyChangeSet NarrowChangeSet UndoChangeSet OpenSetupMode ExtendSetupMode
 		EndSetupMode CreateConnection AdoptConnection RenameConnection RefreshConnection CheckConnection

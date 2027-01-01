@@ -219,7 +219,7 @@ func (f maskingFilter) FilterResponse(ctx context.Context, conn screen.Connectio
 // subscriber gets no args, no actor and so no self or via.
 func TestIntakeAttributionFollowsScreening(t *testing.T) {
 	w, log := attributedWorld(t)
-	pl, err := pipeline.New(pipeline.Config{Catalog: w.cat, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: w.cat, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
 		Approvals: &fakes.ApprovalService{}, Audit: w.audit, Tx: w.st.WithWorkspace, Clock: w.clock,
 		Filter: maskingFilter{ContentFilter: filter.New(), masks: map[string]string{"app_maskid": "id", "app_maskactor": "author"}}})
 	if err != nil {

@@ -2,6 +2,7 @@ package approvals
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"viakelso.com/kelso/gateway/internal/core"
@@ -26,6 +27,23 @@ func TestSealedInputKeepsTheActor(t *testing.T) {
 		}
 		if got := in.descriptor().Connection; got.AccountKind != c.AccountKind || got.AsPerson != c.AsPerson {
 			t.Fatalf("%+v: restored %+v", c, got)
+		}
+	}
+}
+
+// What is approved keeps the slots that its call can use, through the real sealing.
+func TestSealedInputKeepsTheSlots(t *testing.T) {
+	for _, slots := range [][]string{nil, {"mcp", "default"}} {
+		b, err := json.Marshal(newSealedInput(json.RawMessage(`{}`), core.Descriptor{Slots: slots}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in sealedInput
+		if err := json.Unmarshal(b, &in); err != nil {
+			t.Fatal(err)
+		}
+		if got := in.descriptor().Slots; !slices.Equal(got, slots) {
+			t.Errorf("%v: restored %v", slots, got)
 		}
 	}
 }

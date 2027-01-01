@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keeper"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/team"
 )
 
@@ -118,5 +121,42 @@ func TestLeavingWithASilentBroker(t *testing.T) {
 	}
 	if took := time.Since(start); took > keeper.FollowUpTime || !slices.Equal(left.Told, []core.ConnectionID{con}) || left.Drafts.Ended != 1 || e.status(bob) != core.UserLeft {
 		t.Fatalf("after %s: told %v, drafts %+v", took, left.Told, left.Drafts)
+	}
+}
+
+// For a managing app the credentials are ordered destroyed in the transaction that removes the user. Without the order they stay, and
+// whoever a person removes has nothing ordered: their broker's host destroys it.
+func TestRemovalForAnAppOrdersTheDestruction(t *testing.T) {
+	var ordered []string
+	var full error
+	e := newEnv(t, func(c *team.Config) {
+		c.Destroy = func(_ context.Context, _ *store.Queries, _ core.WorkspaceID, cons []store.Connection) error {
+			for _, c := range cons {
+				ordered = append(ordered, c.ID)
+			}
+			return full
+		}
+	})
+	by := core.ManagingCaller{App: "app_desk", Kid: "m1"}
+	u, _, err := e.svc.AddExternal(stepped(), e.wsp, by, "u-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, brk := e.broker()
+	con := e.connection(group, brk, "personal", u.ID)
+	full = kelso.New(problem.Conflict, "full")
+	if _, err := e.svc.RemoveExternal(stepped(), e.wsp, by, u); kelso.CodeOf(err) != problem.Conflict || e.connStatus(con) != "active" {
+		t.Errorf("without a place for the order: %v, the connection is %s", err, e.connStatus(con))
+	}
+	full, ordered = nil, nil
+	if got, err := e.svc.RemoveExternal(stepped(), e.wsp, by, u); err != nil || got.Removed == nil || !slices.Equal(ordered, []string{string(con)}) {
+		t.Errorf("%+v %v, ordered %v", got, err, ordered)
+	}
+	admin, _ := e.member("ada", "admin")
+	bob, _ := e.member("bob", "member")
+	e.connection(group, brk, "personal", bob)
+	ordered = nil
+	if _, err := e.svc.RemoveUser(stepped(), e.as(admin), bob); err != nil || len(ordered) != 0 {
+		t.Errorf("removed by a person: %v, ordered %v", err, ordered)
 	}
 }

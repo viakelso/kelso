@@ -25,8 +25,7 @@ func (s *Service) AddExternal(ctx context.Context, wsp core.WorkspaceID, by core
 			if err != nil {
 				return err
 			}
-			f := appFields(by)
-			f["user"], f["roles"], f["managed"] = string(id), []string{store.RoleMember}, true
+			f := by.Fields(map[string]any{"user": string(id), "roles": []string{store.RoleMember}, "managed": true})
 			if err := s.audit(ctx, q, core.Principal{Workspace: wsp}, core.AuditAdmin, audit.EventUserJoined, f); err != nil {
 				return err
 			}
@@ -75,9 +74,4 @@ func (s *Service) RemoveExternal(ctx context.Context, wsp core.WorkspaceID, by c
 func externalUser(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, external string) (core.ExternalUser, error) {
 	u, err := q.TeamExternalUser(ctx, string(wsp), external)
 	return core.ExternalUser{ID: core.UserID(u.ID), ExternalID: external, Created: u.CreatedAt, Disabled: u.Status == core.UserDisabled, Removed: u.LeftAt}, err
-}
-
-// appFields name the managing app and its key in an entry, as package managed does in the home workspace's log.
-func appFields(by core.ManagingCaller) map[string]any {
-	return map[string]any{"app": string(by.App), "via": "app", "with_kid": by.Kid}
 }

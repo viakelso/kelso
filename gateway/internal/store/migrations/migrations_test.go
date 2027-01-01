@@ -179,10 +179,12 @@ var dmlUnderRLS = map[string]string{
 	"0001_init.sql":                      "the one DELETE is in a trigger function, which runs as kelso_app with the workspace set",
 	"0020_workspace_removal.sql": "every change is in a function that runs later, as the owner; those of the workspace's tables refuse " +
 		"unless kelso.workspace is the workspace they were given, and the identity schema has no row-level security",
-	"0040_removal_from_the_catalog.sql": "as 0020: the one DELETE is in a function that runs later",
-	"0045_workspace_removal_job.sql":    "as 0020: every change is in a function that runs later",
-	"0067_sealed_log_content.sql":       "as 0020: the one UPDATE is in a function that runs later",
-	"0074_removal_credentials.sql":      "as 0020: every change is in a function that runs later, on the identity side",
+	"0040_removal_from_the_catalog.sql":       "as 0020: the one DELETE is in a function that runs later",
+	"0045_workspace_removal_job.sql":          "as 0020: every change is in a function that runs later",
+	"0067_sealed_log_content.sql":             "as 0020: the one UPDATE is in a function that runs later",
+	"0074_removal_credentials.sql":            "as 0020: every change is in a function that runs later, on the identity side",
+	"0079_browser_hosts_profiles_deleted.sql": "as 0074",
+	"0086_workspace_removal_unsigned.sql":     "as 0020: every change is in a function that runs later",
 }
 
 // A migration runs as the owner, under forced row-level security, with no workspace set, so a statement that reads or

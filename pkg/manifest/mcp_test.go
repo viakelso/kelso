@@ -280,6 +280,13 @@ func TestOneClientStated(t *testing.T) {
 			if want := map[bool]string{true: "default", false: "mcp"}[c.want]; s.SlotFor(c.config) != want {
 				t.Errorf("%v: %s takes slot %s", c.config, s.ID, s.SlotFor(c.config))
 			}
+			wantSlots := []string{"mcp"}
+			if c.want {
+				wantSlots = []string{"default"}
+			}
+			if got := m.SlotsOf(s, c.config); !slices.Equal(got, wantSlots) {
+				t.Errorf("%v: %s can use %v, want %v", c.config, s.ID, got, wantSlots)
+			}
 			u, _ := netguard.ParseURL(s.URL)
 			if c.want && !brokerlocal.InFence(def, u) {
 				def = append(slices.Clone(def), brokerlocal.FenceEntryOf(u))

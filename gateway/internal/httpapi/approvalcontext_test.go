@@ -13,7 +13,7 @@ import (
 func TestApprovalContextTaint(t *testing.T) {
 	w := newWorld(t)
 	p := w.principal()
-	a, err := w.approvals.Hold(context.Background(), core.HoldRequest{Descriptor: core.Descriptor{Workspace: w.wsp,
+	a, err := w.approvals.Hold(context.Background(), core.HoldRequest{Origin: core.OfNoService(), Descriptor: core.Descriptor{Workspace: w.wsp,
 		Principal: p, Op: &core.OpRef{ID: "github.issue.close", Version: 1, Kind: "write"},
 		Session: core.SessionRef{ID: "ses_x", Taint: core.TaintHigh, ConfMax: "private"}}})
 	if err != nil {

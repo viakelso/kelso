@@ -42,7 +42,7 @@ func (r returns) ReturnToApp(_ context.Context, p core.Principal, app core.AppID
 func TestCheckApprovalReturn(t *testing.T) {
 	w := newWorld(t, func(c *httpapi.Config) { c.ReturnTo = returns{ok: "https://board.test/items/7"} })
 	p := w.principal()
-	a, err := w.approvals.Hold(context.Background(), core.HoldRequest{Descriptor: core.Descriptor{Workspace: w.wsp,
+	a, err := w.approvals.Hold(context.Background(), core.HoldRequest{Origin: core.OfNoService(), Descriptor: core.Descriptor{Workspace: w.wsp,
 		Principal: p, Op: &core.OpRef{ID: "github.issue.close", Version: 1, Kind: "write"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestCheckApprovalReturn(t *testing.T) {
 	}
 
 	bare := newWorld(t)
-	b, err := bare.approvals.Hold(context.Background(), core.HoldRequest{Descriptor: core.Descriptor{Workspace: bare.wsp,
+	b, err := bare.approvals.Hold(context.Background(), core.HoldRequest{Origin: core.OfNoService(), Descriptor: core.Descriptor{Workspace: bare.wsp,
 		Principal: bare.principal(), Op: &core.OpRef{ID: "github.issue.close", Version: 1, Kind: "write"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestCheckApprovalReturnOthers(t *testing.T) {
 		c.Approvals = ownApprovals{c.Approvals.(approvals)}
 	})
 	owner := w.principal()
-	a, err := w.approvals.Hold(context.Background(), core.HoldRequest{Descriptor: core.Descriptor{Workspace: w.wsp,
+	a, err := w.approvals.Hold(context.Background(), core.HoldRequest{Origin: core.OfNoService(), Descriptor: core.Descriptor{Workspace: w.wsp,
 		Principal: owner, Op: &core.OpRef{ID: "github.issue.close", Version: 1, Kind: "write"}}})
 	if err != nil {
 		t.Fatal(err)

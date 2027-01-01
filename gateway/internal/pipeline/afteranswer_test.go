@@ -40,7 +40,7 @@ func allowAll(core.Descriptor, core.DecisionContext) core.Decision {
 // with is the world's pipeline with its configuration altered.
 func (w *world) with(alter func(*pipeline.Config)) *pipeline.Pipeline {
 	w.t.Helper()
-	cfg := pipeline.Config{Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy, Approvals: w.approvals,
+	cfg := pipeline.Config{Consents: fakes.NoConsents, Catalog: w.cat, Runtime: w.rt, Planner: w.rt, Policy: w.policy, Approvals: w.approvals,
 		Filter: w.filter, FieldMaps: w.cat, Audit: w.audit, Results: w.results,
 		Tx: func(_ context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }}
 	alter(&cfg)

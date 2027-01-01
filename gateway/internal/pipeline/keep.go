@@ -99,7 +99,7 @@ type RenewResult struct {
 // an op that renews through itself (keep.renew) runs here.
 func (p *Pipeline) Renew(ctx context.Context, rn Renewal) (RenewResult, error) {
 	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: rn.Principal, input: rn.Input, renewal: &rn}
-	ctx = core.WithRenewal(core.WithCall(ctx, r.call))
+	ctx = core.WithRenewal(r.with(ctx))
 	if err := r.renew1to5(ctx, rn); err != nil {
 		return RenewResult{}, r.refuse(ctx, err)
 	}
@@ -114,7 +114,7 @@ func (p *Pipeline) Renew(ctx context.Context, rn Renewal) (RenewResult, error) {
 // stays at the service, and its record until the keeper has told somebody.
 func (p *Pipeline) End(ctx context.Context, rn Renewal) (RenewResult, error) {
 	r := &run{p: p, call: core.CallID(ids.New(ids.PrefixCall)), pr: rn.Principal, input: rn.Input, renewal: &rn, ending: true}
-	ctx = core.WithEnding(core.WithCall(ctx, r.call))
+	ctx = core.WithEnding(r.with(ctx))
 	if err := r.renew1to5(ctx, rn); err != nil {
 		return RenewResult{}, r.refuse(ctx, err)
 	}

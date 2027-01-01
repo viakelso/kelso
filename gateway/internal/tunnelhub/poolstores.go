@@ -255,7 +255,32 @@ func known(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (store.S
 	return rows[0], l, err
 }
 
-// reported takes over what the store says of itself, all of it or nothing, and returns what is known then. That is no order: a
+// wordFor is what a store hears before it is used: what is known, without the orders that wait for what kelso still has to end at a
+// service with the credential (KeptHoldsStop). The store would destroy it first. They go over its tunnel once that is done. An order that was
+// confirmed before never waits: the store may have come back from a backup. waiting are the connections of those left out.
+func wordFor(ctx context.Context, q *store.Queries, wsp core.WorkspaceID) (st store.StoreStanding, l poolwire.List, waiting []string, err error) {
+	st, l, err = known(ctx, q, wsp)
+	if err != nil || len(l.Retired) == 0 {
+		return st, l, nil, err
+	}
+	if waiting, err = q.KeptHolding(ctx, string(wsp)); err != nil || len(waiting) == 0 {
+		return st, l, nil, err
+	}
+	orders, err := q.CredentialOrders(ctx, string(wsp))
+	if err != nil {
+		return st, l, nil, err
+	}
+	confirmed := map[[2]string]bool{}
+	for _, o := range orders {
+		confirmed[[2]string{o.ConnectionID, o.Slot}] = o.ConfirmedAt != nil
+	}
+	l.Retired = slices.DeleteFunc(l.Retired, func(r poolwire.Retirement) bool {
+		return slices.Contains(waiting, r.Connection) && !confirmed[[2]string{r.Connection, r.Slot}]
+	})
+	return st, l, waiting, nil
+}
+
+// reported takes over what the store says of itself, all of it or nothing, and returns what it has to hear then. That is no order: a
 // slot counts as retired up to the number before the credential that it holds. But what was ordered destroyed before may be there
 // under a number that the gateway didn't know, because the gateway came back from a backup or the pool's host set the credential.
 func (h *Hub) reported(ctx context.Context, wsp core.WorkspaceID, l poolwire.List) (out poolwire.List, err error) {
@@ -267,7 +292,7 @@ func (h *Hub) reported(ctx context.Context, wsp core.WorkspaceID, l poolwire.Lis
 			WorkspaceID: string(wsp), OpenSince: h.openSince()}); err != nil {
 			return err
 		}
-		_, out, err = known(ctx, q, wsp)
+		_, out, _, err = wordFor(ctx, q, wsp)
 		return err
 	})
 	return out, err
@@ -578,7 +603,7 @@ func (l *poolLink) stands(ctx context.Context, ref *brokerv1.StoreRef, list pool
 	if err != nil || st == nil {
 		return err
 	}
-	word, err := l.h.reported(ctx, core.WorkspaceID(ref.GetWorkspace()), list)
+	now, err := l.h.reported(ctx, core.WorkspaceID(ref.GetWorkspace()), list)
 	if errors.Is(err, poolwire.ErrTooMuch) || errors.Is(err, poolwire.ErrInvalid) {
 		l.refuse(ref, listRefusal(err))
 		return nil
@@ -586,7 +611,7 @@ func (l *poolLink) stands(ctx context.Context, ref *brokerv1.StoreRef, list pool
 	if err != nil {
 		return err
 	}
-	l.sendWord(ref, word)
+	l.sendWord(ref, now)
 	return nil
 }
 
@@ -601,13 +626,13 @@ func (l *poolLink) caughtUp(ctx context.Context, ref *brokerv1.StoreRef, digest 
 		return nil
 	}
 	var permit []byte
-	var word poolwire.List
+	var now poolwire.List
 	err = l.h.cfg.Tx(ctx, core.WorkspaceID(ref.GetWorkspace()), func(q *store.Queries) error {
-		row, list, err := known(ctx, q, core.WorkspaceID(ref.GetWorkspace()))
+		row, list, waiting, err := wordFor(ctx, q, core.WorkspaceID(ref.GetWorkspace()))
 		if err != nil {
 			return err
 		}
-		if word = list; !bytes.Equal(word.Digest(), digest) {
+		if now = list; !bytes.Equal(now.Digest(), digest) {
 			return nil
 		}
 		if row.Epoch != nil && *row.Epoch == l.epoch {
@@ -621,7 +646,11 @@ func (l *poolLink) caughtUp(ctx context.Context, ref *brokerv1.StoreRef, digest 
 				return errPermitStale
 			}
 		}
-		return q.CredentialOrdersConfirm(ctx, l.epoch, l.h.cfg.Clock.Now(), ref.GetWorkspace(), l.h.openSince())
+		if err := q.CredentialOrdersConfirm(ctx, store.CredentialOrdersConfirmParams{Epoch: l.epoch, Now: l.h.cfg.Clock.Now(), WorkspaceID: ref.GetWorkspace(),
+			Waiting: waiting, OpenSince: l.h.openSince()}); err != nil {
+			return err
+		}
+		return q.ConnectionsDestroyed(ctx, l.h.cfg.Clock.Now(), ref.GetWorkspace(), "", l.epoch)
 	})
 	switch {
 	case errors.Is(err, errPermitStale):
@@ -630,7 +659,7 @@ func (l *poolLink) caughtUp(ctx context.Context, ref *brokerv1.StoreRef, digest 
 	case err != nil:
 		return err
 	case permit == nil:
-		l.sendWord(ref, word)
+		l.sendWord(ref, now)
 		return nil
 	}
 	l.send(&brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Permit{Permit: &brokerv1.StorePermit{Store: ref, Permit: permit}}})

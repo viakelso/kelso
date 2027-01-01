@@ -50,12 +50,12 @@ type PendingSource interface {
 	PendingFor(ctx context.Context, wsp core.WorkspaceID, u core.UserID, roles []string) ([]approvals.Pending, error)
 }
 
-// Accesses are the accesses that a person gave, for telling them before one ends. *tokens.Service implements it.
+// Accesses are the accesses that a person gave or, as an owner or admin, looks after, for telling them before one ends. *tokens.Service implements it.
 type Accesses interface {
 	// NearEnds lists those whose end is near, the nearest first, and which of the ends the person was told of.
 	NearEnds(ctx context.Context, wsp core.WorkspaceID, u core.UserID) ([]core.NearEnd, error)
 	// ToldEnds records that the person was told of these ends.
-	ToldEnds(ctx context.Context, wsp core.WorkspaceID, ends []core.NearEnd) error
+	ToldEnds(ctx context.Context, wsp core.WorkspaceID, u core.UserID, ends []core.NearEnd) error
 }
 
 // Config wires a Service.

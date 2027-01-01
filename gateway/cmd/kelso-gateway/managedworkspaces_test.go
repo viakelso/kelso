@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -596,5 +597,102 @@ func TestManagedWorkspaceUsers(t *testing.T) {
 			AND entry || convert_from(content, 'UTF8')::jsonb @> jsonb_build_object('user', $3::text, 'app', $4::text, 'with_kid', 'm1')`, wsp, event, u.ID, app); n != 1 {
 			t.Errorf("%s: %d entries of the app's key in the workspace's log", event, n)
 		}
+	}
+}
+
+// An app lists the accounts its users connected and disconnects one: every use ends, and the order to destroy the credential is
+// recorded with that, though the pool is away. Removing the user does the same with the rest. Another app finds none of it.
+func TestManagedWorkspaceConnections(t *testing.T) {
+	days := 30
+	home, other, _ := newSides(t, func(f *serveFlags) { f.backupDays = &days })
+	p, foreign, fix := newProduct(t, home), newProduct(t, home), team.New(t, home.db)
+	doc, err := contract.LoadContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsp, tok := string(other.cfg.Workspace), p.token("m1")
+	storetest.Manage(t, home.db, wsp, string(p.app.ID))
+	path := "/v1/managed-workspaces/" + wsp + "/connections"
+	fix.Exec(`INSERT INTO broker_groups (workspace_id, id, name) VALUES ($1, 'bgr_a', 'a')`, wsp)
+	fix.Exec(`INSERT INTO brokers (workspace_id, id, group_id, identity_pub, sealing_pub, sealing_pub_sig, status, sas, join_token_id)
+		VALUES ($1, 'brk_a', 'bgr_a', '\x01', '\x02', '\x03', 'active', 's', 'enr_a')`, wsp)
+	fix.Exec(`INSERT INTO store_standings (workspace_id, broker_id, ordinary) VALUES ($1, 'brk_a', false)`, wsp)
+	cons := []string{team.NewID("con_"), team.NewID("con_")}
+	slices.Sort(cons)
+	for i, c := range cons { // Google's has a slot for an OAuth app of its own beside the accounts' slots
+		fix.Exec(`INSERT INTO connections (workspace_id, id, label, connector, connector_major, broker_group_id, broker_id, status, origin)
+			VALUES ($1, $2, $2, $3, 1, 'bgr_a', 'brk_a', 'active', 'tunnel')`, wsp, c, []string{"github", "google"}[i])
+		storetest.ConnectFor(t, home.db, wsp, c, "u:1", "acct-"+c)
+	}
+	type connection struct{ ID, User, State, Health string }
+	list := func(query string, want ...connection) (next string) {
+		t.Helper()
+		var page struct {
+			Items    []connection
+			Next     string
+			Complete bool
+		}
+		a := p.send(tok, http.MethodGet, path+query, "")
+		if err := json.Unmarshal(a.body, &page); err != nil || a.code != http.StatusOK || page.Complete != (page.Next == "") {
+			t.Fatalf("list%s: %d %s", query, a.code, a.body)
+		}
+		for i := range page.Items {
+			page.Items[i].Health = ""
+		}
+		if !slices.Equal(page.Items, want) {
+			t.Errorf("list%s: %+v, want %+v", query, page.Items, want)
+		}
+		return page.Next
+	}
+	first, second := connection{ID: cons[0], User: "u:1", State: "active"}, connection{ID: cons[1], User: "u:1", State: "active"}
+	list("?cursor="+list("?limit=1", first), second)
+	list("?user=u:2")
+	for _, q := range []string{"?user=", "?cursor=x"} {
+		p.send(tok, http.MethodGet, path+q, "").is(t, q, http.StatusBadRequest, "invalid_input")
+	}
+	end := func(con string) answer { return p.send(tok, http.MethodDelete, path+"/"+con, "") }
+	p.send(tok, http.MethodDelete, path+"/"+cons[0]+"?wait=long", "").is(t, "another wait", http.StatusBadRequest, "invalid_input")
+	for what, a := range map[string]answer{"workspace_unknown": foreign.send(foreign.token("m1"), http.MethodDelete, path+"/"+cons[0], ""), "not_found": end(team.NewID("con_"))} {
+		a.is(t, what, http.StatusNotFound, what)
+		if err := doc.Managed("refusal", a.body); err != nil {
+			t.Errorf("%s: %v: %s", what, err, a.body)
+		}
+	}
+	list("", first, second)
+	orders := func(con string) int {
+		return fix.Count(`SELECT count(*) FROM credential_orders WHERE workspace_id = $1 AND connection_id = $2 AND ordered > 0`, wsp, con)
+	}
+	if a := end(cons[0]); a.code != http.StatusAccepted || !strings.Contains(string(a.body), `"state":"destruction_pending"`) ||
+		!strings.Contains(string(a.body), `"provider_revocation":"not_attempted"`) || orders(cons[0]) == 0 || orders(cons[1]) != 0 {
+		t.Errorf("disconnected: %d %s, %d orders", a.code, a.body, orders(cons[0]))
+	}
+	first.State = "destruction_pending"
+	list("", first, second)
+	fix.Exec(`INSERT INTO scheduled_left (workspace_id, connection_id, acts_at) SELECT $1, $2, CASE WHEN n > 1 THEN timestamptz '2027-03-01Z' + n * interval '1 minute' END
+		FROM generate_series(1, 102) n`, wsp, cons[0])
+	p.send(tok, http.MethodDelete, "/v1/managed-workspaces/"+wsp+"/users/u:1", "").is(t, "remove the user", http.StatusOK, "")
+	second.State = "destruction_pending"
+	list("?user=u:1", first, second)
+	if orders(cons[1]) == 0 {
+		t.Error("no order for the removed user's connection")
+	}
+	var page struct {
+		Items []struct {
+			Left *struct {
+				Count int
+				Items []map[string]string
+			} `json:"scheduled_left"`
+		}
+	}
+	a := p.send(tok, http.MethodGet, path, "") // a removed user's too
+	if err := json.Unmarshal(a.body, &page); err != nil || len(page.Items) != 2 || page.Items[0].Left == nil || page.Items[1].Left != nil {
+		t.Fatalf("what is left at the service: %v %s", err, a.body)
+	}
+	if l := page.Items[0].Left; l.Count != 102 || len(l.Items) != 100 || !maps.Equal(l.Items[0], map[string]string{"connection": cons[0], "acts_at": "2027-03-01T00:02:00Z"}) {
+		t.Errorf("%d left, %d named, first %v", l.Count, len(l.Items), l.Items[0])
+	}
+	if n := fix.Count(`SELECT count(*) FROM audit_entries WHERE workspace_id = $1 AND entry->>'event' = 'connection.removed'
+		AND entry || convert_from(content, 'UTF8')::jsonb @> jsonb_build_object('connection', $2::text, 'app', $3::text, 'with_kid', 'm1')`, wsp, cons[0], string(p.app.ID)); n != 1 {
+		t.Errorf("%d entries of the app's key for the disconnection", n)
 	}
 }

@@ -57,6 +57,8 @@ const HOST_COMMANDS = [
   "kelso-gateway admin managing-apps", // add (its key file is root's), list, show, stop and start one from the host
   "kelso-gateway admin managed-workspaces", // listed: the managing app has none
   "kelso-gateway admin broker-pools", // a token, listed and taken back; a pool that never joined isn't approved
+  "kelso-gateway admin browser-gone", // the listing: no browser or worker holds a deletion up
+  "kelso-gateway admin audit-pin", // the log can be signed: nothing to decide, so an adoption is refused
   "kelso-gateway admin audit-outbox", // the runbook's listing: every identity-side entry so far is in its log
   "kelso-gateway admin unreachable-accounts", // none: the only account is the owner's
   "kelso-gateway admin audit-export", // the log for offline verification, to standard output: entries and checkpoints
@@ -603,6 +605,13 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect((await asRoot("kelso-gateway version")).trim()).toBe(current);
       // The audit outbox runbook's listing (16 Operations): the enrolments and sign-ins so far all reached the log.
       expect((await asRootJSON<{ entries: unknown[] }>("kelso-gateway admin audit-outbox --json")).entries).toEqual([]);
+      // No browser runs at a provider and no worker has profiles (38 Ending).
+      expect(await asRoot("kelso-gateway admin browser-gone")).toContain("No browser of this workspace runs");
+      // The log is as the gateway signed it, so there is nothing to adopt (11 Deletion and crypto-shredding).
+      expect(await asRoot("kelso-gateway admin audit-pin")).toContain("nothing to decide");
+      const adopted = await asRootResult("kelso-gateway admin audit-pin --adopt --by operator");
+      expect(adopted.code).not.toBe(0);
+      expect(adopted.out).toContain("nothing to decide");
       // No account is a candidate for removal (29 Accounts nobody can reach): the owner is a member.
       expect(await asRootJSON<unknown>("kelso-gateway admin unreachable-accounts --json")).toEqual({ accounts: [], total: 0 });
       // The audit export for offline verification (12 Export): JSON lines, the last one a checkpoint once one is signed.

@@ -7,15 +7,16 @@
 #
 # Changelog (upgrade brokers first, then gateways, unless a line says otherwise; an existing connection gains new
 # slots and fence entries with `kelso connections refresh`)
-#   1.25.0 The setting one_app: whoever sets a connection up can state that its one OAuth app is marked for AI agents. Google's MCP
+#   1.26.0 The setting one_app: whoever sets a connection up can state that its one OAuth app is marked for AI agents. Google's MCP
 #          servers then take the connection's own sign-in. Without the statement they need the second app, as before.
-#   1.24.0 Reading calendars by the tools of Google's Calendar MCP server too, with the same second app and sign-in. Nothing takes
+#   1.25.0 Reading calendars by the tools of Google's Calendar MCP server too, with the same second app and sign-in. Nothing takes
 #          that way yet. A listed calendar has no access where Google doesn't say it, and a list of events made that way says which
 #          time it covers (range) and that it holds the occurrences of a series.
-#   1.23.0 Reading mail, conversations and labels by the tools of Google's Gmail MCP server too, with the OAuth app and the
+#   1.24.0 Reading mail, conversations and labels by the tools of Google's Gmail MCP server too, with the OAuth app and the
 #          sign-in of the Drive server (slots mcp_app and mcp). Nothing takes that way yet. Message summaries and google.message.get say with
 #          headers_missing whether the mail's headers were read; a listed attachment has no size where Google doesn't say it.
 #          An existing connection gains the fence entry with a refresh.
+#   1.23.0 google.message.labels.update, .trash and .untrash say that they answer with the message's labels (09 answers_with).
 #   1.22.0 Drive: google.drive.file.search and get find files and give their details, and google.drive.file.text.get reads the text
 #          of a document, by the API or by the tools of Google's Drive MCP server, with an OAuth app and a sign-in of its own
 #          (slots mcp_app and mcp). Nothing takes the tools yet. Raw requests on their paths count as these operations. An existing
@@ -70,7 +71,7 @@
 # it. The account is Google's stable id from OIDC userinfo, which needs the openid and email scopes; its address,
 # lower-cased, is what rules and the ops name it by (06 Identity probe).
 id: google
-version: 1.25.0
+version: 1.26.0
 contract: 1
 title: "Google (Gmail, Calendar and Drive)"
 auth:
@@ -405,7 +406,7 @@ ops:
       - { method: GET, path: "/users/me/messages/{id}", rate_cost: 10 }
       - tool:
           name: gmail/search_threads
-          returns: { "threads[*].messages[*].id": string, "threads[*].messages[*].sender": string, "threads[*].messages[*].toRecipients": array, "threads[*].messages[*].date": string, "threads[*].messages[*].labelIds": array, "threads[*].messages[*].subject": string, "threads[*].messages[*].snippet": string, "threads[*].id": string, "threads[*].messageCount": integer, nextPageToken: string }
+          returns: { "threads[*].messages[*].id": string, "threads[*].messages[*].sender": string, "threads[*].messages[*].toRecipients[*]": string, "threads[*].messages[*].ccRecipients[*]": string, "threads[*].messages[*].addressDisplayNames[*].displayName": string, "threads[*].messages[*].addressDisplayNames[*].emailAddress": string, "threads[*].messages[*].date": string, "threads[*].messages[*].internalDate": string, "threads[*].messages[*].labelIds[*]": string, "threads[*].messages[*].subject": string, "threads[*].messages[*].snippet": string, "threads[*].id": string, "threads[*].messageCount": integer, "nextPageToken": string, "omittedContent.omittedReasonCounts[*].omittedCount": integer }
           hints: { readOnlyHint: true }
         rate_group: gmail_tools
         rate_cost: 1
@@ -469,7 +470,7 @@ ops:
       - { method: GET, path: "/users/me/messages/{id}", rate_cost: 10 }
       - tool:
           name: gmail/search_threads
-          returns: { "threads[*].messages[*].id": string, "threads[*].messages[*].sender": string, "threads[*].messages[*].toRecipients": array, "threads[*].messages[*].date": string, "threads[*].messages[*].labelIds": array, "threads[*].messages[*].subject": string, "threads[*].messages[*].snippet": string, "threads[*].id": string, "threads[*].messageCount": integer, nextPageToken: string }
+          returns: { "threads[*].messages[*].id": string, "threads[*].messages[*].sender": string, "threads[*].messages[*].toRecipients[*]": string, "threads[*].messages[*].ccRecipients[*]": string, "threads[*].messages[*].addressDisplayNames[*].displayName": string, "threads[*].messages[*].addressDisplayNames[*].emailAddress": string, "threads[*].messages[*].date": string, "threads[*].messages[*].internalDate": string, "threads[*].messages[*].labelIds[*]": string, "threads[*].messages[*].subject": string, "threads[*].messages[*].snippet": string, "threads[*].id": string, "threads[*].messageCount": integer, "nextPageToken": string, "omittedContent.omittedReasonCounts[*].omittedCount": integer }
           hints: { readOnlyHint: true }
         rate_group: gmail_tools
         rate_cost: 1
@@ -489,7 +490,7 @@ ops:
       - { method: GET, path: "/users/me/messages/{id}" }
       - tool:
           name: gmail/get_message
-          returns: { "id": string, "sender": string, "toRecipients": array, "date": string, "labelIds": array, "subject": string, "snippet": string, threadId: string, plaintextBody: string, htmlBody: string, raw: string, "attachments[*].filename": string, "attachments[*].partId": string }
+          returns: { "id": string, "sender": string, "toRecipients[*]": string, "ccRecipients[*]": string, "addressDisplayNames[*].displayName": string, "addressDisplayNames[*].emailAddress": string, "date": string, "internalDate": string, "labelIds[*]": string, "subject": string, "snippet": string, "threadId": string, "plaintextBody": string, "htmlBody": string, "raw": string, "attachments[*].filename": string, "attachments[*].partId": string, "attachments[*].mimeType": string }
           hints: { readOnlyHint: true }
         rate_group: gmail_tools
         rate_cost: 1
@@ -602,7 +603,7 @@ ops:
       - { method: GET, path: "/users/me/threads/{id}", raw_rate_cost: 60 }
       - tool:
           name: gmail/get_thread
-          returns: { "messages[*].id": string, "messages[*].sender": string, "messages[*].toRecipients": array, "messages[*].date": string, "messages[*].labelIds": array, "messages[*].subject": string, "messages[*].snippet": string, id: string }
+          returns: { "messages[*].id": string, "messages[*].sender": string, "messages[*].toRecipients[*]": string, "messages[*].ccRecipients[*]": string, "messages[*].addressDisplayNames[*].displayName": string, "messages[*].addressDisplayNames[*].emailAddress": string, "messages[*].date": string, "messages[*].internalDate": string, "messages[*].labelIds[*]": string, "messages[*].subject": string, "messages[*].snippet": string, "id": string, "messageCount": integer }
           hints: { readOnlyHint: true }
         rate_group: gmail_tools
         rate_cost: 1
@@ -680,6 +681,7 @@ ops:
     wire: single
     idempotency: natural
     bind: [id]
+    answers_with: { op: google.message.get, keep: [id, thread_id] }
     reads: [google.message.get]
     routes:
       - { method: POST, path: "/users/me/messages/{id}/modify" }
@@ -714,7 +716,7 @@ ops:
       - { method: GET, path: /users/me/calendarList, base: "https://www.googleapis.com/calendar/v3/" }
       - tool:
           name: calendar/list_calendars
-          returns: { "calendars[*].id": string, "calendars[*].summary": string, nextPageToken: string }
+          returns: { "calendars[*].id": string, "calendars[*].summary": string, "calendars[*].timeZone": string, "nextPageToken": string }
           hints: { readOnlyHint: true }
         rate_group: calendar_tools
     identity: { type: google.calendar, list: /items, id: /id }
@@ -734,7 +736,7 @@ ops:
       - { method: GET, path: "/calendars/{calendar}/events", base: "https://www.googleapis.com/calendar/v3/" }
       - tool:
           name: calendar/list_events
-          returns: { "events[*].id": string, "events[*].status": string, "events[*].summary": string, "events[*].description": string, "events[*].location": string, "events[*].start.dateTime": string, "events[*].start.date": string, "events[*].end.dateTime": string, "events[*].end.date": string, "events[*].organizer.email": string, "events[*].attendees[*].email": string, "events[*].attendees[*].responseStatus": string, "events[*].recurringEventId": string, nextPageToken: string }
+          returns: { "events[*].id": string, "events[*].status": string, "events[*].summary": string, "events[*].description": string, "events[*].location": string, "events[*].start.dateTime": string, "events[*].start.date": string, "events[*].start.timeZone": string, "events[*].end.dateTime": string, "events[*].end.date": string, "events[*].end.timeZone": string, "events[*].organizer.email": string, "events[*].organizer.displayName": string, "events[*].attendees[*].email": string, "events[*].attendees[*].displayName": string, "events[*].attendees[*].responseStatus": string, "events[*].recurringEventId": string, "events[*].recurrence[*]": string, "events[*].conferenceData.videoEntryPoint.uri": string, "events[*].htmlLink": string, "events[*].created": string, "events[*].updated": string, "events[*].organizer.self": boolean, "events[*].attendees[*].self": boolean, "events[*].attendees[*].optionalAttendee": boolean, "nextPageToken": string }
           hints: { readOnlyHint: true }
         rate_group: calendar_tools
     identity: { type: google.calendar.event, list: /items, id: /id }
@@ -767,7 +769,7 @@ ops:
       - { method: GET, path: "/calendars/{calendar}/events/{event}", base: "https://www.googleapis.com/calendar/v3/" }
       - tool:
           name: calendar/get_event
-          returns: { id: string, status: string, summary: string, description: string, location: string, "start.dateTime": string, "start.date": string, "end.dateTime": string, "end.date": string, "organizer.email": string, "attendees[*].email": string, "attendees[*].responseStatus": string, recurringEventId: string, recurrence: array }
+          returns: { "id": string, "status": string, "summary": string, "description": string, "location": string, "start.dateTime": string, "start.date": string, "start.timeZone": string, "end.dateTime": string, "end.date": string, "end.timeZone": string, "organizer.email": string, "organizer.displayName": string, "attendees[*].email": string, "attendees[*].displayName": string, "attendees[*].responseStatus": string, "recurringEventId": string, "recurrence[*]": string, "conferenceData.videoEntryPoint.uri": string, "htmlLink": string, "created": string, "updated": string, "organizer.self": boolean, "attendees[*].self": boolean, "attendees[*].optionalAttendee": boolean }
           hints: { readOnlyHint: true }
         rate_group: calendar_tools
     identity: { type: google.calendar.event, id: /id, version: /etag, version_order: equality }
@@ -820,7 +822,7 @@ ops:
       - { method: GET, path: "/files/{file}", base: "https://www.googleapis.com/drive/v3/", raw_reads: [google.drive.file.get, google.drive.file.text.get] }
       - tool:
           name: drive/get_file_metadata
-          returns: { "id": string, "title": string, "mimeType": string, "parentId": string, "owner": string, "createdTime": string, "modifiedTime": string, "fileSize": string, "starred": boolean, "trashed": boolean, "viewUrl": string, "shortcutDetails.targetFileId": string, "shortcutDetails.targetMimeType": string }
+          returns: { "id": string, "title": string, "mimeType": string, "parentId": string, "owner": string, "createdTime": string, "modifiedTime": string, "fileSize": string, "viewUrl": string, "shortcutDetails.targetFileId": string, "shortcutDetails.targetMimeType": string, "starred": boolean, "trashed": boolean }
           hints: { readOnlyHint: true }
         rate_group: drive_tools
     identity: { type: google.drive.file, id: /id }
@@ -853,7 +855,7 @@ ops:
         rate_group: drive_tools
       - tool:
           name: drive/get_file_metadata
-          returns: { title: string, mimeType: string, id: string }
+          returns: { "id": string, "title": string, "mimeType": string, "parentId": string, "owner": string, "createdTime": string, "modifiedTime": string, "fileSize": string, "viewUrl": string, "shortcutDetails.targetFileId": string, "shortcutDetails.targetMimeType": string, "starred": boolean, "trashed": boolean }
           hints: { readOnlyHint: true }
         rate_group: drive_tools
     identity: { type: google.drive.file, id: /id }
@@ -926,6 +928,7 @@ ops:
     wire: single
     idempotency: natural
     bind: [id]
+    answers_with: { op: google.message.get, keep: [id, thread_id] }
     reads: [google.message.get]
     routes:
       - { method: POST, path: "/users/me/messages/{id}/trash" }
@@ -941,6 +944,7 @@ ops:
     wire: single
     idempotency: natural
     bind: [id]
+    answers_with: { op: google.message.get, keep: [id, thread_id] }
     reads: [google.message.get]
     routes:
       - { method: POST, path: "/users/me/messages/{id}/untrash" }

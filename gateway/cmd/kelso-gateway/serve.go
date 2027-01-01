@@ -50,6 +50,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/changeset"
 	"viakelso.com/kelso/gateway/internal/confirm"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/content"
 	"viakelso.com/kelso/gateway/internal/contentcfg"
 	"viakelso.com/kelso/gateway/internal/core"
@@ -122,6 +123,7 @@ type serveFlags struct {
 	checkTimeout           time.Duration       // how long Check now waits for the broker's probe (admin.Config.CheckTimeout)
 	trustPermissionTTL     time.Duration       // how long an author's looked-up push access is kept (taint.PermissionCache)
 	idempotencyRetention   time.Duration       // how long an Idempotency-Key is kept (idempotency.Keys)
+	backupDays             *int                // how long the operator keeps backups of broker stores or their keys, nil when they don't say
 	auditRetentionDays     int                 // how long the audit log keeps the content of its entries, 0 for ever (audit.Log.PruneBefore)
 	applyTimeout           time.Duration       // how long applying a confirmed change set may take (changeset.Config.ApplyTimeout)
 	diffTimeout            time.Duration       // how long working out a proposed item's diff may take (changeset.Config.DiffTimeout)
@@ -243,8 +245,18 @@ func cmdServe(ctx context.Context, args []string, _, stderr io.Writer) error {
 	auditKeep := fs.String("audit-retention", env("KELSO_AUDIT_RETENTION", strconv.Itoa(audit.DefaultRetentionDays)),
 		"how many days the audit log keeps the content of its entries, default 400, at least 35, or \"keep\" for ever; what "+
 			"is dropped never comes back (KELSO_AUDIT_RETENTION)")
+	backups := fs.String("backup-days", env("KELSO_BACKUP_DAYS", ""),
+		"how many days backups of the broker pools' stores or of their keys are kept, whichever is longer, 0 if none are. Managing apps "+
+			"are told it with each destroyed credential; empty: they are told nothing (KELSO_BACKUP_DAYS)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *backups != "" {
+		days, err := strconv.Atoi(*backups)
+		if err != nil || days < 0 || days > maxRetentionDays {
+			return fmt.Errorf("--backup-days (KELSO_BACKUP_DAYS) %q: a number of days from 0 to %d", *backups, maxRetentionDays)
+		}
+		f.backupDays = &days
 	}
 	if err := f.limits.check(); err != nil {
 		return err
@@ -518,7 +530,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	}
 	g.audit = alog
 	if g.removal, err = removal.New(removal.Config{Home: cfg.Workspace, Store: st, Identity: g.idn, Audit: alog, Pins: pins, Keys: km,
-		// g.hub, g.approve and g.keeper are set below, before the first round.
+		// g.hub, g.browsers, g.approve and g.keeper are set below, before the first round.
 		EndStore: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
 			if err := g.hub.EndStore(ctx, wsp); err != nil {
 				return false, err
@@ -526,17 +538,17 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			at, err := g.hub.StoreEnded(ctx, wsp)
 			return at != nil, err
 		},
+		DeleteProfiles: func(ctx context.Context, wsp core.WorkspaceID, host string, deletion int64) (int, error) {
+			return g.browsers.DeleteProfiles(ctx, wsp, host, deletion)
+		},
 		Withdraw: func(ctx context.Context, wsp core.WorkspaceID, ids []string) error {
 			return g.approve.WithdrawAll(ctx, wsp, ids, "system", "the workspace is being deleted")
 		},
 		Drafts: func(ctx context.Context, wsp core.WorkspaceID, last bool) (int, error) {
 			return g.keeper.EndAll(ctx, wsp, last)
 		},
-		// No deletion ends before all of these are there. The pull request that brings the last one takes this out, with a test
-		// of a whole deletion from the request to the removed rows (#138):
-		//   - the order to a browser host to delete the workspace's profiles;
-		//   - the notice about drafts that nobody could delete;
-		//   - the operator's commands for the pin of the audit log.
+		// All parts of a deletion are there. The pull request that takes this out brings a test of a whole deletion, from the
+		// request to the removed rows (#138).
 		Hold: true,
 		Wake: func() { g.jobs.Wake(deletionJob, cfg.Workspace) },
 		Log:  log}); err != nil {
@@ -675,7 +687,8 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
-			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Log: log})
+			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Log: log,
+			CatalogChanged: g.catalogChanged})
 	if err != nil {
 		return err
 	}
@@ -850,6 +863,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		Keeps:          keeper.Store{Tx: st.WithWorkspace},       // kept items (pseudo-drafts)
 		RawConnections: cat, RawClassifier: rt, Patterns: engine, // Raw requests
 		MCPServers: rt, Pins: engine, // vendor MCP tools
+		Consents:     consents.New(st.WithWorkspace),
 		MaxResponse:  int64(f.maxResponseMiB) << 20, //nolint:gosec // G115: checked by CheckMaxResponse
 		Stages:       g.files.Stages,                // UP
 		Activity:     pipeline.StoreActivity{},      // connection health: each call's outcome on its connection
@@ -917,12 +931,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.events.SetWatches(g.watches, g.sources)
 	adm, err := admin.New(admin.Config{Workspace: cfg.Workspace, Tx: st.WithWorkspace, Hub: hub, Registry: reg, Policy: pstore,
 		Audit: alog, Grants: signer, Origin: cfg.Origin, TunnelOrigin: g.tunnelOrigin, GID: g.identity.GID(), Clock: clock,
-		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: func() {
-			// g.mcp is set below, before anything is served.
-			if g.mcp != nil {
-				g.mcp.CatalogChanged()
-			}
-		}, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere,
+		Owners: an, HandOffs: an, Log: log, Events: g.events, Apps: appReg, CheckTimeout: f.checkTimeout, CatalogChanged: g.catalogChanged, Rule: tp, Drafts: g.keeper, Hosts: hub, Cut: g.browsers.CutEverywhere,
 		Managed: func(ctx context.Context, wsp core.WorkspaceID) (bool, error) {
 			c, err := g.live.Ceiling(ctx, wsp)
 			return c != nil, err
@@ -933,16 +942,13 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	g.admin = adm
 	limitsOp.op = adm.Ops()[core.OpSettingsLimits]
 	teams, err := team.New(team.Config{Store: st, Identity: g.idn, Audit: alog, Hub: hub, Watches: g.watches, Subscriptions: g.events,
-		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, TwoPerson: tp, Account: adm.Account, CatalogChanged: func() {
-			if g.mcp != nil {
-				g.mcp.CatalogChanged()
-			}
-		}})
+		Origin: cfg.Origin, Clock: clock, Log: log, Reassigner: apr, Drafts: g.keeper, Destroy: adm.OrderDestroyed, TwoPerson: tp, Account: adm.Account, CatalogChanged: g.catalogChanged})
 	if err != nil {
 		return err
 	}
 	g.team = teams
 	g.managed.UsePeople(teams)
+	g.managed.UseConnections(adm)
 	tp.UseTeam(teams)    // approved member changes
 	an.UseInvites(teams) // joining by invite
 	disc, err := system.NewDiscovery(system.DiscoveryConfig{Identity: g.identity, Log: alog, Tx: st.WithWorkspace,
@@ -967,7 +973,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
-		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed,
+		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, BackupDays: f.backupDays,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -978,6 +984,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		UpstreamInvite:   an.UpstreamInvite, // joining by invite through the provider
 		PersonalPolicies: pstore,
 		AuditMembers:     members,
+		Consents:         consents.New(st.WithWorkspace),
 		TwoPerson:        tp,
 		AccessLimits:     limiter,
 
@@ -999,7 +1006,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			}
 			return out
 		},
-		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Bundles: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
+		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, WorkspaceAgents: tok, Connections: conns.List, Bundles: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
 		Catalog: cat, Describer: tg.Runtime(rt), Pipeline: pl, Results: results, Discovery: disc, Admin: adm,
 		RP: webauthn.RelyingParty{ID: u.Hostname(), Origin: cfg.Origin, Name: "Kelso"}, TrustedProxies: proxies,
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,
@@ -1774,6 +1781,14 @@ func (l *laterPreviews) ViewPreview(ctx context.Context, viewer core.Principal, 
 	return l.src.ViewPreview(ctx, viewer, a)
 }
 
+// catalogChanged has open streams read their catalog again. The MCP server is set after the services that call this, before anything is
+// served.
+func (g *gateway) catalogChanged() {
+	if g.mcp != nil {
+		g.mcp.CatalogChanged()
+	}
+}
+
 // upstreamStepUpDetails puts the upstream relying party's warnings (a removed link revokes its user's token
 // families) before next's details.
 func upstreamStepUpDetails(up *upstream.Service, next func(context.Context, core.Principal, core.StepUpRequest) ([]string, error)) func(context.Context, core.Principal, core.StepUpRequest) ([]string, error) {
@@ -1810,6 +1825,8 @@ type agentLogins interface {
 	AgentLoginStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentLoginRequest) ([]string, error)
 	AgentResetStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID) ([]string, error)
 	BundleStepUpDetails(ctx context.Context, p core.Principal, bundle string, w core.BundleWrite) ([]string, error)
+	AgentLimitsStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, version string, want core.LimitsOfAgent) ([]string, error)
+	WorkspaceAgentStepUpDetails(ctx context.Context, p core.Principal, act core.WorkspaceAgentAct, agent core.AgentID, req core.WorkspaceAgentRequest) ([]string, error)
 }
 
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
@@ -1871,6 +1888,12 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return logins.AgentLoginStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), lr)
+		case "PUT /v1/agents/{agent}/limits":
+			want, version, err := httpapi.AgentLimitsRequestOf(req.Body, ifMatch)
+			if err != nil {
+				return nil, err
+			}
+			return logins.AgentLimitsStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), version, want)
 		case "POST /v1/agents/{agent}/reset":
 			return logins.AgentResetStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]))
 		case "PUT /v1/me/access-bundles/{bundle}":
@@ -1880,6 +1903,12 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return logins.BundleStepUpDetails(ctx, p, req.Params["bundle"], w)
+		case "POST /v1/admin/agents", "PUT /v1/admin/agents/{agent}/connections", "POST /v1/admin/agents/{agent}/reset":
+			act, war, err := httpapi.WorkspaceAgentActOf(req.Method+" "+req.Route, req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return logins.WorkspaceAgentStepUpDetails(ctx, p, act, core.AgentID(req.Params["agent"]), war)
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)

@@ -715,6 +715,27 @@ type AccessEndLimitedBy string
 // ActionCategory A category of actions (design 30). An action can be in several.
 type ActionCategory string
 
+// AgentLimitsView defines model for AgentLimitsView.
+type AgentLimitsView struct {
+	// Connections The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// Differ The agent has several logins and they don't have the same limits. The other fields then are what they may do together, and a change gives all of them the same. Except when one of them follows access bundles: each then keeps what the new list leaves of its own, and its own right to change things unless `read_only` changes.
+	Differ bool `json:"differ"`
+
+	// Following One of its logins follows access bundles, also when none of them is left. `connections` can only be reduced then; absent, when another login reaches every connection, it can be replaced by a list.
+	Following bool `json:"following"`
+
+	// Follows The access bundles its logins follow; absent when none is left. `connections` has what is in them now.
+	Follows *[]NamedRef `json:"follows,omitempty"`
+
+	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// ReadOnly The agent may change nothing, on any connection.
+	ReadOnly bool `json:"read_only"`
+}
+
 // AgentLogin defines model for AgentLogin.
 type AgentLogin struct {
 	Agent Agent `json:"agent"`
@@ -731,7 +752,7 @@ type AgentLogin struct {
 	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
@@ -1190,6 +1211,75 @@ type WebAuthnAttestation struct {
 	Name       *string    `json:"name,omitempty"`
 }
 
+// WorkspaceAgent defines model for WorkspaceAgent.
+type WorkspaceAgent struct {
+	// Access When its access ends; absent when it has none any more.
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AwaitsKey True while it waits for a new key: nothing of it works until then.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
+	// Connections What it was given by name; empty with every_shared.
+	Connections []GivenConnection `json:"connections"`
+	CreatedAt   Time              `json:"created_at"`
+	EveryShared bool              `json:"every_shared"`
+	Id          string            `json:"id"`
+
+	// LastAddress The address of its last token refresh. Display-escaped.
+	LastAddress *string `json:"last_address,omitempty"`
+	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
+
+	// Name Display-escaped.
+	Name string `json:"name"`
+
+	// Responsible The user to ask about it, at first who made it. It gives them no right, and they may have left.
+	Responsible *string `json:"responsible,omitempty"`
+
+	// Scopes The scopes of its living logins
+	Scopes []string `json:"scopes"`
+
+	// Stopped True when its work session was closed: it doesn't work again.
+	Stopped *bool `json:"stopped,omitempty"`
+}
+
+// WorkspaceAgentCreate defines model for WorkspaceAgentCreate.
+type WorkspaceAgentCreate struct {
+	// Connections The shared connections it may use, each by its id. Either these or every_shared has to be there.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared As in WorkspaceAgentChoice.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Jkt RFC 7638 thumbprint of the agent's DPoP key
+	Jkt string `json:"jkt"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// Name Letters, digits and . _ -
+	Name string `json:"name"`
+
+	// Ops The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
+
+	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
+	Resources *[]WorkspaceAgentCreateResources `json:"resources,omitempty"`
+
+	// Scopes Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing.
+	Scopes *[]string `json:"scopes,omitempty"`
+
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent.
+	UntilEnded *bool `json:"until_ended,omitempty"`
+}
+
+// WorkspaceAgentList defines model for WorkspaceAgentList.
+type WorkspaceAgentList struct {
+	Items []WorkspaceAgent `json:"items"`
+}
+
 // WorkspaceLimitSetting The limit: watches or subscriptions one principal (a chain root and the client at its top: a user, an agent, an app) or the whole workspace may hold. Watches share sources, so these bound rows, policy re-evaluation and screening work, not the broker's polling (that is sources per connection and the poll budget). pending_approvals_per_principal: the pending approvals one requester (a chain's leaf) may hold, for the approvers' attention (08 Approval fatigue); joiners_per_approval: the chains from other leaves that may join one identical pending approval. Raising either is held under the two-person rule.
 type WorkspaceLimitSetting string
 
@@ -1229,6 +1319,12 @@ type StepUpHeader = string
 
 // SubscriptionPath defines model for SubscriptionPath.
 type SubscriptionPath = string
+
+// ResetWorkspaceAgentKeyParams defines parameters for ResetWorkspaceAgentKey.
+type ResetWorkspaceAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // MoveBrokerParams defines parameters for MoveBroker.
 type MoveBrokerParams struct {
@@ -2121,8 +2217,37 @@ func (siw *ServerInterfaceWrapper) DeleteAccessBundle(w http.ResponseWriter, r *
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAccessBundleParams
+
+	// ------------- Optional query parameter "followers" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "followers", r.URL.Query(), &params.Followers, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "followers"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "followers", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "only_this" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "only_this", r.URL.Query(), &params.OnlyThis, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "only_this"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "only_this", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteAccessBundle(w, r, bundle)
+		siw.Handler.DeleteAccessBundle(w, r, bundle, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2489,6 +2614,24 @@ func (response OauthDeviceAuthorization500JSONResponse) VisitOauthDeviceAuthoriz
 
 type OauthToken429JSONResponse OAuthError
 
+type ListWorkspaceAgents200JSONResponse WorkspaceAgentList
+
+type CreateWorkspaceAgentRequestObject struct {
+	Params CreateWorkspaceAgentParams
+	Body   *CreateWorkspaceAgentJSONRequestBody
+}
+
+type PreviewAgentRulesRequestObject struct {
+	Body *PreviewAgentRulesJSONRequestBody
+}
+
+type SetWorkspaceAgentConnectionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type ResetWorkspaceAgentKey201JSONResponse AgentKeyCode
+
 type RegisterAppRequestObject struct {
 	Params RegisterAppParams
 	Body   *RegisterAppJSONRequestBody
@@ -2744,6 +2887,15 @@ type BindAgentKeydefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+type GetAgentLimits200JSONResponse struct {
+	Body    AgentLimitsView
+	Headers GetAgentLimits200ResponseHeaders
+}
+
+type PutAgentLimitsResponseObject interface {
+	VisitPutAgentLimitsResponse(w http.ResponseWriter) error
+}
+
 type CreateAgentLoginRequestObject struct {
 	Agent  string `json:"agent"`
 	Params CreateAgentLoginParams
@@ -2956,6 +3108,14 @@ type CreateManagedWorkspaceResponseObject interface {
 }
 
 type DeleteManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+type ListManagedConnectionsResponseObject interface {
+	VisitListManagedConnectionsResponse(w http.ResponseWriter) error
+}
+
+type DeleteManagedConnectionResponseObject interface {
+	VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error
+}
 
 type RestoreManagedWorkspaceRequestObject struct {
 	Ws ManagedWorkspacePath `json:"ws"`
@@ -3691,10 +3851,11 @@ func (sh *strictHandler) RetireManagingAppKey(w http.ResponseWriter, r *http.Req
 }
 
 // DeleteAccessBundle operation middleware
-func (sh *strictHandler) DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath) {
+func (sh *strictHandler) DeleteAccessBundle(w http.ResponseWriter, r *http.Request, bundle BundlePath, params DeleteAccessBundleParams) {
 	var request DeleteAccessBundleRequestObject
 
 	request.Bundle = bundle
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.DeleteAccessBundle(ctx, request.(DeleteAccessBundleRequestObject))

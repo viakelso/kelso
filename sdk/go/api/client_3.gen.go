@@ -76,6 +76,50 @@ func (c *Client) OauthAuthorize(ctx context.Context, params *OauthAuthorizeParam
 	return c.Client.Do(req)
 }
 
+// CreateWorkspaceAgentWithBody Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+//
+// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// workspace has an active agent of that name, and in a workspace that an app manages.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
+func (c *Client) CreateWorkspaceAgentWithBody(ctx context.Context, params *CreateWorkspaceAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateWorkspaceAgentRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateWorkspaceAgent Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+//
+// For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+// (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+// connections, each by its id or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+// workspace has an active agent of that name, and in a workspace that an app manages.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/agents (the `CreateWorkspaceAgent` operationId).
+func (c *Client) CreateWorkspaceAgent(ctx context.Context, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateWorkspaceAgentRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // UndoChangeSetWithBody Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
 //
 // Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
@@ -663,6 +707,23 @@ func (c *Client) InviteRegisterOptionsWithBody(ctx context.Context, contentType 
 // Corresponds with POST /v1/invites/register/options (the `InviteRegisterOptions` operationId).
 func (c *Client) InviteRegisterOptions(ctx context.Context, body InviteRegisterOptionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewInviteRegisterOptionsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+//
+// Until the workspace's rows are removed. An account of a session that isn't completed is never listed.
+//
+// Corresponds with GET /v1/managed-workspaces/{ws}/connections (the `ListManagedConnections` operationId).
+func (c *Client) ListManagedConnections(ctx context.Context, ws ManagedWorkspacePath, params *ListManagedConnectionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListManagedConnectionsRequest(c.Server, ws, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2891,6 +2952,42 @@ func (r GetReadinessResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateWorkspaceAgentResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateWorkspaceAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r PreviewAgentRulesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PreviewAgentRulesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetWorkspaceAgentConnectionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetWorkspaceAgentKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 type ListAppsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -3602,6 +3699,11 @@ func (r BindAgentKeyResponse) StatusCode() int {
 	return 0
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutAgentLimitsResponse) GetJSON200() *AgentLimitsView {
+	return r.JSON200
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r CreateAgentLoginResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
@@ -3981,6 +4083,22 @@ func (r UpdateManagedWorkspaceResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListManagedConnectionsResponse) GetJSON200() *struct {
+	Complete bool                `json:"complete"`
+	Items    []ManagedConnection `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+} {
+	return r.JSON200
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteManagedConnectionResponse) GetJSON200() *ManagedConnection {
+	return r.JSON200
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -4709,13 +4827,17 @@ func (c *ClientWithResponses) AcceptInviteWithResponse(ctx context.Context, body
 
 // DeleteAccessBundleWithResponse Delete an access bundle.
 //
-// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+// The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+// alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+//
+// Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+// nothing and wasn't named so: read the bundle again, show it, and ask again.
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
-func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
-	rsp, err := c.DeleteAccessBundle(ctx, bundle, reqEditors...)
+func (c *ClientWithResponses) DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, params *DeleteAccessBundleParams, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error) {
+	rsp, err := c.DeleteAccessBundle(ctx, bundle, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -5387,6 +5509,52 @@ func ParseCreateAgentResponse(rsp *http.Response) (*CreateAgentResponse, error) 
 		}
 		response.ApplicationproblemJSONDefault = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseGetAgentLimitsResponse parses an HTTP response from a GetAgentLimitsWithResponse call
+func ParseGetAgentLimitsResponse(rsp *http.Response) (*GetAgentLimitsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentLimitsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentLimitsView
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetAgentLimitsResponse200Headers
+		if values := rsp.Header.Values("ETag"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "ETag", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ETag = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

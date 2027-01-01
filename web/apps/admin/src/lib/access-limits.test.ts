@@ -25,13 +25,17 @@ describe("a limit in days", () => {
 
 describe("whom limits reach", () => {
   it("names the reader's own and counts the others' for each member", () => {
-    const p = { loosens: false, own: [own("quarterly")], others: [{ user: "usr_b", count: 2 }, { user: "usr_c", count: 1 }] };
+    const p = { loosens: false, own: [own("quarterly")], others: [{ user: "usr_b", count: 2 }, { user: "usr_c", count: 1 }], workspace_agents: 0 };
     expect(reachedLine(t, p, new Map([["usr_b", "Bob"]]))).toBe("quarterly (yours); Bob: 2 accesses; 1 access of 1 other member");
     expect(reachedLine(t, p, new Map())).toBe("quarterly (yours); 3 accesses of 2 other members");
-    expect(reachedLine(t, { loosens: false, own: [], others: [] }, new Map())).toBeUndefined();
+    expect(reachedLine(t, { loosens: false, own: [], others: [], workspace_agents: 0 }, new Map())).toBeUndefined();
+  });
+  it("counts the agents of the workspace apart from the members", () => {
+    const p = { loosens: false, own: [], others: [{ user: "usr_b", count: 1 }], workspace_agents: 2 };
+    expect(reachedLine(t, p, new Map())).toBe("1 access of 1 other member; 2 agents of the workspace");
   });
   it("says how many it leaves out", () => {
-    const line = reachedLine(t, { loosens: false, own: Array.from({ length: 10 }, (_, i) => own(`a${i}`)), others: [] }, new Map());
+    const line = reachedLine(t, { loosens: false, own: Array.from({ length: 10 }, (_, i) => own(`a${i}`)), others: [], workspace_agents: 0 }, new Map());
     expect(line).toContain("a7, 2 more");
     expect(line).not.toContain("a8");
   });

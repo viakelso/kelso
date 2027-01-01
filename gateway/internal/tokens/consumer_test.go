@@ -38,6 +38,19 @@ func TestConsumerOfTokens(t *testing.T) {
 		tok = e.mustExchange(tok.AccessToken, a, ak, exch{})
 		p = e.mustVerify(tok.AccessToken, ak)
 	}
+	// An agent of the workspace has no person, and it and its helpers still aren't unknown: a withdrawal counts for them.
+	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{EveryShared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := e.mustRefreshAt(k, l.RefreshTokens["/v1"])
+	helper, hk := e.agent(e.mustVerify(own.AccessToken, k), "helper")
+	for name, p := range map[string]core.Principal{"an agent of the workspace": e.mustVerify(own.AccessToken, k),
+		"its helper": e.mustVerify(e.mustExchange(own.AccessToken, helper, hk, exch{}).AccessToken, hk)} {
+		if c := p.Consumer(); c != grant.ConsumerPrograms || p.Of() != core.OfWorkspace {
+			t.Errorf("%s: consumer %q, of %v", name, c, p.Of())
+		}
+	}
 	// Somebody else's name on a request says nothing about who uses the connection.
 	if c := (core.Principal{ID: core.PrincipalID(e.owner), ClientID: app.ClientID}).Consumer(); c != "" {
 		t.Errorf("a principal without a session or a token: %q", c)
