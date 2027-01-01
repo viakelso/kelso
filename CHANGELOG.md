@@ -626,6 +626,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- The deployment guide leads with the installation modes, first run and CA trust. Identity providers, upgrades and
+  release files and tests have their own guides; existing section links still reach the matching guide.
+
 - `kelso browser setup` and `kelso browser remove` manage a browser worker on Linux with Docker 28 or later. Setup
   builds its images from a checkout, checks its gateway registration and keeps its limits when run again. Remove keeps
   its profiles unless deletion is requested; the terminal's default for deletion is no. Both commands check each state
@@ -647,7 +650,7 @@ This will be the first public release. **There is no upgrade path from an instal
   know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
   rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway
   of its host before the migrations by itself with systemd and Compose. For `--systemd none`, several gateways and going back, see
-  [the steps](deploy/README.md#the-release-that-records-calls).
+  [the steps](deploy/upgrades.md#the-release-that-records-calls).
 - Upgrade all gateways before the first broker this time. Once a Notion or Google connection has its new account id, an
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
