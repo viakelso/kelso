@@ -624,6 +624,9 @@ This will be the first public release. **There is no upgrade path from an instal
   fails because of the app, people are told that it is for the host (`host_oauth_app`), not to enter one:
   after the sign-in, on the connection's page, in the health report and by a refused call. The host's log says what is wrong with which app.
 
+- `kelso-fake-managed --help` lists its commands. Both commands' help exits successfully too; unknown commands
+  and invalid flags remain errors.
+
 ### Operating it
 
 - `kelso browser setup` and `kelso browser remove` manage a browser worker on Linux with Docker 28 or later. Setup
