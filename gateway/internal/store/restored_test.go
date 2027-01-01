@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +46,7 @@ func TestRestoredEndsOnlyManagedAuthority(t *testing.T) {
 	db, fix, home, workspaces := restoredWorld(t)
 	before := fix.Scalar(`SELECT kelso_history()`)
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	out, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, at)
+	out, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false)
 	must(t, err)
 	if out.History == before || out.Families != 6 || out.Approvals != 9 || out.Apps != 1 || !out.At.Equal(at) {
 		t.Fatalf("bad reset result: %+v", out)
@@ -84,7 +86,7 @@ func TestRestoredEndsOnlyManagedAuthority(t *testing.T) {
 	if n := fix.Count(`SELECT count(*) FROM pg_class WHERE oid='workspace_manager'::regclass AND relforcerowsecurity`); n != 1 {
 		t.Fatal("recovery weakened workspace isolation")
 	}
-	_, err = store.RestoreManagedDSN(t.Context(), db.AppDSN, store.Options{}, home, at)
+	_, err = store.RestoreManagedDSN(t.Context(), db.AppDSN, store.Options{}, home, func() time.Time { return at }, false)
 	if err == nil || fix.Scalar(`SELECT kelso_history()`) != out.History {
 		t.Fatal("a runtime login could reset the history")
 	}
@@ -96,7 +98,7 @@ func TestRestoredCanBeRunAgainAfterAnInterruption(t *testing.T) {
 	before := fix.Scalar(`SELECT kelso_history()`)
 	fix.Exec(`CREATE FUNCTION ` + fix.Ident("interrupt_restored") + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'interrupted'; END $$`)
 	fix.Exec(`CREATE TRIGGER interrupt_restored BEFORE UPDATE ON ` + fix.Ident("managing_apps") + ` FOR EACH ROW EXECUTE FUNCTION ` + fix.Ident("interrupt_restored") + `() `)
-	_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now())
+	_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now, false)
 	if err == nil {
 		t.Fatal("the reset ignored the interruption")
 	}
@@ -104,7 +106,7 @@ func TestRestoredCanBeRunAgainAfterAnInterruption(t *testing.T) {
 		t.Fatal("an interrupted reset published partial recovery")
 	}
 	fix.Exec(`DROP TRIGGER interrupt_restored ON ` + fix.Ident("managing_apps"))
-	out, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now())
+	out, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, time.Now, false)
 	must(t, err)
 	if out.History == before || out.Families != 6 || out.Approvals != 9 || out.Apps != 1 {
 		t.Fatalf("the repeated command did not finish: %+v", out)
@@ -115,14 +117,47 @@ func TestRestoredCanBeRunAgainAfterAnInterruption(t *testing.T) {
 func TestRestoredCanRepeatACompletedReset(t *testing.T) {
 	db, fix, home, _ := restoredWorld(t)
 	at := time.Now()
-	first, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, at)
+	first, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false)
 	must(t, err)
-	again, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, at.Add(time.Second))
+	again, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at.Add(time.Second) }, false)
 	must(t, err)
 	if again.History == first.History || again.Families != 0 || again.Approvals != 0 || again.Apps != 0 {
 		t.Fatalf("repeated reset: %+v", again)
 	}
 	if fix.Count(`SELECT count(*) FROM `+fix.Ident("managing_apps")+` WHERE status='stopped' AND stops=1`) != 1 {
 		t.Fatal("repeating the command changed the stopped app again")
+	}
+}
+
+// A restored cutoff surviving on either side cannot be lowered by an operator's slower clock.
+func TestRestoredRefusesAClockBehindEitherDatabaseSide(t *testing.T) {
+	for _, side := range []string{"main", "identity"} {
+		t.Run(side, func(t *testing.T) {
+			db, fix, home, _ := restoredWorld(t)
+			at := time.Now().UTC().Truncate(time.Microsecond)
+			ahead := at.Add(time.Minute)
+			name := "kelso_restored_at"
+			if side == "identity" {
+				name = fix.Ident(name)
+			}
+			fix.Exec(fmt.Sprintf(`CREATE OR REPLACE FUNCTION %s() RETURNS timestamptz LANGUAGE sql STABLE AS $$SELECT '%s'::timestamptz$$`, name, ahead.Format(time.RFC3339Nano)))
+			before := fix.Scalar(`SELECT kelso_history()`)
+			other := fix.Scalar(`SELECT ` + fix.Ident("kelso_history") + `() `)
+			_, err := store.RestoreManagedDSN(t.Context(), db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false)
+			if err == nil {
+				t.Fatal("accepted an earlier time")
+			}
+			for _, text := range []string{at.Format(time.RFC3339Nano), ahead.Format(time.RFC3339Nano), "correct this host's clock or wait"} {
+				if !strings.Contains(err.Error(), text) {
+					t.Fatalf("missing clock diagnostic %q: %v", text, err)
+				}
+			}
+			if fix.Scalar(`SELECT kelso_history()`) != before || fix.Scalar(`SELECT `+fix.Ident("kelso_history")+`()`) != other || fix.Count(`SELECT count(*) FROM token_families WHERE revoked_at IS NOT NULL`) != 0 || fix.Count(`SELECT count(*) FROM `+fix.Ident("managing_apps")+` WHERE status='active'`) != 1 {
+				t.Fatal("a refused reset changed authority or history")
+			}
+			if got := fix.Scalar(`SELECT ` + name + `()`).(time.Time); !got.Equal(ahead) {
+				t.Fatal("a refused reset changed the cutoff")
+			}
+		})
 	}
 }

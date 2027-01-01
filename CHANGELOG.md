@@ -36,7 +36,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - After restoring a gateway database that serves outside products, keep every gateway stopped and run
   `kelso-gateway admin restored` before starting services. It changes both histories, revokes managed token families,
-  ends pending managed work and stops every managing app for review. Ordinary-workspace authority is unchanged.
+  ends pending managed work and stops every managing app for review. It refuses to lower the recorded cutoff unless
+  the operator explicitly corrects a wrongly recorded time. Ordinary-workspace authority is unchanged.
   Products must repeat their removals before serving customers under the new history; the operator and product guides
   describe the sequence. Restoring only a pool store still catches up automatically.
 

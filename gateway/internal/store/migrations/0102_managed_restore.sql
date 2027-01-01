@@ -14,8 +14,14 @@ BEGIN
   EXECUTE format('REVOKE ALL ON FUNCTION %I.kelso_restored_at() FROM PUBLIC', idn);
   EXECUTE format('GRANT EXECUTE ON FUNCTION %1$I.kelso_restored_at() TO %1$I', idn);
   EXECUTE format($fn$
-    CREATE FUNCTION kelso_restore_managed(home text, history text, at timestamptz)
-    RETURNS TABLE (families bigint, approvals bigint, apps bigint)
+    CREATE FUNCTION kelso_restore_lock() RETURNS void
+    LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $body$
+      SELECT pg_advisory_xact_lock(hashtextextended(%L, 0))
+    $body$ $fn$, 'kelso_restore:' || main);
+  REVOKE ALL ON FUNCTION kelso_restore_lock() FROM PUBLIC;
+  EXECUTE format($fn$
+    CREATE FUNCTION kelso_restore_managed(home text, history text, at timestamptz, earlier_time_was_wrong boolean)
+    RETURNS TABLE (families bigint, approvals bigint, apps bigint, recorded_at timestamptz, applied boolean)
     LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $body$
     DECLARE
       workspaces text[];
@@ -26,11 +32,17 @@ BEGIN
       IF home IS NULL OR home NOT LIKE 'wsp\_%%' OR history IS NULL OR history !~ '^hst_[a-z2-7]{26}$' OR at IS NULL OR at <= 'epoch'::timestamptz THEN
         RAISE EXCEPTION 'kelso_restore_managed: bad arguments' USING ERRCODE = 'invalid_parameter_value';
       END IF;
+      PERFORM %1$I.kelso_restore_lock();
+      families := 0; approvals := 0; apps := 0; applied := false;
+      recorded_at := greatest(%1$I.kelso_restored_at(), %2$I.kelso_restored_at());
+      IF at < recorded_at AND NOT coalesce(earlier_time_was_wrong, false) THEN
+        RETURN NEXT;
+        RETURN;
+      END IF;
       PERFORM set_config('kelso.workspace', home, true);
       IF NOT EXISTS (SELECT 1 FROM %1$I.workspaces w WHERE w.workspace_id=home) THEN
         RAISE EXCEPTION 'the home workspace is not in this installation' USING ERRCODE = 'invalid_parameter_value';
       END IF;
-      families := 0; approvals := 0; apps := 0;
       -- Only the owner can cross the two schemas. The table lock hides this temporary lifting of FORCE from runtime
       -- readers; each workspace's data below is still read and written under its forced policy.
       ALTER TABLE %1$I.workspace_manager NO FORCE ROW LEVEL SECURITY;
@@ -68,13 +80,14 @@ BEGIN
       EXECUTE format('CREATE OR REPLACE FUNCTION %2$I.kelso_history() RETURNS text LANGUAGE sql STABLE AS %%L', format('SELECT %%L::text',history));
       EXECUTE format('CREATE OR REPLACE FUNCTION %1$I.kelso_restored_at() RETURNS timestamptz LANGUAGE sql STABLE AS %%L', format('SELECT %%L::timestamptz',at));
       EXECUTE format('CREATE OR REPLACE FUNCTION %2$I.kelso_restored_at() RETURNS timestamptz LANGUAGE sql STABLE AS %%L', format('SELECT %%L::timestamptz',at));
+      applied := true;
       RETURN NEXT;
     END
     $body$ $fn$, main, idn);
 END
 $$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION kelso_restore_managed(text, text, timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION kelso_restore_managed(text, text, timestamptz, boolean) FROM PUBLIC;
 
 -- +goose Down
 SELECT 1;

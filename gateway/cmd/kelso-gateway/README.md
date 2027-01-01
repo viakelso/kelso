@@ -27,6 +27,11 @@ kelso-gateway keys rewrap run     run the re-wrap jobs here to the end, resuming
 kelso-gateway version
 ```
 
+`admin restored` prints its effective cutoff and refuses to move either database side's cutoff backwards. Correct the
+host's clock or wait until the recorded time. Only if that recorded time was wrong, use `--earlier-time-was-wrong`;
+this permits previously refused signatures between those times to work after the apps start. Follow the offline
+[operator recipe](../../../docs/design/16-operations.md#backup-and-restore), including the clock check.
+
 ## Environment
 
 | Variable | Used by | Meaning |

@@ -133,7 +133,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	case "admin":
 		if len(args) > 1 && args[1] == "restored" {
-			return cmdRestored(ctx, args[2:], time.Now(), stdout, stderr)
+			return cmdRestored(ctx, args[2:], time.Now, stdout, stderr)
 		}
 		if len(args) > 1 && args[1] == "enrol-code" {
 			return cmdEnrolCode(ctx, args[2:], os.Stdin, stdout, stderr)

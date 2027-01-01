@@ -1592,7 +1592,10 @@ credentials that were destroyed since.
   assertions must be issued after the command's time plus the existing 5-second clock allowance. The allowance is added
   to the cutoff, never subtracted. There is no new claim. For client authentication without `iat`, an expiry beyond the
   longest assertion that could still have been valid proves freshness conservatively; a new short-lived one may wait
-  up to five minutes and five seconds. Products should generate fresh signatures with `iat`.
+  up to five minutes and five seconds. Products should generate fresh signatures with `iat`. The operator checks clocks
+  first. Inside the reset transaction, the command refuses a time before either stored cutoff and names both times;
+  correct the clock or wait. Only the schema owner can override a wrongly recorded time with
+  `--earlier-time-was-wrong`, accepting that previously refused signatures between those times may work after app restart.
 - **Later: independent rollback evidence at managed admission.** Surviving signed audit pins can expose an older database
   or a fork and should then hold managed work for operator recovery. A pool reports sign-in and retirement maxima, not
   a database history or all forgotten intentions. Neither can replace the command: restoring the matching old witnesses

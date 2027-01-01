@@ -11,10 +11,11 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
-func cmdRestored(ctx context.Context, args []string, at time.Time, stdout, stderr io.Writer) error {
+func cmdRestored(ctx context.Context, args []string, now func() time.Time, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("admin restored", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("state-dir", env("KELSO_STATE_DIR", defaultStateDir), "state directory; stop every gateway before restoring and running this command")
+	earlier := fs.Bool("earlier-time-was-wrong", false, "allow an earlier cutoff only if the recorded time was wrong; previously refused signatures may work after apps start")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -44,7 +45,7 @@ func cmdRestored(ctx context.Context, args []string, at time.Time, stdout, stder
 	if err != nil {
 		return err
 	}
-	out, err := store.RestoreManagedDSN(ctx, dsn, opts, cfg.Workspace, at)
+	out, err := store.RestoreManagedDSN(ctx, dsn, opts, cfg.Workspace, now, *earlier)
 	if err != nil {
 		return err
 	}

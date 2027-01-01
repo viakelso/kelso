@@ -7,6 +7,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
 	"viakelso.com/kelso/gateway/internal/tokens"
 	"viakelso.com/kelso/gateway/internal/tokens/tokenstest"
@@ -90,5 +91,75 @@ func TestRestoredClientWithoutIssueTimeUsesItsExpiryBound(t *testing.T) {
 		} else {
 			want(t, err, problem.InvalidClient)
 		}
+	}
+}
+
+// A second operator with a clock behind the first must not revive an earlier signed assertion.
+func TestRestoredDoesNotReviveAnEarlierSignatureOnARepeatedCommand(t *testing.T) {
+	u := newUse(t)
+	key, app := u.keyed(managed.SetManage, "key")
+	home := ids.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	u.fix.Exec(`INSERT INTO workspaces (workspace_id, name, slug) VALUES ($1, 'home', 'home')`, string(home))
+	at := u.clock.Now()
+	assertion := u.client(key, "key", app.ID, "before-restore", func(c map[string]any) {
+		c["iat"], c["exp"] = at.Add(-10*time.Second).Unix(), at.Add(time.Minute).Unix()
+	})
+	first, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.clock.Advance(6 * time.Second)
+	if _, err := u.reg.Start(t.Context(), app.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = u.reg.VerifyClient(t.Context(), managed.SetManage, gwIssuer, tokens.ClientAssertionType, assertion)
+	want(t, err, problem.InvalidClient)
+	_, err = store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at.Add(-30 * time.Second) }, false)
+	if err == nil {
+		if _, err := u.reg.Start(t.Context(), app.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := u.reg.VerifyClient(t.Context(), managed.SetManage, gwIssuer, tokens.ClientAssertionType, assertion); err == nil {
+			t.Fatal("a repeated reset with an earlier cutoff revived the old signature")
+		}
+		t.Fatal("a reset accepted an earlier host clock")
+	}
+	if u.fix.Scalar(`SELECT kelso_history()`) != first.History {
+		t.Fatal("a refused reset changed the history")
+	}
+	if u.fix.Count(`SELECT count(*) FROM `+u.fix.Ident("managing_apps")+` WHERE id=$1 AND status='active'`, string(app.ID)) != 1 {
+		t.Fatal("a refused reset stopped the app")
+	}
+	_, err = u.reg.VerifyClient(t.Context(), managed.SetManage, gwIssuer, tokens.ClientAssertionType, assertion)
+	want(t, err, problem.InvalidClient)
+}
+
+// The explicit clock-repair option gives up the later cutoff only on the owner's instruction.
+func TestRestoredCanCorrectAnIncorrectRecordedTime(t *testing.T) {
+	u := newUse(t)
+	key, app := u.keyed(managed.SetManage, "key")
+	home := ids.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	u.fix.Exec(`INSERT INTO workspaces (workspace_id, name, slug) VALUES ($1, 'home', 'home')`, string(home))
+	at := u.clock.Now()
+	assertion := u.client(key, "key", app.ID, "before-restore", func(c map[string]any) {
+		c["iat"], c["exp"] = at.Add(-10*time.Second).Unix(), at.Add(time.Minute).Unix()
+	})
+	if _, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return at }, false); err != nil {
+		t.Fatal(err)
+	}
+	u.clock.Advance(6 * time.Second)
+	corrected := at.Add(-30 * time.Second)
+	out, err := store.RestoreManagedDSN(t.Context(), u.db.OwnerDSN, store.Options{}, home, func() time.Time { return corrected }, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.At.Equal(corrected) {
+		t.Fatalf("wrong cutoff: %v", out.At)
+	}
+	if _, err := u.reg.Start(t.Context(), app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.reg.VerifyClient(t.Context(), managed.SetManage, gwIssuer, tokens.ClientAssertionType, assertion); err != nil {
+		t.Fatal(err)
 	}
 }
