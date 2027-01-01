@@ -131,11 +131,11 @@ func TestAdoptPin(t *testing.T) {
 	if rep := e.verify(t); !hasCode(rep, tlog.ProblemCheckpointInvalid) {
 		t.Fatalf("unpinned log keys verify: %v", codes(rep))
 	}
-	pin, err := e.log.AdoptPin(ctx, e.wsp)
+	pin, err := e.log.AdoptPin(ctx, e.wsp, nil)
 	if err != nil || len(pin.Keys) != 1 || pin.Checkpoint == "" {
 		t.Fatalf("%+v %v", pin, err)
 	}
-	if _, err := e.log.AdoptPin(ctx, e.wsp); err == nil {
+	if _, err := e.log.AdoptPin(ctx, e.wsp, nil); err == nil {
 		t.Fatal("adopted twice")
 	}
 	if wrote, err := e.log.CheckpointNow(ctx, e.wsp); !wrote || err != nil {

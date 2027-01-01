@@ -406,65 +406,6 @@ func (l *Log) LogKeys(ctx context.Context, wsp core.WorkspaceID) (*tlog.KeyPins,
 	return ks, nil
 }
 
-// AdoptPin pins a log that has checkpoints but no pin yet (a gateway upgraded from a version without pins, or a pin
-// directory restored empty): every log key version in workspace_keys, open-ended for those still active or staged and
-// closed at the latest checkpoint for the others, and the latest stored checkpoint, after a full verification
-// against those keys passes. It is trust on first use, so it is an operator action, never automatic. It fails if a
-// pin exists.
-func (l *Log) AdoptPin(ctx context.Context, wsp core.WorkspaceID) (Pin, error) {
-	defer l.cfg.Pins.Lock(wsp)()
-	if _, ok, err := l.cfg.Pins.Load(ctx, wsp); err != nil || ok {
-		if err == nil {
-			err = errors.New("audit: the workspace already has a pin")
-		}
-		return Pin{}, err
-	}
-	view := l.View(wsp)
-	latest, ok, err := view.Latest(ctx)
-	if err != nil || !ok {
-		if err == nil {
-			err = errors.New("audit: no checkpoint to adopt")
-		}
-		return Pin{}, err
-	}
-	all, err := l.km.Keys(ctx, wsp, keywrap.PurposeLogSign)
-	if err != nil {
-		return Pin{}, fmt.Errorf("audit: log keys: %w", err)
-	}
-	var pin Pin
-	for _, k := range all {
-		pub, ok := k.PublicKey.(ed25519.PublicKey)
-		if !ok {
-			continue
-		}
-		vk, err := tlog.VerifierKey(l.Origin(wsp), pub)
-		if err != nil {
-			return Pin{}, err
-		}
-		kp := tlog.KeyPin{VKey: vk, From: 1}
-		if k.Status != keys.StatusActive && k.Status != keys.StatusNext {
-			kp.Until = max(u64(latest.TreeSize), 1)
-		}
-		pin.Keys = append(pin.Keys, kp)
-	}
-	pin.Checkpoint = latest.SignedNote
-	ks, err := tlog.NewKeyPins(l.Origin(wsp), pin.Keys)
-	if err != nil {
-		return Pin{}, err
-	}
-	rep, _, err := l.verifyWith(ctx, wsp, view, VerifyOptions{}, ks, nil)
-	if err != nil {
-		return Pin{}, err
-	}
-	if !rep.OK() {
-		return Pin{}, fmt.Errorf("audit: the log doesn't verify; not adopting it (%d problems)", len(rep.Problems))
-	}
-	if err := l.cfg.Pins.Save(ctx, wsp, pin); err != nil {
-		return Pin{}, err
-	}
-	return pin, nil
-}
-
 // Checkpoint implements core.AuditLog: the latest signed checkpoint and its cosignatures. NotFound before the
 // first checkpoint.
 func (l *Log) Checkpoint(ctx context.Context, wsp core.WorkspaceID) (core.Checkpoint, error) {

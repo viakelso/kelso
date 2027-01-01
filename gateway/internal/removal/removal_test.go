@@ -511,6 +511,56 @@ func TestDeletionWithoutThePin(t *testing.T) {
 	}
 }
 
+// An operator decides that a deletion goes on although its log can't be signed to its end. Only for a log for which that is so,
+// only for a workspace that is being deleted, and only for this deletion: a restore voids it. The record has their name and no
+// checkpoint, so nobody takes the log for a signed one.
+func TestDeletionGoesOnWithoutItsLog(t *testing.T) {
+	w := newWorld(t)
+	a := w.workspace("alice")
+	w.must(w.cfg.Audit.Finish(t.Context(), a))
+	decide := func(want error) {
+		t.Helper()
+		problem, err := removal.GoOnWithoutLog(t.Context(), w.home, w.idn, w.cfg.Audit, a, "Olive Operator")
+		if !errors.Is(err, want) || want == nil && !errors.Is(problem, audit.ErrNotAdopted) {
+			t.Fatalf("decided: %v, %v, want %v", problem, err, want)
+		}
+	}
+	decide(removal.ErrNoDeletion)
+	w.begin(a, time.Hour)
+	decide(audit.ErrNoProblem)
+	w.must(os.Remove(filepath.Join(w.pins, string(a)+".pin")))
+	w.append(a, 9)
+	decide(nil)
+	decide(removal.ErrDecided)
+	w.must(w.idn.UndoRemoval(t.Context(), a, 2, nil, store.HomeEntry{}))
+	w.must(w.st.ReopenWorkspace(t.Context(), a, 2))
+	decide(removal.ErrNoDeletion)
+
+	w.must(w.idn.BeginRemoval(t.Context(), a, 3, 0, 0, "app_one", nil, store.HomeEntry{}))
+	w.must(w.st.CloseWorkspace(t.Context(), a, 3, 0, 0))
+	if _, err := w.remover().Round(t.Context()); !errors.Is(err, audit.ErrNotAdopted) || !strings.Contains(err.Error(), "admin audit-pin --workspace "+string(a)) {
+		t.Fatalf("the word for the deletion before counts for this one: %v", err)
+	}
+	decide(nil)
+	w.due(a, "log")
+	w.round(0, 0)
+	if left := w.rows(a); left["audit_entries"] != "" || left["users"] != "" {
+		t.Errorf("left of the workspace: %v", left)
+	}
+	if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1 AND unsigned_in = 3
+		AND unsigned_by = 'Olive Operator' AND unsigned_why = 'pin_lost' AND unsigned_from = 1 AND unsigned_at IS NOT NULL AND log_checkpoint = '' AND log_keys = '[]' AND log_removed_at IS NOT NULL`, string(a)); n != 1 {
+		t.Error("the record doesn't say that the log was given up")
+	}
+	for event, want := range map[string]int{
+		`{"event": "workspace.log_given_up", "fields": {"by": "Olive Operator", "problem": "pin_lost", "unsigned_from": 1}}`: 2,
+		`{"event": "workspace.sealed", "fields": {"log_unsigned": true}}`:                                                    1,
+	} {
+		if n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("audit_outbox")+` WHERE entry @> $1::jsonb`, event); n != want {
+			t.Errorf("%d entries %s, want %d", n, event, want)
+		}
+	}
+}
+
 // Two gateways share a database and both do the deletions.
 func TestTwoGatewaysDeleteOneWorkspace(t *testing.T) {
 	w := newWorld(t)

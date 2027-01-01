@@ -596,6 +596,22 @@ Whoever runs the broker can run reconciliation, since the broker log stays on th
   log somebody removed entries from. It goes on to a checkpoint that covers the record, waits up to two minutes for one, and
   fails if none comes. The gateway's own verification reads on to the record in the same way.
 
+### When the gateway can't sign
+
+Before it signs a checkpoint, the gateway compares the log with its pin: the last checkpoint it signed and the log keys it
+trusts, in its state directory and not in the database. It signs nothing more, and says `audit: ALARM` or what is missing in
+its log, when the stored log is shorter than that checkpoint or doesn't extend it, when no pinned key may sign, or when the
+pin is lost or unreadable. Mostly the database and the state directory came from backups of different times
+([16](16-operations.md)). It can also be that somebody changed the log in the database.
+
+`kelso-gateway admin audit-pin` on the gateway's host says which of these it is and changes nothing. With `--adopt --by NAME`
+an operator takes the log as it is for the true one. The log is first verified in full, against the log keys and checkpoints
+that the database has; one that contradicts itself isn't adopted. Then the pin is made anew from them. That is trust on first
+use: what the old pin could prove, that the log once was longer or another, is lost with it. So an entry says it before the pin
+changes (`audit.pin_adopted`), in this log and in the home workspace's: who decided, what was wrong, how many entries the log
+has, and the size and the root hash of the checkpoint that the old pin had, if it could be read. A client that verified a later
+checkpoint still reports the rollback.
+
 ### Erasure
 
 To erase personal data that leaked into a summary (a data-subject request), an admin erases one entry's body and

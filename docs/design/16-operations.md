@@ -363,8 +363,9 @@ database function (`kelso_root_key_usage`) that runs as the schema's owner; `kel
 one workspace at a time everywhere else.
 
 Restore the database and the audit pins from the same point in time. The pins hold the last checkpoint the gateway
-signed: a database older than its pins makes the audit log report a rollback (`audit: ALARM` in the gateway's log)
-and sign no checkpoint until it extends the pinned one again. A CLI that verified a later checkpoint reports the same
+signed: a database older than its pins makes the audit log report a rollback (`audit: ALARM` in the gateway's log) and
+sign no checkpoint until an operator takes the restored log for the true one (`kelso-gateway admin audit-pin --adopt
+--by NAME`, [12](12-audit-log.md#when-the-gateway-cant-sign)). A CLI that verified a later checkpoint reports the same
 rollback in `kelso audit verify`; after a deliberate restore, `kelso audit reset` forgets that checkpoint. The
 read-only audit-gap mode and its acknowledgement come in R3.
 

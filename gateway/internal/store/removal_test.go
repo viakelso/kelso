@@ -128,7 +128,8 @@ var identityOthers = map[string]string{
 		pool_stores.broker_id pool_stores.sealing_pub pool_stores.follows
 		former_pool_stores.pool_id former_pool_stores.app_id former_pool_stores.state former_pool_stores.broker_id`,
 	"in the record of the deletion, which stays": `workspace_removals.state workspace_removals.asked_by
-		workspace_removals.log_checkpoint workspace_removals.log_keys workspace_removals.credentials`,
+		workspace_removals.log_checkpoint workspace_removals.log_keys workspace_removals.credentials
+		workspace_removals.unsigned_by workspace_removals.unsigned_why`,
 	"a key's role, which stays for good and names no workspace; a host's id names nothing once its workspace is gone": `key_roles.key_id
 		key_roles.role key_roles.record_id`,
 	"of the install": `instance.rp_id instance.origin gateway_leases.instance`,

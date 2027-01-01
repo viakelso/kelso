@@ -563,6 +563,9 @@ This will be the first public release. **There is no upgrade path from an instal
 
 ### Operating it
 
+- When the gateway signs no more checkpoints of an audit log, for example after a restore of the database alone,
+  `kelso-gateway admin audit-pin` says why. With `--adopt --by NAME` you take the log as it is for the true one: kelso
+  verifies it by itself first, and writes your decision into it.
 - A sign-in that fails because the broker can't reach the service says so (`endpoint_unreachable`): which server, how the
   connection failed, and that it is the network of the broker's host. The broker logs the same line. Before, it was
   `upstream_error` and a text about the OAuth app's settings.
