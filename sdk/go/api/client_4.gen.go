@@ -37,6 +37,61 @@ func (c *Client) OauthRevokeWithFormdataBody(ctx context.Context, body OauthRevo
 	return c.Client.Do(req)
 }
 
+// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
+//
+// Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).
+func (c *Client) EndWorkspaceAgent(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndWorkspaceAgentRequest(c.Server, agent)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetWorkspaceAgentConnectionsWithBody Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+//
+// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+// them more needs no step-up.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
+func (c *Client) SetWorkspaceAgentConnectionsWithBody(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetWorkspaceAgentConnectionsRequestWithBody(c.Server, agent, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetWorkspaceAgentConnections Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+//
+// It holds from the agent's next use on, also for the logins it has. A choice that only takes connections away or limits
+// them more needs no step-up.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
+func (c *Client) SetWorkspaceAgentConnections(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, body SetWorkspaceAgentConnectionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetWorkspaceAgentConnectionsRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // UpdateBrokerGroupWithBody Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 //
 // Takes any type of body and a specified content type.
@@ -810,11 +865,13 @@ func (c *Client) GetManagedOutcome(ctx context.Context, ws ManagedWorkspacePath,
 
 // DeleteManagedUser Remove a user and destroy the credentials of their connections.
 //
-// Their access ends at once, and their connections are stopped. Destroying the credentials isn't built yet; once it
-// is, the connections go through the states of ManagedConnection.state.
+// Their access ends at once, and every connection of theirs is disconnected as by its own route, scheduled drafts first.
+// The connections go through the states of ManagedConnection.state, and stay in the list with what they left at their
+// services (scheduled_left). To have a credential destroyed without waiting for its drafts, disconnect it with wait, before
+// or after this.
 //
-// When there is no user under this id any more, but one was removed, the answer is the one removed last, and nothing
-// changes. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
+// When there is no user under this id any more, but one was removed, the answer is the one removed last, and the
+// destruction is ordered again. Repeat a removal before you add the same id again: afterwards it removes the new user. user_unknown when
 // there never was one. Removing somebody counts for the hourly limit of destructions, which counts workspaces: one
 // in which you have already destroyed something within the hour takes no further place. A repeat takes none.
 //
@@ -990,6 +1047,68 @@ func NewOauthRevokeRequestWithBody(server string, contentType string, body io.Re
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetWorkspaceAgentConnectionsRequest calls the generic SetWorkspaceAgentConnections builder with application/json body
+func NewSetWorkspaceAgentConnectionsRequest(server string, agent string, params *SetWorkspaceAgentConnectionsParams, body SetWorkspaceAgentConnectionsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetWorkspaceAgentConnectionsRequestWithBody(server, agent, params, "application/json", bodyReader)
+}
+
+// NewSetWorkspaceAgentConnectionsRequestWithBody constructs an http.Request for the SetWorkspaceAgentConnections method, with any body, and a specified content type
+func NewSetWorkspaceAgentConnectionsRequestWithBody(server string, agent string, params *SetWorkspaceAgentConnectionsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agents/" + pathParam0 + "/connections"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -2508,6 +2627,49 @@ func (r OauthTokenResponse) StatusCode() int {
 	return 0
 }
 
+type ListWorkspaceAgentsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WorkspaceAgentList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateWorkspaceAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PreviewAgentRulesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r EndWorkspaceAgentResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetWorkspaceAgentConnectionsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetWorkspaceAgentConnectionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListAppsResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
@@ -3185,6 +3347,22 @@ func (r BindAgentKeyResponse) Status() string {
 		return r.HTTPResponse.Status
 	}
 	return http.StatusText(0)
+}
+
+// GetAgentLimitsResponse200Headers the declared response headers of an HTTP 200 response for GetAgentLimits
+type GetAgentLimitsResponse200Headers struct {
+	ETag *string
+}
+
+type GetAgentLimitsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentLimitsView
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetAgentLimitsResponse200Headers
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
@@ -3993,7 +4171,8 @@ func (r ResumeWatchResponse) StatusCode() int {
 // access_denied, redirect_uri_mismatch, invalid_scope, unauthorized_client, app_blocked or provider_error, never
 // the provider's own string); `refused` (the broker refused the account after it took the state; `reason` is the
 // refusal code, e.g. account_pinned_elsewhere, oauth_client_rejected, oauth_redirect_mismatch,
-// oauth_code_rejected or endpoint_unreachable; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
+// oauth_code_rejected or endpoint_unreachable, or host_oauth_app, when an app manages the workspace and its broker pool's
+// host has to look at the OAuth app; nothing was stored); or `error` (`reason` is the problem code, e.g. oauth_state_unknown, broker_unavailable,
 // rate_limited). The connection is named only when the gateway or the broker vouched for the state. The page
 // maps the codes to text (22 Screens: Connections); nothing from the request is echoed.
 //
@@ -4043,6 +4222,24 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseOauthTokenResponse(rsp)
+}
+
+// PreviewAgentRulesWithResponse The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+//
+// An agent of the workspace has no role, so a rule about roles that refuses or asks holds for it unless the rule says
+// `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
+// made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
+// answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents/rules (the `PreviewAgentRules` operationId).
+func (c *ClientWithResponses) PreviewAgentRulesWithResponse(ctx context.Context, body PreviewAgentRulesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewAgentRulesResponse, error) {
+	rsp, err := c.PreviewAgentRules(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePreviewAgentRulesResponse(rsp)
 }
 
 // ListAppsWithResponse Registered apps (scope admin:apps).
@@ -4208,6 +4405,7 @@ func (c *ClientWithResponses) CreateConnectionWithBodyWithResponse(ctx context.C
 // health becomes ok (with the account), failing (health_code is the broker's refusal code, e.g.
 // change_required when the slot holds no credential, account_mismatch, account_renamed, account_probe_failed) or offline
 // (health_code broker_unavailable). Each put, rotate and OAuth completion probes the account the same way.
+// If the connection or its credential changes while it is checked, the answer is conflict and the health stays as it was.
 // A slot that isn't the connection's own credential says nothing about the connection's health, which stays as the
 // last probe left it; slot_check in the answer has the outcome. The slot of the connector's MCP server
 // (mcp_sign_in_slot) is tried only if the connector has a slot mcp_app; else the broker says only whether a
@@ -4641,6 +4839,34 @@ func (c *ClientWithResponses) InviteRegisterWithBodyWithResponse(ctx context.Con
 	return ParseInviteRegisterResponse(rsp)
 }
 
+// DeleteManagedConnectionWithResponse Disconnect an account and destroy its credential.
+//
+// Every use is refused at once, and the destruction is recorded with that. The credential goes once the scheduled drafts
+// kelso made with it are deleted at the service, which needs it. Until then the state is disabled. That takes
+//   - mostly seconds, or some minutes while the broker is there but the service refuses or fails;
+//   - while the broker is away, until it is back, or until two days before a draft posts: for a draft of next month that can be
+//     weeks. When the draft's time isn't known, until a week after kelso would have moved it on;
+//   - in a workspace that is suspended or being deleted, until it may be used again or its deletion deletes them.
+//
+// An app that can't wait that long says so with wait, at any time, also in a repeat. What is left at the service then, or
+// after the waiting, is in scheduled_left, here, in a repeat and in the list.
+//
+// The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
+// with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
+// destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
+// (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws}/connections/{connection} (the `DeleteManagedConnection` operationId).
+func (c *ClientWithResponses) DeleteManagedConnectionWithResponse(ctx context.Context, ws ManagedWorkspacePath, connection string, params *DeleteManagedConnectionParams, reqEditors ...RequestEditorFn) (*DeleteManagedConnectionResponse, error) {
+	rsp, err := c.DeleteManagedConnection(ctx, ws, connection, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteManagedConnectionResponse(rsp)
+}
+
 // AddMyAppConnectionWithResponse Let an app the caller connected use one more connection.
 //
 // Only the user themselves, through kelso (as revokeMyApp). The connection is one the consent page would offer. It joins the consent and the tokens the app holds at once, within the scopes the user consented to; the app's own subscriptions get connection.granted. One the app may use already changes nothing.
@@ -4805,6 +5031,39 @@ func ParseOauthCallbackResponse(rsp *http.Response) (*OauthCallbackResponse, err
 			headers.Location = &value
 		}
 		response.Headers303 = &headers
+	}
+
+	return response, nil
+}
+
+// ParsePreviewAgentRulesResponse parses an HTTP response from a PreviewAgentRulesWithResponse call
+func ParsePreviewAgentRulesResponse(rsp *http.Response) (*PreviewAgentRulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PreviewAgentRulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentRules
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
 	}
 
 	return response, nil
@@ -5831,6 +6090,46 @@ func ParseFollowWorkspacePolicyResponse(rsp *http.Response) (*FollowWorkspacePol
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteManagedConnectionResponse parses an HTTP response from a DeleteManagedConnectionWithResponse call
+func ParseDeleteManagedConnectionResponse(rsp *http.Response) (*DeleteManagedConnectionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteManagedConnectionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ManagedConnection
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ManagedConnection
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

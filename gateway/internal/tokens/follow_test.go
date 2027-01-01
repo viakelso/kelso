@@ -29,6 +29,21 @@ func (e *env) confirmed(p core.Principal, b core.Bundle, connections ...string) 
 	return b
 }
 
+// shown is what the page names before the bundle is deleted.
+func (e *env) shown(p core.Principal, bundle string) (out core.ShownFollowers) {
+	e.t.Helper()
+	b, err := e.svc.GetBundle(e.ctx, p, bundle)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, f := range b.Followers {
+		if out.All = append(out.All, f.ID); f.OnlyThis {
+			out.OnlyThis = append(out.OnlyThis, f.ID)
+		}
+	}
+	return out
+}
+
 func followed(bs ...core.Bundle) core.AgentLoginRequest {
 	var r core.AgentLoginRequest
 	for _, b := range bs {
@@ -97,7 +112,7 @@ func TestALoginFollowsItsBundle(t *testing.T) {
 	storetest.RemoveConnection(t, e.db, later)
 	b = e.confirmed(me, b, work)
 	see("with another one instead", work)
-	if err := e.svc.DeleteBundle(e.ctx, me, b.ID); err != nil {
+	if err := e.svc.DeleteBundle(e.ctx, me, b.ID, e.shown(me, b.ID)); err != nil {
 		t.Fatal(err)
 	}
 	e.reaches("without its bundle", tok, k, core.NoConnection)
@@ -552,5 +567,76 @@ func TestAnAgentOfTheWorkspaceFollowsNoBundle(t *testing.T) {
 	ask, _ := json.Marshal(map[string]any{"follow": followed(b).Follow})
 	if _, err := e.exchange(bothTok.AccessToken, h, hk, exch{scope: "ops:read", constraints: string(ask)}); oauthCode(err) != "invalid_request" {
 		t.Errorf("it asks for the bundle: %v", err)
+	}
+}
+
+// A person deletes a bundle for the logins they were shown. One that began to follow since, or that lost its other connections
+// since, would be cut off without anybody having been told.
+func TestABundleIsDeletedOnlyForWhoWasShown(t *testing.T) {
+	e := setup(t)
+	me := e.web(e.owner)
+	work, mail := e.connection("work"), e.connection("mail")
+	b, second := e.bundle(me, "first", work), e.bundle(me, "second", mail)
+	stays := func(when string, shown core.ShownFollowers) {
+		t.Helper()
+		if err := e.svc.DeleteBundle(e.ctx, me, b.ID, shown); code(err) != problem.Conflict {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if _, err := e.svc.GetBundle(e.ctx, me, b.ID); err != nil {
+			t.Fatalf("%s it is gone: %v", when, err)
+		}
+	}
+	nobody := e.shown(me, b.ID)
+	tok, k, _ := e.follower("two", followed(b, second))
+	stays("with a first follower", nobody)
+	e.reaches("after the refusal", tok, k, work, mail)
+	one := e.shown(me, b.ID)
+	_, _, p := e.follower("new", followed(b))
+	stays("with another follower", one)
+	both := e.shown(me, b.ID)
+	e.confirmed(me, second, work)
+	storetest.RemoveConnection(t, e.db, mail)
+	if err := e.svc.DeleteBundle(e.ctx, me, second.ID, e.shown(me, second.ID)); err != nil {
+		t.Fatal(err)
+	}
+	stays("with one that now has nothing else", both)
+	// Who doesn't follow any more loses nothing, so nobody is asked again for that.
+	now := e.shown(me, b.ID)
+	if err := e.svc.RevokeFamily(e.ctx, e.wsp, p.Family, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.DeleteBundle(e.ctx, me, b.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	e.reaches("without its bundles", tok, k, core.NoConnection)
+}
+
+// What a login loses with a bundle leaves out what it keeps: from another bundle, in its own list, or taken from it before.
+func TestABundleSaysWhatEachFollowerLoses(t *testing.T) {
+	e := setup(t)
+	me := e.web(e.owner)
+	work, mail, off := e.connection("work"), e.connection("mail"), e.connection("off")
+	b, second := e.bundle(me, "first", work, mail, off), e.bundle(me, "second", mail)
+	storetest.DisableConnection(t, e.db, off)
+	e.follower("only", followed(b))
+	e.follower("two", followed(b, second))
+	beside := followed(b)
+	beside.Connections = []string{work}
+	e.follower("beside", beside)
+	got, err := e.svc.GetBundle(e.ctx, me, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loses := map[string][]core.ConnectionID{}
+	for _, f := range got.Followers {
+		slices.Sort(f.Loses)
+		loses[f.Name] = f.Loses
+	}
+	all := []core.ConnectionID{core.ConnectionID(work), core.ConnectionID(mail)}
+	slices.Sort(all)
+	for name, want := range map[string][]core.ConnectionID{"only": all, "two": {core.ConnectionID(work)}, "beside": {core.ConnectionID(mail)}} {
+		if !slices.Equal(loses[name], want) {
+			t.Errorf("%s loses %v, want %v", name, loses[name], want)
+		}
 	}
 }

@@ -283,6 +283,17 @@ func TestConnectionsOAuthUnreachableService(t *testing.T) {
 	}
 }
 
+// In a workspace that an app manages nobody can enter the OAuth app, so the CLI points at the pool's host and at no setup.
+func TestConnectionsOAuthWithoutTheHostsApp(t *testing.T) {
+	h := oauthHarness(t)
+	h.g.OAuthPoll = func(int) (string, string, string) { return "done", "refused", "host_oauth_app" }
+	r := h.run("connections", "oauth", "work")
+	if msg := r.errJSON(t)["message"].(string); r.code != 4 || !strings.Contains(msg, "Only the host can change that") ||
+		strings.Contains(r.err, "oauth-app setup") || !strings.Contains(r.err, "tell the host of the broker pool that it is about slack;") {
+		t.Errorf("%d %s", r.code, r.err)
+	}
+}
+
 // When the flow's outcome isn't at the instance the CLI asks (the answer reached another one, or it restarted), the
 // connection tells: a check newer than the one before the sign-in, with an account. An unanswered sign-in expires.
 func TestConnectionsOAuthFallsBackToTheConnection(t *testing.T) {

@@ -15,6 +15,7 @@ type bundleBook struct {
 	core.Bundles
 	wrote     core.BundleWrite
 	confirmed bool // the step-up of the request came with the change
+	shown     core.ShownFollowers
 }
 
 func (k *bundleBook) UpdateBundle(ctx context.Context, _ core.Principal, id string, w core.BundleWrite) (core.Bundle, error) {
@@ -25,6 +26,11 @@ func (k *bundleBook) UpdateBundle(ctx context.Context, _ core.Principal, id stri
 
 // The version that was read and every entry reach the service, and an entry the person can't use comes back without a label:
 // an empty one would look like a connection without a name.
+func (k *bundleBook) DeleteBundle(_ context.Context, _ core.Principal, _ string, shown core.ShownFollowers) error {
+	k.shown = shown
+	return nil
+}
+
 func TestBundleRoutes(t *testing.T) {
 	k := &bundleBook{}
 	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Bundles = k })
@@ -50,6 +56,14 @@ func TestBundleRoutes(t *testing.T) {
 	}
 	if r := w.send(user, http.MethodPut, path, body, "Kelso-Step-Up", "!"); r.code == http.StatusOK {
 		t.Error("a broken step-up was taken")
+	}
+	// Read wrongly, a list would refuse every deletion, or name somebody the person was not shown.
+	if r := w.send(user, http.MethodDelete, path+"?followers=agt_a,agt_b&only_this=agt_b", nil); r.code != http.StatusNoContent ||
+		!slices.Equal(k.shown.All, []string{"agt_a", "agt_b"}) || !slices.Equal(k.shown.OnlyThis, []string{"agt_b"}) {
+		t.Errorf("delete: %d %s, shown %+v", r.code, r.body, k.shown)
+	}
+	if r := w.send(user, http.MethodDelete, path, nil); r.code != http.StatusNoContent || len(k.shown.All)+len(k.shown.OnlyThis) != 0 {
+		t.Errorf("delete with nobody shown: %d %s, shown %+v", r.code, r.body, k.shown)
 	}
 	delete(body, "version") // it would overwrite what another window saved
 	k.wrote = core.BundleWrite{}

@@ -24,7 +24,7 @@ func TestAnEndIsToldOnceUntilAUseMovesIt(t *testing.T) {
 	}
 	near(0, false)
 	e.usedBefore(agent.Family, 25*day, daySec)
-	if err := e.svc.ToldEnds(e.ctx, e.wsp, near(1, false)); err != nil {
+	if err := e.svc.ToldEnds(e.ctx, e.wsp, e.owner, near(1, false)); err != nil {
 		t.Fatal(err)
 	}
 	near(1, true)

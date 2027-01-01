@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -267,6 +268,97 @@ func genAgentLogin(l core.AgentLogin) gen.AgentLogin {
 	return out
 }
 
+func mayOf(may *gen.ConnectionRights) map[string][]string {
+	if may == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(*may))
+	for con, cats := range *may {
+		out[con] = []string{}
+		for _, c := range cats {
+			out[con] = append(out[con], string(c))
+		}
+	}
+	return out
+}
+
+func limitsOfAgent(b gen.AgentLimits) core.LimitsOfAgent {
+	l := core.LimitsOfAgent{May: mayOf(b.May), ReadOnly: b.ReadOnly}
+	if b.Connections != nil {
+		l.Connections = append([]string{}, *b.Connections...) // an empty list is refused, not taken as every connection
+	}
+	return l
+}
+
+// AgentLimitsRequestOf decodes a change of an agent's limits and the version it names, for its step-up.
+func AgentLimitsRequestOf(body json.RawMessage, ifMatch string) (core.LimitsOfAgent, string, error) {
+	var b gen.AgentLimits
+	if json.Unmarshal(body, &b) != nil {
+		return core.LimitsOfAgent{}, "", kelso.New(problem.InvalidInput, "body")
+	}
+	v := limitsVersion(&ifMatch)
+	if v == "" {
+		return core.LimitsOfAgent{}, "", kelso.New(problem.InvalidInput, "If-Match is required: the ETag of GET")
+	}
+	return limitsOfAgent(b), v, nil
+}
+
+func limitsVersion(ifMatch *string) string { return strings.Trim(str(ifMatch), `"`) }
+
+func agentLimitsView(l core.AgentLimits) (gen.AgentLimitsView, *string) {
+	v := gen.AgentLimitsView{May: genMay(l.May), ReadOnly: l.ReadOnly, Differ: l.Differ, Following: l.Following}
+	if l.Connections != nil {
+		v.Connections = &l.Connections
+	}
+	if len(l.Follows) > 0 {
+		f := namedRefs(l.Follows)
+		v.Follows = &f
+	}
+	return v, nonEmpty(`"` + l.Version + `"`)
+}
+
+// GetAgentLimits returns what an agent of the caller may do with its own login.
+func (s *Server) GetAgentLimits(ctx context.Context, req gen.GetAgentLimitsRequestObject) (gen.GetAgentLimitsResponseObject, error) {
+	if s.cfg.Devices == nil {
+		return nil, unavailable("agent logins")
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.cfg.Devices.AgentLimits(ctx, p, core.AgentID(req.Agent))
+	if err != nil {
+		return nil, err
+	}
+	v, etag := agentLimitsView(l)
+	return gen.GetAgentLimits200JSONResponse{Body: v, Headers: gen.GetAgentLimits200ResponseHeaders{ETag: etag}}, nil
+}
+
+// PutAgentLimits replaces it (step-up when the agent gets anything more).
+func (s *Server) PutAgentLimits(ctx context.Context, req gen.PutAgentLimitsRequestObject) (gen.PutAgentLimitsResponseObject, error) {
+	if s.cfg.Devices == nil {
+		return nil, unavailable("agent logins")
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := required(req.Body)
+	if err != nil {
+		return nil, err
+	}
+	ctx, stepped, err := s.stepUpGiven(ctx, p, req.Params.KelsoStepUp)
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.cfg.Devices.SetAgentLimits(ctx, p, core.AgentID(req.Agent), limitsVersion(req.Params.IfMatch), limitsOfAgent(*b), stepped)
+	if err != nil {
+		return nil, err
+	}
+	v, etag := agentLimitsView(l)
+	return gen.PutAgentLimits200JSONResponse{Body: v, Headers: gen.PutAgentLimits200ResponseHeaders{ETag: etag}}, nil
+}
+
 // ResetAgentKey takes an agent's key away and answers with the code for a new one (step-up).
 func (s *Server) ResetAgentKey(ctx context.Context, req gen.ResetAgentKeyRequestObject) (gen.ResetAgentKeyResponseObject, error) {
 	if s.cfg.Devices == nil {
@@ -326,15 +418,7 @@ func agentLoginRequest(b gen.CreateAgentLoginJSONRequestBody) (core.AgentLoginRe
 	if b.Connections != nil {
 		lr.Connections = *b.Connections
 	}
-	if b.May != nil {
-		lr.May = make(map[string][]string, len(*b.May))
-		for con, cats := range *b.May {
-			lr.May[con] = []string{}
-			for _, c := range cats {
-				lr.May[con] = append(lr.May[con], string(c))
-			}
-		}
-	}
+	lr.May = mayOf(b.May)
 	if b.Follow != nil {
 		lr.Follow = make([]core.FollowBundle, 0, len(*b.Follow)) // an empty list is refused, not read as none
 		for _, f := range *b.Follow {

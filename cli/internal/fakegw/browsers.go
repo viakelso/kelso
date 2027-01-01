@@ -40,3 +40,36 @@ func (g *Gateway) CreateBrowserHostToken(_ context.Context, req gen.CreateBrowse
 		TrustBundleHash: b64(tb[:]), ExpiresAt: g.now().Add(10 * time.Minute).UTC().Truncate(time.Second), Local: req.Body.Key != nil,
 	}, nil
 }
+
+// ListBrowserHosts lists BrowserHosts, the removed and gone ones only when asked.
+func (g *Gateway) ListBrowserHosts(_ context.Context, req gen.ListBrowserHostsRequestObject) (gen.ListBrowserHostsResponseObject, error) {
+	all := req.Params.IncludeRemoved != nil && *req.Params.IncludeRemoved
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := gen.ListBrowserHosts200JSONResponse{Items: []gen.BrowserHost{}, Complete: true}
+	for _, h := range g.BrowserHosts {
+		if all || h.Status != gen.BrowserHostStatusRemoved && h.Status != gen.BrowserHostStatusGone {
+			out.Items = append(out.Items, h)
+		}
+	}
+	return out, nil
+}
+
+// GiveUpBrowserHost says that a host doesn't come back, after a step-up.
+func (g *Gateway) GiveUpBrowserHost(_ context.Context, req gen.GiveUpBrowserHostRequestObject) (gen.GiveUpBrowserHostResponseObject, error) {
+	if !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "POST", Route: "/v1/admin/browser-hosts/" + req.Host + "/give-up"}) {
+		return gen.GiveUpBrowserHostdefaultApplicationProblemPlusJSONResponse{Body: Prob("step_up_required", 401, ""), StatusCode: 401}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i := range g.BrowserHosts {
+		if g.BrowserHosts[i].Id == req.Host {
+			g.BrowserHosts[i].Status = gen.BrowserHostStatusGone
+			return gen.GiveUpBrowserHost200JSONResponse{Host: g.BrowserHosts[i], Unreached: []string{}}, nil
+		}
+	}
+	return gen.GiveUpBrowserHostdefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
+}
+
+// BrowserHostGID is the gateway identity that its browser hosts' join tokens name, as a worker's gateway.json keeps it.
+func (g *Gateway) BrowserHostGID() []byte { return g.joinTokenGID() }

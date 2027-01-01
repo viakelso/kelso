@@ -24,7 +24,7 @@ import slackSetup from "../../../../api/manifests/slack/setup.json" with { type:
 import { MockAuditLog } from "./audit";
 import { accessLimitRoutes, loosensHeading, PermWorld, permissionDetails, permissionRoutes, workspacePermissions } from "./permissions";
 import { PolicyWorld, policyRoutes } from "./policy";
-import { boardApp, AppsWorld, appRoutes } from "./apps";
+import { boardApp, AppsWorld, appRoutes, stepUpCheck } from "./apps";
 import { ChangeSetWorld, changeSetRoutes } from "./changesets";
 import { missingScope } from "./scopes";
 import { bobID, endDrafts, keptNotice, TeamWorld, teamControl, teamRoutes } from "./team";
@@ -274,6 +274,8 @@ export class World {
   /** The user's signed-in devices and agents (Devices page). */
   signedIn: S["SignedInDevice"][] = [];
   bundles: S["AccessBundle"][] = [];
+  /** The single connections of a login that follows bundles, by agent. */
+  beside = new Map<string, string[]>();
   /** Agents registered from the web session, with their key thumbprint. */
   agents = new Map<string, S["Agent"]>();
   /** Policy versions (mock/policy.ts): version 2 is active and version 3 widens it. */
@@ -415,6 +417,8 @@ export class World {
     this.enrolCodes = new Set(["ENR-MOCK-CODE"]);
     this.log = [];
     this.stepUps = [];
+    this.bundles = [];
+    this.beside.clear();
     this.opened = [];
     this.decidedTTL = undefined;
     this.seed();
@@ -478,7 +482,7 @@ export class World {
     const s = this.sessions.get(sessionID)!;
     // The session's member (mock/team.ts); the owner unless a test made the session another member's.
     const u = this.team.users.get(s.user);
-    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? { ...this.endingSoon(), ...(this.ended.length ? { ended: this.ended } : {}) } : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
+    return { workspace, principal: s.user, kind: "user", ...(s.user === this.user ? { handle: "owner" } : {}), display_name: u?.display_name ?? "Owner", level: "top", scopes: this.team.scopes(s.user), roles: u?.roles ?? ["owner"], use: "without_agent", session: "wss_" + sessionID.slice(0, 26), session_expires_at: iso(s.created + 12 * 3600e3), session_idle_timeout: 7200, session_idle_expires_at: iso(Date.now() + 7200e3), confirmation_method: this.identity.method(), ...(s.user === this.user ? { ...this.endingSoon(), ...(this.ended.length ? { ended: this.ended } : {}) } : {}), ...(this.team.others(s.user) ? { with_others: true } : {}), ...(this.identity.settings.method_changed_at ? { confirmation_method_changed_at: this.identity.settings.method_changed_at } : {}) };
   }
 
   async buildStatement(ids: string[]): Promise<S["ApprovalStatement"]> {
@@ -542,7 +546,7 @@ interface Opts {
   auth?: boolean;
   stepUp?: boolean;
   /** stepUpExcept: a body that carries its own proof instead (an owner confirmation, 26). */
-  stepUpExcept?: (body: unknown) => boolean;
+  stepUpExcept?: (body: unknown, params: Record<string, string>) => boolean;
   status?: number;
 }
 
@@ -620,7 +624,7 @@ export function handlers(w: World) {
       const x = w.connections.get(ref) ?? [...w.connections.values()].find((y) => y.label === ref);
       if (x?.scope === "personal" && x.owner !== w.sessions.get(session)?.user) throw new MockError(403, "personal_connection");
     }
-    if (opts.stepUp && !opts.stepUpExcept?.(body)) {
+    if (opts.stepUp && !opts.stepUpExcept?.(body, params)) {
       const h = request.headers.get(stepup.stepUpHeader);
       if (!h) throw new MockError(401, "step_up_required");
       const a = JSON.parse(new TextDecoder().decode(b64url.decode(h))) as stepup.StepUpAssertion & { method?: string };
@@ -1597,6 +1601,27 @@ export function handlers(w: World) {
     const from = w.bundles.filter((x) => x.agents.some((a) => a.id === agent)).map((x) => ({ id: x.id, name: x.name }));
     return from.length ? { bundles: from } : {};
   };
+  // What the logins that follow bundles reach now: written into the list of devices, where the gateway reads it at each use.
+  const refollow = () => {
+    for (const d of w.signedIn) {
+      if (d.reach !== "bundles") continue;
+      const follows = w.bundles.filter((x) => x.followers.some((f) => f.id === d.id));
+      const ids = new Set([...(w.beside.get(d.id) ?? []), ...follows.flatMap((x) => x.entries.filter((e) => e.state === "usable").map((e) => e.connection))]);
+      d.follows = follows.map((x) => ({ id: x.id, name: x.name }));
+      d.connections = [...ids];
+      d.connection_labels = Object.fromEntries(d.connections.map((x) => [x, w.connections.get(x)?.label ?? x]));
+      const beside = w.beside.get(d.id) ?? [];
+      const gives = (x: S["AccessBundle"]) => x.entries.filter((e) => e.state === "usable").map((e) => e.connection);
+      for (const x of follows) {
+        const elsewhere = [...beside, ...follows.filter((y) => y !== x).flatMap(gives)];
+        for (const f of x.followers) if (f.id === d.id) Object.assign(f, { only_this: !elsewhere.length, loses: gives(x).filter((y) => !elsewhere.includes(y)) });
+      }
+    }
+  };
+  const addsToFollowed = (body: unknown, ref: string | undefined) => {
+    const was = w.bundles.find((x) => x.id === ref);
+    return !!was?.followers.length && ((body as S["AccessBundleUpdate"]).entries ?? []).some((e) => !was.entries.some((y) => y.connection === e.connection));
+  };
   const bundleEntries = (in_: S["AccessBundleItem"][], had: S["AccessBundleEntry"][]) => {
     if (!in_.length) throw new MockError(400, "invalid_input", "choose at least one connection");
     return in_.map((it) => {
@@ -1615,7 +1640,7 @@ export function handlers(w: World) {
     w.bundles.push(made);
     return made;
   });
-  route("PUT", "/v1/me/access-bundles/{bundle}", {}, (c) => {
+  route("PUT", "/v1/me/access-bundles/{bundle}", { stepUp: true, stepUpExcept: (b, p) => !addsToFollowed(b, p.bundle) }, (c) => {
     const was = bundle(c.params.bundle);
     const b = B<S["AccessBundleUpdate"]>(c);
     if (b.version !== was.version) throw new MockError(409, "conflict", "the bundle was changed since you read it");
@@ -1623,10 +1648,15 @@ export function handlers(w: World) {
     if (b.description) now.description = b.description;
     else delete now.description;
     w.bundles[w.bundles.indexOf(was)] = now;
+    refollow();
     return now;
   });
   route("DELETE", "/v1/me/access-bundles/{bundle}", { status: 204 }, (c) => {
-    w.bundles.splice(w.bundles.indexOf(bundle(c.params.bundle)), 1);
+    const was = bundle(c.params.bundle);
+    const named = (list: string, of: string) => (c.url.searchParams.get(list) ?? "").split(",").includes(of);
+    if (was.followers.some((f) => !named("followers", f.id) || (f.only_this && !named("only_this", f.id)))) throw new MockError(409, "conflict", "who follows the bundle, or what they lose with it, isn't what you were shown: look at it again");
+    w.bundles.splice(w.bundles.indexOf(was), 1);
+    refollow();
     return new HttpResponse(null, { status: 204 });
   });
   route("POST", "/v1/agents", { status: 201 }, (c) => {
@@ -1640,7 +1670,7 @@ export function handlers(w: World) {
   route("POST", "/v1/agents/{agent}/login", { stepUp: true, status: 201 }, (c) => {
     const a = w.agents.get(c.params.agent!);
     if (!a) throw new MockError(404, "not_found");
-    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; may?: S["ConnectionRights"]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
+    const b = B<{ ttl?: string; until_ended?: boolean; connections?: string[]; may?: S["ConnectionRights"]; follow?: S["FollowBundle"][]; scopes?: string[]; resources?: ("api" | "mcp")[] }>(c);
     const m = /^(\d+)(m|h)$/.exec(b.ttl ?? "");
     const ms = m ? Number(m[1]) * (m[2] === "h" ? 3600e3 : 60e3) : 0;
     if (b.ttl !== undefined && (ms < 60e3 || ms > 720 * 3600e3)) throw new MockError(400, "invalid_input", "ttl: 1m to 720h");
@@ -1651,16 +1681,28 @@ export function handlers(w: World) {
       if (!x || x.status === "removed") throw new MockError(400, "invalid_input", `connections: entry ${i + 1} names no connection you can use`);
       return x;
     });
-    if (Object.entries(b.may ?? {}).some(([ref, cats]) => !picked?.some((x) => x.id === ref || x.label === ref) || !cats.includes("read"))) throw new MockError(400, "invalid_input", "may: refused");
-    const reach = { ...(picked ? { connections: picked.map((x) => x.id) } : {}), ...(b.may ? { may: b.may } : {}) };
+    if (Object.entries(b.may ?? {}).some(([ref, cats]) => !picked?.some((x) => x.id === ref || x.label === ref) || !cats.length)) throw new MockError(400, "invalid_input", "may: refused");
+    const followed = b.follow?.map((f) => {
+      const x = bundle(f.bundle);
+      if (x.version !== f.version) throw new MockError(409, "conflict", "the bundle was changed since you read it");
+      return x;
+    });
+    const word = followed ? "bundles" : picked ? "fixed" : "all";
+    const reach: { connections?: string[]; may?: S["ConnectionRights"] } = { ...(picked || followed ? { connections: (picked ?? []).map((x) => x.id) } : {}), ...(b.may ? { may: b.may } : {}) };
     const res = b.resources ?? ["api", "mcp"];
     const refresh_tokens: Record<string, string> = {};
     for (const r of res) refresh_tokens[r === "api" ? "/v1" : "/mcp"] = "kelso_rt_" + b64url.encode(rnd(24));
     const end = ms ? { expires_at: iso(Date.now() + ms) } : {};
     const kept = b.until_ended ?? false;
     const access: S["AccessEnd"] = ms ? { ends_at: iso(Date.now() + ms), unless_used: false, soon: false, until_ended: kept, chosen: true } : kept ? { unless_used: false, soon: false, until_ended: true } : { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false };
-    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, reach: picked ? "fixed" : "all", ...made(a.id), ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
-    return { agent: a, scopes, reach: picked ? "fixed" : "all", ...reach, session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
+    w.signedIn.push({ id: a.id, kind: "agent", name: a.name, parent: w.user, created_at: a.created_at, last_used_at: a.created_at, level: "standard", scopes, reach: word, ...made(a.id), ...reach, ...(picked ? { connection_labels: Object.fromEntries(picked.map((x) => [x.id, x.label])) } : {}), ...end, access, families: res.length });
+    if (followed) {
+      w.beside.set(a.id, reach.connections ?? []);
+      for (const x of followed) x.followers.push({ id: a.id, name: a.name, only_this: false, loses: [] });
+      refollow();
+      reach.connections = w.signedIn.at(-1)!.connections!;
+    }
+    return { agent: a, scopes, reach: word, ...reach, ...(followed ? { follows: followed.map((x) => ({ id: x.id, name: x.name })) } : {}), session: id("wss_"), ...end, until_ended: kept, refresh_tokens };
   });
   route("POST", "/v1/agents/{agent}/reset", { stepUp: true, status: 201 }, (c) => {
     const d = w.signedIn.find((x) => x.id === c.params.agent && x.kind === "agent");
@@ -1669,6 +1711,35 @@ export function handlers(w: World) {
     d.awaits_key = true;
     for (const x of w.appsWorld.watches.values()) if (x.owner === d.id) Object.assign(x, { status: "paused", paused_reason: "reset" });
     return { code: "BCDF-GHJK", expires_at: iso(Date.now() + 10 * 60e3) } satisfies S["AgentKeyCode"];
+  });
+  const limited = (c: Ctx) => {
+    const d = w.signedIn.find((x) => x.id === c.params.agent && x.kind === "agent" && x.access);
+    if (!d) throw new MockError(409, "conflict", "the agent has no login of its own");
+    const view: S["AgentLimitsView"] = { ...(d.connections ? { connections: d.connections } : {}), ...(d.may ? { may: d.may } : {}), read_only: !d.scopes.includes("ops:write"), differ: false, following: false };
+    const etag = JSON.stringify(b64url.encode(new TextEncoder().encode(JSON.stringify(view))));
+    return { d, view, answer: () => new Response(JSON.stringify(view), { headers: { "Content-Type": "application/json", ETag: etag } }), etag };
+  };
+  route("GET", "/v1/agents/{agent}/limits", {}, (c) => limited(c).answer());
+  route("PUT", "/v1/agents/{agent}/limits", {}, async (c) => {
+    const { d, view, etag } = limited(c);
+    const b = B<S["AgentLimits"]>(c);
+    if (c.req.headers.get("If-Match") !== etag) throw new MockError(409, "conflict", "the agent's limits changed in the meantime; look at them again");
+    const every = ["read", "write", "outward", "high_risk"];
+    const allowed = (l: S["AgentLimits"], x: string): readonly string[] => (l.connections && !l.connections.includes(x) ? [] : (l.may?.[x] ?? every));
+    const more = (view.read_only && !b.read_only) || (view.connections && !b.connections) || b.connections?.some((x) => allowed(b, x).some((k) => !allowed(view, x).includes(k)));
+    if (more && !(await stepUpCheck(w, c, "PUT", "/v1/agents/{agent}/limits"))) throw new MockError(401, "step_up_required");
+    d.scopes = [...d.scopes.filter((x) => x !== "ops:write"), ...(b.read_only ? [] : ["ops:write"])];
+    d.reach = b.connections ? "fixed" : "all";
+    if (JSON.stringify([view.connections, view.may]) !== JSON.stringify([b.connections, b.may])) delete d.bundles; // no longer what was in them
+    delete d.connections;
+    delete d.may;
+    delete d.connection_labels;
+    if (b.connections) {
+      d.connections = b.connections;
+      d.connection_labels = Object.fromEntries(b.connections.flatMap((x) => (w.connections.get(x) ? [[x, w.connections.get(x)!.label]] : [])));
+      if (b.may) d.may = b.may;
+    }
+    return limited(c).answer();
   });
   route("DELETE", "/v1/agents/{agent}", { status: 204 }, (c) => {
     if (!w.agents.delete(c.params.agent!)) throw new MockError(404, "not_found");

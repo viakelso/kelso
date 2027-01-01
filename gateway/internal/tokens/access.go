@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -404,6 +405,11 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 	if l.eff.nothing(l.follows) {
 		return nil, errNothingLeft
 	}
+	if l.root.Kind() == ids.KindAgent {
+		if err := l.withGivenMay(ctx, q); err != nil {
+			return nil, err
+		}
+	}
 	first := rows[len(rows)-1] // the key a token was issued with counts for all that was derived from it
 	revoked, refusal := st.Check(core.ManagedSide{App: core.AppID(first.Manager), History: first.History,
 		Kid: deref(first.ManagedKid), NoUser: noUser})
@@ -420,6 +426,25 @@ func (s *Service) lineageOf(ctx context.Context, q *store.Queries, wsp ids.Works
 		return l, &lateRefusal{errUserDisabled}
 	}
 	return l, nil
+}
+
+// withGivenMay adds what an agent of the workspace may do on what it was given. It stands with the agent and not with its login, so a
+// change holds at the next use, for the helpers too.
+func (l *lineage) withGivenMay(ctx context.Context, q *store.Queries) error {
+	rows, err := q.WorkspaceAgentMay(ctx, string(l.wsp), string(l.root))
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	given := maps.Clone(l.eff.May)
+	for _, r := range rows {
+		may := r.May
+		if own, limited := given[r.ConnectionID]; limited {
+			may = slices.DeleteFunc(slices.Clone(may), func(c string) bool { return !slices.Contains(own, c) })
+		}
+		given = withMay(given, r.ConnectionID, may)
+	}
+	l.eff.May = given
+	return nil
 }
 
 // tokenMatchesFamily reports whether an access token is its family's: same subject, chain, level, session and key. l has

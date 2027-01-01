@@ -115,12 +115,16 @@ const (
 	Hold   Verdict = iota // the policy says no for now: it stays queued, and goes to a reader that may have it later
 	Allow                 // it goes to the reader
 	Refuse                // no watch of the subscription is left on its source, or the consent for it is gone: it is dropped
+	// Withhold: whoever it came for may no longer use the connection's credential. It is dropped, and a gap says so and
+	// why: the error that comes with the verdict (consents.Withheld).
+	Withhold
 )
 
 // DeliveryPolicy answers, at delivery time, whether a principal may receive a subscription's events of a source: whether the
 // subscription's watches on it may run, and the principal may run the source's read op on the source's connection with its
 // target (23 Who sees what). It is provided with the watches, which build the read op's descriptor; it may cache per policy
-// version. An error fails the read (nothing is delivered and nothing is dropped).
+// version. An error fails the read (nothing is delivered and nothing is dropped), but for two: with Withhold it says why the event
+// is dropped, and with provider_rule the event is held, and the page says why (core.EventPage.HeldBack).
 type DeliveryPolicy interface {
 	Deliverable(ctx context.Context, p core.Principal, sub core.SubscriptionID, src core.SourceID) (Verdict, error)
 }

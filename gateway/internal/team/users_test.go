@@ -156,6 +156,32 @@ func TestUsersListAndManaged(t *testing.T) {
 	}
 }
 
+// Only who has colleagues is told how automation outlasts a person: nobody alone in a workspace, also not beside a user without an
+// account or one who is disabled, and nobody where an app manages the workspace.
+func TestWithOthers(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`UPDATE users SET status = 'disabled' WHERE workspace_id = $1 AND id <> $2`, string(e.wsp), string(e.owner))
+	if _, err := e.svc.CreateManaged(stepped(), e.as(e.owner), "Build Bot", []string{"member"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, p core.Principal, want bool) {
+		t.Helper()
+		if got, err := e.svc.WithOthers(t.Context(), p); err != nil || got != want {
+			t.Errorf("%s: %v (%v), want %v", when, got, err, want)
+		}
+	}
+	check("alone", e.as(e.owner), false)
+	bob, _ := e.member("bob", "member")
+	check("with a colleague", e.as(e.owner), true)
+	check("as the colleague", e.as(bob), true)
+	check("an agent of the workspace", e.workspaceAgent(true), false)
+	e.exec(`UPDATE users SET status = 'disabled' WHERE workspace_id = $1 AND id = $2`, string(e.wsp), string(bob))
+	check("with a disabled one", e.as(e.owner), false)
+	e.exec(`UPDATE users SET status = 'active' WHERE workspace_id = $1 AND id = $2`, string(e.wsp), string(bob))
+	e.exec(`INSERT INTO workspace_manager (workspace_id, app_id) VALUES ($1, 'app_x')`, string(e.wsp))
+	check("where an app manages the workspace", e.as(e.owner), false)
+}
+
 func TestUsersPerWorkspaceSetting(t *testing.T) {
 	e := newEnv(t)
 	ctx := stepped()

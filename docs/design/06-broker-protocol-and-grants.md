@@ -383,6 +383,7 @@ message StateReport {
   repeated ChangeOutcome changes = 3;
   int64 record_revision = 8;            // writes to connection records so far; orders the reports (below), 0 = no order
   string install_mode = 9;              // "hosted" or "standalone", set on the broker host (40); empty = before the field
+  ConsentReport consents = 10;          // for whom people agreed to each slot, and who withdrew (40); absent = nothing new
 }
 
 message GatewayFrame {
@@ -750,8 +751,11 @@ both per connection and **unique per broker**:
   is pinned, naming both servers, unless the operator adds `--account ''`, which removes the pin, or `--account <id>`, the
   account's id there. Without a pin the connection reports no account until its next credential pins one, or a check of
   the credential it has names it. Over the tunnel nothing moves a pin: a narrowing that would is refused, and a connector
-  update keeps the config, and within a major a manifest keeps that server (lint `compat_account`). A check that such a
-  change overtakes ends in `request_mismatch`, and the gateway stores an account only while the connection's record is the
+  update keeps the config, and within a major a manifest keeps that server (lint `compat_account`). With another server the
+  gateway drops the account's label, kind and context, also when the id stays. A check that such a change or a new
+  credential overtakes ends in `request_mismatch`: it says nothing of what is there now, so the gateway leaves the
+  connection's health as it was. A slot that the record lacks gets the same code, which the gateway tells by the record it
+  has. The gateway stores an account only while the connection's record is the
   one it asked about, or already names that account, and it holds the record whose digest the broker reported last. A
   change made while the broker was stopped is first known by its digest alone; until the record follows, a check shows
   that the credential works and leaves the account as it was.
@@ -793,7 +797,7 @@ An order for a connection or slot the pool's store doesn't know is carried out l
 `connection_unknown`), and the connection's status, ceiling and rate don't apply to it. A broker whose store isn't a
 pool's, or is an ordinary workspace's in a pool, announces `destroy_protocol` 0 and refuses with `local_only`. A store
 with an enrolment record can't be used before it [caught up](37-managed-workspaces.md#after-a-restore). Only a
-[pool](37-managed-workspaces.md#the-pools-host) opens such a store, and no gateway sends the order yet. The account limit is built there too. It changes the [account
+[pool](37-managed-workspaces.md#the-pools-host) opens such a store. The account limit is built there too. It changes the [account
 index](#account-pin-and-the-account-index) in a pool's store only: a connection without a credential doesn't hold its
 account any more, because the limit now does what holding it was for. The rest of the table is planned.
 
@@ -1304,6 +1308,7 @@ opens the step where the cause is fixed: the app's settings (step 1), its creden
 | `no_return` | the service showed its own error page and never came back: most services do this for a redirect URI they don't know. The wizard shows the hint while it waits | 1 |
 | `redirect_uri_mismatch`, `invalid_scope`, `unauthorized_client`, `app_blocked`, `access_denied`, `provider_error` | the service ended the sign-in at the callback with an OAuth `error`: the gateway maps the services' codes to this fixed set (`result=denied&reason=…`), anything else is `provider_error`, nothing is echoed | 1, 1, 2, 1, 3, 3 |
 | `oauth_client_rejected`, `oauth_redirect_mismatch`, `oauth_code_rejected` | the broker's refusal of the code exchange (`result=refused`): the token endpoint refused the client (a 401, or `invalid_client`, GitHub's `incorrect_client_credentials`, ...), the redirect URI, or the code (`invalid_grant`, `bad_verification_code`, ...). Other failures stay `upstream_error` | 2, 1, 3 |
+| `host_oauth_app` | the gateway's, in a workspace that an app manages: it stands for the broker's `oauth_client_rejected`, `change_required` and `credential_moved`, because the OAuth app is [the pool host's](37-managed-workspaces.md#oauth-apps) and nobody in the workspace can enter one. The audit entry keeps the broker's code. The connection's `health_code` is the same after a check that fails on the host's app, and a refused call keeps the broker's code with a text that says who can help. Where the app is the managing app's own (`pool oauth-app set --owner`), its owner has to give the host the new secret; the gateway can't tell the two apart, and the log of the pool's host says it, with the connector, the client id and the managing app | none: the pool's host |
 | `endpoint_unreachable` | the broker's too: no connection to the token endpoint came about (the name doesn't resolve, the connection is refused, no route, no answer in time), so it is the network of the broker's host and the code was not sent. The result page's address has the code alone; the flow's record has `detail`, the server and how it failed in the broker's fixed words, for who began the sign-in, and the broker logs the same line once. No address the name resolved to is in either. For an MCP server's own sign-in it can come already when the sign-in begins; a host that only the server's answer named is not repeated, unless the connection's fence has it | none: the broker's host |
 | `request_mismatch`, `account_probe_failed` | the broker's checks after the exchange | 3 |
 | `scopes_missing` | the gateway's: the service granted fewer scopes than `oauth.begin` asked for (identity scopes aside; for an MCP server's own sign-in, only the scopes the caller named, not the server's whole list). The sign-in still counts (`result=connected&reason=scopes_missing`), so nothing that works today breaks; the page warns | 1 |
@@ -1542,7 +1547,10 @@ so again after a renewal, and also for a file host's link and an upload that car
 for the consumers of their sources. If the answer is no, nothing is sent: `use_not_permitted`, and `refusal_detail` is
 the reason. Two things refuse today: a withdrawn consent, and on a hosted install a credential that somebody made for
 another consumer. If the host's list can't be read and the use would be refused, the answer is `store_unavailable`.
-An account check, a renewal and a revocation don't ask.
+An account check, a renewal and a revocation don't ask. The consents are in every state report (`ConsentReport`), with
+a number that orders those of one run, so the gateway can decide about [what it has
+already](40-oauth-app-use.md#where-it-is-decided). For that the result of an MCP action names the `credential_slot` that
+the session used.
 
 **Planned:** whether the app that made the credential may be used for this at all, for the services that tie a use to it.
 Later the limit that a ceiling sets belongs to the account, so that [several connections to one

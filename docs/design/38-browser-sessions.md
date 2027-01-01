@@ -422,9 +422,10 @@ provider that never answers would keep a workspace from ever being deleted. If t
 all. The provider's connection and its key are removed after the browsers, not before.
 
 A profile on kelso's own worker counts as well, from the moment a session gets it until the worker has said that no browser is
-left. So a worker that is away holds up the deletion, unless it is given up as one that [doesn't come
+left. And every worker with profiles of the workspace has to [confirm that it deleted them](38-browser-host.md#setting-up), also an
+idle one. So a worker that is away holds up the deletion, unless it is given up as one that [doesn't come
 back](38-browser-host.md#setting-up). Nobody of the workspace may be left to say that either, so `browser-gone` lists these
-workers too, with the profiles that hold up the deletion, and `--worker <worker>` gives one up as the operator's word. That is
+workers too, with their profiles and those that may have a browser, and `--worker <worker>` gives one up as the operator's word. That is
 as final as the statement on the page. The command takes either word only while the workspace is being deleted.
 
 ### The grants that end and find sessions
@@ -619,7 +620,7 @@ The gateway's part was written for an own browser host, which is now kelso's wor
 | `browser_profiles` | has the provider's project and profile id, unique together, and "every public site". No provider has an adapter yet, so nobody can connect one |
 | Making a profile writes "ask" for it | gone. Without a choice of its own a profile follows the workspace: opening asks, unless all four permissions and "Send as you" are allowed. The explanation of "Full access" names browsers once a profile can be connected |
 | One workspace for the whole service | stays in the first version |
-| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract has streams and has lost `Token`, and `View` goes too; the program `kelso-browserd`, enrolment and the ways in for agents and people are still to come |
+| `browser_hosts`, the contract `kelso.browserhost.v1` and everything in `browser/` | **the first provider** ([annex](38-browser-host.md)). The contract has streams and has lost `Token`, and `View` goes too; the program `kelso-browserd`, enrolment and the way in for people are still to come, and no command opens a session for an agent yet |
 | The profile is free when the host's lease has run out | gone for the worker too: only its confirmation frees the profile. The statement that it doesn't come back ends its sessions and frees its profiles, but has no page or command yet |
 
 **Tests** use a pretend provider, and every adapter passes the same list. No test reaches a real one. The cases:

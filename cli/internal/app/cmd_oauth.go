@@ -71,6 +71,8 @@ type oauthOutcome struct {
 	Unreached string `json:"unreached,omitempty"`
 	// BestEffort: the gateway had no record of the flow, and the connection's state said connected.
 	BestEffort bool `json:"best_effort,omitempty"`
+
+	connector string // for a hint
 }
 
 func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
@@ -177,7 +179,7 @@ func runConnectionsOAuth(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	o.Connection, o.Flow = id, flow
+	o.Connection, o.Flow, o.connector = id, flow, output.Clean(before.Connector)
 	if o.Result == "connected" {
 		if c, err := getConnection(ctx, s, id); err == nil {
 			o.AccountLabel, o.AccountHost = deref(c.AccountLabel), deref(c.AccountHost)
@@ -332,6 +334,8 @@ func oauthHint(o oauthOutcome) string {
 	switch {
 	case o.Reason == "account_pinned_elsewhere":
 		return "to let this connection share the account, on the broker host: kelso-broker connection set " + o.Connection + " --allow-shared-account=true"
+	case o.Reason == "host_oauth_app":
+		return "tell the host of the broker pool that it is about " + o.connector + "; then run the command again"
 	case troubleTitles[o.Reason] != "":
 		return "kelso oauth-app setup <connector> explains " + o.Reason + " for the service and says which step fixes it"
 	case o.Result == "error" && o.Reason == "internal":
@@ -349,6 +353,7 @@ var oauthRefusals = map[string]string{
 	"upstream_error":           "The service did not give the broker a usable answer when it exchanged the authorization code. Try again; if it stays, check the OAuth app's client id, secret and redirect URI.",
 	"endpoint_unreachable":     "This is the network of the broker's host, not an answer of the service: check its name resolution, its firewall and its way out.",
 	"oauth_client_rejected":    "The service refused the OAuth app's client ID or secret when the broker exchanged the code: the secret doesn't belong to that client ID, or it was reset. Enter the current client ID and secret again.",
+	"host_oauth_app":           "The host of this workspace's broker pool has no OAuth app that this workspace may use here, or the service doesn't accept it. Only the host can change that.",
 	"oauth_redirect_mismatch":  "The service refused the code because it was issued for another redirect URL. The OAuth app must list this gateway's callback URL exactly.",
 	"oauth_code_rejected":      "The service refused the authorization code: it expired, was used already, or belongs to another sign-in. Start the sign-in again and finish it in one go.",
 	"fence_violation":          "The service's token endpoint is outside the hosts the connector may reach. Nothing was sent to it.",
@@ -401,6 +406,9 @@ func describeOAuth(result, reason, unreached string) (title, detail string, warn
 				unreached = "the service; its log names the server"
 			}
 			return "The broker couldn't reach the service", "The broker could not reach " + unreached + ". " + detail + " Nothing was stored.", false
+		}
+		if reason == "host_oauth_app" {
+			return "No usable OAuth app", detail + " Nothing was stored.", false
 		}
 		return "The broker refused the account", detail + " Nothing was stored.", false
 	default:

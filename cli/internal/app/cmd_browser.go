@@ -2,14 +2,17 @@ package app
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +23,7 @@ import (
 	"viakelso.com/kelso/cli/internal/gwtrust"
 	"viakelso.com/kelso/cli/internal/output"
 	"viakelso.com/kelso/pkg/gatewayid"
+	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/api"
 )
 
@@ -30,21 +34,23 @@ func init() {
 	register(&command{
 		name: "browser setup",
 		summary: "Set up kelso's browser worker on this machine's Docker, or repair and update the one that is here " +
-			"(passkey step-up); it says what it makes first",
+			"(top-level sign-in and a passkey step-up); it says what it makes first",
 		examples: []string{
 			"kelso browser setup",
 			"kelso browser setup --name office --shared --browsers 3",
 			"kelso browser setup --source ~/src/kelso --memory 3g --yes",
+			"kelso browser setup --ca-file /etc/ssl/private-ca.pem",
 		},
 		spec: argv.Spec{Flags: []argv.Flag{
 			{Name: "name", Kind: argv.String, Help: "the worker's name in kelso and on this Docker (default: this machine's)"},
 			{Name: "shared", Kind: argv.Bool, Help: "a shared worker, which owners and admins manage (default: your personal one)"},
-			{Name: "browsers", Kind: argv.Int, Help: "how many browsers may run at once (default 2)"},
-			{Name: "memory", Kind: argv.String, Help: "the memory of one browser, e.g. 2g (default 2g)"},
-			{Name: "worker-memory", Kind: argv.String, Help: "the memory of the worker itself, e.g. 256m (default 256m)"},
+			{Name: "browsers", Kind: argv.Int, Help: "how many browsers may run at once (default 2, or what the worker here has)"},
+			{Name: "memory", Kind: argv.String, Help: "the memory of one browser, e.g. 2g (default 2g, or what the worker here has)"},
+			{Name: "worker-memory", Kind: argv.String, Help: "the memory of the worker itself, e.g. 256m (default 256m, or what the worker here has)"},
+			{Name: "ca-file", Kind: argv.String, Help: "the CA (PEM) of the gateway's TLS certificate, when only this machine trusts it"},
 			{Name: "source", Kind: argv.String, Help: "a checkout of kelso to build the images from (default: the one this runs in)"},
 			{Name: "yes", Kind: argv.Bool, Help: "ask nothing: the flags and the defaults answer"},
-			{Name: "no-browser", Kind: argv.Bool, Help: "don't open a browser for the passkey step"},
+			{Name: "no-browser", Kind: argv.Bool, Help: "open no browser for a passkey: paste the top-level sign-in's code instead, as over ssh"},
 		}},
 		run: runBrowserSetup,
 	})
@@ -58,7 +64,7 @@ func init() {
 		},
 		spec: argv.Spec{Flags: []argv.Flag{
 			{Name: "name", Kind: argv.String, Help: "the worker's name (default: the one worker that setup made here)"},
-			{Name: "delete-profiles", Kind: argv.Bool, Help: "also delete the profiles' data, their sign-ins and the worker's key, without asking"},
+			{Name: "delete-profiles", Kind: argv.Bool, Help: "also delete the profiles' data, their sign-ins and the worker's key; on a terminal it asks, with no as the default"},
 			{Name: "yes", Kind: argv.Bool, Help: "ask nothing; profiles stay unless --delete-profiles"},
 		}},
 		run: runBrowserRemove,
@@ -80,11 +86,16 @@ const (
 	perBrowserExtra = 1 << 30
 	machineReserve  = 1 << 30
 	minDocker       = 28
+	maxCAFile       = 1 << 20
 )
 
 var (
 	workerNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	notInName    = regexp.MustCompile(`[^a-z0-9-]+`)
+	// goos is the system this runs on; tests set another.
+	goos = runtime.GOOS
+	// workerStarts is how long setup waits for the worker to say that it runs: Chromium's sandbox is tried first.
+	workerStarts = 3 * time.Minute
 )
 
 // workerNames are the names of what setup makes for a worker.
@@ -100,15 +111,52 @@ func namesOf(name string) workerNames {
 // profilePrefix begins the volume of each of a worker's profiles (browser/internal/containers).
 func (n workerNames) profilePrefix() string { return "kelso-browser-" + n.name + "-profile-" }
 
+// steps are the short containers that setup runs for a worker, by the end of their names.
+var steps = []string{"-key", "-look", "-ca", "-enrol"}
+
+// enrolment is the worker's gateway.json (browser/cmd/kelso-browserd): with what it is enrolled.
+type enrolment struct {
+	Gateway         string `json:"gateway"`
+	GatewayIdentity string `json:"gateway_identity"`
+	Host            string `json:"host"`
+	Workspace       string `json:"workspace"`
+}
+
+// anew is why a worker is enrolled anew under its name, with a new key.
+type anew int
+
+const (
+	anewNot      anew = iota
+	anewGone          // said not to come back: its name is free
+	anewWithdraw      // withdrawn: it is said not to come back first
+	anewLostKey       // in kelso, from this machine, but its key isn't on this Docker: as withdrawn
+)
+
 // setupOptions are the answers of a setup.
 type setupOptions struct {
-	names                     workerNames
-	shared                    bool
-	browsers                  int
-	memory, workerMemory      int64
-	source                    string
-	machine                   string // the machine's name, which the join token and its step-up name
-	again, hasState, enrolled bool
+	names                workerNames
+	shared               bool
+	browsers             int
+	memory, workerMemory int64
+	now                  *current // what the worker that runs here has, when there is one
+	caPEM                []byte
+	source               string
+	machine              string // the machine's name, which the join token and its step-up name
+	again, hasState      bool
+	enrolled             *enrolment
+	record               *api.BrowserHost // its record in kelso
+	anew                 anew
+}
+
+// current are the limits of the worker that runs here.
+type current struct {
+	browsers             int
+	memory, workerMemory int64
+}
+
+// budget is the memory that a worker with these limits may take, with the machine's own.
+func budget(browsers int, memory, workerMemory int64) int64 {
+	return int64(browsers)*(memory+perBrowserExtra) + workerMemory + machineReserve
 }
 
 // setupResult is what `kelso browser setup` prints.
@@ -123,30 +171,50 @@ type setupResult struct {
 	Sandbox   bool   `json:"sandbox"`
 }
 
-func runBrowserSetup(ctx context.Context, inv *invocation) error {
-	m := inv.machine()
-	o := setupOptions{shared: inv.flag("shared"), browsers: 2, memory: 2 << 30, workerMemory: 256 << 20}
-	if n, ok := inv.intFlag("browsers"); ok {
-		if n < 1 || n > 16 {
-			return clierr.Usage("--browsers must be 1 to 16")
-		}
-		o.browsers = n
+// onLinux refuses every other system first: the worker needs Docker's own socket and the host's network.
+func onLinux() error {
+	switch goos {
+	case "linux":
+		return nil
+	case "darwin":
+		return clierr.New("unsupported_system", clierr.ExitOther, "kelso's browser worker doesn't run on a Mac yet",
+			"run kelso browser setup on a Linux machine with Docker")
 	}
+	return clierr.New("unsupported_system", clierr.ExitOther, "kelso's browser worker runs only on Linux for now",
+		"run kelso browser setup on a Linux machine with Docker")
+}
+
+func runBrowserSetup(ctx context.Context, inv *invocation) error {
+	if err := onLinux(); err != nil {
+		return err
+	}
+	m := inv.machine()
+	o := setupOptions{shared: inv.flag("shared")}
+	browsers, browsersSet := inv.intFlag("browsers")
+	if browsersSet && (browsers < 1 || browsers > 16) {
+		return clierr.Usage("--browsers must be 1 to 16")
+	}
+	var memory, workerMemory int64
 	var err error
 	if v := inv.str("memory"); v != "" {
-		if o.memory, err = parseBytes(v); err != nil || o.memory < 512<<20 {
+		if memory, err = parseBytes(v); err != nil || memory < 512<<20 {
 			return clierr.Usage("--memory must be a size of at least 512m, e.g. 2g")
 		}
 	}
 	if v := inv.str("worker_memory"); v != "" {
-		if o.workerMemory, err = parseBytes(v); err != nil || o.workerMemory < 128<<20 {
+		if workerMemory, err = parseBytes(v); err != nil || workerMemory < 128<<20 {
 			return clierr.Usage("--worker-memory must be a size of at least 128m, e.g. 256m")
+		}
+	}
+	if f := inv.str("ca_file"); f != "" {
+		if o.caPEM, err = readCAFile(f); err != nil {
+			return err
 		}
 	}
 	if o.machine, err = m.hostname(); err != nil {
 		return err
 	}
-	docker, err := checkDocker(ctx, inv, m)
+	docker, err := checkDocker(ctx, inv, m, true)
 	if err != nil {
 		return err
 	}
@@ -161,6 +229,10 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	if ask == nil && !inv.flag("yes") {
 		return clierr.Usage("kelso browser setup asks before it changes anything: run it in a terminal, or add --yes")
 	}
+	// Before the plan and before any build: it looks the worker up in kelso, and enrolling takes the top level too.
+	if err := inv.topLevel(ctx, s, "to look the worker up in kelso and to enrol it"); err != nil {
+		return err
+	}
 	name := inv.str("name")
 	if name == "" {
 		name = defaultWorkerName(o.machine)
@@ -174,7 +246,54 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		return clierr.Usage("--name: " + err.Error())
 	}
 	o.names = namesOf(name)
-	if _, set := inv.intFlag("browsers"); !set && ask != nil {
+	if err := o.findWorker(ctx, m); err != nil {
+		return err
+	}
+	if err := inv.clearSteps(ctx, m, o.names); err != nil {
+		return err
+	}
+	me, err := s.admin().GetMeWithResponse(ctx)
+	if err := check(me, err, http.StatusOK); err != nil {
+		return err
+	}
+	hr, err := s.admin().ListBrowserHostsWithResponse(ctx, &api.ListBrowserHostsParams{IncludeRemoved: ptrTo(true)})
+	if err := check(hr, err, http.StatusOK); err != nil {
+		return err
+	}
+	hosts := hr.JSON200.Items
+	// gateway.json can be read once the worker's image is there; a setup that finds a state without it reads it after
+	// the build, before it changes the worker.
+	looked := false
+	if o.hasState && imageThere(ctx, m, workerImage) {
+		if o.enrolled, err = o.readEnrolment(ctx, m); err != nil {
+			return err
+		}
+		looked = true
+	}
+	if looked || !o.hasState {
+		if err := o.decide(inv, s, hosts, me.JSON200.Workspace); err != nil {
+			return err
+		}
+	}
+	if o.again {
+		if o.now, err = o.current(ctx, m); err != nil {
+			return err
+		}
+	}
+	o.browsers, o.memory, o.workerMemory = 2, 2<<30, 256<<20
+	if o.now != nil {
+		o.browsers, o.memory, o.workerMemory = o.now.browsers, o.now.memory, o.now.workerMemory
+	}
+	if browsersSet {
+		o.browsers = browsers
+	}
+	if memory != 0 {
+		o.memory = memory
+	}
+	if workerMemory != 0 {
+		o.workerMemory = workerMemory
+	}
+	if !browsersSet && ask != nil && o.now == nil {
 		n, err := ask.text("How many browsers at once", strconv.Itoa(o.browsers), func(v string) error {
 			if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 16 {
 				return errors.New("a number from 1 to 16")
@@ -186,10 +305,13 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		}
 		o.browsers, _ = strconv.Atoi(n)
 	}
-	need := int64(o.browsers)*(o.memory+perBrowserExtra) + o.workerMemory + machineReserve
+	need := budget(o.browsers, o.memory, o.workerMemory)
 	free := docker.memory
-	if f, ok := m.freeMemory(); ok && f < free {
-		free = f
+	if f, ok := m.freeMemory(); ok {
+		if o.now != nil { // what the worker here takes is free once it is replaced
+			f += budget(o.now.browsers, o.now.memory, o.now.workerMemory) - machineReserve
+		}
+		free = min(free, f)
 	}
 	if free < need {
 		return clierr.New("not_enough_memory", clierr.ExitOther,
@@ -197,11 +319,10 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 				o.browsers, size(o.memory), size(need), size(free)),
 			"choose fewer with --browsers or less memory for each with --memory")
 	}
-	if err := o.findWorker(ctx, m); err != nil {
-		return err
-	}
 
-	inv.note("%s", o.plan(s.cfg.Gateway, need, free))
+	for _, line := range o.plan(s.cfg.Gateway, need, free) {
+		inv.note("%s", line)
+	}
 	if ask != nil {
 		if ok, err := ask.yes("Go on", true); err != nil {
 			return err
@@ -213,16 +334,17 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	inv.note("Building the images from %s; the first time takes some minutes.", o.source)
 	day := inv.env.Now().UTC().Format(time.DateOnly)
 	for _, target := range []struct{ stage, tag string }{{"browser", browserImage}, {"worker", workerImage}} {
-		if _, err := m.docker(ctx, nil, "build", "--quiet", "--build-arg", "DAY="+day, "-f", filepath.Join(o.source, "browser", "image", "Dockerfile"),
-			"--target", target.stage, "-t", target.tag, o.source); err != nil {
+		// The default builder loads into this Docker; another may build elsewhere and load nothing here.
+		if _, err := m.docker(ctx, nil, "buildx", "build", "--builder", "default", "--load", "--quiet", "--build-arg", "DAY="+day,
+			"-f", filepath.Join(o.source, "browser", "image", "Dockerfile"), "--target", target.stage, "-t", target.tag, o.source); err != nil {
 			return fmt.Errorf("the image %s: %w", target.tag, err)
 		}
 	}
-	for _, v := range []string{o.names.state, o.names.sockets} {
-		if _, err := m.docker(ctx, nil, "volume", "inspect", v); err == nil {
-			continue
+	if o.hasState && !looked {
+		if o.enrolled, err = o.readEnrolment(ctx, m); err != nil {
+			return err
 		}
-		if _, err := m.docker(ctx, nil, "volume", "create", "--label", browserHostLabel+"="+o.names.name, v); err != nil {
+		if err := o.decide(inv, s, hosts, me.JSON200.Workspace); err != nil {
 			return err
 		}
 	}
@@ -236,7 +358,22 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 			return err
 		}
 	}
-	key, err := m.docker(ctx, nil, append(append([]string{"run", "--rm", "--name", o.names.container + "-key"}, o.stepLimits()...), workerImage, "-key")...)
+	if o.anew != anewNot && o.hasState {
+		// A new worker under the old name: its key, certificate and memory were the old one's.
+		if _, err := m.docker(ctx, nil, "volume", "rm", o.names.state); err != nil {
+			return err
+		}
+		o.hasState, o.enrolled = false, nil
+	}
+	for _, v := range []string{o.names.state, o.names.sockets} {
+		if _, err := m.docker(ctx, nil, "volume", "inspect", v); err == nil {
+			continue
+		}
+		if _, err := m.docker(ctx, nil, "volume", "create", "--label", browserHostLabel+"="+o.names.name, v); err != nil {
+			return err
+		}
+	}
+	key, err := m.docker(ctx, nil, o.step("-key", nil, "-key")...)
 	if err != nil {
 		return fmt.Errorf("the worker's key: %w", err)
 	}
@@ -244,12 +381,26 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 	if !strings.HasPrefix(key, "brk_") || strings.ContainsAny(key, " \n") {
 		return fmt.Errorf("the worker's key: an answer that is no key id")
 	}
-	o.enrolled, err = o.isEnrolled(ctx, m)
-	if err != nil {
-		return err
+	if o.caPEM != nil {
+		if _, err := m.docker(ctx, strings.NewReader(string(o.caPEM)), o.step("-ca", []string{"--entrypoint", "sh"}, "-c",
+			"cat >"+workerStateDir+"/ca.pem.new && mv "+workerStateDir+"/ca.pem.new "+workerStateDir+"/ca.pem")...); err != nil {
+			return fmt.Errorf("the CA for the worker: %w", err)
+		}
 	}
 	res := setupResult{Name: o.names.name, Container: o.names.container, State: o.names.state, Shared: o.shared, Browsers: o.browsers}
-	if !o.enrolled {
+	if o.record != nil && o.anew == anewNot {
+		res.Host, res.Shared = o.record.Id, o.record.Scope == api.BrowserHostScopeShared
+	}
+	if o.enrolled == nil {
+		// The top-level sign-in may have ended while the images were built: the touch comes now, when the token is due.
+		if err := inv.topLevel(ctx, s, "to enrol the worker"); err != nil {
+			return err
+		}
+		if o.anew == anewWithdraw || o.anew == anewLostKey {
+			if err := inv.giveUp(ctx, s, o); err != nil {
+				return err
+			}
+		}
 		if res.Host, err = inv.enrolWorker(ctx, s, m, o, key); err != nil {
 			return err
 		}
@@ -264,8 +415,70 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 		inv.note("The worker %s runs. Chromium's own sandbox doesn't work on this machine, so each browser runs without it, "+
 			"in its container only.", o.names.name)
 	}
+	if o.record != nil && o.record.Status == api.BrowserHostStatusPaused && o.anew == anewNot {
+		inv.note("It is paused in kelso: it is let in again once somebody resumes it.")
+	}
 	inv.note("Next: a profile to sign in with. kelso can't make one on this worker yet; this command goes on to it once it can.")
 	return inv.print(res, nil)
+}
+
+// readCAFile reads the CA of --ca-file: PEM certificates only.
+func readCAFile(path string) ([]byte, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the file the person names
+	if err != nil {
+		return nil, clierr.Usage("--ca-file: " + err.Error())
+	}
+	if len(b) > maxCAFile {
+		return nil, clierr.Usage("--ca-file: larger than 1 MiB")
+	}
+	var out []byte
+	for rest := b; ; {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			return nil, clierr.Usage("--ca-file: a certificate that isn't valid: " + err.Error())
+		}
+		out = append(out, pem.EncodeToMemory(block)...)
+	}
+	if out == nil {
+		return nil, clierr.Usage("--ca-file: no PEM certificate in " + path)
+	}
+	return out, nil
+}
+
+// topLevel makes sure of the top-level sign-in: on a terminal it signs in here with a passkey in the browser, without one
+// it names the command.
+func (inv *invocation) topLevel(ctx context.Context, s *session, why string) error {
+	if s.client.HasTopLevel(ctx, kelso.ResourceAPI) {
+		return nil
+	}
+	if !inv.env.StdinTTY {
+		return clierr.New("insufficient_scope", clierr.ExitDenied, "kelso browser setup needs the top-level sign-in "+why,
+			"run `kelso login --admin` (a passkey in the browser, 15 minutes), then kelso browser setup again")
+	}
+	inv.note("kelso browser setup needs the top-level sign-in %s.", why)
+	scope, err := topScope()
+	if err != nil {
+		return err
+	}
+	by := inv.topByLoopback
+	if inv.flag("no_browser") {
+		by = inv.topByPaste
+	}
+	flow, cb, err := by(ctx, s.client, scope, 0)
+	if err != nil {
+		return err
+	}
+	if err := s.client.FinishCodeFlow(ctx, flow, cb); err != nil {
+		return err
+	}
+	inv.note("Signed in at the top level.")
+	return nil
 }
 
 // dockerInfo is what setup needs to know of Docker.
@@ -273,14 +486,26 @@ type dockerInfo struct {
 	memory int64 // of the machine that Docker runs on
 }
 
-// checkDocker checks that Docker answers, is version 28 or later, runs on amd64 or arm64, and is reached through its
-// default socket, which is the one the worker gets.
-func checkDocker(ctx context.Context, inv *invocation, m machine) (dockerInfo, error) {
+// sameDocker refuses a Docker other than the one at the default socket, which the worker gets, and which both commands
+// speak of as this machine's.
+func sameDocker(ctx context.Context, inv *invocation, m machine) error {
 	if h := inv.env.Getenv("DOCKER_HOST"); h != "" && h != "unix://"+dockerSocket {
-		return dockerInfo{}, clierr.New("docker_socket", clierr.ExitOther,
-			"DOCKER_HOST names another Docker than the one at "+dockerSocket+", which the worker would reach",
-			"run kelso browser setup with Docker's default socket")
+		return clierr.New("docker_socket", clierr.ExitOther,
+			"DOCKER_HOST names another Docker than the one at "+dockerSocket+", which is this machine's",
+			"run this with Docker's default socket")
 	}
+	host, err := m.docker(ctx, nil, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+	if err == nil && strings.TrimSpace(host) != "unix://"+dockerSocket {
+		return clierr.New("docker_socket", clierr.ExitOther,
+			"Docker's current context is reached at "+output.Clean(strings.TrimSpace(host))+", not at "+dockerSocket+", which is this machine's",
+			"this first version needs Docker's default socket")
+	}
+	return nil
+}
+
+// checkDocker checks that Docker answers, is version 28 or later, runs on amd64 or arm64, is reached through its default
+// socket, and, to build, has BuildKit's buildx.
+func checkDocker(ctx context.Context, inv *invocation, m machine, build bool) (dockerInfo, error) {
 	v, err := m.docker(ctx, nil, "version", "--format", "{{.Server.Version}}")
 	if err != nil {
 		return dockerInfo{}, clierr.New("docker_unavailable", clierr.ExitOther, "Docker doesn't answer: "+err.Error(),
@@ -291,11 +516,15 @@ func checkDocker(ctx context.Context, inv *invocation, m machine) (dockerInfo, e
 		return dockerInfo{}, clierr.New("docker_too_old", clierr.ExitOther, "Docker "+output.Clean(strings.TrimSpace(v))+" is older than 28",
 			"update Docker, then run this again")
 	}
-	host, err := m.docker(ctx, nil, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
-	if err == nil && strings.TrimSpace(host) != "unix://"+dockerSocket {
-		return dockerInfo{}, clierr.New("docker_socket", clierr.ExitOther,
-			"Docker's current context is reached at "+output.Clean(strings.TrimSpace(host))+", not at "+dockerSocket+", which the worker would get",
-			"this first version needs Docker's default socket")
+	if err := sameDocker(ctx, inv, m); err != nil {
+		return dockerInfo{}, err
+	}
+	if build {
+		// Without it Docker's old builder sends the whole checkout, .git and every .env too, and then fails.
+		if _, err := m.docker(ctx, nil, "buildx", "version"); err != nil {
+			return dockerInfo{}, clierr.New("docker_buildx", clierr.ExitOther, "Docker has no buildx, which the images are built with",
+				"install Docker's buildx plugin (docker-buildx-plugin, or docker-buildx with Ubuntu's docker.io), then run this again")
+		}
 	}
 	info, err := m.docker(ctx, nil, "info", "--format", "{{.Architecture}} {{.MemTotal}}")
 	if err != nil {
@@ -379,6 +608,7 @@ func (o *setupOptions) findWorker(ctx context.Context, m machine) error {
 	if err != nil {
 		return err
 	}
+	var others []string // a worker's browsers, or its own container if another tool made it
 	for line := range strings.Lines(out) {
 		c, state, _ := strings.Cut(strings.TrimSpace(line), "\t")
 		switch {
@@ -388,10 +618,17 @@ func (o *setupOptions) findWorker(ctx context.Context, m machine) error {
 			return clierr.New("worker_name_taken", clierr.ExitOther,
 				"another worker on this Docker has the name "+o.names.name+" (its container "+output.Clean(c)+")",
 				"choose another name with --name: a worker that starts ends every browser of its name")
+		case slices.ContainsFunc(steps, func(s string) bool { return c == o.names.container+s }):
+		default:
+			others = append(others, c)
 		}
 	}
 	if _, err := m.docker(ctx, nil, "volume", "inspect", o.names.state); err == nil {
 		o.hasState = true
+	}
+	if !o.hasState && len(others) != 0 {
+		return clierr.New("worker_name_taken", clierr.ExitOther, "browsers of another worker named "+o.names.name+" are on this Docker, one that "+
+			"kelso browser setup didn't make (the container "+output.Clean(others[0])+")", "choose another name with --name: a worker that starts ends every browser of its name")
 	}
 	if !o.again {
 		// A container of that name that setup didn't make.
@@ -403,57 +640,225 @@ func (o *setupOptions) findWorker(ctx context.Context, m machine) error {
 	return nil
 }
 
-// plan says what setup makes, before it makes anything.
-func (o *setupOptions) plan(gateway string, need, free int64) string {
-	var b strings.Builder
+// clearSteps removes what an interrupted setup left of its own short containers: one still enrolling holds the
+// worker's state, and the next one would find it taken.
+func (inv *invocation) clearSteps(ctx context.Context, m machine, n workerNames) error {
+	for _, s := range steps {
+		c := n.container + s
+		label, err := m.docker(ctx, nil, "container", "inspect", "--format", `{{index .Config.Labels "`+browserHostLabel+`"}}`, c)
+		if err != nil || strings.TrimSpace(label) != n.name {
+			continue
+		}
+		inv.note("Removing %s, which an interrupted kelso browser setup left.", c)
+		if _, err := m.docker(ctx, nil, "rm", "--force", c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func imageThere(ctx context.Context, m machine, image string) bool {
+	_, err := m.docker(ctx, nil, "image", "inspect", "--format", "{{.Id}}", image)
+	return err == nil
+}
+
+// readEnrolment reads the worker's gateway.json, which enrolment writes last: nil when it isn't enrolled.
+func (o *setupOptions) readEnrolment(ctx context.Context, m machine) (*enrolment, error) {
+	out, err := m.docker(ctx, nil, o.step("-look", []string{"--entrypoint", "cat"}, workerStateDir+"/gateway.json")...)
+	switch {
+	case exitCode(err) == 1:
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	var e enrolment
+	if err := json.Unmarshal([]byte(out), &e); err != nil || !strings.HasPrefix(e.Host, "brh_") {
+		return nil, fmt.Errorf("the worker's gateway.json in %s can't be read", o.names.state)
+	}
+	return &e, nil
+}
+
+// decide compares the worker here with kelso. Another gateway's or another person's worker is never touched; one that was
+// withdrawn, said not to come back, or lost its key here is enrolled anew after a yes.
+func (o *setupOptions) decide(inv *invocation, s *session, hosts []api.BrowserHost, workspace string) error {
+	other := func(what string) error {
+		return clierr.New("worker_not_yours", clierr.ExitOther, "the worker "+o.names.name+" on this Docker "+what+"; kelso browser setup leaves it alone",
+			"set up another with --name")
+	}
+	if e := o.enrolled; e != nil {
+		gid, _ := base64.RawURLEncoding.DecodeString(e.GatewayIdentity)
+		if e.Workspace != workspace {
+			return other("is enrolled with another workspace, at " + output.Clean(e.Gateway))
+		}
+		if s.trust != nil {
+			if last := s.trust.Last(); last == nil || !gatewayid.EqualGID(gid, last.Checked.GID) {
+				return other("is enrolled with another gateway, at " + output.Clean(e.Gateway))
+			}
+		}
+		i := slices.IndexFunc(hosts, func(h api.BrowserHost) bool { return h.Id == e.Host })
+		if i < 0 {
+			return other("is " + output.Clean(e.Host) + " in kelso, which isn't yours: somebody else's personal worker, or one you may not manage")
+		}
+		o.record = &hosts[i]
+		switch o.record.Status {
+		case api.BrowserHostStatusRemoved:
+			o.anew = anewWithdraw
+		case api.BrowserHostStatusGone:
+			o.anew = anewGone
+		}
+	} else if i := slices.IndexFunc(hosts, func(h api.BrowserHost) bool {
+		return h.Name == o.names.name && h.Status != api.BrowserHostStatusGone
+	}); i >= 0 {
+		// Its name is taken in kelso by a worker whose key isn't here.
+		h := &hosts[i]
+		if h.Machine == nil || *h.Machine != o.machine {
+			where := "another machine"
+			if h.Machine != nil {
+				where = "the machine " + *h.Machine
+			}
+			return clierr.New("worker_name_taken", clierr.ExitOther, "the worker "+o.names.name+" in kelso ("+output.Clean(h.Id)+") is on "+
+				output.Clean(where), "set up another with --name")
+		}
+		o.record, o.anew = h, anewLostKey
+		if h.Status == api.BrowserHostStatusRemoved {
+			o.anew = anewWithdraw
+		}
+	}
+	if o.record != nil && o.anew == anewNot && inv.flag("shared") != (o.record.Scope == api.BrowserHostScopeShared) && inv.res.Set["shared"] {
+		return clierr.Usage("--shared: the worker " + o.names.name + " is enrolled as " + string(o.record.Scope) + " already, which setup doesn't change")
+	}
+	if o.record != nil && o.anew == anewNot {
+		o.shared = o.record.Scope == api.BrowserHostScopeShared
+	}
+	return nil
+}
+
+// current reads the limits of the worker's container, the defaults of a setup that runs again.
+func (o *setupOptions) current(ctx context.Context, m machine) (*current, error) {
+	out, err := m.docker(ctx, nil, "container", "inspect", "--format", "{{json .Args}} {{.HostConfig.Memory}}", o.names.container)
+	if err != nil {
+		return nil, err
+	}
+	argsJSON, mem, _ := strings.Cut(strings.TrimSpace(out), " ")
+	var args []string
+	if json.Unmarshal([]byte(argsJSON), &args) != nil {
+		return nil, fmt.Errorf("the container %s: no arguments", o.names.container)
+	}
+	c := &current{browsers: 2, memory: 2 << 30, workerMemory: 256 << 20}
+	if n, err := strconv.Atoi(value(args, "-slots")); err == nil && n > 0 {
+		c.browsers = n
+	}
+	if n, err := strconv.ParseInt(value(args, "-memory"), 10, 64); err == nil && n > 0 {
+		c.memory = n
+	}
+	if n, err := strconv.ParseInt(mem, 10, 64); err == nil && n > 0 {
+		c.workerMemory = n
+	}
+	return c, nil
+}
+
+// value is the word after flag in args.
+func value(args []string, flag string) string {
+	if i := slices.Index(args, flag); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
+}
+
+// plan says what setup makes, before it makes anything, one line each.
+func (o *setupOptions) plan(gateway string, need, free int64) []string {
+	var p []string
+	say := func(format string, a ...any) { p = append(p, fmt.Sprintf(format, a...)) }
 	kind := "your personal worker"
 	if o.shared {
 		kind = "a shared worker"
 	}
-	if o.again {
-		fmt.Fprintf(&b, "The worker %s is here already. kelso browser setup builds its images again and starts it anew; its key, "+
-			"its memory and its profiles stay.\n", o.names.name)
-	} else {
-		fmt.Fprintf(&b, "kelso browser setup makes, on this machine's Docker:\n")
-		fmt.Fprintf(&b, "  - the images %s and %s, built from %s: about 2 GB, and Docker's build cache;\n", browserImage, workerImage, o.source)
-		fmt.Fprintf(&b, "  - the volumes %s (the worker's key, certificate and memory) and %s;\n", o.names.state, o.names.sockets)
-		fmt.Fprintf(&b, "  - the container %s, which Docker starts again after a restart. It gets Docker's socket, and whoever has "+
-			"that is root on a Linux machine: a machine or a Docker for this purpose is best.\n", o.names.container)
-		fmt.Fprintf(&b, "It enrols the worker with %s as %s %s, on the machine %s.\n", gateway, kind, o.names.name, o.machine)
+	makes := func() {
+		say("kelso browser setup makes, on this machine's Docker:")
+		say("  - the images %s and %s, built from %s; Docker also keeps its build cache;", browserImage, workerImage, o.source)
+		say("  - the volumes %s (the worker's key, certificate and memory) and %s;", o.names.state, o.names.sockets)
+		say("  - the container %s, on this machine's own network, which Docker starts again after a restart.", o.names.container)
+		say("The worker gets Docker's socket: full power over this machine (root on Linux). A machine or a Docker for this purpose is best.")
+	}
+	switch {
+	case o.anew != anewNot:
+		why := map[anew]string{
+			anewGone:     "was said in kelso not to come back",
+			anewWithdraw: "was withdrawn in kelso",
+			anewLostKey:  "is in kelso, but its key isn't on this Docker",
+		}[o.anew]
+		say("The worker %s (%s) %s. kelso browser setup enrols it anew under its name, with a new key and a new id.", o.names.name, o.record.Id, why)
+		if o.anew != anewGone {
+			say("First it says in kelso that %s doesn't come back (a passkey step-up): that is final.", o.record.Id)
+		}
+		makes()
+		say("It enrols the worker with %s as %s %s, on the machine %s. The data of its old profiles stays in their volumes.", gateway, kind, o.names.name, o.machine)
+	case o.again:
+		as := ""
+		if o.record != nil {
+			as = fmt.Sprintf(", %s in kelso as %s", o.record.Status, o.record.Id)
+		}
+		say("The worker %s is here already%s. kelso browser setup builds its images again and starts it anew, "+
+			"on this machine's own network; its key, its memory and its profiles stay.", o.names.name, as)
+		say("Its open browsers end, and with them what agents do in them.")
+	case o.enrolled != nil && o.record != nil:
+		say("The worker %s is enrolled already, as %s. kelso browser setup builds its images again and starts it.", o.names.name, o.record.Id)
+		makes()
+	default:
+		makes()
+		say("It enrols the worker with %s as %s %s, on the machine %s.", gateway, kind, o.names.name, o.machine)
 		if o.hasState {
-			fmt.Fprintf(&b, "The volume %s is here from before, with the worker's key and memory: it goes on as the same worker.\n", o.names.state)
+			say("The volume %s is here from before, with the worker's key and memory: it goes on as the same worker.", o.names.state)
 		}
 	}
-	fmt.Fprintf(&b, "Up to %d browsers at once, %s each, take %s with the worker and 1 GiB for the machine; %s is free.\n",
-		o.browsers, size(o.memory), size(need), size(free))
-	b.WriteString("It opens no port, publishes nothing, and changes none of Docker's settings.")
-	return b.String()
-}
-
-// stepLimits are the limits of the short containers that make the key and enrol the worker.
-func (o *setupOptions) stepLimits() []string {
-	return []string{"--label", browserHostLabel + "=" + o.names.name, "--memory", "128m", "--memory-swap", "128m", "--pids-limit", "64",
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
-		"--mount", "type=volume,src=" + o.names.state + ",dst=" + workerStateDir}
-}
-
-// isEnrolled reports whether the worker's state has its gateway, which enrolment writes last.
-func (o *setupOptions) isEnrolled(ctx context.Context, m machine) (bool, error) {
-	_, err := m.docker(ctx, nil, append(append([]string{"run", "--rm", "--name", o.names.container + "-look"}, o.stepLimits()...),
-		"--entrypoint", "test", workerImage, "-e", workerStateDir+"/gateway.json")...)
-	switch {
-	case err == nil:
-		return true, nil
-	case exitCode(err) == 1:
-		return false, nil
-	default:
-		return false, err
+	was := ""
+	if n := o.now; n != nil && (n.browsers != o.browsers || n.memory != o.memory || n.workerMemory != o.workerMemory) {
+		was = fmt.Sprintf(" (now %d of %s, and %s for the worker)", n.browsers, size(n.memory), size(n.workerMemory))
 	}
+	say("Up to %d browsers at once, %s each, and %s for the worker%s take %s with 1 GiB for the machine; %s is free.",
+		o.browsers, size(o.memory), size(o.workerMemory), was, size(need), size(free))
+	say("It opens no port, publishes nothing, and changes none of Docker's settings.")
+	return p
+}
+
+// step is the arguments of a short container of the worker: a name of its own, the worker's state and small limits.
+func (o *setupOptions) step(suffix string, before []string, args ...string) []string {
+	a := []string{"run", "--rm", "--pull", "never", "--name", o.names.container + suffix, "--label", browserHostLabel + "=" + o.names.name,
+		"--memory", "128m", "--memory-swap", "128m", "--pids-limit", "64", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--read-only", "--mount", "type=volume,src=" + o.names.state + ",dst=" + workerStateDir}
+	if suffix == "-ca" || suffix == "-enrol" {
+		a = slices.Insert(a, 2, "-i")
+	}
+	if suffix == "-enrol" {
+		a = append(a, "--network", "host") // as the worker: a gateway on this machine is reached too
+	}
+	a = append(a, before...)
+	return append(append(a, workerImage), args...)
+}
+
+// giveUp says in kelso that the worker's old record doesn't come back, so that its name is free again.
+func (inv *invocation) giveUp(ctx context.Context, s *session, o setupOptions) error {
+	route := "/v1/admin/browser-hosts/" + o.record.Id + "/give-up"
+	hdr, err := inv.stepUp(ctx, s, http.MethodPost, route, nil, nil,
+		fmt.Sprintf("Browser worker %s doesn't come back: it is enrolled anew on %s", o.record.Id, o.machine))
+	if err != nil {
+		return err
+	}
+	r, err := s.admin().GiveUpBrowserHostWithResponse(ctx, o.record.Id, &api.GiveUpBrowserHostParams{KelsoStepUp: &hdr})
+	if err := check(r, err, http.StatusOK); err != nil {
+		return err
+	}
+	inv.note("%s doesn't come back, as kelso now says.", o.record.Id)
+	return nil
 }
 
 var enrolledAs = regexp.MustCompile(`(?m)^enrolled as (brh_[A-Za-z0-9_-]+) in wsp_[A-Za-z0-9_-]+$`)
 
-// enrolWorker makes a local join token for the worker's key and hands it to the worker without showing it.
+// unknownCA is what Go says of a certificate from a CA that it doesn't know: then trying for ten minutes changes nothing.
+var unknownCA = regexp.MustCompile(`x509: certificate signed by unknown authority|certificate is not trusted`)
+
+// enrolWorker makes a local join token for the worker's key and hands it to the worker without showing it. What the worker
+// says meanwhile is shown as it comes.
 func (inv *invocation) enrolWorker(ctx context.Context, s *session, m machine, o setupOptions, key string) (string, error) {
 	scope := api.BrowserHostTokenRequestScope("personal")
 	if o.shared {
@@ -482,13 +887,31 @@ func (inv *invocation) enrolWorker(ctx context.Context, s *session, m machine, o
 				"the join token names another gateway identity than the one this CLI verified", "check the gateway with its operator")
 		}
 	}
-	args := append(append([]string{"run", "--rm", "-i", "--name", o.names.container + "-enrol", "--network", "host"}, o.stepLimits()...),
-		workerImage, "-enrol", "-gateway", tok.GatewayUrl, "-gateway-identity", tok.GatewayIdentity, "-trust-bundle-hash", tok.TrustBundleHash)
+	args := []string{"-enrol", "-gateway", tok.GatewayUrl, "-gateway-identity", tok.GatewayIdentity, "-trust-bundle-hash", tok.TrustBundleHash}
 	if s.cfg.TLSBindingOnly {
 		args = append(args, "-binding-only")
 	}
-	out, err := m.docker(ctx, strings.NewReader(tok.Token+"\n"), args...)
-	if err != nil {
+	inv.note("Enrolling the worker; what it says:")
+	sctx, stop := context.WithCancel(ctx)
+	defer stop()
+	unknown := false
+	out, err := m.stream(sctx, strings.NewReader(tok.Token+"\n"), func(line string) {
+		if line = workerSaid(line); line == "" {
+			return
+		}
+		inv.note("  %s", line)
+		if unknownCA.MatchString(line) && !unknown {
+			unknown = true
+			stop() // the worker stops and keeps its join, which ends with the token
+		}
+	}, o.step("-enrol", nil, args...)...)
+	switch {
+	case unknown:
+		return "", clierr.New("gateway_ca_unknown", clierr.ExitOther,
+			"the gateway's TLS certificate is from a CA that the worker's container doesn't know",
+			"give that CA with --ca-file FILE (PEM), or for a self-signed gateway sign in with `kelso login --tls-binding-only`; "+
+				"the token it made expires by itself within ten minutes")
+	case err != nil:
 		return "", clierr.New("enrolment_failed", clierr.ExitOther, "the worker didn't enrol: "+err.Error(),
 			"run kelso browser setup again; the token it made expires by itself within ten minutes, and only this worker's key can use it")
 	}
@@ -498,6 +921,24 @@ func (inv *invocation) enrolWorker(ctx context.Context, s *session, m machine, o
 	}
 	inv.note("The worker is enrolled as %s.", id[1])
 	return id[1], nil
+}
+
+// workerSaid is a line of the worker for people: the message and error of a log line, the rest as it is.
+func workerSaid(line string) string {
+	var l struct {
+		Msg   string `json:"msg"`
+		Error string `json:"error"`
+		Err   string `json:"err"`
+	}
+	if json.Unmarshal([]byte(line), &l) != nil || l.Msg == "" {
+		return strings.TrimSpace(line)
+	}
+	for _, e := range []string{l.Error, l.Err} {
+		if e != "" {
+			return l.Msg + ": " + e
+		}
+	}
+	return l.Msg
 }
 
 // startWorker starts the worker's container and waits until it runs: it tries Chromium's sandbox first, which can take
@@ -510,7 +951,7 @@ func (inv *invocation) startWorker(ctx context.Context, m machine, o setupOption
 	mem := strconv.FormatInt(o.workerMemory, 10)
 	// On the machine's network, so that it reaches a gateway on this machine too and knows the machine's addresses,
 	// which it refuses to browsers (38 Where the worker runs).
-	if _, err := m.docker(ctx, nil, "run", "-d", "--name", o.names.container, "--restart", "unless-stopped",
+	if _, err := m.docker(ctx, nil, "run", "-d", "--pull", "never", "--name", o.names.container, "--restart", "unless-stopped",
 		"--label", browserHostLabel+"="+o.names.name, "--label", browserSetupLabel+"="+o.names.state, "--network", "host",
 		"--group-add", strconv.FormatUint(uint64(gid), 10), "--mount", "type=bind,src="+dockerSocket+",dst="+dockerSocket,
 		"--mount", "type=volume,src="+o.names.state+",dst="+workerStateDir,
@@ -522,18 +963,28 @@ func (inv *invocation) startWorker(ctx context.Context, m machine, o setupOption
 		"-memory", strconv.FormatInt(o.memory, 10), "-slots", strconv.Itoa(o.browsers)); err != nil {
 		return false, fmt.Errorf("the worker's container: %w", err)
 	}
-	for end := inv.env.Now().Add(3 * time.Minute); ; {
-		logs, _ := m.docker(ctx, nil, "logs", o.names.container)
-		if sandbox, ok := workerRuns(logs); ok {
+	for end := inv.env.Now().Add(workerStarts); ; {
+		logs, _ := m.logs(ctx, o.names.container)
+		// Docker calls a container that it starts again and again running: the count of restarts tells.
+		state, err := m.docker(ctx, nil, "container", "inspect", "--format", "{{.State.Running}} {{.State.Restarting}} {{.RestartCount}}", o.names.container)
+		f := strings.Fields(state)
+		up := err == nil && len(f) == 3 && f[0] == "true" && f[1] == "false" && f[2] == "0"
+		if sandbox, ok := workerRuns(logs); up && ok {
 			return sandbox, nil
 		}
-		running, err := m.docker(ctx, nil, "inspect", "--format", "{{.State.Running}}", o.names.container)
-		if err != nil || strings.TrimSpace(running) != "true" || inv.env.Now().After(end) {
+		if !up || inv.env.Now().After(end) {
 			what := "the worker doesn't start"
-			if err == nil && strings.TrimSpace(running) == "true" {
+			if up {
 				what = "the worker doesn't say within three minutes that it runs"
 			}
-			return false, clierr.New("worker_not_running", clierr.ExitOther, what+"; it said:\n"+output.Clean(tail(logs, 2000)),
+			inv.note("%s; the end of what it said:", what)
+			said := strings.Split(strings.TrimRight(logs, "\n"), "\n")
+			for _, l := range said[max(0, len(said)-15):] {
+				if l = workerSaid(l); l != "" {
+					inv.note("  %s", l)
+				}
+			}
+			return false, clierr.New("worker_not_running", clierr.ExitOther, what,
 				"see `docker logs "+o.names.container+"`; kelso browser setup repairs it when run again")
 		}
 		if err := inv.env.Sleep(ctx, time.Second); err != nil {
@@ -563,65 +1014,107 @@ type removeResult struct {
 	Deleted  bool     `json:"profiles_deleted"`
 }
 
+// setupWorkers are the names of the workers that setup made on this Docker: by their containers, and by their volumes,
+// which stay after a remove that keeps them.
+func setupWorkers(ctx context.Context, m machine) ([]string, error) {
+	out, err := m.docker(ctx, nil, "ps", "-a", "--filter", "label="+browserSetupLabel, "--format", `{{.Label "`+browserHostLabel+`"}}`)
+	if err != nil {
+		return nil, err
+	}
+	names := strings.Fields(out)
+	vols, err := m.docker(ctx, nil, "volume", "ls", "--filter", "label="+browserHostLabel, "--format", `{{.Name}}	{{.Label "`+browserHostLabel+`"}}`)
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.Lines(vols) {
+		v, name, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if n := namesOf(name); checkWorkerName(name) == nil && (v == n.state || strings.HasPrefix(v, n.profilePrefix())) {
+			names = append(names, name)
+		}
+	}
+	return slices.Compact(slices.Sorted(slices.Values(names))), nil
+}
+
 func runBrowserRemove(ctx context.Context, inv *invocation) error {
 	m := inv.machine()
+	if err := sameDocker(ctx, inv, m); err != nil {
+		return err
+	}
 	name := inv.str("name")
 	if name == "" {
-		out, err := m.docker(ctx, nil, "ps", "-a", "--filter", "label="+browserSetupLabel, "--format", `{{.Label "`+browserHostLabel+`"}}`)
+		names, err := setupWorkers(ctx, m)
 		if err != nil {
 			return err
 		}
-		names := slices.Compact(slices.Sorted(slices.Values(strings.Fields(out))))
 		switch len(names) {
 		case 0:
 			return clierr.New("no_worker", clierr.ExitOther, "kelso browser setup made no worker on this Docker", "")
 		case 1:
 			name = names[0]
 		default:
-			return clierr.Usage("there are several workers here; say which with --name")
+			return clierr.Usage("there are several workers here (" + strings.Join(names, ", ") + "); say which with --name")
 		}
 	}
 	if err := checkWorkerName(name); err != nil {
 		return clierr.Usage("--name: " + err.Error())
 	}
 	n := namesOf(name)
-	if label, err := m.docker(ctx, nil, "container", "inspect", "--format", `{{index .Config.Labels "`+browserSetupLabel+`"}}`, n.container); err != nil {
-		if _, verr := m.docker(ctx, nil, "volume", "inspect", n.state); verr != nil {
-			return clierr.New("no_worker", clierr.ExitOther, "there is no worker "+name+" on this Docker", "")
-		}
-	} else if strings.TrimSpace(label) != n.state {
-		return clierr.New("not_setups_worker", clierr.ExitOther, "the container "+n.container+" isn't one that kelso browser setup made", "")
-	}
 	vols, err := m.docker(ctx, nil, "volume", "ls", "--quiet", "--filter", "label="+browserHostLabel+"="+name)
 	if err != nil {
 		return err
 	}
 	var profiles []string
+	hasState := false
 	for v := range strings.Lines(vols) {
-		if p, ok := strings.CutPrefix(strings.TrimSpace(v), n.profilePrefix()); ok {
+		v = strings.TrimSpace(v)
+		if p, ok := strings.CutPrefix(v, n.profilePrefix()); ok {
 			profiles = append(profiles, p)
 		}
+		hasState = hasState || v == n.state
 	}
 	slices.Sort(profiles) // Docker promises no order, and a person compares the list with the one in kelso
+	label, err := m.docker(ctx, nil, "container", "inspect", "--format", `{{index .Config.Labels "`+browserSetupLabel+`"}}`, n.container)
+	hasContainer := err == nil
+	switch {
+	case hasContainer && strings.TrimSpace(label) != n.state:
+		return clierr.New("not_setups_worker", clierr.ExitOther, "the container "+n.container+" isn't one that kelso browser setup made", "")
+	case !hasContainer && !hasState && len(profiles) == 0:
+		return clierr.New("no_worker", clierr.ExitOther, "there is no worker "+name+" on this Docker", "")
+	}
+	del := inv.flag("delete_profiles")
 	ask := inv.prompterFor(ctx, inv.flag("yes"))
-	if ask == nil && !inv.flag("yes") && !inv.flag("delete_profiles") {
+	if ask == nil && !inv.flag("yes") && !del {
 		return clierr.Usage("kelso browser remove asks before it changes anything: run it in a terminal, or add --yes")
 	}
+	gone := "It stays listed in kelso, and its name stays taken there, until somebody says that it doesn't come back."
 	inv.note("kelso browser remove stops the worker %s (its browsers end first) and removes its container.", name)
-	del := inv.flag("delete_profiles")
-	if len(profiles) == 0 {
+	switch {
+	case del && len(profiles) != 0:
+		inv.note("It deletes the data of its %d profile(s), with their sign-ins: %s. Then the worker's key and memory.",
+			len(profiles), strings.Join(profiles, ", "))
+		inv.note("%s", gone)
+	case del:
+		inv.note("It deletes the worker's key and memory. %s", gone)
+	case len(profiles) == 0:
 		inv.note("It holds no profile here. Its key and memory stay in %s, so that kelso browser setup brings it back, unless you delete them.", n.state)
-	} else {
+	default:
 		inv.note("Its %d profile(s) stay, with their sign-ins and the worker's key, so that kelso browser setup brings them back, "+
 			"unless you delete them: %s.", len(profiles), strings.Join(profiles, ", "))
 	}
 	if ask != nil {
-		if ok, err := ask.yes("Remove the worker "+name, true); err != nil {
-			return err
-		} else if !ok {
-			return errCancelled
-		}
-		if !del {
+		if del {
+			// What is deleted can't come back: no is the default.
+			if ok, err := ask.yes("Remove the worker "+name+" and delete this", false); err != nil {
+				return err
+			} else if !ok {
+				return errCancelled
+			}
+		} else {
+			if ok, err := ask.yes("Remove the worker "+name, true); err != nil {
+				return err
+			} else if !ok {
+				return errCancelled
+			}
 			what := "Also delete its key and memory"
 			if len(profiles) != 0 {
 				what = fmt.Sprintf("Also delete the data of its %d profile(s), their sign-ins, and the worker's key and memory", len(profiles))
@@ -629,9 +1122,12 @@ func runBrowserRemove(ctx context.Context, inv *invocation) error {
 			if del, err = ask.yes(what, false); err != nil {
 				return err
 			}
+			if del {
+				inv.note("%s", gone)
+			}
 		}
 	}
-	if _, err := m.docker(ctx, nil, "container", "inspect", n.container); err == nil {
+	if hasContainer {
 		if _, err := m.docker(ctx, nil, "stop", "--time", "60", n.container); err != nil {
 			return err
 		}
@@ -640,7 +1136,7 @@ func runBrowserRemove(ctx context.Context, inv *invocation) error {
 		}
 	}
 	// What the worker's sessions left behind, if a browser outlived it; never a volume, which may be a profile.
-	label := "label=" + browserHostLabel + "=" + name
+	label = "label=" + browserHostLabel + "=" + name
 	for _, kind := range []struct{ list, remove []string }{
 		{[]string{"container", "ls", "--all", "--quiet", "--filter", label}, []string{"container", "rm", "--force"}},
 		{[]string{"network", "ls", "--quiet", "--filter", label}, []string{"network", "rm"}},
@@ -655,20 +1151,36 @@ func runBrowserRemove(ctx context.Context, inv *invocation) error {
 			}
 		}
 	}
-	remove := []string{n.sockets}
+	// The profiles first and the key last: a remove that stops half-way leaves what finds the rest again.
+	var remove []string
 	if del {
-		remove = append(remove, n.state)
 		for _, p := range profiles {
 			remove = append(remove, n.profilePrefix()+p)
 		}
 	}
+	remove = append(remove, n.sockets)
+	var stayed []string
 	for _, v := range remove {
 		if _, err := m.docker(ctx, nil, "volume", "inspect", v); err != nil {
 			continue
 		}
 		if _, err := m.docker(ctx, nil, "volume", "rm", v); err != nil {
-			return err
+			inv.note("%s stays: %v", v, err)
+			stayed = append(stayed, v)
 		}
+	}
+	if del && len(stayed) == 0 && hasState {
+		if _, err := m.docker(ctx, nil, "volume", "rm", n.state); err != nil {
+			inv.note("%s stays: %v", n.state, err)
+			stayed = append(stayed, n.state)
+		}
+	}
+	if len(stayed) != 0 {
+		what := "run kelso browser remove --name " + name + " again once nothing uses them"
+		if del {
+			what = "run kelso browser remove --name " + name + " --delete-profiles again once nothing uses them; the worker's key stays until its profiles are gone"
+		}
+		return clierr.New("volumes_in_use", clierr.ExitOther, "these volumes stay: "+strings.Join(stayed, ", "), what)
 	}
 	if del {
 		inv.note("The worker %s and its data are gone from this machine. In kelso it stays listed until somebody withdraws it "+

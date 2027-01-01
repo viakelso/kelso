@@ -34,6 +34,12 @@ type PolicyState struct {
 	KeyLost     bool              // the answer to a code that was taken doesn't arrive
 	KeyLogins   int               // how many logins it has then; 0: one
 	NoLimits    bool              // makes logins as a gateway that ignores what may be done on single connections
+	// Limits are those of every agent, LimitsVersion their version, and LimitSets what PutAgentLimits was sent and took.
+	Limits        gen.AgentLimitsView
+	LimitsVersion int
+	LimitSets     []gen.AgentLimits
+	// BeforeDelete, when set, changes a bundle that is about to be deleted (somebody begins to follow it after the CLI read it).
+	BeforeDelete func(*gen.AccessBundle)
 	// OnTest, when set, runs while a policy test is answered (a file changing between the test and the push).
 	OnTest func()
 	// Check is what a policy check answers (a valid draft without findings when zero); Checked and Drafts record
@@ -274,8 +280,16 @@ func (g *Gateway) CreateAccessBundle(_ context.Context, req gen.CreateAccessBund
 	return gen.CreateAccessBundle201JSONResponse(b), nil
 }
 
-// UpdateAccessBundle replaces a bundle that is still at the version named.
+// UpdateAccessBundle replaces a bundle that is still at the version named. Adding to one that logins follow takes a step-up.
 func (g *Gateway) UpdateAccessBundle(_ context.Context, req gen.UpdateAccessBundleRequestObject) (gen.UpdateAccessBundleResponseObject, error) {
+	var h *string
+	if req.Params.KelsoStepUp != nil {
+		h = ptr(string(*req.Params.KelsoStepUp))
+	}
+	var body any
+	raw, _ := json.Marshal(req.Body)
+	_ = json.Unmarshal(raw, &body)
+	confirmed := g.checkStepUp(h, kelso.StepUpRequest{Method: http.MethodPut, Route: "/v1/me/access-bundles/{bundle}", Params: map[string]string{"bundle": req.Bundle}, Body: body})
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for i := range g.Policy.Bundles {
@@ -283,18 +297,34 @@ func (g *Gateway) UpdateAccessBundle(_ context.Context, req gen.UpdateAccessBund
 		if b.Id != req.Bundle || b.Version != req.Body.Version {
 			continue
 		}
+		adds := slices.ContainsFunc(g.bundleEntries(req.Body.Entries), func(e gen.AccessBundleEntry) bool {
+			return !slices.ContainsFunc(b.Entries, func(was gen.AccessBundleEntry) bool { return was.Connection == e.Connection })
+		})
+		if adds && len(b.Followers) > 0 && !confirmed {
+			return gen.UpdateAccessBundledefaultApplicationProblemPlusJSONResponse{Body: Prob("step_up_required", 403, ""), StatusCode: 403}, nil
+		}
 		b.Name, b.Description, b.Entries, b.Version = req.Body.Name, req.Body.Description, g.bundleEntries(req.Body.Entries), b.Version+1
 		return gen.UpdateAccessBundle200JSONResponse(*b), nil
 	}
 	return gen.UpdateAccessBundledefaultApplicationProblemPlusJSONResponse{Body: Prob("conflict", 409, "changed since"), StatusCode: 409}, nil
 }
 
-// DeleteAccessBundle deletes a bundle.
+// DeleteAccessBundle deletes a bundle, for the followers that the request names.
 func (g *Gateway) DeleteAccessBundle(_ context.Context, req gen.DeleteAccessBundleRequestObject) (gen.DeleteAccessBundleResponseObject, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for i, b := range g.Policy.Bundles {
 		if b.Id == req.Bundle {
+			if g.Policy.BeforeDelete != nil {
+				g.Policy.BeforeDelete(&g.Policy.Bundles[i])
+				b = g.Policy.Bundles[i]
+			}
+			named := func(in *[]string, id string) bool { return in != nil && slices.Contains(*in, id) }
+			if slices.ContainsFunc(b.Followers, func(f gen.BundleFollower) bool {
+				return !named(req.Params.Followers, f.Id) || f.OnlyThis && !named(req.Params.OnlyThis, f.Id)
+			}) {
+				return gen.DeleteAccessBundledefaultApplicationProblemPlusJSONResponse{Body: Prob("conflict", 409, "look at it again"), StatusCode: 409}, nil
+			}
 			g.Policy.Bundles = append(g.Policy.Bundles[:i], g.Policy.Bundles[i+1:]...)
 			return gen.DeleteAccessBundle204Response{}, nil
 		}
@@ -358,7 +388,24 @@ func (g *Gateway) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLogin
 	a := &g.Policy.Agents[i]
 	a.Parent = "usr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	g.Policy.Logins = append(g.Policy.Logins, AgentLogin{Agent: a.Id, Body: *req.Body})
-	out := gen.CreateAgentLogin201JSONResponse{Agent: *a, Connections: req.Body.Connections, RefreshTokens: map[string]string{},
+	reach := gen.All
+	if req.Body.Connections != nil {
+		reach = gen.Fixed
+	}
+	var follows *[]gen.NamedRef
+	if req.Body.Follow != nil {
+		reach, follows = gen.Bundles, &[]gen.NamedRef{}
+		for _, f := range *req.Body.Follow {
+			j := slices.IndexFunc(g.Policy.Bundles, func(b gen.AccessBundle) bool { return b.Id == f.Bundle && b.Version == f.Version })
+			if j < 0 {
+				return refuse("conflict", http.StatusConflict)
+			}
+			b := &g.Policy.Bundles[j]
+			b.Followers = append(b.Followers, gen.BundleFollower{Id: a.Id, Name: a.Name, OnlyThis: req.Body.Connections == nil && len(*req.Body.Follow) == 1, Loses: []string{}})
+			*follows = append(*follows, gen.NamedRef{Id: b.Id, Name: b.Name})
+		}
+	}
+	out := gen.CreateAgentLogin201JSONResponse{Agent: *a, Connections: req.Body.Connections, Reach: reach, Follows: follows, RefreshTokens: map[string]string{},
 		Scopes: []string{"ops:read"}, Session: ptr("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"), UntilEnded: req.Body.UntilEnded != nil && *req.Body.UntilEnded}
 	if !g.Policy.NoLimits {
 		out.May = req.Body.May
@@ -549,6 +596,51 @@ func (g *Gateway) RemoveChosenEnd(_ context.Context, req gen.RemoveChosenEndRequ
 		}
 	}
 	return gen.RemoveChosenEnddefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, ""), StatusCode: 404}, nil
+}
+
+func (p *PolicyState) limitsETag() *string {
+	tag := strconv.Quote("v" + strconv.Itoa(p.LimitsVersion))
+	return &tag
+}
+
+// GetAgentLimits answers the limits that a test set.
+func (g *Gateway) GetAgentLimits(ctx context.Context, _ gen.GetAgentLimitsRequestObject) (gen.GetAgentLimitsResponseObject, error) {
+	if top, _ := ctx.Value(topKey{}).(bool); !top {
+		return gen.GetAgentLimitsdefaultApplicationProblemPlusJSONResponse{Body: Prob("insufficient_scope", 403, ""), StatusCode: 403}, nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gen.GetAgentLimits200JSONResponse{Body: g.Policy.Limits, Headers: gen.GetAgentLimits200ResponseHeaders{ETag: g.Policy.limitsETag()}}, nil
+}
+
+// PutAgentLimits replaces them. Here only the two changes for the whole agent count as more: changing things again, and every connection.
+func (g *Gateway) PutAgentLimits(ctx context.Context, req gen.PutAgentLimitsRequestObject) (gen.PutAgentLimitsResponseObject, error) {
+	refuse := func(code string, status int) (gen.PutAgentLimitsResponseObject, error) {
+		return gen.PutAgentLimitsdefaultApplicationProblemPlusJSONResponse{Body: Prob(code, status, ""), StatusCode: status}, nil
+	}
+	if top, _ := ctx.Value(topKey{}).(bool); !top {
+		return refuse("insufficient_scope", 403)
+	}
+	g.mu.Lock()
+	now, etag := g.Policy.Limits, *g.Policy.limitsETag()
+	g.mu.Unlock()
+	if req.Params.IfMatch == nil || *req.Params.IfMatch != etag {
+		return refuse("conflict", 409)
+	}
+	if req.Body.Connections != nil && slices.ContainsFunc(*req.Body.Connections, func(c string) bool { return !strings.HasPrefix(c, "con_") }) {
+		return refuse("invalid_input", 400)
+	}
+	more := now.ReadOnly && !req.Body.ReadOnly || now.Connections != nil && req.Body.Connections == nil
+	if more && !g.checkStepUp(req.Params.KelsoStepUp, kelso.StepUpRequest{Method: "PUT", Route: "/v1/agents/{agent}/limits",
+		Params: map[string]string{"agent": req.Agent}, Body: req.Body, ExpectedVersion: etag}) {
+		return refuse("step_up_required", 401)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.Policy.LimitSets = append(g.Policy.LimitSets, *req.Body)
+	g.Policy.Limits = gen.AgentLimitsView{Connections: req.Body.Connections, May: req.Body.May, ReadOnly: req.Body.ReadOnly}
+	g.Policy.LimitsVersion++
+	return gen.PutAgentLimits200JSONResponse{Body: g.Policy.Limits, Headers: gen.PutAgentLimits200ResponseHeaders{ETag: g.Policy.limitsETag()}}, nil
 }
 
 // SeeEndedAccess takes nothing off: the CLI doesn't ask for it.

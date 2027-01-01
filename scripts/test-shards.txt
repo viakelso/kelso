@@ -32,6 +32,7 @@ gateway-2 ./gateway/internal/mcpserver
 gateway-2 ./gateway/internal/pipeline
 gateway-2 ./gateway/internal/core/...
 gateway-2 ./gateway/internal/catalog
+gateway-2 ./gateway/internal/ratelimit
 gateway-2 ./gateway/internal/reqbody
 gateway-2 ./gateway/internal/stall
 gateway-2 ./gateway/internal/routes
@@ -57,6 +58,7 @@ gateway-3 ./gateway/internal/routing
 gateway-3 ./gateway/internal/idempotency
 gateway-3 ./gateway/internal/callstart
 gateway-3 ./gateway/internal/accessuse
+gateway-3 ./gateway/internal/consents
 gateway-3 ./gateway/internal/proxyproto
 gateway-3 ./gateway/internal/contentcfg
 gateway-3 ./gateway/internal/policyreplay

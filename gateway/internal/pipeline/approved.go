@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/manifest"
 )
 
 // ExecuteApproved runs an approved call (08 State machine: approved → executing → executed | failed | unknown).
@@ -32,9 +34,9 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 		return CallResponse{}, err
 	}
 	a := cl.Approval
-	ctx = core.WithCall(ctx, a.Call) // the op runtime's declared reads carry the call id
 	r := &run{p: p, call: a.Call, pr: cl.Descriptor.Principal, input: cl.Input, approval: a.ID, desc: cl.Descriptor,
-		summary: a.Summary, decision: cl.Decision, decided: true, again: cl.Again}
+		summary: a.Summary, decision: cl.Decision, decided: true, again: cl.Again, by: a.Origin.Slots}
+	ctx = r.with(ctx)
 	// The approval's end can be read before the result is stored, so until then it reads as executing (Results.Recording).
 	// The result is stored only by who ended the approval: beside another end it would contradict it.
 	var resp CallResponse
@@ -75,7 +77,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 		if after == nil {
 			return
 		}
-		p.cfg.Results.put(wsp, id, resultEntry{resp: resp, err: err, read: r.isRead(), desc: r.desc, shown: r.shown,
+		p.cfg.Results.put(wsp, id, r.origin(), resultEntry{resp: resp, err: err, read: r.isRead(), desc: r.desc, way: r.way, shown: r.shown,
 			failed: r.hidErrors, size: int64(len(r.input))})
 		after(ctx)
 	}
@@ -86,6 +88,7 @@ func (p *Pipeline) ExecuteApproved(ctx context.Context, wsp core.WorkspaceID, id
 	}
 	if strings.HasPrefix(a.Op, core.InternalOpPrefix) ||
 		cl.Descriptor.Op != nil && strings.HasPrefix(cl.Descriptor.Op.ID, core.InternalOpPrefix) {
+		r.internal = &a.Origin // a released value is as much the service's as the answer it was withheld from
 		return p.executeInternal(ctx, wsp, cl, finish, func(err error) error { return r.refuse(ctx, err) }, &resp)
 	}
 	// Step 4 again, before anything is sent, a lookup included: what the check refuses can have changed since the call was
@@ -207,6 +210,7 @@ type InternalResult struct {
 func (p *Pipeline) executeInternal(ctx context.Context, wsp core.WorkspaceID, cl core.Claimed,
 	finish func(core.ExecutionResult, error), refuse func(error) error, resp *CallResponse) (CallResponse, error) {
 	a := cl.Approval
+	a.Use = cl.Descriptor.Principal.Use()
 	fail := func(err error) (CallResponse, error) {
 		err = refuse(err)
 		finish(core.ExecutionResult{Status: core.ApprovalFailed, Code: string(kelso.CodeOf(err)), Summary: FailureReason(err)}, err)
@@ -279,8 +283,10 @@ type Results struct {
 	// taints raises a reader's session when the result reaches another work session than the call's (Look); the
 	// pipeline sets it from Config.Taints.
 	taints core.TaintTracker
-	// may refuses p what a kept call answered, if p would no longer get it (Look); the pipeline sets it.
+	// may refuses p what a kept call answered, if p would no longer get it (Look), and kept what somebody withdrew; the
+	// pipeline sets both.
 	may     func(ctx context.Context, p core.Principal, made bool, e resultEntry) error
+	kept    func(ctx context.Context, wsp core.WorkspaceID, o core.Origin) error
 	mu      sync.Mutex
 	ttl     time.Duration
 	max     int
@@ -299,10 +305,12 @@ type resultKey struct {
 }
 
 type resultEntry struct {
-	resp CallResponse
-	err  error
-	read bool // the call was a read (Look)
-	desc core.Descriptor
+	resp   CallResponse
+	err    error
+	read   bool // the call was a read (Look)
+	desc   core.Descriptor
+	origin core.Origin // what the answer came by (put)
+	way    string      // how the service was asked (core.RunResult.Way); "" counts as its API
 	// shown are the reads that filled the answer beside the call itself (run.answerReads), and failed says that the service
 	// reported errors in what was left out of it.
 	shown  []core.OpRef
@@ -362,8 +370,8 @@ func (s *Results) Recording(wsp core.WorkspaceID, id core.ApprovalID) bool {
 	return ok
 }
 
-// put keeps e, whose size is that of what it has beside the response.
-func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, e resultEntry) {
+// put keeps e, which came by origin, and whose size is that of what it has beside the response.
+func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, origin core.Origin, e resultEntry) {
 	if s == nil {
 		return
 	}
@@ -385,7 +393,7 @@ func (s *Results) put(wsp core.WorkspaceID, id core.ApprovalID, e resultEntry) {
 		}
 		s.dropOldest(most)
 	}
-	e.at = now
+	e.at, e.origin = now, origin
 	e.size += resultSize(e.resp)
 	for !s.held.Take(wsp, e.size, s.size) && s.dropOldest(wsp) { // one that holds nothing has room
 	}
@@ -525,6 +533,11 @@ func (s *Results) Look(ctx context.Context, wsp core.WorkspaceID, p core.Princip
 	if !ok {
 		return Result{}, false
 	}
+	if internal && !e.refused && e.err == nil && s.kept != nil {
+		if err := s.kept(ctx, wsp, e.origin); err != nil {
+			return Result{Err: keptBack(err)}, true // and it stays, for when they agree again
+		}
+	}
 	if !internal && !e.refused && e.err == nil && s.may != nil {
 		if err := s.may(ctx, p, a.MadeBy(p), e); err != nil {
 			if e.read || !refusal(err) {
@@ -555,6 +568,11 @@ func refusal(err error) bool {
 	return true
 }
 
+// saysWhy reports whether err's own text says why content isn't handed out, and who can change it. Otherwise a rule of kelso's does.
+func saysWhy(err *kelso.Error) bool {
+	return err.Code == problem.ProviderRule || err.Code == problem.UseNotPermitted
+}
+
 // keptBack is err as the answer of a call that ran: it must not read as if the call hadn't.
 func keptBack(err error) error {
 	ke := &kelso.Error{Code: problem.Internal, Err: err}
@@ -563,9 +581,13 @@ func keptBack(err error) error {
 		ke = &c
 	}
 	ke.Sent, ke.Reached = true, kelso.ReachedUnknown
+	says := ke.Detail
 	ke.Detail = "the call ran, but its result can't be handed out now; wait for the approval again, don't repeat the call"
 	if refusal(err) {
 		ke.Detail = "the call ran, but its result may no longer be read"
+		if saysWhy(ke) {
+			ke.Detail += ": " + says
+		}
 	}
 	return ke
 }
@@ -602,6 +624,21 @@ func (p *Pipeline) mayHave(ctx context.Context, by core.Principal, made bool, e 
 		if dec := p.cfg.Policy.Decide(ctx, asRead(d, read), core.DecisionContext{Latest: true, KeepTaint: true}); dec.Outcome != core.OutcomeAllow {
 			return core.Denial(dec)
 		}
+	}
+	// The consent first: without it nothing that the rule asks for helps.
+	if err := p.cfg.Consents.Kept(ctx, by.Workspace, e.origin); err != nil {
+		return err
+	}
+	if p.cfg.MCPServers == nil {
+		return nil
+	}
+	// What the service's provider says about who gets what came this way, for who reads it and as it is now.
+	m, err := p.cfg.MCPServers.MCPManifest(ctx, by.Workspace, conn.ID)
+	if err != nil {
+		return err
+	}
+	if rule := m.Forbids(string(now.Use()), cmp.Or(e.way, manifest.WayAPI), d.Now); rule != nil {
+		return &kelso.Error{Code: problem.ProviderRule, Detail: core.SaysTo(rule, now)}
 	}
 	return nil
 }

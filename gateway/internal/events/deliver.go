@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/accessuse"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -120,7 +122,7 @@ func maxTaintOf(a, b core.Taint) core.Taint {
 // prepared; only then are the events returned, so nothing is read without its taint. epoch, when not 0, is the
 // stream's: a newer stream makes the call fail with core.ErrStreamReplaced.
 func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.SessionID, id core.SubscriptionID,
-	from readFrom, limit int, epoch int64) (items []item, more bool, err error) {
+	from readFrom, limit int, epoch int64) (items []item, more bool, back []core.HeldBack, err error) {
 	wsp := p.Workspace
 	raise := core.TaintNone
 	may := verdicts{}
@@ -135,18 +137,22 @@ func (s *Queue) deliver(ctx context.Context, p core.Principal, sess core.Session
 		}
 		for _, src := range ask.sources {
 			v, err := s.cfg.Delivery.Deliverable(ctx, p, id, src)
+			if ke, ok := errors.AsType[*kelso.Error](err); ok && ke.Code == problem.ProviderRule {
+				may[src] = verdict{is: Hold, why: ke}
+				continue
+			}
 			may[src] = verdict{is: v, err: err}
 		}
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if len(items) > 0 && sess != "" && s.cfg.Taints != nil && raise != core.TaintNone {
 		if err := s.cfg.Taints.RaiseTo(ctx, wsp, sess, raise); err != nil {
-			return nil, false, queueInternal("raise reader session", err)
+			return nil, false, nil, queueInternal("raise reader session", err)
 		}
 	}
-	return items, more, nil
+	return items, more, may.heldBack(), nil
 }
 
 // verdicts are the DeliveryPolicy's answers of one deliver call, by source.
@@ -154,7 +160,21 @@ type verdicts map[core.SourceID]verdict
 
 type verdict struct {
 	is  Verdict
-	err error // fails the read only when the scan reaches an event of the source
+	err error        // fails the read only when the scan reaches an event of the source
+	why *kelso.Error // why it is held, when the reader is to hear it
+}
+
+// heldBack are the sources held for a reason that the reader is to hear. The policy was asked about them because events of them
+// are queued.
+func (vs verdicts) heldBack() []core.HeldBack {
+	var back []core.HeldBack
+	for src, v := range vs {
+		if v.why != nil {
+			back = append(back, core.HeldBack{Source: src, Code: v.why.Code, Detail: v.why.Detail})
+		}
+	}
+	slices.SortFunc(back, func(a, b core.HeldBack) int { return strings.Compare(string(a.Source), string(b.Source)) })
+	return back
 }
 
 // undecided ends deliverTx when it reaches a source event with no verdict yet; it has written nothing by then. The
@@ -309,6 +329,7 @@ func (s *Queue) deliverRows(ctx context.Context, q *store.Queries, p core.Princi
 		held    []int64
 		dead    []store.EventPageRow
 		denied  = map[string]int{} // per source
+		kept    []lost             // withheld from every reader
 		byTaint = map[core.Taint][]core.Ref{}
 	)
 	defer func() { clear(dek) }()
@@ -359,11 +380,15 @@ scanLoop:
 					}
 					return &undecided{sources: s.undecidedIn(p, page[i:], may)}
 				}
-				if v.err != nil {
+				if v.is != Withhold && v.err != nil {
 					return queueInternal("delivery policy", v.err)
 				}
 				switch v.is {
 				case Allow:
+				case Withhold:
+					kept = append(kept, lost{typ: e.Type, src: e.SourceID, at: e.CreatedAt, why: consents.Withheld(v.err)})
+					dropped = append(dropped, e.Position)
+					continue
 				case Refuse:
 					denied[*e.SourceID]++
 					dropped = append(dropped, e.Position)
@@ -420,7 +445,7 @@ scanLoop:
 			}
 			// At the end of the queue: what an earlier read held back comes after it.
 			looked = true
-			free, err := s.releaseHeld(ctx, q, r, from.few && len(*items)+len(dropped)+len(held)+len(dead) > 0, may, denied, more)
+			free, err := s.releaseHeld(ctx, q, r, from.few && len(*items)+len(dropped)+len(held)+len(dead) > 0, may, denied, &kept, more)
 			if err != nil {
 				return err
 			}
@@ -450,6 +475,12 @@ scanLoop:
 		if err := q.EventDeletePositions(ctx, string(wsp), r.ID, dropped); err != nil {
 			return err
 		}
+	}
+	if len(kept) > 0 {
+		if err := s.gap(ctx, q, wsp, r, dek, kept, gapWithheld, now); err != nil {
+			return err
+		}
+		*more = true // the gap
 	}
 	if n := sumCounts(denied); n > 0 {
 		srcs := make([]string, 0, len(denied))
@@ -486,7 +517,8 @@ scanLoop:
 // releaseHeld puts the events that earlier reads held back, and that this reader may have now, at the end of the queue, and drops
 // those that nobody gets any more. It reports whether some may be read now. A source with no verdict yet ends the read, to
 // ask; with later it is left to the next read (more). One whose check fails stays held.
-func (s *Queue) releaseHeld(ctx context.Context, q *store.Queries, r store.Subscription, later bool, may verdicts, denied map[string]int, more *bool) (bool, error) {
+func (s *Queue) releaseHeld(ctx context.Context, q *store.Queries, r store.Subscription, later bool, may verdicts, denied map[string]int, kept *[]lost,
+	more *bool) (bool, error) {
 	rows, err := q.EventHeldSources(ctx, r.WorkspaceID, r.ID)
 	if err != nil {
 		return false, err
@@ -498,6 +530,15 @@ func (s *Queue) releaseHeld(ctx context.Context, q *store.Queries, r store.Subsc
 		switch v, seen := may[core.SourceID(h.SourceID)]; {
 		case !seen:
 			ask = append(ask, core.SourceID(h.SourceID))
+		case v.is == Withhold:
+			gone = append(gone, h.SourceID)
+			for i := range h.N {
+				l := lost{src: &h.SourceID, at: h.FirstAt, why: consents.Withheld(v.err)}
+				if i > 0 {
+					l.at = h.LastAt
+				}
+				*kept = append(*kept, l)
+			}
 		case v.err != nil:
 		case v.is == Allow:
 			free, n = append(free, h.SourceID), n+int(h.N)
@@ -621,7 +662,7 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 		if rd != nil {
 			from.begun = time.Now()
 		}
-		items, more, err := s.deliver(ctx, p, sess, id, from, limit, 0)
+		items, more, back, err := s.deliver(ctx, p, sess, id, from, limit, 0)
 		old := errors.Is(err, errOutdated)
 		if err != nil && !old {
 			return core.EventPage{}, err
@@ -650,7 +691,7 @@ func (s *Queue) Read(ctx context.Context, p core.Principal, id core.Subscription
 			items, more = nil, true
 		}
 		if len(items) > 0 || left <= 0 {
-			page := core.EventPage{Events: make([]json.RawMessage, len(items)), More: more}
+			page := core.EventPage{Events: make([]json.RawMessage, len(items)), More: more, HeldBack: back}
 			for i, it := range items {
 				page.Events[i] = it.body
 			}

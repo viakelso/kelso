@@ -22,7 +22,7 @@ const (
 
 var (
 	errAgentKeyCode = kelso.New(problem.InvalidInput, "code: it is wrong, used or older than 10 minutes, or there were too many wrong "+
-		"ones; the agent's person can ask for another one")
+		"ones; whoever looks after the agent can ask for another one")
 	errNoAccessToReset = kelso.New(problem.Conflict, "the agent has no login of its own, or it has ended: give it a new one")
 	errSameAgentKey    = kelso.New(problem.InvalidInput, "this is the key that was replaced: make a new one")
 )
@@ -68,9 +68,16 @@ func (s *Service) AgentResetStepUpDetails(ctx context.Context, p core.Principal,
 // family that is revoked here, so that whatever asks whether its access still lives refuses it for good; no check has to know of
 // resets. The limits and all else that a person chose, and the line of sessions, go over to the families that follow.
 func (s *Service) ResetAgentKey(ctx context.Context, p core.Principal, agent core.AgentID) (core.AgentKeyCode, error) {
+	return s.resetKey(ctx, p, func(q *store.Queries) (store.Agent, error) { return ownAgentOf(ctx, q, p, agent) })
+}
+
+// resetKey resets the agent that find reads, which refuses one that isn't p's to reset. An agent of the workspace whose access has
+// ended starts a new one: nobody could give it a login otherwise, and with another agent its choice, the member lists that name it
+// and the rules about its id would be lost.
+func (s *Service) resetKey(ctx context.Context, p core.Principal, find func(q *store.Queries) (store.Agent, error)) (core.AgentKeyCode, error) {
 	var out core.AgentKeyCode
 	err := s.stop(ctx, p.Workspace, func(q *store.Queries) error {
-		a, err := ownAgentOf(ctx, q, p, agent)
+		a, err := find(q)
 		if err != nil {
 			return err
 		}
@@ -81,10 +88,18 @@ func (s *Service) ResetAgentKey(ctx context.Context, p core.Principal, agent cor
 		if a.Status != "active" {
 			return errNotFound("agent")
 		}
-		if len(fams) == 0 {
+		ofWorkspace := a.OwnerUserID == nil
+		if ofWorkspace {
+			if err := core.ShownMatches(ctx, resetLines(a, len(fams) > 0)); err != nil {
+				return err
+			}
+		} else if len(fams) == 0 {
 			return errNoAccessToReset
 		}
 		goesOn, err := s.replaceAccess(ctx, q, p.Workspace, a.ID, fams)
+		if err == nil && len(goesOn) == 0 && ofWorkspace {
+			goesOn, err = s.renewAccess(ctx, q, p.Workspace, a.ID)
+		}
 		if err != nil {
 			return err
 		}
@@ -189,11 +204,53 @@ func (s *Service) replaceAccess(ctx context.Context, q *store.Queries, wsp ids.W
 		if err := q.FollowUse(ctx, string(wsp), id, f.ID); err != nil {
 			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
+		if err := q.CarryEndsTold(ctx, id, string(wsp), f.ID); err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
 		if ws := session[id]; ws != "" {
 			if _, err := q.MoveFamilySession(ctx, ws, string(wsp), id); err != nil {
 				return nil, kelso.Wrap(problem.Internal, err, "")
 			}
 		}
+	}
+	return next, nil
+}
+
+// renewAccess starts a new access for an agent of the workspace in place of its last one, which has ended, with the same rights and age
+// rules. It waits for a key. Its session is a new one with everything that the agent ever read, so that an end cleans nothing. It
+// returns which goes on in which, nothing if the agent never had an access.
+func (s *Service) renewAccess(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, agent string) (map[string]string, error) {
+	rows, err := q.LastAgentAccess(ctx, string(wsp), agent)
+	if err != nil || len(rows) == 0 {
+		return nil, asKelso(err)
+	}
+	marks, err := q.AgentMarks(ctx, string(wsp), agent)
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	top := ids.New(ids.PrefixFamily)
+	now := s.now()
+	ws, err := q.InsertWorkSession(ctx, store.InsertWorkSessionParams{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixSession), RootPrincipalID: agent,
+		CreatorFamilyID: &top, Taint: marks.Taint, ConfMax: marks.ConfMax, CreatedAt: now, ExpiresAt: now.Add(s.cfg.SessionMax)})
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	if err := s.appendAudit(ctx, q, wsp, "session.created", map[string]any{"session": ws.ID, "family": top, "taint": ws.Taint, "conf_max": ws.ConfMax}); err != nil {
+		return nil, err
+	}
+	next, done := map[string]string{}, map[string]bool{}
+	for _, f := range rows {
+		id, parent := top, (*string)(nil)
+		if f.ID != rows[0].ID {
+			if done[deref(f.Resource)] {
+				continue
+			}
+			id, parent, done[deref(f.Resource)] = ids.New(ids.PrefixFamily), &top, true
+		}
+		if _, err := q.RenewAccess(ctx, store.RenewAccessParams{ID: id, Parent: parent, Wsid: ws.ID, WorkspaceID: string(wsp), Was: f.ID}); err != nil {
+			return nil, kelso.Wrap(problem.Internal, err, "")
+		}
+		next[f.ID] = id
 	}
 	return next, nil
 }

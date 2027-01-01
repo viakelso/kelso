@@ -139,6 +139,8 @@ func TestAKeptSetWithANameChangesNothing(t *testing.T) {
 // needs a decision: an id only (bodyGroups, heldIDs), or a name too because the request changes neither.
 func TestBodyFieldsThatNameAConnectionOrAGroup(t *testing.T) {
 	known := []string{
+		"POST /v1/admin/agents connections",                            // id only, by its own check
+		"POST /v1/admin/agents/rules connections",                      // a read
 		"POST /v1/admin/brokers/{broker}/move group",                   // id only
 		"POST /v1/admin/connections broker_group",                      // id only
 		"POST /v1/admin/connections/confirmation broker_group",         // id only
@@ -151,6 +153,8 @@ func TestBodyFieldsThatNameAConnectionOrAGroup(t *testing.T) {
 		"POST /v1/ops/{op} connection",                                 // a call
 		"POST /v1/policy/explain connection",                           // a read
 		"POST /v1/watches connection",                                  // id only in a change set
+		"PUT /v1/admin/agents/{agent}/connections connections",         // id only, by its own check
+		"PUT /v1/agents/{agent}/limits connections",                    // id only, by its own check
 		"PUT /v1/me/access-bundles/{bundle} entries.connection",        // looked up once; the bundle keeps ids
 	}
 	var spec struct {

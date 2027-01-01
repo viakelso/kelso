@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/ratelimit"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
@@ -120,6 +122,10 @@ type Config struct {
 	Host func(ctx context.Context) (string, error)
 	// Renew renews the certificate of the host at the other end, which it checks itself. Nil: nobody renews.
 	Renew func(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResult], error)
+	// Origin is the gateway's own, the only one from which a page may connect to a browser as its agent.
+	Origin string
+	// Proxies are the peers whose X-Forwarded-For names the client, which the limit of AgentPath counts by.
+	Proxies []netip.Prefix
 	// Instance is this gateway process's name in gateway_instances, with which it says that it has cut a connection
 	// (CutChannel). Instances returns the processes seen alive, whose word a cut waits for. Without them a cut waits for
 	// nobody.
@@ -132,9 +138,18 @@ type Service struct {
 	cfg Config
 
 	mu      sync.Mutex
-	lines   map[string]*line         // by host
-	cuts    map[string]chan<- string // the cuts that wait for word, by request
-	deletes map[string]chan<- string // the ends of the workspace on a host that wait for its answer, by request
+	lines   map[string]*line                // by host
+	cuts    map[string]chan<- string        // the cuts that wait for word, by request
+	deletes map[string]map[chan string]bool // who waits here for a host's answer to the end of a workspace, by workspace, host and deletion
+	ordered map[string]bool                 // the orders to delete its profiles that a host has from here, by host and deletion
+
+	agents   map[*Stream]struct{} // those of the agents' connections
+	stopping bool                 // the process ends and lets no agent in any more
+	driving  sync.WaitGroup       // the agents' connections, until the log has their end
+	requests *ratelimit.Limiter[netip.Addr]
+	attempts *ratelimit.Gauge[string] // by session: agents that are being let in
+	ping     time.Duration            // pingEvery; shorter in tests
+	largest  int64                    // maxCommand; smaller in tests
 
 	conns map[*conn]bool // every connection of a host to this process, also before its Hello
 
@@ -164,7 +179,8 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Host == nil {
 		cfg.Host = func(context.Context) (string, error) { return "", errors.New("browsers: no way to tell who a host is") }
 	}
-	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, deletes: map[string]chan<- string{},
+	return &Service{cfg: cfg, lines: map[string]*line{}, cuts: map[string]chan<- string{}, deletes: map[string]map[chan string]bool{}, ordered: map[string]bool{},
+		agents: map[*Stream]struct{}{}, requests: ratelimit.New[netip.Addr](agentLimit), attempts: ratelimit.NewGauge[string](maxAttempts), ping: pingEvery, largest: maxCommand,
 		conns: map[*conn]bool{}, recheck: recheckEvery, retry: retryEvery, confirmWithin: confirmWithin, lookLimit: lookLimit,
 		searched: map[string]time.Time{}}, nil
 }

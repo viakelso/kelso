@@ -36,6 +36,7 @@ import { Subscriptions } from "./screens/subscriptions";
 import { UpstreamFailed } from "./screens/upstream-failed";
 import { UpstreamReturn } from "./screens/upstream-return";
 import { Users } from "./screens/users";
+import { WorkspaceAgents } from "./screens/workspace-agents";
 import { Watches } from "./screens/watches";
 import { Shell } from "./shell";
 import { Loading } from "./lib/ui";
@@ -76,6 +77,7 @@ function Routes() {
   if (path === "/setup-mode") return <SetupMode />;
   if (path === "/audit") return <Audit />;
   if (path === "/team") return <Users />;
+  if (path === "/team/agents") return <WorkspaceAgents />;
   if (path === "/team/invites") return <Invites />;
   if (path === "/team/connections") return <ConnectionAccess />;
   if (path === "/content") return <Content />;

@@ -69,9 +69,11 @@ func streamsWith(l *v1.Limits) (int, error) {
 // Stream is one Carry of a host, as the side of the agent or the viewer has it.
 type Stream struct {
 	open *v1.Open
-	s    *connect.BidiStream[v1.CarryUp, v1.CarryDown]
-	ctx  context.Context // ends with the stream, its connection or its Carry
-	end  context.CancelCauseFunc
+	// connection is the number of the host's connection that it belongs to.
+	connection int64
+	s          *connect.BidiStream[v1.CarryUp, v1.CarryDown]
+	ctx        context.Context // ends with the stream, its connection or its Carry
+	end        context.CancelCauseFunc
 
 	// Held while the Carry is used. Its handler takes both before it returns: net/http panics over a later use.
 	sending, receiving sync.Mutex
@@ -85,7 +87,8 @@ func (c closed) Error() string { return "the stream is closed: " + v1.Closed_Rea
 // Close ends the stream. Nothing passes once it has returned, except for what was being sent.
 func (st *Stream) Close(why v1.Closed_Reason) { st.end(closed(why)) }
 
-// Send sends one frame. It waits for as long as the host doesn't read. The stream's end ends that.
+// Send sends one frame. While the host doesn't read it waits, until the stream ends or the server's stall limit, one minute,
+// ends it.
 func (st *Stream) Send(f *v1.CarryDown) error {
 	st.sending.Lock()
 	defer st.sending.Unlock()
@@ -247,7 +250,7 @@ func (l *line) attach(ctx context.Context, a *v1.Attach, s *connect.BidiStream[v
 		return nil
 	}
 	delete(c.openings, a.GetStreamId())
-	st := &Stream{open: w.open, s: s}
+	st := &Stream{open: w.open, connection: c.from.number, s: s}
 	st.ctx, st.end = context.WithCancelCause(c.ctx)
 	context.AfterFunc(ctx, func() { st.Close(v1.Closed_REASON_ENDED) })
 	c.streams[st] = struct{}{}
@@ -285,6 +288,26 @@ func (l *line) endBelow(con string, number uint64) {
 			w.refuse(v1.Closed_REASON_NUMBER)
 		}
 	}
+}
+
+// streaming is the lowest number that c has a stream or a waiting Open for, by profile.
+func (l *line) streaming(c *conn) map[string]uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	lowest := map[string]uint64{}
+	add := func(o *v1.Open) {
+		id, n := o.GetProfile().GetProfileId(), o.GetProfile().GetNumber()
+		if have, ok := lowest[id]; !ok || n < have {
+			lowest[id] = n
+		}
+	}
+	for st := range c.streams {
+		add(st.open)
+	}
+	for _, w := range c.openings {
+		add(w.open)
+	}
+	return lowest
 }
 
 // Carry is one stream that this gateway asked for.

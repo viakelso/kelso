@@ -184,10 +184,12 @@ type Gateway struct {
 	JoinTokenGID []byte
 	// BrowserHostTokens are the bodies of the browser hosts' join tokens made (browsers.go).
 	BrowserHostTokens []gen.BrowserHostTokenRequest
-	id                *identity
-	Puts              []gen.PutConnectionCredentialJSONRequestBody
-	Adopts            []gen.ConnectionAdopt
-	Creates           []gen.ConnectionCreate
+	// BrowserHosts are the browser hosts the caller may manage, removed ones too (browsers.go).
+	BrowserHosts []gen.BrowserHost
+	id           *identity
+	Puts         []gen.PutConnectionCredentialJSONRequestBody
+	Adopts       []gen.ConnectionAdopt
+	Creates      []gen.ConnectionCreate
 	// Connectors is what listConnectors answers; config hosts outside its well-known patterns are refused with
 	// fence_requires_local, as the gateway refuses them without an owner confirmation.
 	// Without a DefaultScope it is shared; with NoDefaultScope the answer names none, as an older gateway's.
@@ -887,7 +889,7 @@ func (g *Gateway) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 	}
 	return gen.GetMe200JSONResponse{
 		Workspace: Workspace, Principal: "dev_aaaaaaaaaaaaaaaaaaaaaaaaaa", Kind: gen.MeKindDevice,
-		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"}, EndingSoon: g.endingSoon(), Ended: g.Ended,
+		Level: gen.Standard, Scopes: []string{"ops:read", "ops:write"}, Roles: []string{"owner"}, EndingSoon: g.endingSoon(), Ended: g.Ended, WithOthers: g.Team.WithOthers,
 	}, nil
 }
 
@@ -1138,6 +1140,13 @@ func (g *Gateway) stepUpHandoff(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(st)
+}
+
+// StepUps is how many confirmations were asked for.
+func (g *Gateway) StepUps() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.stepups)
 }
 
 // checkStepUp validates a Kelso-Step-Up header against the challenge issued for the hash of this request.

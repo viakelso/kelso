@@ -136,7 +136,7 @@ func (e *eventStream) Next(ctx context.Context) (core.Delivery, error) {
 		}
 		few := e.few
 		e.few = true
-		items, more, err := e.s.deliver(ctx, p, sess, e.id,
+		items, more, _, err := e.s.deliver(ctx, p, sess, e.id,
 			readFrom{pos: &e.pos, begun: at, few: few}, streamBatch, e.epoch)
 		switch {
 		case errors.Is(err, errOutdated):

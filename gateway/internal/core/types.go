@@ -139,6 +139,18 @@ func (c Constraints) LeavesOut(con ConnectionID, categories []string) string {
 	return ""
 }
 
+// WithRead is c with reading allowed on connection con if c allows something else there: for a read that kelso makes for a write,
+// and whose answer the caller doesn't get.
+func (c Constraints) WithRead(con ConnectionID) Constraints {
+	may, limited := c.May[string(con)]
+	if !limited || len(may) == 0 || slices.Contains(may, manifest.CategoryRead) {
+		return c
+	}
+	c.May = maps.Clone(c.May)
+	c.May[string(con)] = append([]string{manifest.CategoryRead}, may...)
+	return c
+}
+
 // LimitCategories are the categories a login needs on the connection for a call of the categories cats. Whoever opens a
 // browser may do everything its signed-in accounts can do. Withheld content is content to read, whatever its risk.
 func LimitCategories(d *Descriptor, cats []string) []string {
@@ -330,6 +342,14 @@ type Descriptor struct {
 	// File is the file part of a download op's descriptor (25 Policy): the delivery asked for and what Describe's
 	// metadata read found. Nil for every other op.
 	File *FileDescriptor `json:"file,omitempty"`
+	// Slots are the credential slots that the call can use: the first one that holds a credential. None is the connection's own.
+	Slots []string `json:"-"`
+}
+
+// Withheld says why content isn't handed out: the reason of a use_not_permitted refusal, and who can change it.
+type Withheld struct {
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
 }
 
 // TransferDownload is OpRef.Transfer of a download op (manifest transfer: download).
@@ -598,8 +618,8 @@ var StepUpMethods = []string{StepUpPasskey, StepUpTOTP, StepUpPassword, StepUpNo
 type Decision struct {
 	Outcome Outcome  `json:"outcome"`
 	Rules   []string `json:"rules"` // ids of the deciding rules
-	// DecidedAs names the ops the call's op covers whose rules are part of the decision; empty when only rules on
-	// the op itself decided.
+	// DecidedAs names the ops the call's op covers, or that a raw request counts as, whose rules are part of the decision; empty
+	// when only rules on the op itself decided.
 	DecidedAs     []string      `json:"decided_as,omitempty"`
 	PolicyVersion [32]byte      `json:"-"`          // policy version hash (grant dec.pv)
 	Reasons       []string      `json:"reasons"`    // human-readable; never values
@@ -661,6 +681,8 @@ type OpDef struct {
 	PerVerb bool `json:"-"`
 	// LongRead marks a long read (manifest long_read): one approval holds for all its pages. Not part of the op's API form.
 	LongRead bool `json:"-"`
+	// Scopes are the op's (manifest scopes), for SlotUse. Not part of the op's API form.
+	Scopes []string `json:"-"`
 	// Keep and Unkeep (pkg/manifest keep.go; gateway/internal/keeper): after a successful call the pipeline records the
 	// item Keep names in the call's output, for the keeper to renew; Unkeep is the renew op whose item the call ends,
 	// named by the input field UnkeepField; UnkeepMatch are the input fields whose values must equal the item's

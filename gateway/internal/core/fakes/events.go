@@ -487,7 +487,8 @@ type Subscriptions struct {
 	Clock         core.Clock
 	Taints        core.TaintTracker
 	MaxDeliveries int
-	Tx            Tx // for SubscriptionRequest.Created
+	Tx            Tx              // for SubscriptionRequest.Created
+	HeldBack      []core.HeldBack // said on every page
 
 	mu     sync.Mutex
 	subs   map[core.SubscriptionID]*fakeSub
@@ -689,6 +690,7 @@ func (s *Subscriptions) Read(ctx context.Context, p core.Principal, id core.Subs
 			}
 		}
 		page, raise := s.take(sub, from, limit)
+		page.HeldBack = s.HeldBack
 		ch := s.notify
 		s.mu.Unlock()
 		if len(page.Events) > 0 || wait <= 0 {
@@ -1259,12 +1261,15 @@ type withheldValue struct {
 }
 
 // Put implements core.WithheldStore.
-func (s *Withheld) Put(_ context.Context, _ *store.Queries, _ core.WorkspaceID, owner core.WithheldOwner, vs []screen.WithheldValue) error {
+func (s *Withheld) Put(_ context.Context, _ *store.Queries, _ core.WorkspaceID, owner core.WithheldOwner, origin core.Origin, vs []screen.WithheldValue) error {
 	if (owner.Session == "") == (owner.Subscription == "") {
 		return kelso.New(problem.Internal, "withheld: a call's session or an event's subscription")
 	}
 	if owner.Connection == "" {
 		return kelso.New(problem.Internal, "withheld: the connection is missing")
+	}
+	if origin.Connection != owner.Connection {
+		return kelso.New(problem.Internal, "withheld: what the values came by is missing")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

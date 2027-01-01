@@ -182,7 +182,7 @@ func newWorldWith(t *testing.T, tr policy.Trust, modes policy.Modes, policySrc s
 		return st.WithWorkspace(ctx, wsp, fn)
 	}
 	w.approvals = &holds{ApprovalService: &fakes.ApprovalService{}}
-	base := pipeline.Config{Catalog: cat, Runtime: rt, Planner: rt, Approvals: w.approvals,
+	base := pipeline.Config{Consents: fakes.NoConsents, Catalog: cat, Runtime: rt, Planner: rt, Approvals: w.approvals,
 		FieldMaps: cat, Audit: &fakes.AuditLog{}, Tx: tx, Clock: clock, Results: pipeline.NewResults(nil, 0, 0)}
 	// Taint wired through the constructor serve.go uses, without its Apps.
 	tg := taint.Hooks{Tracker: w.tracker, Settings: taint.Static{S: settings},

@@ -410,9 +410,13 @@ type CommentCreateIn struct {
   fields that stay when the policy doesn't allow that read, as in
   `{ op: github.issue.get, keep: [id, number, state, url] }`. The write isn't decided as the read
   ([07](07-policy-model.md#covered-ops)). `keep` holds what says what was done: ids, state, times, the link. It holds no
-  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence). The manifest check
+  text, no names and no people, so no link that contains the title (Linear, Notion, Confluence), and nothing that was there
+  before the change: no other labels or flags, no former status. A path may lead into a list and then holds for each of its
+  objects (`messages.message_id`). The manifest check
   refuses a field of the content map there, the connector check one the output doesn't have. A field added later is left
-  out until it is listed. A test finds a write that returns every field of a read's item and doesn't declare this.
+  out until it is listed. Tests find a write that returns every field of a read's item and doesn't declare this, and one whose content map names
+  a field that isn't the caller's own input. What the content map doesn't name (a mail's flags, a former status) the
+  author has to see.
 - **`raw_answers_with`**: some services answer a request with more than the op on its route returns, as GitLab does with
   the merge request when one is approved. The op, a read or a write, then names the read that shows this. A raw request
   on the route gets only the status when the policy doesn't allow that read; the op itself isn't affected. No check finds
@@ -475,7 +479,9 @@ err = kit.ReadOp(ctx, "github.pull.get", github.PullIn{IssueRef: ref}, &pull)
   runs it. It is audited as a declared read of the call with `read.authorized_by` `write_pre_decision`, and the
   broker checks it against the ceiling as any read of the read op. A write's read that isn't bound (another issue,
   another page) is decided as the requester's own read of the read op, as above. Reads in Describe (canonicalisers,
-  before the write's decision) are too: no write target exists yet to bind them to. A preview's `kit.ReadOp` output
+  before the write's decision) are too: no write target exists yet to bind them to. A login's
+  [limit](05-identity-and-tokens.md#limits-on-one-connection) that leaves reading out on the connection doesn't refuse a bound
+  read, nor a lookup in Describe for a write that the limit allows. A preview's `kit.ReadOp` output
   is still screened as the read op's output for the requester.
 - **Limits.** At most 8 declared reads per Describe, per Preview, per Plan and per Run (a held and approved call
   passes through Describe twice, Preview, Plan and Run, so at most 40), and a token bucket per workspace, connection
@@ -585,13 +591,29 @@ server (called as such, or [by an operation](31-rules-and-reach.md#operations-th
   [23 Source records](23-events-and-watches.md#source-records).
 - **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
 
-The rule covers what kelso sends for a caller. What an app does with data it has received, kelso can't follow.
+**What kelso keeps and hands out later** follows the rule too, by the way it came. kelso looks at who gets it, and at the day it
+is handed out:
+
+| Kept | What a caller whom the rule keeps off gets |
+|---|---|
+| Events that wait in a queue (always read by the API) | nothing: they stay queued until their normal end, and the page says why in `held_back` ([23](23-events-and-watches.md#who-sees-what)) |
+| The answer of an approved call, for the approval's wait | of a read `provider_rule`, which says that the call ran; of a write how it ended, without what the service answered |
+| A withheld value ([08](08-approvals.md#withheld-content-release-and-detokenisation)) | `provider_rule`, when it is asked for and again when the approved release runs; the value stays until its normal end |
+
+kelso fetches a file at the service anew for each link, so that is a call like any other. Of content from before kelso kept the way,
+and wherever the way isn't known, it takes the API. A caller whose use isn't known counts as an agent. Each refusal names the rule,
+whose it is and what the person can do.
+
+Where the consent for the connection's account was withdrawn as well ([40](40-oauth-app-use.md)), that comes first and is
+the reason that is given: nothing that the rule asks for would help.
+
+What an app does with data it has received, kelso can't follow.
 
 Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
 time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
 
-**Not built yet:** no connector has such a rule. What kelso keeps of a service's content (queued events,
-files, kept answers) doesn't say by which way it came, so a rule doesn't cover it. `abilities` and the pages don't show beforehand what a rule takes away.
+**Not built yet:** no connector has such a rule. `abilities` and the pages don't show beforehand what a rule takes away. What an
+approver sees of a held call or of a withheld value doesn't ask by which way it came.
 
 ## A daily limit
 

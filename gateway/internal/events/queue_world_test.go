@@ -2,6 +2,7 @@ package events_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -59,6 +60,7 @@ type denyPolicy struct {
 	mu   sync.Mutex
 	deny map[core.SourceID]bool
 	hold map[core.SourceID]bool
+	rule error // the reason for those in hold
 	err  error
 }
 
@@ -69,7 +71,7 @@ func (d *denyPolicy) Deliverable(_ context.Context, _ core.Principal, _ core.Sub
 	case d.deny[src]:
 		return events.Refuse, d.err
 	case d.hold[src]:
-		return events.Hold, d.err
+		return events.Hold, cmp.Or(d.rule, d.err)
 	}
 	return events.Allow, d.err
 }

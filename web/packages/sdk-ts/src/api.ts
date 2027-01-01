@@ -52,7 +52,15 @@ export const routes = {
   createAgent: ["POST", "/v1/agents"],
   createAgentLogin: ["POST", "/v1/agents/{agent}/login"],
   resetAgentKey: ["POST", "/v1/agents/{agent}/reset"],
+  getAgentLimits: ["GET", "/v1/agents/{agent}/limits"],
+  putAgentLimits: ["PUT", "/v1/agents/{agent}/limits"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
+  listWorkspaceAgents: ["GET", "/v1/admin/agents"],
+  createWorkspaceAgent: ["POST", "/v1/admin/agents"],
+  previewAgentRules: ["POST", "/v1/admin/agents/rules"],
+  setWorkspaceAgentConnections: ["PUT", "/v1/admin/agents/{agent}/connections"],
+  resetWorkspaceAgentKey: ["POST", "/v1/admin/agents/{agent}/reset"],
+  endWorkspaceAgent: ["DELETE", "/v1/admin/agents/{agent}"],
   listCLIDownloads: ["GET", "/v1/downloads/cli"],
   getDeviceAuthorization: ["GET", "/v1/device-authorizations/{user_code}"],
   decideDeviceAuthorization: ["POST", "/v1/device-authorizations/{user_code}/decision"],
@@ -351,12 +359,34 @@ export class Api {
    * logins follow takes a step-up (step_up_required without one). */
   updateAccessBundle = (bundle: string, body: Schemas["AccessBundleUpdate"], stepUp?: StepUpSigner) =>
     this.data<Schemas["AccessBundle"]>("updateAccessBundle", { params: { bundle }, body: j(body), ...(stepUp ? { stepUp } : {}) });
-  deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
+  /** deleteAccessBundle deletes a bundle for the followers that the person was shown (conflict when it would hit others, or one harder). */
+  deleteAccessBundle = (shown: Schemas["AccessBundle"]) => {
+    const all = shown.followers.map((f) => f.id);
+    const only = shown.followers.filter((f) => f.only_this).map((f) => f.id);
+    return this.data<undefined>("deleteAccessBundle", { params: { bundle: shown.id }, query: { followers: all.length ? all : undefined, only_this: only.length ? only : undefined } });
+  };
   createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; may?: Schemas["ConnectionRights"]; follow?: Schemas["FollowBundle"][]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   /** resetAgentKey takes an agent's key away and gives the code with which its machine gets a new one (step-up). */
   resetAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetAgentKey", { params: { agent }, stepUp });
+  /** getAgentLimits is what an agent of the user may do with its own login, with the ETag that putAgentLimits needs. */
+  getAgentLimits = (agent: string) => this.op<Schemas["AgentLimitsView"]>("getAgentLimits", { params: { agent } });
+  /** putAgentLimits replaces it as a whole. Anything more than now needs stepUp: the gateway answers step_up_required without it and
+   * stores nothing. */
+  putAgentLimits = (agent: string, l: Schemas["AgentLimits"], ifMatch: string, stepUp?: StepUpSigner) =>
+    this.op<Schemas["AgentLimitsView"]>("putAgentLimits", { params: { agent }, body: j(l), ifMatch, ...(stepUp ? { stepUp } : {}) });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
+  /** listWorkspaceAgents are the agents that belong to the workspace, for an owner or admin. Each change of one is a step-up. */
+  listWorkspaceAgents = () => this.data<Schemas["WorkspaceAgentList"]>("listWorkspaceAgents");
+  createWorkspaceAgent = (b: Schemas["WorkspaceAgentCreate"], stepUp: StepUpSigner) => this.data<Schemas["AgentLogin"]>("createWorkspaceAgent", { body: j(b), stepUp });
+  /** setWorkspaceAgentConnections needs stepUp for anything more than the agent has: the gateway answers step_up_required without it. */
+  setWorkspaceAgentConnections = (agent: string, b: Schemas["WorkspaceAgentChoice"], stepUp?: StepUpSigner) =>
+    this.data<Schemas["WorkspaceAgent"]>("setWorkspaceAgentConnections", { params: { agent }, body: j(b), ...(stepUp ? { stepUp } : {}) });
+  resetWorkspaceAgentKey = (agent: string, stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("resetWorkspaceAgentKey", { params: { agent }, stepUp });
+  endWorkspaceAgent = (agent: string) => this.data<undefined>("endWorkspaceAgent", { params: { agent } });
+  /** previewAgentRules names the rules about roles that also hold for such agents: for a choice of connections, or for the agents there
+   * are, under a draft or the active policy. */
+  previewAgentRules = (q: Schemas["AgentRulesQuery"]) => this.data<Schemas["AgentRules"]>("previewAgentRules", { body: j(q) });
   listCLIDownloads = () => this.data<Schemas["CLIDownloadList"]>("listCLIDownloads");
 
   // Consent (the /oauth2/authorize interaction)

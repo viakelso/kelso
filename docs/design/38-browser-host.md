@@ -43,10 +43,11 @@ the same way.
 
 ### Where the worker runs
 
-`kelso-browserd` runs **in a container**, on Linux and on a Mac with Docker Desktop alike. On a Mac nothing else works
-with this way of reaching the browsers: the worker reaches each browser through Unix sockets, and macOS can't connect to
-a socket made in a container, while two containers can. One way for both also means nothing to install outside Docker,
-and Docker restarts the worker.
+`kelso-browserd` runs **in a container**. **For now only on Linux:** `kelso browser setup` says first that it doesn't run on
+a Mac yet, because Docker Desktop's socket, group, network and memory are not the machine's. On a Mac a container is
+also the only way that can work later: the worker reaches each browser through Unix sockets, and macOS can't connect to
+a socket made in a container, while two containers can. A container also means nothing to install outside Docker, and
+Docker restarts the worker.
 
 - **It gets the Docker socket, and with it everything that Docker can do.** On Linux with rootful Docker that is root on
   the machine. On Docker Desktop it is Docker's VM and what Docker Desktop shares with it. A service of a user in the
@@ -59,14 +60,18 @@ and Docker restarts the worker.
   [journal](#the-journal) are on a Docker volume of their own, which no browser mounts. A new worker container finds them
   there, stops every browser it finds and continues no session. A worker locks its volume before it touches Docker, so a
   second one with the same volume ends at once. Two workers on one Docker, a shared and a personal one or those of two
-  people, need different names: one that starts stops every browser of its name. So setup refuses a name that the
-  containers of another state volume carry. In a workspace a name is a worker's own until that worker is gone for good.
+  people, need different names: one that starts stops every browser of its name. So setup refuses a name that a container
+  of another state volume, or browsers without a state volume of setup's, carry. The state volume's name comes from the
+  worker's name, so two workers that setup made can't share one; what setup finds in it (`gateway.json`) it compares with
+  kelso, and a worker of another gateway, another workspace or another person it leaves alone. In a workspace a name is a
+  worker's own until that worker is gone for good.
   The sockets of each session are in a folder of another
   volume, mounted into that session's browser by sub-path. Docker resolves a folder that is bound by its path on its own
   machine, not in the worker, so the worker doesn't bind folders by path.
-- **The machine's own addresses** are refused to browsers. In a container the worker's network interfaces aren't the
-  machine's, so it takes them from Docker's networks and from its configuration, and a planned test checks that a
-  browser can't reach the machine, also when private hosts are allowed.
+- **The machine's own addresses** are refused to browsers. The worker's container that setup starts is on the machine's
+  own network (`--network host`), so its network interfaces are the machine's, and a gateway on the machine is reached
+  too; it also takes addresses from Docker's networks and from its configuration. A planned test checks that a browser
+  can't reach the machine, also when private hosts are allowed.
 - **A worker that only connects to somebody's existing Neko, and a cloud provider, need no Docker access.**
 
 The program can also run outside a container, for development. That isn't a way of installing it.
@@ -92,16 +97,28 @@ worker, any member for a personal one ([Enrolment](#enrolment)):
 get the images that belong to the CLI's release, pinned by digest as the gateway's installation takes its own; until a
 release has them, setup says that none is published yet. The name and the number of browsers have defaults from the
 machine, asked for on a terminal; the memory of a browser and of the worker are flags (`--memory`, 2 GiB, and
-`--worker-memory`, 256 MiB). It says first what it makes, how much memory that takes and that the worker gets Docker's
-socket, and asks once; the step-up of the local token is the one touch. It then enrols the worker and starts it, and ends
-when the worker runs, saying whether Chromium's sandbox works. If the start fails after the token was made, the token is not
-withdrawn: it lasts ten minutes and only that worker's key can use it. It reaches Docker only through its default socket,
-which is the one the worker gets, and refuses another. The profile, the sites question and the live view come with the
-routes for profiles.
+`--worker-memory`, 256 MiB). Run again, it keeps what the worker's container has unless a flag says otherwise. Before the
+plan and before any build it needs the top-level sign-in, since it looks the worker up in kelso
+(`GET /v1/admin/browser-hosts`): on a terminal it signs in there, without one it names `kelso login --admin`. It says first,
+a line each, what it makes, how much memory that takes, that the worker gets Docker's socket, and, when it runs again, that
+the open browsers end; and asks once. It builds with BuildKit's default builder into this Docker (`buildx`, which it checks
+first) and never pulls an image by that name. The step-up of the local token comes when the token is due, after the build,
+with a new top-level sign-in if the first one ended meanwhile. It then enrols the worker, showing what the worker says, and
+starts it, and ends when the worker runs, saying whether Chromium's sandbox works; a worker that Docker starts again and
+again is said at once. A gateway whose TLS certificate is from a CA that only the machine trusts takes `--ca-file`, which goes
+into the worker's state; a certificate from a CA that the worker doesn't know ends the enrolment at once. If the start fails
+after the token was made, the token is not withdrawn: it lasts ten minutes and only that worker's key can use it. A worker that
+was withdrawn, or said not to come back, or whose key is lost on this machine, it enrols anew under its name after a yes, with
+a new key: first it says in kelso that the old record doesn't come back. It reaches Docker only through its default socket,
+which is the one the worker gets, and refuses another; so does remove. Stopped half-way, it stops what it runs as Ctrl-C
+would, and the next run removes what its own short containers left. The profile, the sites question and the live view come
+with the routes for profiles.
 
 `kelso browser remove` stops the worker, which ends its browsers first, and removes its container. It keeps the profiles and
 the worker's state volume, so that setup brings the same worker back, unless the person says yes to deleting them, with the
-profiles named, or gives `--delete-profiles`. In kelso the worker stays listed until somebody withdraws it.
+profiles named, or gives `--delete-profiles` (on a terminal it still asks, with no as the default). It deletes the profiles
+first and the worker's key last, goes on after a volume that is in use and names it, and finds a worker by its volumes
+too. In kelso the worker stays listed, and its name taken, until somebody withdraws it or says that it doesn't come back.
 
 Updating builds a new image and starts the worker anew, which stops every browser cleanly first. Profiles stay. Three words
 are kept apart in every text, each with one sentence about what stays:
@@ -160,12 +177,18 @@ minutes means no confirmation, and nothing is deleted. It answers the same way w
 From the start of an order to its answer the worker writes nothing to its memory or its journal: a wanted state that
 comes meanwhile, also one that the gateway says again after a new connection, is answered without a browser and without
 being written down, and an event is refused, or the confirmation would leave a record behind. The worker takes them
-again after the answer. Orders are carried out one after the other, and each belongs to its connection: one whose
-connection has ended before its turn came isn't begun, one under way goes on to its end, since the deletion is final, and
-its answer goes only to the connection that gave it, or to none. The answer names the request, the workspace and the
-number of the deletion, and the gateway takes it only when all three are those it asked for, on the connection on which
-it asked: request numbers are those of one gateway process, and another one may give the same. The next order gets its
+again after the answer. The gateway process that has the connection gives one order at a time for a deletion: whoever
+asks for it meanwhile gets the same answer, and the next one goes out only after that answer or the end of the
+connection. Orders are carried out one after the other, and each belongs to its connection: one whose connection has
+ended before its turn came isn't begun, one under way goes on to its end, since the deletion is final, and its answer
+goes only to the connection that gave it, or to none. The answer names the request, the workspace and the number of
+the deletion, and the gateway takes it only when all three are those it asked for, on the connection on which it
+asked: request numbers are those of one gateway process, and another one may give the same. The next order gets its
 own answer.
+The gateway process that gave the order records the confirmation (`browser_hosts.profiles_deleted_at`) before it passes it on, so
+one that comes after the deletion stopped waiting for it counts too, and a worker that has confirmed may be switched off. With it
+ends what the gateway still held of browsers there, also of one of which nobody could tell. The deletion asks every worker with
+profiles that is let in, in every round until it has confirmed, and waits 5 seconds each time.
 What stays is one line in the worker's own log: the workspace, the number of the deletion, the time and how many profiles
 went. No site, label, person or session. Lines the worker's log has from before name profiles and sessions by their ids,
 and nothing more. A worker that was given up for good ("doesn't come back") gets no order, and the deletion doesn't wait
@@ -202,10 +225,12 @@ profile can damage it. A worker that is lost for good frees its profiles only by
 [doesn't come back](#setting-up).
 
 Access ends through many doors: a revoked token family, a member who leaves, a removed profile, a changed policy, a
-role taken away. Two mechanisms cover them:
+role taken away. Three mechanisms cover them:
 
-- **At once:** revoking a token family, pausing or removing the profile or the worker, and a person pressing End mark the
-  session `ending` in their own transaction. The gateway closes the session's streams and tells the worker.
+- **At once:** a person pressing End marks the session `ending` in their own transaction. The gateway closes the session's
+  streams and tells the worker. Pausing or withdrawing the worker cuts its connection, with every stream.
+- **Within 5 seconds, while an agent is connected:** everything. The gateway that has the stream asks for the same access as at
+  a renewal each time it looks at the worker's connection, and needs no word of the worker for it.
 - **At the next renewal,** at most a third of a lease later (40 seconds by default): everything. Each renewal checks the
   whole chain of access, the profile, the limits and the policy again, under a lock on the profile, so that a revocation
   that came first is always seen. If the gateway can't tell, for example because its database is away, it gives no
@@ -336,7 +361,7 @@ The worker brings the profile there and answers with the number it has reached.
 | gateway → worker | `Open` | a new stream: the link of this connection, its id, profile and number, CDP or VIEW, and the viewer for VIEW |
 | worker → gateway | `Refused` | the stream id, and why the worker didn't open it |
 | gateway → worker | `EndView` | viewer → its streams close, it never comes back |
-| worker → gateway | `Events` | file sent or received, agent connected or disconnected |
+| worker → gateway | `Events` | file sent or received |
 
 The worker hands out no secret and no link, because nobody connects to it. `View` of the earlier draft is still in the
 contract and goes with the person's way in.
@@ -414,6 +439,8 @@ the worker connect anywhere.
 - A stream belongs to one session, one number and, for a picture, one viewer. When the number rises, the worker closes
   every stream of the earlier number at once and drops what it hadn't passed on. `EndView` closes that viewer's streams.
   The gateway closes them on its side as soon as it decides, without waiting for the worker.
+  If another gateway process on the same database decides, the one with the stream finds out when it next looks, every
+  5 seconds, also without the worker. If it can't look, the connection ends within 30 seconds, and its streams with it.
 - Input is passed to the browser only from the viewer that has control at the present number. The worker drops the rest.
 - When the connection ends, every stream of it ends. **Nothing is sent again after a break:** no input, no command. The agent
   and the viewer connect anew and get the state of that moment, with fresh checks.
@@ -539,10 +566,13 @@ one address, a renewal can put the `Connect` and its later streams on connection
 streams are refused until the `Connect` begins anew. Beginning the `Connect` anew on the new connection once no stream is
 open would cure it; it isn't built yet. A renewed certificate that is
 due again at once means that the machine's clock is off, fast by hours or slow by more than the 5 minutes that the gateway
-dates a certificate back; the worker says so once and asks again only after an hour.
+dates a certificate back, or that the gateway's clock was ahead when it signed; the worker says so once and asks again
+only after an hour. If it was the gateway's, the worker can be without new streams for up to that hour once the gateway's
+clock is right again, as the gateway then refuses a certificate that begins in its future.
 What only a person can undo it says once, with what to do: that it was withdrawn (taking it back isn't built yet), that it
 is gone for good, or that the gateway has refused its certificate for 5 minutes, as after the workspace's CA was replaced
-(enrol again); a gateway whose database is away refuses in the same way for a while, and a `Connect` let in forgets it.
+(enrol again); a gateway whose database is away refuses in the same way for a while, and a `Connect` let in or a
+renewal forgets it.
 
 There are two ways in, and each protects somebody else:
 
@@ -550,8 +580,8 @@ There are two ways in, and each protects somebody else:
   the key's fingerprint and says that it is local and for which machine; the step-up names that machine. The command hands
   the token to the container without showing it. Only that key can use it, so a token that leaks is worth nothing, and the
   worker is active at once with no code to compare: the command holds both ends. A code is left out because it would protect
-  nobody. The token works once, the list of workers shows from where it registered, and if the start fails the command
-  withdraws the token. A setup that was interrupted finds the key when it runs again and goes on with the same worker.
+  nobody. The token works once, the list of workers shows from where it registered, and if the start fails the token is
+  not withdrawn: it ends after ten minutes, and only that key can use it. A setup that was interrupted finds the key when it runs again and goes on with the same worker.
 - **On another machine** the token is shown to paste there. The worker shows a short code, and a person with the right
   types it on the page and confirms with a step-up; the approval is of that code, so a worker that came with another token
   meanwhile isn't approved. The page never shows the code, as for a broker, because people confirm two codes without
@@ -603,8 +633,23 @@ its number.
 CDP tools can't prove possession of a key (DPoP), so this is a **bearer token: whoever has it is the agent, for CDP, until
 control changes**. It opens nothing else at the gateway. Fetching a new one replaces the old one. It goes in the
 `Authorization` header; Playwright, Puppeteer and Playwright MCP all send one. Tools that take only an address may carry
-it in the query, and the gateway keeps it out of its logs. A request with a foreign `Origin` is refused. The worker never
+it in the query. The gateway keeps it out of its logs, but **a proxy in front of the gateway writes the address into its own
+log, with the token**, and whatever hands out the address says so. A request with a foreign `Origin` is refused. The worker never
 sees the token: it gets a stream that the gateway has already checked.
+
+- **The address** is `wss://<gateway>/v1/browser-sessions/<session>/cdp`. The token opens it only while the session's agent has
+  control and its access holds. The gateway checks that before it asks the worker for a stream, and again once it has the
+  stream, because a change in between would have found no stream to end.
+- **A connection that is open stays open when a new token is fetched.** It ends when control changes, the session ends, the
+  worker's connection does or the gateway stops. The agent's tool is told which: a person took over, the session was closed,
+  its time was up, nobody used it, or access was taken away.
+- **Access that was taken away** ends an open connection when the gateway next looks, every 5 seconds, also if the worker asks
+  nothing.
+- **A quiet connection stays open.** The gateway sends a ping every 20 seconds. A missing answer ends nothing.
+- **The gateway itself notes when an agent connects and disconnects.** The agent's time starts with the first connection.
+- **Limits:** 120 requests at once from one address, then 10 a second, and 4 at once that are being let in to one session.
+- **With several gateway processes on one database** the agent has to reach the one that the worker is connected to.
+  Another one answers that the worker isn't connected.
 
 ### The CDP relay
 
@@ -863,7 +908,7 @@ for up to 30 seconds). An agent that names no length gets 30 minutes.
 |---|---|---|
 | A page tells the agent what to do | allowed hosts, approval to open, accounts with few rights, a person watching, taint for later connector calls | the agent can do anything the signed-in accounts can. kelso doesn't screen pages |
 | A page or agent waits for a person to type | the warning at take-over, New sign-in with an empty profile | whoever types a secret into a page in use may lose it |
-| A stolen session token | one profile, until control changes; replaced by a new one | until then the thief is the agent |
+| A stolen session token | one profile, until control changes; a new one replaces it, but ends no connection that is open; the audit log has every connection | until then the thief is the agent |
 | A stolen view link | one use, a minute, one viewer who can be ended alone | the thief sees the picture until then |
 | A slow or stuck viewer or agent | stream limits, a connection window larger than all streams, one waiting picture per viewer | fewer pictures for that viewer |
 | The agent copies cookies | allowed hosts limit where they can go | they may work elsewhere until the service ends them |

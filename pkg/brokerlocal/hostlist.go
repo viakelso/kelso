@@ -130,6 +130,16 @@ func (l HostList) ProductOf(app string) string {
 	return ""
 }
 
+// AppsOf returns the apps registered in workspaces that belong to a product, none for one that isn't in the list.
+func (l HostList) AppsOf(product string) []string {
+	for _, p := range l.Products {
+		if p.ID == product {
+			return slices.Clone(p.Apps)
+		}
+	}
+	return nil
+}
+
 // ProductManagedBy returns the product of a managing app, "" for none.
 func (l HostList) ProductManagedBy(app string) string {
 	for _, p := range l.Products {

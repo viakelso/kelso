@@ -125,6 +125,18 @@ export function StatementFields({ s, approval, now }: { s: Statement; approval?:
   );
 }
 
+/** WithheldNote says that kept content isn't shown, why, and who can change it. */
+export function WithheldNote({ withheld }: { withheld: NonNullable<Approval["withheld"]> }) {
+  return (
+    <div className="rounded-md bg-warning p-2 text-sm text-warning-foreground" data-testid="withheld">
+      <p className="font-medium">The content is withheld.</p>
+      <p>
+        <PlainText escaped={withheld.detail} />
+      </p>
+    </div>
+  );
+}
+
 /** ApprovalPreview shows the gateway's masked, display-escaped preview and context. */
 export function ApprovalPreview({ approval }: { approval: Approval }) {
   const p = approval.preview;
@@ -133,6 +145,7 @@ export function ApprovalPreview({ approval }: { approval: Approval }) {
       <p className="text-base font-medium">
         <PlainText escaped={approval.summary} />
       </p>
+      {approval.withheld ? <WithheldNote withheld={approval.withheld} /> : null}
       {p?.before !== undefined || p?.after !== undefined ? (
         <div className="grid gap-2 sm:grid-cols-2">
           {p?.before !== undefined ? (

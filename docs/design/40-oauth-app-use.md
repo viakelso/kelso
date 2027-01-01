@@ -1,8 +1,8 @@
 # 40. Whose OAuth app, and for whom
 
-> **State:** proposed ([ADR-0065](../adr/0065-oauth-app-and-consumer.md)). Built is the
-> [first step](#order-of-work): kelso records the app, for whom a person agreed, and the host's list of products.
-> Only a sign-in for another consumer is refused because of them.
+> **State:** proposed ([ADR-0065](../adr/0065-oauth-app-and-consumer.md)). The [order of
+> work](#order-of-work) says what is built: kelso records the app and for whom a person agreed, and broker and gateway
+> refuse a consumer who withdrew or for whom nobody agreed.
 
 A service gives access to an **app**, and some services tie what may be done with it to that app and to the product
 that uses it. Today kelso knows which account a credential belongs to. It doesn't record which OAuth app made it, and
@@ -216,6 +216,7 @@ grants without it and records no consent.
 |---|---|
 | a signed-in web session | **kelso itself** |
 | a token of the CLI or `kelso mcp`, an access token, a token of a public or self-registered client, and every agent derived from one of them | **a person's programs**. Nobody can tell which program holds such a token |
+| a token of an [agent of the workspace](05-identity-and-tokens.md#agents-of-the-workspace), and its helpers | the same, **a person's programs**: what the workspace's entry allows, and nothing once it is withdrawn. That no person stands behind it makes it no consumer of its own |
 | a token issued with a managing app's key, and what it derives | the **product** that the host's list names for this managing app |
 | a token of an app registered in the workspace, and its agents | the product that the host's list ties to this app id; without an entry, **another product** |
 | anything else | *unknown*: refused for a bound use |
@@ -370,8 +371,7 @@ the same statement and the same question as for a history, not a second one.
 
 **One pure function** decides. It takes the credential's app and `authorized_for`, whether the use is bound, the
 consumer, the use, the host's entries and the mode, and answers *allowed* or a reason. It reads and stores nothing.
-*Built* as `pkg/appuse`; so far the broker asks it, the gateway not yet. Broker and gateway use the same code, at two
-kinds of place:
+*Built* as `pkg/appuse`. Broker and gateway use the same code, at two kinds of place:
 
 | Before a request leaves | Before content is handed out |
 |---|---|
@@ -379,11 +379,13 @@ kinds of place:
 | broker, a watch: every request of a poll, the first of a new source included, and each streamed event | previews of approvals and releases, released values |
 | broker: uploads, downloads, mail, listing MCP tools | images, file handles, staged files |
 | broker, a sign-in: when it begins, so that nobody agrees to something that is refused afterwards | event queues: list, wait, stream, dead letters; MCP resources |
-| gateway: before an approval is made, before signing, when a held call runs | withheld and kept items; views and exports of the log with content |
+| gateway: before an approval is made, before signing, when a held call runs | withheld and kept items; the log with its content, in the API |
 
 - **The places are a table in the code.** Every operation and every internal reader has a row, and a test fails for one
-  without. So a new way out is thought about when it is made. *Built* for the broker: each function that opens a stored
-  credential, builds a request, dials or hands events on either asks or has a reason why it doesn't.
+  without. So a new way out is thought about when it is made. *Built:* in the broker each function that opens a stored
+  credential, builds a request, dials or hands events on either asks or has a reason why it doesn't. In the gateway each
+  function that opens something sealed has, each that seals something or holds a call says what it came by, and each
+  operation of the API and each MCP tool has its place.
 - **A source is never refused as such.** It says that it fails with `use_not_permitted`, and goes on by itself once
   somebody agrees again. An event for a consumer that may not have it is dropped, and the source's next batch reports a
   gap. The others on the same stream go on. A batch is decided when it is made: one that waits for the gateway's
@@ -393,6 +395,43 @@ kinds of place:
   any other call to the broker, which refuses it after a withdrawal. The gateway then gives the draft up and says so.
 - **Older versions.** The new fields come with a protocol number in both directions. A gateway sends no bound use to a
   broker that doesn't know it, and a broker refuses a bound use without the fields. It has no fallback.
+
+**What the gateway has already** (*built*). It goes by what the connection's broker reported last: for each slot for whom
+people agreed, for which scopes, and who withdrew, with the gateway's own app ids and without a name from the host's list,
+and which slots hold a credential.
+
+- **The last report holds** also while the broker is offline. A report that comes late changes nothing, and neither does
+  a broker from before this, or one that can't read its list or a credential. A slot of which no broker said
+  anything refuses nobody, so an own app or a pasted token that nobody withdrew costs no question and no step.
+- **Two things withhold it: a withdrawal, and a credential for others only.** It was fetched while that was permitted, and
+  stays until whoever it was fetched for takes the consent back, or until the slot holds a credential to which people
+  agreed for others and not for them. The second counts only where consents are needed, so not in standalone mode. What else
+  refuses them a new call, such as more scopes than were agreed to or a change of the host's list, takes nothing away.
+  Where the list no longer says whose an app or a consent is, they may belong together. The function has a mode of its own
+  for this, so that a call that was made isn't taken for one that doesn't say what it needs.
+- **A withdrawal outlives its connection.** With the connection's record the broker forgets who withdrew. The gateway keeps
+  what was reported of a connection that its broker no longer has, or that is removed: deleting it is nobody's consent.
+- **The consent of the consumer for whom the content was fetched counts**, not that of whoever reads it. So kelso keeps
+  with a held call, a result, a withheld value, an event and a log entry which consumer, and which slots of the
+  credentials, it came by, and refuses to keep or to hand out content without that.
+- **The slot is the one that brought it.** An MCP session uses the sign-in for its server, or the connection's own
+  credential while there is none, and the broker says which it was. What a later call would use doesn't matter. If a
+  broker doesn't say, each slot that it may have been counts.
+- **A call to come needs everything that the broker asks for**, by the first of its slots that holds a credential. That is
+  decided before anybody is asked, before signing, and once more in the transaction that records a yes: somebody may have
+  withdrawn in between. A no is always recorded. Of an approval from before the gateway kept what its call needs, only the
+  withdrawal is asked; the broker decides the call.
+- **Withheld, not erased.** Once somebody agrees again, it is there again. Only events are dropped, as at the broker.
+- **It is seen.** Nothing looks empty instead. A call and its answer are refused with the reason and who can change it. An
+  approval and a log entry have `withheld` with both, in place of the content, and a queue gives a
+  [gap](23-events-and-watches.md#the-queue) that says so. Such an approval can't be signed, only denied.
+- **The log isn't changed**, and still verifies. What stays of an entry when its content is
+  [deleted](12-audit-log.md#what-stays) is shown. An entry that names no consumer, as one of kelso itself, is shown
+  whole, and so is the operator's export on the gateway's host and what goes to a log sink: an export must hold
+  every body, or nobody can check it.
+- **A withdrawal counts here once the broker has reported it**, which it does at once while it is connected. Today one is
+  made only on the broker's host. If a person can order one through the gateway later, it counts at the gateway from the
+  order on.
 
 `serve --raw-off` stays as a further switch of the operator. It works in the gateway only and leaves MCP tools open.
 
@@ -717,7 +756,7 @@ For the first version:
    must not count as the workspace's consent, which today only its record leaves out and not the decision. Before
    products get MCP connections: on a hosted install an admin's page asks as kelso itself, so it can't list the tools
    of a connection that a product signed in to.
-4. The check before content is handed out, `abilities` and the reasons. The owner's statement.
+4. The check before content is handed out (*built*), `abilities` and the reasons. The owner's statement.
 5. Erasing, by the design for it; then the four acts and ending an authorization.
 6. Slack's signed events. Google's revoking.
 

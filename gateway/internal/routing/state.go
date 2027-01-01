@@ -315,6 +315,7 @@ func (s *State) brokerState(ctx context.Context, wsp core.WorkspaceID, brk core.
 					WorkspaceID: string(wsp), ID: c.GetConnectionId(), BrokerID: string(brk)}))
 			}
 		}
+		errs = append(errs, consents(ctx, q, wsp, brk, run, r))
 		return errors.Join(errs...)
 	})
 	if err != nil {
@@ -770,7 +771,8 @@ func reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 	}
 	if err := q.ConnectionReported(ctx, store.ConnectionReportedParams{Run: run, Revision: revision, BrokerID: string(brk), Record: obj,
 		RecordDigest: d[:], Config: config, ConnectorMajor: &major, StoredCeiling: CeilingJSON(rec.Ceiling), AccountID: optional(rec.Account),
-		AccountActsAs: optional(rec.AccountActsAs), Now: now, WorkspaceID: string(wsp), ID: rec.ID}); err != nil {
+		AccountActsAs: optional(rec.AccountActsAs), Moved: toAnotherServer(rows[0].Record, rec), Now: now, WorkspaceID: string(wsp),
+		ID: rec.ID}); err != nil {
 		return err
 	}
 	const active, disabled = brokerlocal.StatusActive, brokerlocal.StatusDisabled
@@ -779,6 +781,18 @@ func reported(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, brk c
 		return q.ConnectionSetStatus(ctx, rec.Status, now, string(wsp), rec.ID)
 	}
 	return nil
+}
+
+// toAnotherServer reports whether rec takes the connection whose record was obj to another server, where an account id can be
+// another person's (06 Account pin and the account index): that of the first default fence entry, by another config. A new
+// major that reaches the same service at another address is no other server.
+func toAnotherServer(obj []byte, rec brokerlocal.ConnectionRecord) bool {
+	was, err := brokerlocal.DecodeRecord(obj)
+	if err != nil || maps.Equal(was.Config, rec.Config) {
+		return false
+	}
+	from, to := was.Fence[brokerlocal.SlotDefault], rec.Fence[brokerlocal.SlotDefault]
+	return len(from) > 0 && len(to) > 0 && from[0].Server() != to[0].Server()
 }
 
 // accountLabel stores the display label, kind and context a credential change reported for the account it pinned

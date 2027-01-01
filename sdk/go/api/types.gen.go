@@ -2600,6 +2600,21 @@ func (e ExplainPrincipalKind) Valid() bool {
 	}
 }
 
+// Defines values for ExplainPrincipalOf.
+const (
+	ExplainPrincipalOfWorkspace ExplainPrincipalOf = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the ExplainPrincipalOf enum.
+func (e ExplainPrincipalOf) Valid() bool {
+	switch e {
+	case ExplainPrincipalOfWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExplanationOutcome.
 const (
 	ExplanationOutcomeAllow    ExplanationOutcome = "allow"
@@ -4547,6 +4562,24 @@ func (e WatchStatus) Valid() bool {
 	}
 }
 
+// Defines values for WorkspaceAgentCreateResources.
+const (
+	WorkspaceAgentCreateResourcesApi WorkspaceAgentCreateResources = "api"
+	WorkspaceAgentCreateResourcesMcp WorkspaceAgentCreateResources = "mcp"
+)
+
+// Valid indicates whether the value is a known member of the WorkspaceAgentCreateResources enum.
+func (e WorkspaceAgentCreateResources) Valid() bool {
+	switch e {
+	case WorkspaceAgentCreateResourcesApi:
+		return true
+	case WorkspaceAgentCreateResourcesMcp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkspaceLimitSetting.
 const (
 	JoinersPerApproval           WorkspaceLimitSetting = "joiners_per_approval"
@@ -4763,6 +4796,21 @@ func (e DeleteManagedWorkspaceParamsGrace) Valid() bool {
 	}
 }
 
+// Defines values for DeleteManagedConnectionParamsWait.
+const (
+	DeleteManagedConnectionParamsWaitNone DeleteManagedConnectionParamsWait = "none"
+)
+
+// Valid indicates whether the value is a known member of the DeleteManagedConnectionParamsWait enum.
+func (e DeleteManagedConnectionParamsWait) Valid() bool {
+	switch e {
+	case DeleteManagedConnectionParamsWaitNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StreamSubscriptionParamsAck.
 const (
 	OnResume StreamSubscriptionParamsAck = "on_resume"
@@ -4887,6 +4935,9 @@ type AccessLimitsPreview struct {
 
 	// Own The caller's own, the nearest end first.
 	Own []EndingAccess `json:"own"`
+
+	// WorkspaceAgents How many agents of the workspace, which are no member's.
+	WorkspaceAgents int `json:"workspace_agents"`
 }
 
 // AccessLimitsView defines model for AccessLimitsView.
@@ -4946,6 +4997,39 @@ type AgentKeyCode struct {
 	ExpiresAt Time   `json:"expires_at"`
 }
 
+// AgentLimits defines model for AgentLimits.
+type AgentLimits struct {
+	// Connections The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// ReadOnly The agent may change nothing, on any connection.
+	ReadOnly bool `json:"read_only"`
+}
+
+// AgentLimitsView defines model for AgentLimitsView.
+type AgentLimitsView struct {
+	// Connections The connections the agent may use, by their ids; a name is refused. Each has to be one the user can use now, or one the agent has already. At least 1 and at most 64, unless the login follows access bundles: then they are the ones it reaches now, possibly none. Absent - every connection the user can use, those added later too.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// Differ The agent has several logins and they don't have the same limits. The other fields then are what they may do together, and a change gives all of them the same. Except when one of them follows access bundles: each then keeps what the new list leaves of its own, and its own right to change things unless `read_only` changes.
+	Differ bool `json:"differ"`
+
+	// Following One of its logins follows access bundles, also when none of them is left. `connections` can only be reduced then; absent, when another login reaches every connection, it can be replaced by a list.
+	Following bool `json:"following"`
+
+	// Follows The access bundles its logins follow; absent when none is left. `connections` has what is in them now.
+	Follows *[]NamedRef `json:"follows,omitempty"`
+
+	// May What the agent may do on some of these connections; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// ReadOnly The agent may change nothing, on any connection.
+	ReadOnly bool `json:"read_only"`
+}
+
 // AgentLogin defines model for AgentLogin.
 type AgentLogin struct {
 	Agent Agent `json:"agent"`
@@ -4962,7 +5046,7 @@ type AgentLogin struct {
 	// May By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 	May *ConnectionRights `json:"may,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// RefreshTokens The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
@@ -4983,6 +5067,41 @@ type AgentPage struct {
 
 	// Next Opaque cursor; absent when complete.
 	Next *string `json:"next,omitempty"`
+}
+
+// AgentRule defines model for AgentRule.
+type AgentRule struct {
+	// Agents The names of the agents it holds for; empty for a choice of connections.
+	Agents []string `json:"agents"`
+
+	// Connections The names of the connections that it is about.
+	Connections []string `json:"connections"`
+
+	// Data It is a rule about data (masking.rules).
+	Data bool `json:"data"`
+
+	// Outcome deny or ask; allow for a rule that opens nothing for these agents; or the action of a rule about data, such as mask.
+	Outcome string `json:"outcome"`
+
+	// Rule The rule's id, or the name of a rule about data.
+	Rule string `json:"rule"`
+}
+
+// AgentRules defines model for AgentRules.
+type AgentRules struct {
+	Rules []AgentRule `json:"rules"`
+}
+
+// AgentRulesQuery defines model for AgentRulesQuery.
+type AgentRulesQuery struct {
+	// Connections Shared connections, by id or name, that an agent is to get.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, in place of connections.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Source A draft policy document as YAML; the active version without it.
+	Source *string `json:"source,omitempty"`
 }
 
 // App defines model for App.
@@ -5134,7 +5253,7 @@ type Approval struct {
 	CreatedAt Time `json:"created_at"`
 	Critical  bool `json:"critical"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
 		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
@@ -5200,6 +5319,9 @@ type Approval struct {
 	// Target What the approval acts on, as its statement names it (the statement's con): the connection, or the workspace id for a change held for the workspace. A client compares the statement with this.
 	Target string       `json:"target"`
 	Tier   ApprovalTier `json:"tier"`
+
+	// Withheld Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // ApprovalAction defines model for Approval.Action.
@@ -5425,6 +5547,9 @@ type AuditEntry struct {
 	Seq   int              `json:"seq"`
 	State *AuditEntryState `json:"state,omitempty"`
 	Time  Time             `json:"time"`
+
+	// Withheld Set when `content` is left out because whoever the entry's call was for may no longer use the connection's credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // AuditEntryState defines model for AuditEntry.State.
@@ -5757,6 +5882,9 @@ type BundleFollower struct {
 	// Id The agent (agt_) or device (dev_).
 	Id string `json:"id"`
 
+	// Loses The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list.
+	Loses []string `json:"loses"`
+
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
@@ -5824,7 +5952,7 @@ type CallAccountKind string
 type CallDecision struct {
 	Approvers *JSONObject `json:"approvers,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// DescriptorHash SHA-256, base64url without padding (43 characters).
@@ -6615,7 +6743,7 @@ type Connection struct {
 	Health          ConnectionHealth `json:"health"`
 	HealthCheckedAt *Time            `json:"health_checked_at,omitempty"`
 
-	// HealthCode The refusal or problem code of the last check when it failed; absent when health is ok or unknown.
+	// HealthCode The refusal or problem code of the last check when it failed; absent when health is ok or unknown. host_oauth_app stands for a refusal of the OAuth app in a workspace that an app manages.
 	HealthCode *string `json:"health_code,omitempty"`
 	Id         string  `json:"id"`
 
@@ -6983,6 +7111,9 @@ type ConnectionLock struct {
 
 // ConnectionMembers defines model for ConnectionMembers.
 type ConnectionMembers struct {
+	// Agents The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those that are listed stay; an empty list takes them off.
+	Agents *[]string `json:"agents,omitempty"`
+
 	// Everyone Every member of the workspace may use it (the default).
 	Everyone bool     `json:"everyone"`
 	Users    []string `json:"users"`
@@ -7433,6 +7564,9 @@ type EndedAccess struct {
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 
+	// OfWorkspace As for EndingAccess. Seen by one owner or admin, it is seen for all.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
+
 	// Reason It wasn't used for a while, or it reached a chosen end or the longest time that this kelso or its workspace allows.
 	Reason EndedAccessReason `json:"reason"`
 }
@@ -7450,6 +7584,9 @@ type EndingAccess struct {
 
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
+
+	// OfWorkspace It is an agent of the workspace, which the caller looks after as an owner or admin.
+	OfWorkspace *bool `json:"of_workspace,omitempty"`
 }
 
 // ErrorCode Stable error code; the registry is api/problem.
@@ -7468,7 +7605,20 @@ type EventPage struct {
 	// Cursor Cursor after the last event; absent when there are none.
 	Cursor *string `json:"cursor,omitempty"`
 	Events []Event `json:"events"`
-	More   bool    `json:"more"`
+
+	// HeldBack Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+	HeldBack *[]EventsHeldBack `json:"held_back,omitempty"`
+	More     bool              `json:"more"`
+}
+
+// EventsHeldBack defines model for EventsHeldBack.
+type EventsHeldBack struct {
+	// Code `provider_rule`: a rule of the service's provider keeps this reader off events read by its API.
+	Code string `json:"code"`
+
+	// Detail The rule, whose it is, and what the person can do.
+	Detail string `json:"detail"`
+	Source string `json:"source"`
 }
 
 // ExplainPrincipal Explain the call as if a caller with these attributes made it (a what-if): each one given replaces the caller's own in the descriptor the policy reads (principal.kind, .level, .app, .roles); the rest, and the call's description, stay the caller's. A consented app's calls are kind user with app set; an app's agents are kind agent with app set.
@@ -7477,11 +7627,17 @@ type ExplainPrincipal struct {
 	App   *string               `json:"app,omitempty"`
 	Kind  *ExplainPrincipalKind `json:"kind,omitempty"`
 	Level *Level                `json:"level,omitempty"`
-	Roles *[]string             `json:"roles,omitempty"`
+
+	// Of As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+	Of    *ExplainPrincipalOf `json:"of,omitempty"`
+	Roles *[]string           `json:"roles,omitempty"`
 }
 
 // ExplainPrincipalKind defines model for ExplainPrincipal.Kind.
 type ExplainPrincipalKind string
+
+// ExplainPrincipalOf As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+type ExplainPrincipalOf string
 
 // ExplainRequest defines model for ExplainRequest.
 type ExplainRequest struct {
@@ -7505,7 +7661,7 @@ type Explanation struct {
 	// Content The data rules and locks that apply to the call's results on its connection. Which of them act depends on the output; kelso policy test content fixtures check that. Never carries a matched value.
 	Content *[]ContentExplanation `json:"content,omitempty"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules are part of the decision; absent when only its own are.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules are part of the decision; absent when only its own are.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 
 	// Floor The minimums in code that applied: raw requests without a raw rule, the top_direct relaxation. Risky actions are the permission settings' high_risk category, not listed here.
@@ -7609,6 +7765,21 @@ type FollowBundle struct {
 
 	// Version The version the user was shown. If the bundle has changed since, conflict.
 	Version int32 `json:"version"`
+}
+
+// GivenConnection defines model for GivenConnection.
+type GivenConnection struct {
+	Connector string `json:"connector"`
+	Id        string `json:"id"`
+
+	// Label Display-escaped.
+	Label string `json:"label"`
+
+	// May What it may do there; absent when it has no limit of its own.
+	May *[]ActionCategory `json:"may,omitempty"`
+
+	// Usable False while the connection is off or has a list of members without the agent.
+	Usable bool `json:"usable"`
 }
 
 // Hash SHA-256, base64url without padding (43 characters).
@@ -8035,7 +8206,7 @@ type LinkedIdentityPage struct {
 	Items []LinkedIdentity `json:"items"`
 }
 
-// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+// LoginReach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 type LoginReach string
 
 // MCPServerListed defines model for MCPServerListed.
@@ -8133,7 +8304,7 @@ type ManagedConnection struct {
 	Connector  string      `json:"connector"`
 	CreatedAt  Time        `json:"created_at"`
 
-	// DestroyedAt In destroyed.
+	// DestroyedAt In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it.
 	DestroyedAt *Time `json:"destroyed_at,omitempty"`
 
 	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
@@ -8144,11 +8315,21 @@ type ManagedConnection struct {
 	// ProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 	ProviderRevocation *ManagedConnectionProviderRevocation `json:"provider_revocation,omitempty"`
 
-	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
+	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+	// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+	// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+	// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 	// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 	// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-	// of keys the operator made; for backups see backup_days.
+	// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+	// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+	// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+	// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+	// gone away by then.
 	State ManagedConnectionState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -8158,11 +8339,18 @@ type ManagedConnection struct {
 // ManagedConnectionProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 type ManagedConnectionProviderRevocation string
 
-// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-// of keys the operator made; for backups see backup_days.
+// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+// gone away by then.
 type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
@@ -8482,8 +8670,11 @@ type Me struct {
 	SessionIdleTimeout *int `json:"session_idle_timeout,omitempty"`
 
 	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
-	Use       Use    `json:"use"`
-	Workspace string `json:"workspace"`
+	Use Use `json:"use"`
+
+	// WithOthers Somebody else is an active member of the workspace too, so automation can be made to outlast the caller (createWorkspaceAgent). Only for the person themselves, as ending_soon. Absent when false, and in a workspace that an app manages.
+	WithOthers *bool  `json:"with_others,omitempty"`
+	Workspace  string `json:"workspace"`
 }
 
 // MeKind defines model for Me.Kind.
@@ -9472,6 +9663,21 @@ type RequestPatternMatchGraphqlType string
 // RequestPatternMatchHttpMethods defines model for RequestPattern.Match.Http.Methods.
 type RequestPatternMatchHttpMethods string
 
+// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+type ScheduledLeft struct {
+	Count int `json:"count"`
+
+	// Items The first 100, the one that goes out soonest first and those without a time last.
+	Items []ScheduledLeftItem `json:"items"`
+}
+
+// ScheduledLeftItem defines model for ScheduledLeftItem.
+type ScheduledLeftItem struct {
+	// ActsAt Absent when kelso doesn't know it.
+	ActsAt     *Time  `json:"acts_at,omitempty"`
+	Connection string `json:"connection"`
+}
+
 // Screening The screening block (10 The screening block; screen.Screening).
 type Screening struct {
 	EscapedMarkers int              `json:"escaped_markers"`
@@ -9716,7 +9922,7 @@ type SignedInDevice struct {
 	// Parent Agents: the device or user that registered it.
 	Parent *string `json:"parent,omitempty"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach LoginReach `json:"reach"`
 
 	// Scopes The scopes of its live families
@@ -10043,7 +10249,7 @@ type TokenFamily struct {
 	Parent           *string `json:"parent,omitempty"`
 	Principal        string  `json:"principal"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach     LoginReach `json:"reach"`
 	RevokedAt *Time      `json:"revoked_at,omitempty"`
 	Scopes    []string   `json:"scopes"`
@@ -10354,6 +10560,15 @@ type WellKnown struct {
 	TlsBinding *Bytes `json:"tls_binding,omitempty"`
 }
 
+// Withheld Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again.
+type Withheld struct {
+	// Detail What is the matter, and who can change it. Never content.
+	Detail string `json:"detail"`
+
+	// Reason Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason.
+	Reason *string `json:"reason,omitempty"`
+}
+
 // WithoutAgent The admin's statement that no AI agent or model is behind the app. Some services let agents in by another way than other programs, and kelso takes an app for an agent's until this is stated. It needs automation interactive; turning it on is a widening (step-up). An app can't set it. Agents that the app mints stay agents.
 type WithoutAgent = bool
 
@@ -10365,6 +10580,90 @@ type WorkSession struct {
 	ExpiresAt Time      `json:"expires_at"`
 	Id        string    `json:"id"`
 	Taint     Taint     `json:"taint"`
+}
+
+// WorkspaceAgent defines model for WorkspaceAgent.
+type WorkspaceAgent struct {
+	// Access When its access ends; absent when it has none any more.
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AwaitsKey True while it waits for a new key: nothing of it works until then.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
+	// Connections What it was given by name; empty with every_shared.
+	Connections []GivenConnection `json:"connections"`
+	CreatedAt   Time              `json:"created_at"`
+	EveryShared bool              `json:"every_shared"`
+	Id          string            `json:"id"`
+
+	// LastAddress The address of its last token refresh. Display-escaped.
+	LastAddress *string `json:"last_address,omitempty"`
+	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
+
+	// Name Display-escaped.
+	Name string `json:"name"`
+
+	// Responsible The user to ask about it, at first who made it. It gives them no right, and they may have left.
+	Responsible *string `json:"responsible,omitempty"`
+
+	// Scopes The scopes of its living logins
+	Scopes []string `json:"scopes"`
+
+	// Stopped True when its work session was closed: it doesn't work again.
+	Stopped *bool `json:"stopped,omitempty"`
+}
+
+// WorkspaceAgentChoice What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
+type WorkspaceAgentChoice struct {
+	// Connections The shared connections it may use, each by its id.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+}
+
+// WorkspaceAgentCreate defines model for WorkspaceAgentCreate.
+type WorkspaceAgentCreate struct {
+	// Connections The shared connections it may use, each by its id. Either these or every_shared has to be there.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared As in WorkspaceAgentChoice.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Jkt RFC 7638 thumbprint of the agent's DPoP key
+	Jkt string `json:"jkt"`
+
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	May *ConnectionRights `json:"may,omitempty"`
+
+	// Name Letters, digits and . _ -
+	Name string `json:"name"`
+
+	// Ops The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
+
+	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
+	Resources *[]WorkspaceAgentCreateResources `json:"resources,omitempty"`
+
+	// Scopes Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing.
+	Scopes *[]string `json:"scopes,omitempty"`
+
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent.
+	UntilEnded *bool `json:"until_ended,omitempty"`
+}
+
+// WorkspaceAgentCreateResources defines model for WorkspaceAgentCreate.Resources.
+type WorkspaceAgentCreateResources string
+
+// WorkspaceAgentList defines model for WorkspaceAgentList.
+type WorkspaceAgentList struct {
+	Items []WorkspaceAgent `json:"items"`
 }
 
 // WorkspaceLimit defines model for WorkspaceLimit.
@@ -10594,6 +10893,24 @@ type OauthRevokeFormdataBodyTokenTypeHint string
 // OauthTokenParams defines parameters for OauthToken.
 type OauthTokenParams struct {
 	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
+// CreateWorkspaceAgentParams defines parameters for CreateWorkspaceAgent.
+type CreateWorkspaceAgentParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// SetWorkspaceAgentConnectionsParams defines parameters for SetWorkspaceAgentConnections.
+type SetWorkspaceAgentConnectionsParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ResetWorkspaceAgentKeyParams defines parameters for ResetWorkspaceAgentKey.
+type ResetWorkspaceAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // ListAppsParams defines parameters for ListApps.
@@ -11108,6 +11425,14 @@ type BindAgentKeyParams struct {
 	DPoP *DPoPHeader `json:"DPoP,omitempty"`
 }
 
+// PutAgentLimitsParams defines parameters for PutAgentLimits.
+type PutAgentLimitsParams struct {
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
 // CreateAgentLoginJSONBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONBody struct {
 	// Connections The connections the agent may use, at least one and at most 64, by id or label. Each has to be one the user can use now; the login keeps the ids, so a rename changes nothing. Absent - every connection the user can use.
@@ -11116,7 +11441,7 @@ type CreateAgentLoginJSONBody struct {
 	// Follow Access bundles the login follows: it reaches what is in them, from the next request after each change of theirs on, and `connections` beside them. A caller whose own login is limited to some connections can't ask for this.
 	Follow *[]FollowBundle `json:"follow,omitempty"`
 
-	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. `read` has to be among them today. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
+	// May What the agent may do on some of these connections, each by an id or label named in `connections`; on the others it may do what the user may. Without `read` it changes things and gets only the outcome of each. From that it can tell whether what it names exists, its state, and whether a value it gives is already there. A few changes still need `read`, and their refusal says so. Refused without `connections`. A connection named there is the login's own, also when a bundle in `follow` has it: it stays when the bundle loses it.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// Ops The ops the agent may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
@@ -11431,6 +11756,22 @@ type UpdateManagedWorkspaceJSONBody struct {
 	Policy ManagedPolicy `json:"policy"`
 }
 
+// ListManagedConnectionsParams defines parameters for ListManagedConnections.
+type ListManagedConnectionsParams struct {
+	User   *ManagedExternalId `form:"user,omitempty" json:"user,omitempty"`
+	Limit  *Limit             `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor            `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DeleteManagedConnectionParams defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParams struct {
+	// Wait none: destroy the credential now. Drafts that are left post by themselves (scheduled_left).
+	Wait *DeleteManagedConnectionParamsWait `form:"wait,omitempty" json:"wait,omitempty"`
+}
+
+// DeleteManagedConnectionParamsWait defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParamsWait string
+
 // GetManagedOutcomeParams defines parameters for GetManagedOutcome.
 type GetManagedOutcomeParams struct {
 	// User The user's kelso id.
@@ -11441,6 +11782,15 @@ type GetManagedOutcomeParams struct {
 // CreateAccessBundleParams defines parameters for CreateAccessBundle.
 type CreateAccessBundleParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteAccessBundleParams defines parameters for DeleteAccessBundle.
+type DeleteAccessBundleParams struct {
+	// Followers The ids in `followers` of the bundle as the person was shown it. Without it, nobody.
+	Followers *[]string `form:"followers,omitempty" json:"followers,omitempty"`
+
+	// OnlyThis Those of them that were shown with `only_this`.
+	OnlyThis *[]string `form:"only_this,omitempty" json:"only_this,omitempty"`
 }
 
 // UpdateAccessBundleParams defines parameters for UpdateAccessBundle.
@@ -11612,6 +11962,15 @@ type OauthRevokeFormdataRequestBody OauthRevokeFormdataBody
 // OauthTokenFormdataRequestBody defines body for OauthToken for application/x-www-form-urlencoded ContentType.
 type OauthTokenFormdataRequestBody = TokenForm
 
+// CreateWorkspaceAgentJSONRequestBody defines body for CreateWorkspaceAgent for application/json ContentType.
+type CreateWorkspaceAgentJSONRequestBody = WorkspaceAgentCreate
+
+// PreviewAgentRulesJSONRequestBody defines body for PreviewAgentRules for application/json ContentType.
+type PreviewAgentRulesJSONRequestBody = AgentRulesQuery
+
+// SetWorkspaceAgentConnectionsJSONRequestBody defines body for SetWorkspaceAgentConnections for application/json ContentType.
+type SetWorkspaceAgentConnectionsJSONRequestBody = WorkspaceAgentChoice
+
 // RegisterAppJSONRequestBody defines body for RegisterApp for application/json ContentType.
 type RegisterAppJSONRequestBody = AppRegistration
 
@@ -11764,6 +12123,9 @@ type CreateAgentJSONRequestBody CreateAgentJSONBody
 
 // BindAgentKeyJSONRequestBody defines body for BindAgentKey for application/json ContentType.
 type BindAgentKeyJSONRequestBody BindAgentKeyJSONBody
+
+// PutAgentLimitsJSONRequestBody defines body for PutAgentLimits for application/json ContentType.
+type PutAgentLimitsJSONRequestBody = AgentLimits
 
 // CreateAgentLoginJSONRequestBody defines body for CreateAgentLogin for application/json ContentType.
 type CreateAgentLoginJSONRequestBody CreateAgentLoginJSONBody

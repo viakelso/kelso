@@ -213,7 +213,7 @@ func newWorldOn(t testing.TB, reg *catalog.Registry, first catalog.Connection, o
 		t.Fatal(err)
 	}
 	w.results = pipeline.NewResults(nil, 0, 0)
-	w.pipe, err = pipeline.New(pipeline.Config{Catalog: cat, Runtime: rt, Planner: rt, Policy: w.policy,
+	w.pipe, err = pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: cat, Runtime: rt, Planner: rt, Policy: w.policy,
 		Approvals: w.approvals, Filter: w.filter, FieldMaps: cat, Audit: w.audit, Results: w.results,
 		RawConnections: cat, RawClassifier: rt,
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) }})

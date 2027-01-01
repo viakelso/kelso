@@ -87,6 +87,7 @@ const refusals: Record<string, string> = {
   upstream_error: "The service did not give the broker a usable answer when it exchanged the authorization code. Try again; if it stays, check the OAuth app's client id, secret and redirect URI.",
   endpoint_unreachable: "This is the network of the broker's host, not an answer of the service: check its name resolution, its firewall and its way out.",
   oauth_client_rejected: "The service refused the OAuth app's client ID or secret when the broker exchanged the code: the secret doesn't belong to that client ID, or it was reset. Enter the current client ID and secret again.",
+  host_oauth_app: "The host of this workspace's broker pool has no OAuth app that this workspace may use here, or the service doesn't accept it. Only the host can change that.",
   oauth_redirect_mismatch: "The service refused the code because it was issued for another redirect URL. The OAuth app must list this gateway's callback URL exactly.",
   oauth_code_rejected: "The service refused the authorization code: it expired, was used already, or belongs to another sign-in. Start the sign-in again and finish it in one go.",
   credential_moved: "The connection now goes to a server the OAuth app's secret wasn't entered for, so it was not sent. Check the server, then enter the app's client ID and secret again.",
@@ -128,7 +129,7 @@ export function describeOutcome(o: OAuthOutcome, lang: Lang = "en"): OutcomeText
       return { title: o.reason && o.reason !== "access_denied" ? "The service stopped the sign-in" : "Sign-in not allowed", detail: denials[o.reason ?? "access_denied"] ?? denials.provider_error!, retry: true, ok: false };
     case "refused":
       return {
-        title: o.reason === "endpoint_unreachable" ? "The broker couldn't reach the service" : "The broker refused the account",
+        title: o.reason === "endpoint_unreachable" ? "The broker couldn't reach the service" : o.reason === "host_oauth_app" ? "No usable OAuth app" : "The broker refused the account",
         detail: `${o.reason === "endpoint_unreachable" ? `The broker could not reach ${o.detail ?? "the service; its log names the server"}. ` : ""}${refusals[o.reason ?? ""] ?? "The broker refused the account."} Nothing was stored.${o.reason ? ` (${o.reason})` : ""}`,
         retry: true,
         ok: false,

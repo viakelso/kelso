@@ -103,7 +103,7 @@ func (r *remote) ask(ctx context.Context) (*v1.Open, <-chan opened) {
 
 func (r *remote) attach(id uint64, link []byte) *carried {
 	r.Helper()
-	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second) // no test hangs on a stream that should have ended
+	ctx, cancel := context.WithTimeout(r.ctx, 2*time.Minute) // no test hangs on a stream that should have ended
 	r.Cleanup(cancel)
 	c := r.client.Carry(ctx)
 	if err := c.Send(&v1.CarryUp{Frame: &v1.CarryUp_Attach{Attach: &v1.Attach{StreamId: id, Link: link}}}); err != nil {
@@ -278,6 +278,62 @@ func TestStreamsEndWithAccess(t *testing.T) {
 	}
 }
 
+// Another gateway on the database ends the session or gives a person control, and the host, which hangs, asks nothing. The
+// gateway with the stream finds it out by itself, or the agent would click on in a session that is over.
+func TestAnotherGatewayEndsStreams(t *testing.T) {
+	end := func(p *profile) error { return p.end(p.cur, "closed") }
+	for name, c := range map[string]struct {
+		do      func(p *profile) error
+		waiting bool // for the host's Attach
+	}{
+		"the session ends":                   {end, false},
+		"a person takes over":                {func(p *profile) error { return p.want("vw_1") }, false},
+		"the session ends before the Attach": {end, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, con, _ := browsing(t)
+			w.s().recheck = 50 * time.Millisecond
+			other, err := New(w.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := w.remote(con, nil)
+			o, got := r.ask(t.Context())
+			var x opened
+			var host *carried
+			if !c.waiting {
+				host = r.attach(o.GetStreamId(), o.GetLink())
+				if x = <-got; x.err != nil {
+					t.Fatal(x.err)
+				}
+				time.Sleep(10 * w.s().recheck) // as long as nothing has changed, a look ends nothing
+				if err := x.st.Send(down([]byte("click"))); err != nil {
+					t.Fatal(err)
+				}
+				if f, err := host.Receive(); err != nil || string(f.GetCdp().GetData()) != "click" {
+					t.Fatalf("the host got %v, %v", f, err)
+				}
+			}
+			if err := other.change(r.ctx, con, c.do); err != nil {
+				t.Fatal(err)
+			}
+			if c.waiting {
+				w.refused((<-got).err, problem.Conflict)
+			} else {
+				if why := r.closed(host); why != v1.Closed_REASON_NUMBER {
+					t.Errorf("closed because of %v", why)
+				}
+				if err := x.st.Send(down([]byte("click"))); err == nil {
+					t.Error("the agent's message still goes out")
+				}
+			}
+			if f := r.hear(); f.GetWant().GetNumber() != uint64(w.wanted(con).Number) {
+				t.Errorf("the host hears %v, want what is wanted now", f)
+			}
+		})
+	}
+}
+
 // A question of the host about an earlier number makes the gateway repeat what is wanted. Nothing has changed by that, so the
 // agent keeps its browser.
 func TestARepeatedStateEndsNoStream(t *testing.T) {
@@ -381,7 +437,7 @@ func TestUnreadStreamsLeaveRoomForControl(t *testing.T) {
 	w, con, session := browsing(t)
 	r := w.remote(con, nil)
 	var sent atomic.Int64
-	data := bytes.Repeat([]byte("x"), piece)
+	data := bytes.Repeat([]byte("x"), piece/16) // as easy to compress as can be
 	for range maxStreams {
 		st, c := r.stream()
 		go func() {
@@ -399,6 +455,10 @@ func TestUnreadStreamsLeaveRoomForControl(t *testing.T) {
 		if n := sent.Load(); n != last {
 			last, since = n, time.Now()
 		}
+	}
+	// A compressed stream takes a thousand times as much before its window is full, and as much of the gateway's time.
+	if n := sent.Load(); n > 2*maxStreams*(streamWindow/int64(len(data))+2) {
+		t.Errorf("%d streams took %d pieces of %d bytes, more than their windows hold", maxStreams, n, len(data))
 	}
 	number := uint64(w.wanted(con).Number)
 	r.say(&v1.HostFrame{Frame: &v1.HostFrame_Renew{Renew: &v1.Renew{RequestId: 7, Idle: durationpb.New(0),

@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/httpapi"
+	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 )
 
 func subsWorld(t *testing.T) (*world, *fakes.Subscriptions) {
@@ -72,6 +75,16 @@ func TestSubscriptionLifecycle(t *testing.T) {
 		!strings.Contains(string(r.body), `"cursor":"cur_`) || !strings.Contains(string(r.body), `"more":false`) {
 		t.Fatalf("events: %d %s", r.code, r.body)
 	}
+	if strings.Contains(string(r.body), "held_back") {
+		t.Errorf("nothing is held back: %s", r.body)
+	}
+	subs.HeldBack = []core.HeldBack{{Source: "src_a", Code: problem.ProviderRule, Detail: `"Demo" says so`}}
+	var heldPage gen.EventPage
+	w.send(p, http.MethodGet, "/v1/subscriptions/"+sub.ID+"/events", nil).json(&heldPage)
+	if h := heldPage.HeldBack; h == nil || !slices.Equal(*h, []gen.EventsHeldBack{{Source: "src_a", Code: "provider_rule", Detail: `"Demo" says so`}}) {
+		t.Errorf("held back: %+v", h)
+	}
+	subs.HeldBack = nil
 	var ev struct {
 		Cursor string `json:"cursor"`
 	}

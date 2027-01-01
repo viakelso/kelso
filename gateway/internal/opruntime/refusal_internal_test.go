@@ -1,6 +1,7 @@
 package opruntime
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -9,6 +10,9 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/connectors/kit"
+	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/consents"
+	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/appuse"
 	"viakelso.com/kelso/pkg/grant"
@@ -93,13 +97,55 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// Nobody in a managed workspace can enter the host's OAuth app, so a refused call sends people to the host. A server with a sign-in
+// of its own doesn't use that app, and any other refusal says what it did.
+func TestARefusedCallSendsToTheHost(t *testing.T) {
+	asked := 0
+	r := &Runtime{cfg: Config{HostsApp: func(_ context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool {
+		asked++
+		return wsp == "wsp_managed" && con == "con_a"
+	}}}
+	conn := catalog.Connection{Ref: core.ConnectionRef{ID: "con_a", Label: "work"}}
+	shared, own := &manifest.MCP{ID: "shared"}, &manifest.MCP{ID: "own", Client: manifest.MCPClientOwn}
+	m := &manifest.Manifest{MCP: manifest.MCPServers{*shared, *own}}
+	refused := func(code string) *brokerv1.ExecResult {
+		return &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: code, RefusalDetail: "entered for a.example"}
+	}
+	for _, code := range []string{grant.RefusalOAuthClientRejected, grant.RefusalCredentialMoved, grant.RefusalOAuthRefreshRejected} {
+		for _, wsp := range []core.WorkspaceID{"wsp_managed", "wsp_ordinary"} {
+			toHost := wsp == "wsp_managed" && code != grant.RefusalOAuthRefreshRejected
+			for where, got := range map[string]struct {
+				err  error
+				host bool
+			}{
+				"a request":                     {r.hostsApp(t.Context(), wsp, "con_a", refusalOf(refused(code))), toHost},
+				"a tool":                        {r.mcpRefused(t.Context(), wsp, conn, m, shared, mcpRefusal(refused(code))), toHost},
+				"a tool with an app of its own": {r.mcpRefused(t.Context(), wsp, conn, m, own, mcpRefusal(refused(code))), false},
+			} {
+				var ke *kelso.Error
+				if !errors.As(got.err, &ke) || ke.Code != problem.BrokerRefused || ke.Refusal != code || strings.HasSuffix(ke.Detail, core.HostAppText) != got.host {
+					t.Errorf("%s in %s, %s: %#v", code, wsp, where, got.err)
+				}
+				if sent := strings.HasPrefix(ke.Detail, nothingWasSent); sent != (where == "a request" && code == grant.RefusalCredentialMoved) {
+					t.Errorf("%s in %s, %s says that nothing was sent: %v", code, wsp, where, sent)
+				}
+			}
+		}
+	}
+	asked = 0
+	if _ = r.hostsApp(t.Context(), "wsp_managed", "con_a", refusalOf(refused(grant.RefusalCeilingDenied))); asked != 0 {
+		t.Error("the database is asked about a refusal that isn't of a credential")
+	}
+}
+
 // A use the broker doesn't permit has its own code, the reason and who can change it, in every kind of call. What a broker
 // says beyond the known reasons isn't passed on.
 func TestUseNotPermitted(t *testing.T) {
 	for _, why := range []appuse.Reason{appuse.NotAuthorizedForConsumer, appuse.ScopesNotAgreed, appuse.SharedAppOutsideProduct, appuse.AppOfAnotherProduct,
 		appuse.AppNotVerified, appuse.OwnAppNotStated, appuse.AppNotAuthorized, "product planner, ask bob@example.org", ""} {
 		r := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalUseNotPermitted, RefusalDetail: string(why)}
-		says, known := whoChanges[why]
+		want := consents.Withheld(consents.Refusal(why))
+		says, known := want.Detail, want.Reason != ""
 		for kind, err := range map[string]error{"http": refusalOf(r), "mail": mailRefusal(r), "mcp": mcpRefusal(r)} {
 			var ke *kelso.Error
 			if !errors.As(err, &ke) || ke.Code != problem.UseNotPermitted || ke.Status() != 403 || ke.Refusal != grant.RefusalUseNotPermitted {

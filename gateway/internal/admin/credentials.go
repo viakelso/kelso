@@ -510,8 +510,10 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 	r, run, err := a.askCheck(ctx, p, who, c, slot)
 	var ke *kelso.Error
 	if !record {
-		// The outcome is shown, never stored.
-		a.markProbed(c.ID)
+		// The outcome is shown, never stored. A check that a change overtook has none, and its answer says to check again.
+		if kelso.CodeOf(err) != problem.Conflict {
+			a.markProbed(c.ID)
+		}
 		now := a.now()
 		c.HealthCheckedAt, c.HealthCode = &now, ""
 		switch {
@@ -531,11 +533,11 @@ func (a *Admin) CheckConnection(ctx context.Context, req gen.CheckConnectionRequ
 		a.recordAccount(ctx, p.ID, c.ID, c.RecordDigest, run, r)
 		a.recordCredential(ctx, c.ID, slot, "", "", run, r)
 	case err == nil:
-		a.recordHealth(ctx, c.ID, "ok", "")
+		a.recordHealth(ctx, c, "ok", "")
 	case errors.As(err, &ke) && ke.Code == problem.BrokerRefused && ke.Refusal != "":
-		a.recordHealth(ctx, c.ID, "failing", ke.Refusal)
+		a.recordHealth(ctx, c, "failing", ke.Refusal)
 	case errors.As(err, &ke) && ke.Code == problem.BrokerUnavailable:
-		a.recordHealth(ctx, c.ID, "offline", string(ke.Code))
+		a.recordHealth(ctx, c, "offline", string(ke.Code))
 	default:
 		return nil, err
 	}
@@ -566,7 +568,17 @@ func (a *Admin) askCheck(ctx context.Context, p core.Principal, who actor, c sto
 		err = kelso.Wrap(problem.BrokerUnavailable, err, "the broker didn't answer the check in time")
 	}
 	a.auditCredential(ctx, p.ID, c, "connection.checked", slot, ex, err)
+	if ex.refusal == grant.RefusalRequestMismatch && recordHasSlot(c, slot) {
+		err = kelso.New(problem.Conflict, "the connection or its credential changed while it was checked, so the check says nothing of it: check it again")
+	}
 	return r, ex.run, err
+}
+
+// recordHasSlot reports whether slot is one of those in c's record. Then a check's request_mismatch doesn't mean that the
+// broker's record lacks it, unless that changed too.
+func recordHasSlot(c store.Connection, slot string) bool {
+	rec, err := brokerlocal.DecodeRecord(c.Record)
+	return err == nil && slices.Contains(rec.Slots, slot)
 }
 
 // slotCheck is the outcome of a check of a slot apart, and when it ran.
@@ -635,6 +647,17 @@ func (a *Admin) checked(ctx context.Context, c store.Connection) (gen.CheckConne
 	views := []gen.Connection{a.connectionView(c)}
 	if err := a.withPersonShared(ctx, []store.Connection{c}, views); err != nil {
 		return nil, err
+	}
+	if c.HealthCode != "" && a.managed(ctx, c.WorkspaceID) {
+		if err := a.tx(ctx, func(q *store.Queries) error {
+			hs, err := a.healthSources(ctx, q, core.WorkspaceID(c.WorkspaceID), true, &c)
+			if err == nil {
+				hs.input(a, c, a.now()).tellHost(&views[0])
+			}
+			return err
+		}); err != nil {
+			return nil, err
+		}
 	}
 	return gen.CheckConnection200JSONResponse(views[0]), nil
 }
@@ -741,17 +764,17 @@ func (a *Admin) recordAppClient(ctx context.Context, con, clientID string) {
 }
 
 // recordHealth stores a probe outcome that returned no account. A failure here is logged, not returned.
-func (a *Admin) recordHealth(ctx context.Context, con, health, code string) {
+func (a *Admin) recordHealth(ctx context.Context, c store.Connection, health, code string) {
 	wctx, cancel := audit.Outlive(ctx) // the probe ran
 	defer cancel()
 	if err := a.tx(wctx, func(q *store.Queries) error {
 		return q.ConnectionSetHealth(wctx, store.ConnectionSetHealthParams{Health: health, Now: a.now(), Code: code,
-			WorkspaceID: string(a.cfg.Workspace), ID: con})
+			WorkspaceID: string(a.cfg.Workspace), ID: c.ID, Seen: c.HealthCheckedAt})
 	}); err != nil {
-		a.cfg.Log.Error("record the connection's health", "connection", con, "code", string(kelso.CodeOf(err)))
+		a.cfg.Log.Error("record the connection's health", "connection", c.ID, "code", string(kelso.CodeOf(err)))
 		return
 	}
-	a.refreshStates(ctx, connStates(con))
+	a.refreshStates(ctx, a.cfg.Workspace, connStates(c.ID))
 }
 
 // explainPinned adds to an account_pinned_elsewhere refusal which connection holds the account and how to free it.
@@ -886,7 +909,7 @@ func (a *Admin) recordAccount(ctx context.Context, by core.PrincipalID, con stri
 				return err
 			}
 			return q.ConnectionSetHealth(ctx, store.ConnectionSetHealthParams{Health: "ok", Now: a.now(),
-				WorkspaceID: string(a.cfg.Workspace), ID: con})
+				WorkspaceID: string(a.cfg.Workspace), ID: con, Seen: c.HealthCheckedAt})
 		}
 		if err := q.ConnectionSetSteady(ctx, store.ConnectionSetSteadyParams{Steady: r.AccountIdSteady, AccountID: acct, Run: run,
 			Revision: r.GetRevision(), WorkspaceID: string(a.cfg.Workspace), ID: con}); err != nil {
@@ -999,6 +1022,12 @@ func (a *Admin) BeginConnectionOAuth(ctx context.Context, req gen.BeginConnectio
 		if kinds := a.unknownKind(c, slot); ex.refusal == grant.RefusalRequestMismatch && variant == "" && len(scopes) == 0 && len(kinds) > 1 {
 			return nil, kelso.New(problem.InvalidInput, "variant: which kind of sign-in this connection has now isn't known; name the one "+
 				"to sign in with: "+strings.Join(kinds, ", "))
+		}
+		var ke *kelso.Error
+		if reason := a.hostApp(ctx, c.WorkspaceID, slot, ex.refusal); reason != ex.refusal && errors.As(err, &ke) {
+			told := *ke
+			told.Refusal, told.Detail = reason, core.HostAppText
+			return nil, &told
 		}
 		return nil, err
 	}
@@ -1216,6 +1245,7 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 			if accepted == grant.RefusalEndpointUnreachable {
 				unreached = ex.detail
 			}
+			accepted = a.hostApp(ctx, string(a.cfg.Workspace), f.slot, accepted)
 			a.finishFlow(ctx, sh[:], con, httpapi.OAuthRefused, accepted, unreached, false)
 			return httpapi.OAuthDone(con, httpapi.OAuthRefused, accepted), nil
 		}
@@ -1282,6 +1312,19 @@ func missingScopes(requested, granted []string) bool {
 		}
 	}
 	return false
+}
+
+// hostApp is the reason that a refused sign-in is told with. In a workspace that an app manages, whatever is wrong with the OAuth
+// app is for the host of its broker pool, and the broker's own code would send people to enter an app that they can't. An MCP
+// server's sign-in has a client of its own.
+func (a *Admin) hostApp(ctx context.Context, wsp, slot, refusal string) string {
+	switch refusal {
+	case grant.RefusalOAuthClientRejected, grant.RefusalChangeRequired, grant.RefusalCredentialMoved:
+		if slot != brokerlocal.SlotMCP && a.managed(ctx, wsp) {
+			return httpapi.ReasonHostApp
+		}
+	}
+	return refusal
 }
 
 // refusedAfterState returns the broker's refusal code when err is one of refusedAfterStateCodes, else "".

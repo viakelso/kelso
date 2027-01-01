@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { connPageText } from "./connections-i18n";
 import { connRef, connState, connText, sortConnections } from "./connstate";
 
 const base = { status: "active", health: "ok", account_label: "octocat", health_checked_at: "2026-01-01T00:00:00Z" } as const;
@@ -25,7 +26,13 @@ describe("connState", () => {
 
   it("asks for a reconnect only when a new credential fixes the failure", () => {
     for (const code of ["account_probe_failed", "upstream_error", "change_required", "account_mismatch", "account_renamed", "credential_moved"]) expect(connState({ ...base, health: "failing", health_code: code })).toBe("reconnect");
-    for (const code of ["fence_violation", "store_unavailable", undefined]) expect(connState({ ...base, health: "failing", health_code: code })).toBe("attention");
+    for (const code of ["fence_violation", "store_unavailable", "host_oauth_app", undefined]) expect(connState({ ...base, health: "failing", health_code: code })).toBe("attention");
+  });
+});
+
+describe("the check of a connection", () => {
+  it("sends people to the pool's host when the host's OAuth app is refused", () => {
+    expect(connPageText.en.health.codes.host_oauth_app).toMatch(/Only the host can change that/);
   });
 });
 

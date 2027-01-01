@@ -699,6 +699,12 @@ const (
 	UseWithoutAgent Use = "without_agent"
 )
 
+// Defines values for WorkspaceAgentCreateResources.
+const (
+	WorkspaceAgentCreateResourcesApi WorkspaceAgentCreateResources = "api"
+	WorkspaceAgentCreateResourcesMcp WorkspaceAgentCreateResources = "mcp"
+)
+
 // Valid indicates whether the value is a known member of the GetProtectedResourceMetadataParamsResource enum.
 func (e GetProtectedResourceMetadataParamsResource) Valid() bool {
 	switch e {
@@ -727,6 +733,16 @@ func (e OauthRevokeFormdataBodyTokenTypeHint) Valid() bool {
 	case OauthRevokeFormdataBodyTokenTypeHintAccessToken:
 		return true
 	case OauthRevokeFormdataBodyTokenTypeHintRefreshToken:
+		return true
+	default:
+		return false
+	}
+}
+
+// Valid indicates whether the value is a known member of the DeleteManagedConnectionParamsWait enum.
+func (e DeleteManagedConnectionParamsWait) Valid() bool {
+	switch e {
+	case DeleteManagedConnectionParamsWaitNone:
 		return true
 	default:
 		return false
@@ -823,6 +839,9 @@ type AuditEntry struct {
 	Seq   int              `json:"seq"`
 	State *AuditEntryState `json:"state,omitempty"`
 	Time  Time             `json:"time"`
+
+	// Withheld Set when `content` is left out because whoever the entry's call was for may no longer use the connection's credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // Broker defines model for Broker.
@@ -997,6 +1016,9 @@ type ConnectionHealthFixAction string
 
 // ConnectionMembers defines model for ConnectionMembers.
 type ConnectionMembers struct {
+	// Agents The agents of the workspace that are listed, by id. A person's agent goes by its person. Left out of a change, those that are listed stay; an empty list takes them off.
+	Agents *[]string `json:"agents,omitempty"`
+
 	// Everyone Every member of the workspace may use it (the default).
 	Everyone bool     `json:"everyone"`
 	Users    []string `json:"users"`
@@ -1025,7 +1047,20 @@ type EventPage struct {
 	// Cursor Cursor after the last event; absent when there are none.
 	Cursor *string `json:"cursor,omitempty"`
 	Events []Event `json:"events"`
-	More   bool    `json:"more"`
+
+	// HeldBack Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+	HeldBack *[]EventsHeldBack `json:"held_back,omitempty"`
+	More     bool              `json:"more"`
+}
+
+// EventsHeldBack defines model for EventsHeldBack.
+type EventsHeldBack struct {
+	// Code `provider_rule`: a rule of the service's provider keeps this reader off events read by its API.
+	Code string `json:"code"`
+
+	// Detail The rule, whose it is, and what the person can do.
+	Detail string `json:"detail"`
+	Source string `json:"source"`
 }
 
 // ExplanationOutcome defines model for Explanation.Outcome.
@@ -1369,6 +1404,9 @@ type WorkSession struct {
 	Id        string    `json:"id"`
 	Taint     Taint     `json:"taint"`
 }
+
+// WorkspaceAgentCreateResources defines model for WorkspaceAgentCreate.Resources.
+type WorkspaceAgentCreateResources string
 
 // ConnectSessionPath defines model for ConnectSessionPath.
 type ConnectSessionPath = string
@@ -1868,6 +1906,47 @@ func (siw *ServerInterfaceWrapper) OauthAuthorize(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.OauthAuthorize(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateWorkspaceAgent operation middleware
+func (siw *ServerInterfaceWrapper) CreateWorkspaceAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateWorkspaceAgentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateWorkspaceAgent(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2393,6 +2472,75 @@ func (siw *ServerInterfaceWrapper) ExtendSetupMode(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// PutAgentLimits operation middleware
+func (siw *ServerInterfaceWrapper) PutAgentLimits(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutAgentLimitsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAgentLimits(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // WaitApproval operation middleware
 func (siw *ServerInterfaceWrapper) WaitApproval(w http.ResponseWriter, r *http.Request) {
 
@@ -2832,6 +2980,62 @@ func (response OauthToken400JSONResponse) VisitOauthTokenResponse(w http.Respons
 type GetReadiness503JSONResponse Health
 
 func (response GetReadinessdefaultApplicationProblemPlusJSONResponse) VisitGetReadinessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response ListWorkspaceAgentsdefaultApplicationProblemPlusJSONResponse) VisitListWorkspaceAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateWorkspaceAgentdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type PreviewAgentRulesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type EndWorkspaceAgentResponseObject interface {
+	VisitEndWorkspaceAgentResponse(w http.ResponseWriter) error
+}
+
+func (response EndWorkspaceAgentdefaultApplicationProblemPlusJSONResponse) VisitEndWorkspaceAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetWorkspaceAgentConnectionsRequestObject struct {
+	Agent  string `json:"agent"`
+	Params SetWorkspaceAgentConnectionsParams
+	Body   *SetWorkspaceAgentConnectionsJSONRequestBody
+}
+
+func (response ResetWorkspaceAgentKeydefaultApplicationProblemPlusJSONResponse) VisitResetWorkspaceAgentKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -3665,6 +3869,27 @@ type BindAgentKeyRequestObject struct {
 	Agent  string `json:"agent"`
 	Params BindAgentKeyParams
 	Body   *BindAgentKeyJSONRequestBody
+}
+
+func (response GetAgentLimits200JSONResponse) VisitGetAgentLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type CreateAgentLogindefaultApplicationProblemPlusJSONResponse struct {
@@ -4563,6 +4788,39 @@ func (sh *strictHandler) OauthAuthorize(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// CreateWorkspaceAgent operation middleware
+func (sh *strictHandler) CreateWorkspaceAgent(w http.ResponseWriter, r *http.Request, params CreateWorkspaceAgentParams) {
+	var request CreateWorkspaceAgentRequestObject
+
+	request.Params = params
+
+	var body CreateWorkspaceAgentJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateWorkspaceAgent(ctx, request.(CreateWorkspaceAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateWorkspaceAgent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateWorkspaceAgentResponseObject); ok {
+		if err := validResponse.VisitCreateWorkspaceAgentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetBrowserHost operation middleware
 func (sh *strictHandler) GetBrowserHost(w http.ResponseWriter, r *http.Request, host string) {
 	var request GetBrowserHostRequestObject
@@ -4981,6 +5239,40 @@ func (sh *strictHandler) ExtendSetupMode(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ExtendSetupModeResponseObject); ok {
 		if err := validResponse.VisitExtendSetupModeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutAgentLimits operation middleware
+func (sh *strictHandler) PutAgentLimits(w http.ResponseWriter, r *http.Request, agent string, params PutAgentLimitsParams) {
+	var request PutAgentLimitsRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	var body PutAgentLimitsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PutAgentLimits(ctx, request.(PutAgentLimitsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutAgentLimits")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutAgentLimitsResponseObject); ok {
+		if err := validResponse.VisitPutAgentLimitsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -15,7 +15,7 @@
 // How the origin's name resolves on the host is the distro's KELSO_E2E_RESOLVE: dns (the host's own resolver, dnsmasq
 // on 127.0.0.1, answers it, as MagicDNS does on a tailnet) or hosts (that resolver says NXDOMAIN: the installer
 // refuses and prints the /etc/hosts line, which the test adds verbatim).
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 
 import { type Browser, chromium, type Page } from "@playwright/test";
 
@@ -57,6 +57,7 @@ const HOST_COMMANDS = [
   "kelso-gateway admin managing-apps", // add (its key file is root's), list, show, stop and start one from the host
   "kelso-gateway admin managed-workspaces", // listed: the managing app has none
   "kelso-gateway admin broker-pools", // a token, listed and taken back; a pool that never joined isn't approved
+  "kelso-gateway admin browser-gone", // the listing: no browser or worker holds a deletion up
   "kelso-gateway admin audit-outbox", // the runbook's listing: every identity-side entry so far is in its log
   "kelso-gateway admin unreachable-accounts", // none: the only account is the owner's
   "kelso-gateway admin audit-export", // the log for offline verification, to standard output: entries and checkpoints
@@ -363,10 +364,162 @@ async function step(title: string, body: () => Promise<void>) {
   await test.step(title, body);
 }
 
+// --- the browser worker -----------------------------------------------------------------------------------------
+
+/**
+ * browserWorker runs kelso browser setup for real on the machine that runs this suite, against the installed gateway:
+ * its own Docker builds the images from this checkout, and the worker's container runs on its network, as on a
+ * person's machine. scripts/e2e-install.sh asks for it only on CI and for one distribution, so that make
+ * e2e-install leaves a developer's Docker alone; it also maps the origin's name to the host's address in the
+ * machine's /etc/hosts, which the worker's container sees. The passkey is the browser's virtual authenticator.
+ *
+ * A session in a browser of the worker that opens a page of the suite's own, and setup again with that browser open,
+ * are not here yet: nothing can open a browser on a worker so far. They come with the pull request that brings the
+ * first route able to open one.
+ */
+async function browserWorker(page: Page, procs: Proc[], login: string) {
+  const started = Date.now();
+  const cli = env("KELSO_E2E_BROWSER_WORKER");
+  const source = env("KELSO_E2E_SOURCE");
+  const name = env("KELSO_E2E_WORKER_NAME");
+  const container = `kelso-browserd-${name}`;
+  const state = `${container}-state`;
+  // Until the worker can open a profile, a volume with a profile's name and label stands in for one: remove keeps it
+  // or deletes it as it would a profile's data.
+  const profile = `kelso-browser-${name}-profile-test`;
+  const kelso = (args: string[], more: Record<string, string> = {}) => {
+    const p = new Proc([cli, ...args], { env: { KELSO_CONFIG_DIR: `${env("KELSO_E2E_WORK")}/cli`, NO_COLOR: "1", ...more } });
+    procs.push(p);
+    return p;
+  };
+  const ok = async (p: Proc) => {
+    const r = await p.result(8 * 60_000);
+    expect(r.code, r.out).toBe(0);
+    return r.out;
+  };
+  /** record is the worker's row in the gateway's database: id, status, the number of its last connection. */
+  const record = async (n = name) => {
+    const sql = `SELECT id, status, connection FROM browser_hosts WHERE name = '${n}' AND status <> 'gone'`;
+    const [id = "", status = "", connection = "0"] = (await host.root(`cd /tmp && runuser -u postgres -- psql -d kelso -AtF ' ' -c ${shq(sql)}`, undefined, true)).trim().split(" ");
+    return { id, status, connection: Number(connection) };
+  };
+  /**
+   * confirmHandOff confirms the join token's step-up that the CLI printed as <origin>/step-up/<id>, on the admin's
+   * page, which shows the gateway's own summary of the request.
+   */
+  const confirmHandOff = async (p: Proc, n: string) => {
+    const summary = new RegExp(`Create a join token for the browser worker ${n} on `);
+    const link = (await p.waitFor(new RegExp(`Confirm with your passkey: ${summary.source}[^\\n]*\\n\\s+(\\S+/step-up/\\S+)`), 8 * 60_000))[1]!;
+    await go(page, new URL(link).pathname);
+    const card = page.getByTestId("step-up-hand-off");
+    await expect(card).toContainText(`Create a join token for a browser host (name: "${n}", scope: "personal"`);
+    await card.getByRole("button", { name: "Confirm with passkey" }).click();
+    await expect(page.getByTestId("step-up-done")).toBeVisible();
+  };
+  const docker = async (args: string[]) => (await new Proc(["docker", ...args]).result()).stdout.trim();
+  const running = () => docker(["inspect", "-f", "{{.State.Running}} {{.RestartCount}}", container]);
+  const volumes = async () => (await docker(["volume", "ls", "-q", "--filter", `label=com.viakelso.browser.host=${name}`])).split("\n").filter(Boolean).sort();
+  const containers = async () => (await docker(["ps", "-aq", "--filter", `label=com.viakelso.browser.host=${name}`])).split("\n").filter(Boolean);
+  const setup = (...more: string[]) => kelso(["browser", "setup", "--source", source, "--name", name, "--yes", ...more]);
+  const refused = async (p: Proc, said: string) => {
+    const r = await p.result();
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toContain(said);
+  };
+
+  await step("the CLI on the machine that runs the suite signs in, then at the top level", async () => {
+    const p = kelso(login.split(" ").slice(1));
+    const code = (await p.waitFor(/confirm code (\S+) at/))[1]!;
+    await go(page, `/device?user_code=${encodeURIComponent(code)}`);
+    await page.getByRole("button", { name: "Look up" }).click();
+    await page.getByTestId("device-request").getByRole("button", { name: "Approve with passkey" }).click();
+    await confirmStepUp(page, "Sign in a device");
+    await ok(p);
+    // Without a terminal it can't sign in at the top level itself: it names the command, before it builds anything.
+    await refused(setup(), "kelso browser setup needs the top-level sign-in");
+    expect(await containers()).toEqual([]);
+    // The browser comes back to the CLI's loopback port, which the suite's browser reaches: it runs on this machine.
+    const top = kelso(["login", "--admin", "--ttl", "1h"]);
+    await page.goto((await top.waitFor(/confirm with your passkey in the browser:\n\s+(\S+)/))[1]!);
+    await page.getByTestId("consent-request").getByRole("button", { name: "Allow with passkey" }).click();
+    await confirmStepUp(page, "Sign in a client");
+    await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\/callback/);
+    await ok(top);
+    await page.goto("/");
+  });
+
+  await step("kelso browser setup refuses, before it makes anything, too little memory and a Docker without buildx", async () => {
+    await refused(setup("--browsers", "16", "--memory", "8g"), "16 browsers of 8.0 GiB need");
+    // A docker command whose buildx plugin is missing, as with Ubuntu's docker.io alone.
+    const real = (await new Proc(["sh", "-c", "command -v docker"]).result()).stdout.trim();
+    const dir = `${env("KELSO_E2E_WORK")}/no-buildx`;
+    await mkdir(dir, { recursive: true });
+    await writeFile(`${dir}/docker`, `#!/bin/sh\n[ "$1" = buildx ] && { echo "docker: 'buildx' is not a docker command." >&2; exit 1; }\nexec ${real} "$@"\n`, { mode: 0o755 });
+    const p = new Proc([cli, "browser", "setup", "--source", source, "--name", name, "--yes"], {
+      env: { KELSO_CONFIG_DIR: `${env("KELSO_E2E_WORK")}/cli`, NO_COLOR: "1", PATH: `${dir}:${process.env.PATH}` },
+    });
+    procs.push(p);
+    await refused(p, "Docker has no buildx");
+    expect(await containers()).toEqual([]);
+    expect(await volumes()).toEqual([]);
+  });
+
+  let id = "";
+  await step("kelso browser setup builds the images, enrols the worker and starts it", async () => {
+    const started = Date.now();
+    const p = setup();
+    await confirmHandOff(p, name);
+    const out = await ok(p);
+    console.log(`first setup took ${Math.round((Date.now() - started) / 1000)} s`);
+    console.log((await docker(["image", "inspect", "--format", "{{.RepoTags}} {{.Size}} bytes", "kelso-browser", "kelso-browserd"])));
+    id = out.match(/The worker is enrolled as (brh_[a-z0-9]+)\./)?.[1] ?? "";
+    expect(id, out).not.toBe("");
+    expect(await running()).toBe("true 0");
+    // The worker's link reached the gateway: each connection takes the next number.
+    await expect.poll(async () => (await record()).connection, { timeout: 120_000 }).toBeGreaterThan(0);
+    expect(await record()).toMatchObject({ id, status: "active" });
+    const made = await docker(["volume", "create", "--label", `com.viakelso.browser.host=${name}`, profile]);
+    expect(made).toBe(profile);
+  });
+
+  await step("kelso browser setup again keeps the worker's enrolment and starts it anew", async () => {
+    const before = (await record()).connection;
+    const out = await ok(setup());
+    expect(out).toContain(`The worker ${name} is here already, active in kelso as ${id}.`);
+    expect(out, "no new join token").not.toContain("Create a join token");
+    expect(await running()).toBe("true 0");
+    await expect.poll(async () => (await record()).connection, { timeout: 120_000 }).toBeGreaterThan(before);
+    expect((await record()).id).toBe(id);
+  });
+
+  await step("kelso browser remove keeps the key and the profiles; with --delete-profiles nothing stays", async () => {
+    await ok(kelso(["browser", "remove", "--name", name, "--yes"]));
+    expect(await containers()).toEqual([]);
+    expect(await volumes()).toEqual([profile, state].sort());
+    // Another container uses the profile's volume: it stays, and so does the key, until nothing uses it.
+    const holder = `${name}-holder`;
+    expect(
+      await docker(["run", "-d", "--rm", "--name", holder, "--network", "none", "--read-only", "--memory", "32m", "--mount", `type=volume,src=${profile},dst=/p`, "--entrypoint", "sleep", "kelso-browserd", "600"]),
+    ).not.toBe("");
+    await refused(kelso(["browser", "remove", "--name", name, "--delete-profiles", "--yes"]), `these volumes stay: ${profile}`);
+    expect(await volumes()).toEqual([profile, state].sort());
+    await docker(["rm", "-f", holder]);
+    await ok(kelso(["browser", "remove", "--name", name, "--delete-profiles", "--yes"]));
+    expect(await volumes()).toEqual([]);
+    // kelso still lists it: remove touches only this machine.
+    expect((await record()).status).toBe("active");
+  });
+
+  console.log(`lasting browser-worker steps took ${Math.round((Date.now() - started) / 1000)} s`);
+  console.log((await new Proc(["df", "-B1", "/"]).result()).stdout);
+  console.log(await docker(["system", "df"]));
+}
+
 // --- the run ----------------------------------------------------------------------------------------------------
 
 test("a real install as root, first run to upgrade", async () => {
-  test.setTimeout(30 * 60_000);
+  // The browser worker's first build of its images takes minutes more.
+  test.setTimeout(20 * 60_000);
   let browser: Browser | undefined;
   const procs: Proc[] = [];
   try {
@@ -581,6 +734,8 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       await expect.poll(githubSeen, { timeout: 30_000 }).toContain("POST /repos/acme/api/issues/7/comments");
     });
 
+    if (process.env.KELSO_E2E_BROWSER_WORKER) await browserWorker(page, procs, login);
+
     await step("host commands from the hints, verbatim as root", async () => {
       // The admin's sign-in page and the installer's hint for an owner without a passkey; the code enrols one.
       const enrolCode = await asRoot("kelso-gateway admin enrol-code --yes"); // a recovery: the owner has a passkey
@@ -603,6 +758,8 @@ rm -f /run/secrets/pg_owner /run/secrets/pg_app /run/secrets/pg_identity /tmp/10
       expect((await asRoot("kelso-gateway version")).trim()).toBe(current);
       // The audit outbox runbook's listing (16 Operations): the enrolments and sign-ins so far all reached the log.
       expect((await asRootJSON<{ entries: unknown[] }>("kelso-gateway admin audit-outbox --json")).entries).toEqual([]);
+      // No browser runs at a provider and no worker has profiles (38 Ending).
+      expect(await asRoot("kelso-gateway admin browser-gone")).toContain("No browser of this workspace runs");
       // No account is a candidate for removal (29 Accounts nobody can reach): the owner is a member.
       expect(await asRootJSON<unknown>("kelso-gateway admin unreachable-accounts --json")).toEqual({ accounts: [], total: 0 });
       // The audit export for offline verification (12 Export): JSON lines, the last one a checkpoint once one is signed.

@@ -434,7 +434,8 @@ func (in *Intake) Batch(ctx context.Context, wsp core.WorkspaceID, brk core.Brok
 			}
 			if w := withheld[s.sub]; len(w) > 0 && in.cfg.Withheld != nil {
 				for ev, vals := range w {
-					if err := in.cfg.Withheld.Put(ctx, q, wsp, core.WithheldOwner{Subscription: s.sub, Event: ev, Connection: core.ConnectionID(h.src.ConnectionID)}, vals); err != nil {
+					if err := in.cfg.Withheld.Put(ctx, q, wsp, core.WithheldOwner{Subscription: s.sub, Event: ev, Connection: core.ConnectionID(h.src.ConnectionID)},
+						originOf(h.src.ConnectionID, h.src.Consumer, k), vals); err != nil {
 						return err
 					}
 				}

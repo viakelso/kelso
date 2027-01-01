@@ -36,7 +36,7 @@ var workspaceAgentRoutes = rowsOf(map[forWorkspaceAgent]string{
 		getAccessBundle updateAccessBundle deleteAccessBundle keepAccess seeEndedAccess keepAccessUntilEnded keepAccessWhileUsed
 		removeChosenEnd getNotificationSettings putNotificationSettings deleteNotificationSettings stageNotificationDestination
 		testNotification getDeviceAuthorization decideDeviceAuthorization startRemoteSignIn describeAuthorization decideAuthorization
-		createAgentLogin resetAgentKey confirmChangeSet denyChangeSet narrowChangeSet undoChangeSet openSetupMode extendSetupMode
+		createAgentLogin getAgentLimits putAgentLimits resetAgentKey confirmChangeSet denyChangeSet narrowChangeSet undoChangeSet openSetupMode extendSetupMode
 		prepareConnectionConfirmation openConnectionConfirmationHandOff listMyApps revokeMyApp addMyAppConnection
 		removeMyAppConnection addMyAppRule removeMyAppRule checkAppReturn listIdentities unlinkIdentity leaveWorkspace`,
 	nothing: `getStepUp getStepUpHandOff denyStepUpHandOff getConnectionConfirmation getConnectionConfirmationHandOff checkApprovalReturn
@@ -140,6 +140,9 @@ func TestEveryOperationForAnAgentOfTheWorkspace(t *testing.T) {
 		r := op.Request(t, gwOrigin)
 		if b := workspaceAgentBodies[op.ID] + hashed[op.ID]; b != "" {
 			r.Body, r.ContentLength = io.NopCloser(strings.NewReader(b)), int64(len(b))
+		}
+		if op.ID == "putAgentLimits" {
+			r.Header.Set("If-Match", `"x"`) // without it the request is refused before anybody asks whose it is
 		}
 		r.Header.Set("Authorization", "DPoP "+c.tok)
 		r.Header.Set("DPoP", c.pk.proof(t, r.Method, gwOrigin+r.URL.EscapedPath(), nonce, c.tok))

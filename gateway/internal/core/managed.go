@@ -55,6 +55,12 @@ type ManagingCaller struct {
 	Kid string // the manage key its token was issued with
 }
 
+// Fields adds to an entry of a managed workspace's log which app did this, and with which key.
+func (c ManagingCaller) Fields(f map[string]any) map[string]any {
+	f["app"], f["via"], f["with_kid"] = string(c.App), "app", c.Kid
+	return f
+}
+
 // StoppedSince is the detail of a conflict: the app or the workspace was stopped after the work began, and may be used again.
 const StoppedSince = "stopped_since"
 
@@ -145,3 +151,8 @@ func (s Standing) Fault(err error, proven bool) error {
 	}
 	return CheckUnavailable(err)
 }
+
+// HostAppText is what people of a managed workspace are told when its OAuth app is missing, or refused by the service. The app
+// is the business of its broker pool's host (37 OAuth apps).
+const HostAppText = "The host of this workspace's broker pool has no OAuth app that this workspace may use here, or the service doesn't accept it. " +
+	"Only the host can change that."

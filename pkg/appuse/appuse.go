@@ -105,6 +105,9 @@ type Use struct {
 	Free    bool // the service doesn't tie it to the app: it isn't bound
 	History bool // a long read
 	Sending bool // the route can only send mail
+	// Made says that it was made already, while it was permitted, and what it brought is to be handed out. Then only whose
+	// consent there is counts: what is refused now for another reason was nobody's withdrawal.
+	Made    bool
 	Cleared bool // it is certain that the service permits it to a person's own programs through a shared app
 	// Scopes are the operation's alternatives (manifest.Op.Scopes). None are known of a raw request or an MCP tool.
 	Scopes []string
@@ -135,11 +138,8 @@ type Host struct {
 
 // Decide says whether who may use c for use. The workspace's policy is another question, and is asked first.
 func Decide(c Credential, who Consumer, use Use, host Host, mode Mode) Reason {
-	who = who.asks()
-	if !host.Read && who == (Consumer{Kind: Product}) {
-		who = Consumer{} // the list may name it, and its consent may be withdrawn
-	}
-	bound := !use.Free && (use.History || mode != Standalone && (!use.Sending || !host.SendingFree))
+	who = host.sure(who.asks())
+	bound := !use.Free && !use.Made && (use.History || mode != Standalone && (!use.Sending || !host.SendingFree))
 	if bound {
 		// This comes before the entries, so that nobody is sent to sign in for something that is refused afterwards.
 		if r := c.appPermits(who, use, host, mode); r != Permitted {
@@ -147,13 +147,32 @@ func Decide(c Credential, who Consumer, use Use, host Host, mode Mode) Reason {
 		}
 	}
 	// A withdrawal is meant in either mode, and whatever else the list says: a later consent ends it before it gets here.
-	if slices.ContainsFunc(c.Entries, func(e Entry) bool { return e.Withdrawn && (who == Consumer{} || e.Consumer.includes(who)) }) {
+	if c.withdrawn(who) {
 		return NotAuthorizedForConsumer
 	}
 	if mode == Standalone {
 		return Permitted // who runs kelso for themself decides about their own apps and needs no consents
 	}
+	if use.Made {
+		if who != (Consumer{}) && c.others() && !slices.ContainsFunc(c.Entries, func(e Entry) bool { return e.Consumer.includes(who) }) {
+			return NotAuthorizedForConsumer
+		}
+		return Permitted
+	}
 	return c.entriesPermit(who, use, bound, host)
+}
+
+// sure is who, or nobody known if the list wasn't read and may name it: its consent may be withdrawn.
+func (h Host) sure(who Consumer) Consumer {
+	if !h.Read && who == (Consumer{Kind: Product}) {
+		return Consumer{}
+	}
+	return who
+}
+
+// withdrawn reports whether who withdrew, or for one that isn't known whether anybody did.
+func (c Credential) withdrawn(who Consumer) bool {
+	return slices.ContainsFunc(c.Entries, func(e Entry) bool { return e.Withdrawn && (who == Consumer{} || e.Consumer.includes(who)) })
 }
 
 // appPermits says what whose app it is means for a bound use.

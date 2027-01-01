@@ -69,6 +69,8 @@ type harness struct {
 	clock *fakeClock
 	// machine, when set, is the machine that `kelso browser` works on.
 	machine machine
+	// envs are more variables of the environment.
+	envs map[string]string
 }
 
 // fakeClock is a time that moves only when the CLI sleeps.
@@ -102,7 +104,11 @@ func newHarness(t *testing.T) *harness {
 }
 
 func (h *harness) env() map[string]string {
-	return map[string]string{"KELSO_CONFIG_DIR": h.dir, "KELSO_KEYSTORE": "file"}
+	env := map[string]string{"KELSO_CONFIG_DIR": h.dir, "KELSO_KEYSTORE": "file"}
+	for k, v := range h.envs {
+		env[k] = v
+	}
+	return env
 }
 
 func (h *harness) runIn(stdin string, args ...string) result {

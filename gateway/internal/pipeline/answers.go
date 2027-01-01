@@ -26,6 +26,7 @@ type leftOut struct {
 	rules  []string // the rules that don't allow them
 	paths  []string // the fields, as screening names them; "" is the whole answer
 	failed bool     // the service reported errors in a part that is left out
+	why    string   // why they aren't allowed, when it is no rule of kelso's
 }
 
 // answerReads are the reads that show what the call's answer holds beside what the call was decided as: for an op the item
@@ -127,8 +128,10 @@ func asRead(d core.Descriptor, read core.OpRef) core.Descriptor {
 // and of a raw request how the service answered.
 func (e resultEntry) withoutContent(no error) CallResponse {
 	left := &leftOut{failed: e.failed}
-	if rule := asKelso(no).Rule; rule != "" {
-		left.rules = []string{rule}
+	if ke := asKelso(no); saysWhy(ke) {
+		left.rules, left.why = []string{string(ke.Code)}, ke.Detail
+	} else if ke.Rule != "" {
+		left.rules = []string{ke.Rule}
 	}
 	scr := Screened{}
 	var doc map[string]any
@@ -197,7 +200,8 @@ func (l *leftOut) toolOutcome(doc map[string]any) map[string]any {
 	return kept
 }
 
-// prune removes from o, which lies at prefix, what keep doesn't name, and records it.
+// prune removes from o, which lies at prefix, what keep doesn't name, and records it. A kept path that leads into a list
+// holds for each of its objects; the list keeps its length.
 func (l *leftOut) prune(o map[string]any, prefix string, keep []string) {
 	names := make([]string, 0, len(o))
 	for k := range o {
@@ -206,17 +210,46 @@ func (l *leftOut) prune(o map[string]any, prefix string, keep []string) {
 	slices.Sort(names)
 	for _, k := range names {
 		at := prefix + k
-		if slices.Contains(keep, at) {
+		if slices.Contains(keep, strings.ReplaceAll(at, "[*]", "")) {
 			continue
 		}
-		if slices.ContainsFunc(keep, func(p string) bool { return strings.HasPrefix(p, at+".") }) {
+		if slices.ContainsFunc(keep, func(p string) bool { return strings.HasPrefix(p, strings.ReplaceAll(at, "[*]", "")+".") }) {
 			if in, ok := o[k].(map[string]any); ok {
 				l.prune(in, at+".", keep)
 				continue
 			}
+			if list, ok := o[k].([]any); ok && !slices.ContainsFunc(list, func(v any) bool { _, is := v.(map[string]any); return !is }) {
+				for _, v := range list {
+					l.prune(v.(map[string]any), at+"[*].", keep)
+				}
+				continue
+			}
 		}
 		delete(o, k)
-		l.paths = append(l.paths, at)
+		if !slices.Contains(l.paths, at) {
+			l.paths = append(l.paths, at)
+		}
+	}
+}
+
+// putMarker puts the marker at the path names below v, in every object of a list. What isn't there anymore has been replaced
+// by a marker of the screening's own.
+func putMarker(v any, names []string) {
+	o, ok := v.(map[string]any)
+	if !ok {
+		return
+	}
+	name, list := strings.CutSuffix(names[0], "[*]")
+	switch {
+	case len(names) == 1:
+		o[name] = markers.ReadNotAllowed
+	case list:
+		in, _ := o[name].([]any)
+		for _, e := range in {
+			putMarker(e, names[1:])
+		}
+	default:
+		putMarker(o[name], names[1:])
 	}
 }
 
@@ -234,17 +267,7 @@ func (l *leftOut) mark(scr *Screened) {
 		scr.Output = json.RawMessage(`"` + markers.ReadNotAllowed + `"`)
 	} else {
 		for _, p := range l.paths {
-			o, names := doc, strings.Split(p, ".")
-			for _, n := range names[:len(names)-1] {
-				in, ok := o[n].(map[string]any)
-				if !ok {
-					in = nil
-				}
-				o = in
-			}
-			if o != nil { // else the screening has replaced the object with a marker of its own
-				o[names[len(names)-1]] = markers.ReadNotAllowed
-			}
+			putMarker(doc, strings.Split(p, "."))
 		}
 		b, err := json.Marshal(doc)
 		if err != nil {
@@ -258,10 +281,14 @@ func (l *leftOut) mark(scr *Screened) {
 			Actions: []screen.ActionReport{{Kind: kindReadNotAllowed, Action: screen.ActionWithhold, Count: 1, Rule: rule}}})
 	}
 	scr.Markers += len(l.paths)
-	note := "Fields marked " + markers.ReadNotAllowed + " are left out of the answer, because reading them isn't allowed " +
-		"without asking"
-	if rule != "" {
-		note += " (" + rule + ")"
+	note := "Fields marked " + markers.ReadNotAllowed + " are left out of the answer"
+	switch {
+	case l.why != "":
+		note += ": " + l.why
+	case rule != "":
+		note += ", because reading them isn't allowed without asking (" + rule + ")"
+	default:
+		note += ", because reading them isn't allowed without asking"
 	}
 	note += "."
 	if l.failed {

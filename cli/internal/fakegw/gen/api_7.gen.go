@@ -688,7 +688,7 @@ type Approval struct {
 	CreatedAt Time `json:"created_at"`
 	Critical  bool `json:"critical"`
 
-	// DecidedAs The operations this one covers (design 09) whose rules asked for the approval; absent when only its own did.
+	// DecidedAs The operations this one covers (design 09), or that a raw request counts as, whose rules asked for the approval; absent when only its own did.
 	DecidedAs *[]string `json:"decided_as,omitempty"`
 	Decisions *[]struct {
 		// ActingUser The user an app acted for with a token from an assertion, as the app states it: not a user who signed in to kelso, and not an identity kelso checked. For an agent, the user at the root of its chain. Absent for everybody else. Not built yet.
@@ -754,6 +754,9 @@ type Approval struct {
 	// Target What the approval acts on, as its statement names it (the statement's con): the connection, or the workspace id for a change held for the workspace. A client compares the statement with this.
 	Target string       `json:"target"`
 	Tier   ApprovalTier `json:"tier"`
+
+	// Withheld Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential.
+	Withheld *Withheld `json:"withheld,omitempty"`
 }
 
 // ApprovalCategories defines model for Approval.Categories.
@@ -979,7 +982,10 @@ type ExplainPrincipal struct {
 	App   *string               `json:"app,omitempty"`
 	Kind  *ExplainPrincipalKind `json:"kind,omitempty"`
 	Level *Level                `json:"level,omitempty"`
-	Roles *[]string             `json:"roles,omitempty"`
+
+	// Of As an agent of the workspace, which no person is behind (principal.of): kind agent, without a role and an app, so none of them may be given with it. Which connections such an agent was given isn't looked at.
+	Of    *ExplainPrincipalOf `json:"of,omitempty"`
+	Roles *[]string           `json:"roles,omitempty"`
 }
 
 // HealthChecks defines model for Health.Checks.
@@ -1342,7 +1348,7 @@ type TokenFamily struct {
 	Parent           *string `json:"parent,omitempty"`
 	Principal        string  `json:"principal"`
 
-	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it.
+	// Reach fixed - the connections named, and none that is added later. all - every connection the user can use, later ones too. bundles - what is in the access bundles it follows now, and the connections named beside them. Chosen when the login is made; no setting changes it, only the person who changes an agent's limits can turn fixed into all and back.
 	Reach     LoginReach `json:"reach"`
 	RevokedAt *Time      `json:"revoked_at,omitempty"`
 	Scopes    []string   `json:"scopes"`
@@ -1603,6 +1609,9 @@ type SetRecoveryKeyJSONRequestBody = RecoveryKeySet
 
 // UpdateUserJSONRequestBody defines body for UpdateUser for application/json ContentType.
 type UpdateUserJSONRequestBody = TeamUserPatch
+
+// PutAgentLimitsJSONRequestBody defines body for PutAgentLimits for application/json ContentType.
+type PutAgentLimitsJSONRequestBody = AgentLimits
 
 // CompleteConnectionConfirmationJSONRequestBody defines body for CompleteConnectionConfirmation for application/json ContentType.
 type CompleteConnectionConfirmationJSONRequestBody = ConfirmationHandOffAssertion
@@ -3016,6 +3025,39 @@ type GetReadinessdefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+func (response ListWorkspaceAgents200JSONResponse) VisitListWorkspaceAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response PreviewAgentRules200JSONResponse) VisitPreviewAgentRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndWorkspaceAgentRequestObject struct {
+	Agent string `json:"agent"`
+}
+
+type ResetWorkspaceAgentKeydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
 type DisableAppResponseObject interface {
 	VisitDisableAppResponse(w http.ResponseWriter) error
 }
@@ -3601,6 +3643,27 @@ type CreateAgentResponseObject interface {
 
 type CreateAgent201JSONResponse Agent
 
+func (response GetAgentLimitsdefaultApplicationProblemPlusJSONResponse) VisitGetAgentLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAgentLimits200ResponseHeaders struct {
+	ETag *string
+}
+
+type PutAgentLimits200JSONResponse struct {
+	Body    AgentLimitsView
+	Headers PutAgentLimits200ResponseHeaders
+}
+
 type ResetAgentKeyRequestObject struct {
 	Agent  string `json:"agent"`
 	Params ResetAgentKeyParams
@@ -4069,6 +4132,28 @@ func (response DeleteManagedWorkspacedefaultApplicationProblemPlusJSONResponse) 
 
 type UpdateManagedWorkspaceResponseObject interface {
 	VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type ListManagedConnections200JSONResponse struct {
+	Complete bool                `json:"complete"`
+	Items    []ManagedConnection `json:"items"`
+
+	// Next Opaque cursor; absent when complete.
+	Next *string `json:"next,omitempty"`
+}
+
+type DeleteManagedConnection200JSONResponse ManagedConnection
+
+func (response DeleteManagedConnection200JSONResponse) VisitDeleteManagedConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type GetManagedOutcomeRequestObject struct {
@@ -4551,6 +4636,24 @@ type StrictServerInterface interface {
 	// GetReadiness The gateway can serve (database, keys, audit sequencer). A status only.
 	// (GET /readyz)
 	GetReadiness(ctx context.Context, request GetReadinessRequestObject) (GetReadinessResponseObject, error)
+	// ListWorkspaceAgents The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+	// (GET /v1/admin/agents)
+	ListWorkspaceAgents(ctx context.Context, request ListWorkspaceAgentsRequestObject) (ListWorkspaceAgentsResponseObject, error)
+	// CreateWorkspaceAgent Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+	// (POST /v1/admin/agents)
+	CreateWorkspaceAgent(ctx context.Context, request CreateWorkspaceAgentRequestObject) (CreateWorkspaceAgentResponseObject, error)
+	// PreviewAgentRules The rules about roles that also hold for agents of the workspace, or open nothing for them. Nothing is stored. Needs admin:users and admin:connections too.
+	// (POST /v1/admin/agents/rules)
+	PreviewAgentRules(ctx context.Context, request PreviewAgentRulesRequestObject) (PreviewAgentRulesResponseObject, error)
+	// EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
+	// (DELETE /v1/admin/agents/{agent})
+	EndWorkspaceAgent(ctx context.Context, request EndWorkspaceAgentRequestObject) (EndWorkspaceAgentResponseObject, error)
+	// SetWorkspaceAgentConnections Replace what an agent of the workspace was given; anything more than now needs step-up. Needs admin:connections too.
+	// (PUT /v1/admin/agents/{agent}/connections)
+	SetWorkspaceAgentConnections(ctx context.Context, request SetWorkspaceAgentConnectionsRequestObject) (SetWorkspaceAgentConnectionsResponseObject, error)
+	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+	// (POST /v1/admin/agents/{agent}/reset)
+	ResetWorkspaceAgentKey(ctx context.Context, request ResetWorkspaceAgentKeyRequestObject) (ResetWorkspaceAgentKeyResponseObject, error)
 	// ListApps Registered apps (scope admin:apps).
 	// (GET /v1/admin/apps)
 	ListApps(ctx context.Context, request ListAppsRequestObject) (ListAppsResponseObject, error)
@@ -4857,6 +4960,12 @@ type StrictServerInterface interface {
 	// BindAgentKey Bind a new key to an agent that waits for one, with the code of its person.
 	// (POST /v1/agents/{agent}/key)
 	BindAgentKey(ctx context.Context, request BindAgentKeyRequestObject) (BindAgentKeyResponseObject, error)
+	// GetAgentLimits What one of the user's agents may do with its own login.
+	// (GET /v1/agents/{agent}/limits)
+	GetAgentLimits(ctx context.Context, request GetAgentLimitsRequestObject) (GetAgentLimitsResponseObject, error)
+	// PutAgentLimits Replace what one of the user's agents may do; anything more than now needs step-up.
+	// (PUT /v1/agents/{agent}/limits)
+	PutAgentLimits(ctx context.Context, request PutAgentLimitsRequestObject) (PutAgentLimitsResponseObject, error)
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(ctx context.Context, request CreateAgentLoginRequestObject) (CreateAgentLoginResponseObject, error)
@@ -5052,6 +5161,12 @@ type StrictServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(ctx context.Context, request UpdateManagedWorkspaceRequestObject) (UpdateManagedWorkspaceResponseObject, error)
+	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+	// (GET /v1/managed-workspaces/{ws}/connections)
+	ListManagedConnections(ctx context.Context, request ListManagedConnectionsRequestObject) (ListManagedConnectionsResponseObject, error)
+	// DeleteManagedConnection Disconnect an account and destroy its credential.
+	// (DELETE /v1/managed-workspaces/{ws}/connections/{connection})
+	DeleteManagedConnection(ctx context.Context, request DeleteManagedConnectionRequestObject) (DeleteManagedConnectionResponseObject, error)
 	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
 	// (GET /v1/managed-workspaces/{ws}/outcome)
 	GetManagedOutcome(ctx context.Context, request GetManagedOutcomeRequestObject) (GetManagedOutcomeResponseObject, error)

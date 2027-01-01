@@ -227,6 +227,7 @@ describe("oauth outcome", () => {
   it("explains known codes and never shows unknown text", () => {
     expect(describeOutcome({ result: "denied" }).retry).toBe(true);
     expect(describeOutcome({ result: "refused", reason: "account_mismatch" }).detail).toContain("pinned to");
+    expect(describeOutcome({ result: "refused", reason: "host_oauth_app" }).detail).toContain("Only the host can change that");
     expect(describeOutcome({ result: "error", reason: "internal" }).retry).toBe(false);
     expect(describeOutcome({ result: "error", reason: "made_up" }).detail).toBe("The gateway could not finish the sign-in. (made_up)");
   });

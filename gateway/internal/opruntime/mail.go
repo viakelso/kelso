@@ -143,7 +143,7 @@ func (c *runCtx) sendMail(p *kit.PreparedMail, id string) (*kit.MailResult, bool
 	c.mu.Unlock()
 	c.mailAnswered(p.Verb, r)
 	out, err := mailResult(res)
-	return out, false, err
+	return out, false, c.hostsApp(err)
 }
 
 // mailAnswered notes a verb that may have changed something: the server answered it, and not with a NO. A verb that
@@ -322,9 +322,10 @@ func (rd *reader) readMail(ctx context.Context, ro manifest.Op, req *kit.MailReq
 			CredentialSlot: p.Slot}},
 	}
 	xctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	res, err := cfg.Router.Execute(xctx, core.ExecRequest{Workspace: wsp, Broker: brk, Exec: ex})
+	xreq := core.ExecRequest{Workspace: wsp, Broker: brk, Exec: ex}
+	res, err := cfg.Router.Execute(xctx, xreq)
 	cancel()
-	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer}
+	out := readOutcome{broker: brk, gid: gid, consumer: g.Act.Consumer, slots: answerSlots(xreq, res.Result)}
 	var mr *kit.MailResult
 	switch {
 	case err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)):
@@ -343,6 +344,7 @@ func (rd *reader) readMail(ctx context.Context, ro manifest.Op, req *kit.MailReq
 		}
 		out.refusal = r.GetRefusal()
 		mr, err = mailResult(res)
+		err = rd.rt.hostsApp(ctx, wsp, rd.conn.Ref.ID, err)
 		switch {
 		case err == nil:
 			out.status = "ok"

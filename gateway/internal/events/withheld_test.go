@@ -13,6 +13,9 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/pipeline"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/pkg/appuse"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
 	"viakelso.com/kelso/screen/filter"
 )
@@ -32,7 +35,7 @@ func TestIntakeWithheldPerSubscriber(t *testing.T) {
 		t.Fatal("one root's watches of one project should share a source")
 	}
 	rules := []screen.DataRule{{Name: "bodies", Match: screen.Match{Path: "items[*].body"}, Action: screen.ActionWithhold}}
-	pl, err := pipeline.New(pipeline.Config{Catalog: f.cat, Runtime: &fakes.OpRuntime{}, Policy: f.policy,
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: f.cat, Runtime: &fakes.OpRuntime{}, Policy: f.policy,
 		Approvals: &fakes.ApprovalService{}, Filter: filter.New(), Audit: f.audit, Tx: f.st.WithWorkspace, Clock: f.clock,
 		FilterConfig: fakes.FilterConfig(func(core.WorkspaceID, core.ConnectionRef) (screen.Connection, error) {
 			return screen.Connection{ID: string(f.con), Label: "code", Connector: "gitlab", Mode: "enforce", Rules: rules}, nil
@@ -40,7 +43,8 @@ func TestIntakeWithheldPerSubscriber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := content.New(content.Config{Tx: f.st.WithWorkspace, Keys: f.km, Audit: f.audit, Filter: filter.New(), Clock: f.clock})
+	svc, err := content.New(content.Config{Tx: f.st.WithWorkspace, Keys: f.km, Audit: f.audit, Filter: filter.New(), Clock: f.clock,
+		Manifest: func(string, int) (*manifest.Manifest, bool) { return &manifest.Manifest{}, true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +93,18 @@ func TestIntakeWithheldPerSubscriber(t *testing.T) {
 	if err := release(f.sub, b.id); codeOf(err) != problem.NotFound {
 		t.Fatalf("another subscription released the second's value: %v", err)
 	}
+	// The value is withheld like the event that it was taken out of, while whoever it came for has withdrawn.
+	for _, withdrawn := range []bool{true, false} {
+		storetest.SetConsents(t, f.db, string(f.wsp), string(f.con), "default", storetest.Consents(withdrawn, "app_planner"))
+		if withdrawn {
+			if err := release(f.sub, a.id); codeOf(err) != problem.UseNotPermitted {
+				t.Fatalf("released after a withdrawal: %v", err)
+			}
+		}
+	}
+	// Not because nobody knows for whom it came.
+	storetest.SetConsents(t, f.db, string(f.wsp), string(f.con), "default", appuse.Slot{Mode: appuse.Hosted, Caller: appuse.CallerNamed,
+		Entries: []appuse.SlotEntry{{Workspace: true}, {Apps: []string{"app_planner"}, Withdrawn: true}}})
 	for sub, id := range map[core.SubscriptionID]core.WithheldID{f.sub: a.id, sub2: b.id} {
 		if err := release(sub, id); err != nil {
 			t.Fatalf("%s releases its own value: %v", sub, err)

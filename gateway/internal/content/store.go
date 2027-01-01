@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
@@ -18,6 +19,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/aead"
 	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/tunnelwire"
 	"viakelso.com/kelso/screen"
 )
@@ -74,7 +76,10 @@ type Config struct {
 	Approvals   core.ApprovalService
 	Policy      core.PolicyEngine
 	Connections Connections
-	Filters     core.FilterConfig
+	// Manifest gives a connector's manifest, whose provider can have a rule about who gets what came by which way. Nothing is
+	// released without it.
+	Manifest func(connector string, major int) (*manifest.Manifest, bool)
+	Filters  core.FilterConfig
 	// Taints, optional, gives the session taint the policy decides on; Raise, optional, raises the receiving
 	// session at release, in the release's transaction.
 	Taints core.TaintTracker
@@ -195,7 +200,8 @@ func optional(s string) *string {
 
 // Put implements core.WithheldStore: it seals each value in q's transaction (the call's or the intake's) and
 // records one content.withheld entry with the ids and reasons, never a value or a path.
-func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, owner core.WithheldOwner, values []screen.WithheldValue) error {
+func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, owner core.WithheldOwner, origin core.Origin,
+	values []screen.WithheldValue) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -204,6 +210,13 @@ func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 	}
 	if err := checkOwner(owner); err != nil {
 		return err
+	}
+	if origin.Connection != owner.Connection {
+		return kelso.New(problem.Internal, "withheld: what the values came by is missing")
+	}
+	cameBy, err := json.Marshal(origin)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
 	}
 	now := s.cfg.Clock.Now()
 	type logged struct {
@@ -239,8 +252,8 @@ func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 			WorkspaceID: string(wsp), ID: v.ID, ConnectionID: string(owner.Connection),
 			SessionID: optional(string(owner.Session)), CallID: optional(string(owner.Call)),
 			SubscriptionID: optional(string(owner.Subscription)), EventID: optional(owner.Event),
-			Path: v.Path, Reason: v.Reason, ValueEnc: ct, ValueWdek: w.DEK, ValueKref: w.KeyRef,
-			Now: now, ExpiresAt: now.Add(s.ttl(v.TTL)),
+			Path: v.Path, Reason: v.Reason, ValueEnc: ct, ValueWdek: w.DEK, ValueKref: w.KeyRef, Way: optional(owner.Way),
+			Now: now, ExpiresAt: now.Add(s.ttl(v.TTL)), Origin: cameBy,
 		})
 		if err != nil {
 			return kelso.Wrap(problem.Internal, fmt.Errorf("content: insert withheld value: %w", err), "")
@@ -257,6 +270,7 @@ func (s *Service) Put(ctx context.Context, q *store.Queries, wsp core.WorkspaceI
 		return nil
 	}
 	f := map[string]any{"connection": string(owner.Connection), "items": items}
+	audit.AddOrigin(f, origin)
 	if owner.Subscription != "" {
 		f["subscription"], f["event_id"] = string(owner.Subscription), owner.Event
 	} else {
@@ -329,7 +343,7 @@ func deref(p *string) string {
 func rowOwner(row store.WithheldItem) core.WithheldOwner {
 	return core.WithheldOwner{Session: core.SessionID(deref(row.SessionID)), Call: core.CallID(deref(row.CallID)),
 		Subscription: core.SubscriptionID(deref(row.SubscriptionID)), Event: deref(row.EventID),
-		Connection: core.ConnectionID(row.ConnectionID)}
+		Connection: core.ConnectionID(row.ConnectionID), Way: deref(row.Way)}
 }
 
 // Sweep crypto-shreds the workspace's expired values (the ciphertext and wrapped DEK are deleted; the tombstone stays

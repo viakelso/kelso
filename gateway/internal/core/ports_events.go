@@ -10,6 +10,7 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/screen"
@@ -492,6 +493,15 @@ type EventPage struct {
 	Events []json.RawMessage
 	Cursor string // after the last event; empty when there are none
 	More   bool
+	// HeldBack are the sources of which events wait that this reader can't have for a reason it can do something about.
+	HeldBack []HeldBack
+}
+
+// HeldBack says why events of a source stay queued.
+type HeldBack struct {
+	Source SourceID
+	Code   problem.Code
+	Detail string
 }
 
 // Delivery is one event of a stream with its cursor (the SSE id).
@@ -760,7 +770,8 @@ var ErrNoFilterRules = errors.New("core: no filter rules for the connection")
 // WithheldStore seals withheld values for later release (08 Withheld-content release and detokenisation). Put runs in
 // the caller's transaction; Release returns a value to the owner it was withheld for and records content.released.
 type WithheldStore interface {
-	Put(ctx context.Context, q *store.Queries, wsp WorkspaceID, owner WithheldOwner, values []screen.WithheldValue) error
+	// Put keeps values that came by origin, which is of the owner's connection.
+	Put(ctx context.Context, q *store.Queries, wsp WorkspaceID, owner WithheldOwner, origin Origin, values []screen.WithheldValue) error
 	// Release checks that owner matches the value's (the same session for a call; the same subscription, read by
 	// its owner, for an event).
 	Release(ctx context.Context, q *store.Queries, wsp WorkspaceID, owner WithheldOwner, id WithheldID) (json.RawMessage, error)
@@ -776,6 +787,9 @@ type WithheldOwner struct {
 	// Connection is the connection the value was read from: the seal binds it, and the data rule that withheld the
 	// value (its ttl) is looked up on it. Put refuses an owner without it.
 	Connection ConnectionID
+	// Way is how the value was read, manifest.WayAPI or WayTool; "" counts as the API. It says who may get the value
+	// (09 A provider's rule), not whose it is: Release doesn't compare it.
+	Way string
 }
 
 // TaintTracker tracks taint by provenance (23 Taint). Without it only the stored work session taint counts.

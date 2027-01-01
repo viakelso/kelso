@@ -63,7 +63,7 @@ func (c *runCtx) CallTool(req *kit.ToolRequest) (out json.RawMessage, err error)
 		}
 		wait, again := c.pace(err, attempt, notSent, &waited, id)
 		if !again {
-			return nil, marked(emptySlot(err, c.conn.Ref.Label, slotToFill(c.m, srv), srv.Client == manifest.MCPClientOwn))
+			return nil, marked(c.rt.mcpRefused(c, c.call.Descriptor.Workspace, c.conn, c.m, srv, err))
 		}
 		t := time.NewTimer(wait)
 		select {
@@ -142,7 +142,7 @@ func (rd *reader) callTool(ctx context.Context, ro manifest.Op, req *kit.ToolReq
 			return nil
 		},
 		refused: func(res core.ExecResult) error {
-			return emptySlot(mcpRefusal(res.Result), rd.conn.Ref.Label, slotToFill(rd.m, srv), srv.Client == manifest.MCPClientOwn)
+			return rd.rt.mcpRefused(ctx, rd.p.Workspace, rd.conn, rd.m, srv, mcpRefusal(res.Result))
 		},
 		sent: func(at time.Time, times int64) { rd.rt.count(rd.p, rd.conn.Ref.ID, rd.m, call, at, times) },
 	}); err != nil {

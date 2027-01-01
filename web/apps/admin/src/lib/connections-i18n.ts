@@ -72,6 +72,7 @@ const en = {
     codes: {
       change_required: "no credential is stored in the slot yet",
       credential_moved: "the connection now goes to a server its credential wasn't entered for: check the server, then enter the credential again",
+      host_oauth_app: "the host of this workspace's broker pool has no OAuth app that this workspace may use here, or the service doesn't accept it. Only the host can change that",
       account_mismatch: "the credential belongs to another account than the one this connection is pinned to",
       account_pinned_elsewhere: "another connection of this broker holds the account; Health shows which one",
       account_renamed: "the account has another address at the service now: sign in again to take it. Rules that name the old address need the new one",

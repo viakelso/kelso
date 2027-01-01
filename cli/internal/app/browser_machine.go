@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 )
 
 // machine is what `kelso browser` needs of the machine it runs on: Docker, the group of Docker's socket, its free
@@ -20,6 +22,10 @@ type machine interface {
 	// docker runs the docker command with args and stdin (nil: none) and returns its standard output. A failure carries
 	// the end of what it wrote to standard error.
 	docker(ctx context.Context, stdin io.Reader, args ...string) (string, error)
+	// stream is docker, and hands each line of both outputs to said as it comes.
+	stream(ctx context.Context, stdin io.Reader, said func(line string), args ...string) (string, error)
+	// logs is what a container wrote, on both outputs: the worker logs to standard error.
+	logs(ctx context.Context, container string) (string, error)
 	// socketGroup is the group of Docker's socket, which the worker's container joins to reach it.
 	socketGroup() (uint32, error)
 	// freeMemory is the memory the machine has available, when it can tell.
@@ -31,25 +37,92 @@ type machine interface {
 // the same Docker through it that setup talks to.
 const dockerSocket = "/var/run/docker.sock"
 
-// realMachine is the machine this process runs on.
-type realMachine struct{}
+// realMachine is the machine this process runs on. socket is Docker's socket, dockerSocket but in tests.
+type realMachine struct{ socket string }
+
+// dockerCommand is docker with args. A stop of setup stops it as Ctrl-C would, so that a docker run stops its container
+// too: killed at once, it would leave the container running.
+func dockerCommand(ctx context.Context, stdin io.Reader, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // G204: arguments that setup builds, without a shell
+	cmd.Stdin = stdin
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 70 * time.Second // the worker's own stop timeout, and a little
+	return cmd
+}
 
 func (realMachine) docker(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
 	var out, said bytes.Buffer
-	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // G204: arguments that setup builds, without a shell
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &out, &said
+	cmd := dockerCommand(ctx, stdin, args)
+	cmd.Stdout, cmd.Stderr = &out, &said
 	if err := cmd.Run(); err != nil {
 		return out.String(), &dockerError{args: args, err: err, said: strings.TrimSpace(tail(said.String(), 2000))}
 	}
 	return out.String(), nil
 }
 
-func (realMachine) socketGroup() (uint32, error) {
-	var st syscall.Stat_t
-	if err := syscall.Stat(dockerSocket, &st); err != nil {
-		return 0, err
+func (realMachine) stream(ctx context.Context, stdin io.Reader, said func(string), args ...string) (string, error) {
+	var out, both lines
+	both.said = said
+	cmd := dockerCommand(ctx, stdin, args)
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(&out, &both), &both
+	err := cmd.Run()
+	both.flush()
+	if err != nil {
+		return out.String(), &dockerError{args: args, err: err, said: strings.TrimSpace(tail(both.String(), 2000))}
 	}
-	return st.Gid, nil
+	return out.String(), nil
+}
+
+func (realMachine) logs(ctx context.Context, container string) (string, error) {
+	var both bytes.Buffer
+	cmd := dockerCommand(ctx, nil, []string{"logs", container})
+	cmd.Stdout, cmd.Stderr = &both, &both
+	if err := cmd.Run(); err != nil {
+		return both.String(), &dockerError{args: []string{"logs"}, err: err, said: strings.TrimSpace(tail(both.String(), 2000))}
+	}
+	return both.String(), nil
+}
+
+// lines keeps what is written, and hands each whole line to said. Both outputs write to it, one at a time.
+type lines struct {
+	mu   sync.Mutex
+	all  bytes.Buffer
+	part []byte
+	said func(string)
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.all.Write(p)
+	if l.said == nil {
+		return len(p), nil
+	}
+	l.part = append(l.part, p...)
+	for {
+		i := bytes.IndexByte(l.part, '\n')
+		if i < 0 {
+			break
+		}
+		l.said(string(l.part[:i]))
+		l.part = l.part[i+1:]
+	}
+	return len(p), nil
+}
+
+func (l *lines) flush() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.part) != 0 && l.said != nil {
+		l.said(string(l.part))
+	}
+	l.part = nil
+}
+
+func (l *lines) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.all.String()
 }
 
 func (realMachine) freeMemory() (int64, bool) {

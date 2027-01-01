@@ -51,7 +51,7 @@ func TestDraftsAreRenewedWhoeverStillSeesTheConnection(t *testing.T) {
 	kept := keeper.Store{Tx: e.st.WithWorkspace}
 	sent := map[core.ConnectionID]int{}
 	acts := e.clock.Now().Add(100 * 24 * time.Hour).UTC()
-	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Policy: &fakes.PolicyEngine{}, Approvals: &fakes.ApprovalService{}, Filter: &fakes.ContentFilter{},
+	pl, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: cat, Policy: &fakes.PolicyEngine{}, Approvals: &fakes.ApprovalService{}, Filter: &fakes.ContentFilter{},
 		FieldMaps: cat, Audit: e.audit, Keeps: kept, Tx: e.st.WithWorkspace, Clock: e.clock,
 		Runtime: &fakes.OpRuntime{Func: func(r core.RunRequest) (core.RunResult, error) {
 			sent[r.Def.Connection.ID]++

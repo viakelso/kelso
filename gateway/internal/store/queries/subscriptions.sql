@@ -158,9 +158,9 @@ LIMIT 1;
 -- reach @max_bytes (so the first event always comes, however large). @system_only skips source events (no delivery
 -- policy is wired: they stay queued, and don't hold back the system events behind them). Events scoped to a scope
 -- the reader lacks (@scopes) are skipped and stay queued for a reader that holds it, and so are those that the policy holds back.
-SELECT e.position, e.event_id, e.type, e.source_id, e.taint, e.body_enc, e.body_bytes, e.deliveries, e.visibility_scope
+SELECT e.position, e.event_id, e.type, e.source_id, e.taint, e.body_enc, e.body_bytes, e.deliveries, e.visibility_scope, e.created_at
 FROM (
-  SELECT q.position, q.event_id, q.type, q.source_id, q.taint, q.body_enc, q.body_bytes, q.deliveries, q.visibility_scope,
+  SELECT q.position, q.event_id, q.type, q.source_id, q.taint, q.body_enc, q.body_bytes, q.deliveries, q.visibility_scope, q.created_at,
          sum(q.body_bytes) OVER (ORDER BY q.position) - q.body_bytes AS bytes_before
   FROM event_queue q
   WHERE q.workspace_id = @workspace_id AND q.subscription_id = @subscription_id AND q.position > @after::bigint
@@ -209,7 +209,8 @@ WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND po
 
 -- name: EventHeldSources :many
 -- The sources of a subscription's events that are held back.
-SELECT source_id::text AS source_id, count(*)::integer AS n FROM event_queue
+SELECT source_id::text AS source_id, count(*)::integer AS n, min(created_at)::timestamptz AS first_at, max(created_at)::timestamptz AS last_at
+FROM event_queue
 WHERE workspace_id = @workspace_id AND subscription_id = @subscription_id AND held AND source_id IS NOT NULL
 GROUP BY source_id ORDER BY source_id;
 
