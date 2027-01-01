@@ -351,6 +351,11 @@ func (s *Sources) ProtocolOf(brk core.BrokerID) (uint32, bool) {
 	return v, ok
 }
 
+// TellsUse implements core.SourceManager.
+func (*Sources) TellsUse(context.Context, core.WorkspaceID, core.ConnectionID) (tells, reachable bool) {
+	return true, true
+}
+
 // Get implements core.SourceManager.
 func (s *Sources) Get(_ context.Context, _ core.WorkspaceID, id core.SourceID) (core.Source, error) {
 	s.mu.Lock()

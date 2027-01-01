@@ -418,7 +418,7 @@ message Hello {
   uint32 destroy_protocol = 12;             // 1: a pool's store, which takes "destroy"; 0: every other broker
   string run = 13;                          // random, new at every start of the broker, the same in all its tunnels
   bytes pool_permit = 14;                   // only from a broker pool's store: lets this tunnel in (37 Pool and gateway)
-  uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; 3: the use too; below: would refuse it
+  uint32 consumer_protocol = 15;            // 2: takes the consumer in every grant; 3: the use too; 4: a source's too; below: would refuse it
   uint32 receipt_version = 16;              // the newest receipt it can write (Receipts)
 }
 
@@ -1528,7 +1528,8 @@ who holds a token. A grant without it counts as an agent's, so a gateway that is
 more than the rule allows.
 
 The broker asks again for every request as it goes out: for one that waited, one sent again after a renewal, one that follows a
-redirect, and those without a grant. A poll and a stream count as an agent's. A stream that is open when a rule begins delivers nothing more and ends at the
+redirect, and those without a grant. A poll and a stream go by the use of their source
+([23](23-events-and-watches.md#source-records)); a stream for both uses goes on for those that may. A stream that is open when a rule begins delivers nothing more and ends at the
 host's next look at its sources, at most 30 seconds later. A call whose first request was answered 401 before the rule began, and
 whose second one the rule stops, ends with that 401; one whose redirect it stops fails like any refused redirect. A renewal, an account check and an action on a stored credential, its
 destruction among them, are no calls of an agent: a rule doesn't touch them.

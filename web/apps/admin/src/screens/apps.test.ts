@@ -312,12 +312,15 @@ describe("watch status", () => {
     expect(sourceState({ status: "active", source_status: "failing", source_reason: "stream_unavailable" })?.detail).toContain("no working stream credential");
     expect(sourceState({ status: "active", source_status: "pending", source_reason: "broker_outdated" })?.detail).toContain("has to be updated first");
     expect(sourceState({ status: "active", source_status: "active" })).toBeUndefined();
+    expect(sourceState({ status: "active", source_status: "active", source_reason: "no_own_source" })?.detail).toContain("Delete a watch on it");
+    expect(sourceState({ status: "active", source_status: "active", source_reason: "broker_outdated" })?.detail).toMatch(/^Events arrive\..*has to be updated/);
+    expect(sourceState({ status: "active", source_status: "failing", source_reason: "no_own_source" })?.detail).toContain("No events arrive: the connection has no room");
     expect(sourceState({ status: "paused", source_status: "failing" })).toBeUndefined();
     expect(reasonText("something_new")).toBe("the broker reported a problem (something_new)");
-    expect(Object.keys(pausedText).sort()).toEqual(["connection", "consent", "membership", "policy", "reset", "revoked", "source_failing", "stopped", "user"]);
+    expect(Object.keys(pausedText).sort()).toEqual(["connection", "consent", "membership", "no_room", "policy", "provider_rule", "reset", "revoked", "source_failing", "stopped", "user"]);
   });
   it("worst picks failing over degraded and ignores paused watches", () => {
-    const w = (id: string, status: "active" | "paused", source_status?: "active" | "degraded" | "failing") => ({ id, status, source_status, connection: "c", kind: "k", events: [], subscription: "s", owner: "u", created_at: "" });
+    const w = (id: string, status: "active" | "paused", source_status?: "active" | "degraded" | "failing") => ({ id, status, source_status, connection: "c", kind: "k", events: [], subscription: "s", owner: "u", use: "agent" as const, created_at: "" });
     expect(worst([w("a", "active", "degraded"), w("b", "active", "failing"), w("c", "paused", "failing")])?.id).toBe("b");
     expect(worst([w("a", "active", "active"), w("c", "paused", "failing")])).toBeUndefined();
   });

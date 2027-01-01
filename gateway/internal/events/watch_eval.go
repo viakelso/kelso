@@ -30,7 +30,9 @@ const (
 // app manages the workspace, under another ceiling is evaluated again for its owner (the principal it was created or last
 // resumed with) under the present ones. An active watch that no
 // longer gets allow is paused (reason policy, watch.paused); one paused by policy that gets allow again resumes
-// (watch.resumed), on the source of its key. A watch whose connection or op is no longer visible to its owner, or
+// (watch.resumed), on the source of its key. An active one that reads by a source for the other use, where the service has a rule about
+// agents, is evaluated too, and gets its own (toUse), and so is one that waits for room (reason no_room).
+// A watch whose connection or op is no longer visible to its owner, or
 // whose owner can't be rebuilt, counts as not allowed. In a workspace that may not be used none resumes, and the paused
 // ones stay to be evaluated. It returns how many watches it paused.
 //
@@ -89,7 +91,7 @@ func (s *Watches) reevaluate(ctx context.Context, wsp core.WorkspaceID, hash, ve
 		var rows []store.Watch
 		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
 			rows, err = q.WatchesForReevaluation(ctx, store.WatchesForReevaluationParams{WorkspaceID: string(wsp), After: after,
-				Resume: may, Epoch: began.Stops, Hash: now.under, Lim: reevalPage})
+				Resume: may, Epoch: began.Stops, Hash: now.under, Ruled: s.cfg.Kinds.ruled(), Lim: reevalPage})
 			return err
 		}); err != nil {
 			return paused, 0, err
@@ -147,10 +149,18 @@ func (s *Watches) succeeded(id string) {
 	delete(s.failures, id)
 }
 
+// ownerOfRow reads what snapshot wrote.
+func ownerOfRow(b json.RawMessage) (core.Principal, error) {
+	var k keptOwner
+	err := json.Unmarshal(b, &k)
+	k.Principal.WithoutAgent = k.WithoutAgent
+	return k.Principal, err
+}
+
 // ownerPrincipal is the principal a watch acts for outside a request.
 func ownerPrincipal(r store.Watch) (core.Principal, error) {
-	var p core.Principal
-	if err := json.Unmarshal(r.Principal, &p); err != nil || p.Workspace == "" || string(p.Workspace) != r.WorkspaceID ||
+	p, err := ownerOfRow(r.Principal)
+	if err != nil || p.Workspace == "" || string(p.Workspace) != r.WorkspaceID ||
 		p.ID == "" || len(p.Chain.IDs) == 0 || string(p.Chain.IDs[0]) != r.RootPrincipalID {
 		return core.Principal{}, kelso.New(problem.Internal, "watch principal")
 	}
@@ -190,7 +200,11 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 	p core.Principal, retry bool) (int, error) {
 	active := r.Status == string(core.WatchActive)
 	var row store.Watch
-	changed := ""
+	waits := !active && r.PausedReason != nil && *r.PausedReason == string(core.PauseNoRoom)
+	agent := p.Use() != core.UseWithoutAgent
+	holds := pl.rule != nil && !s.cfg.Clock.Now().Before(pl.rule.Since())
+	changed, reason := "", core.PausePolicy
+	noRoom := false
 	err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
 		rows, err := q.WatchGetForUpdate(ctx, string(wsp), r.ID)
 		if err != nil || len(rows) == 0 || !rows[0].UpdatedAt.Equal(r.UpdatedAt) {
@@ -205,12 +219,17 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 				PolicyVersion: under, Now: s.cfg.Clock.Now(), WorkspaceID: string(wsp), ID: r.ID})
 		}
 		switch {
-		case active && !allowed:
+		case active && !allowed, waits && pl.decision.Outcome != "" && !allowed, waits && allowed && agent && holds:
+			if allowed {
+				reason = core.PauseProviderRule
+			}
 			changed = "watch.paused"
-			if err := s.pause(ctx, q, wsp, row, core.PausePolicy, ""); err != nil {
+			if err := s.pause(ctx, q, wsp, row, reason, ""); err != nil {
 				return err
 			}
 			return evaluated()
+		case waits && !allowed:
+			return nil // not by the policy, a disabled connection for example: the next round looks again
 		case !active && allowed:
 			if err := subscriptionOwned(ctx, q, wsp, core.SubscriptionID(row.SubscriptionID), ownerOf(p)); err != nil {
 				return evaluated()
@@ -218,15 +237,52 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 			pl.under = under
 			if err := s.resume(ctx, q, wsp, row, p, pl, "", false); err != nil {
 				if kelso.CodeOf(err) == problem.LimitExceeded {
+					if waits {
+						return nil // the next round tries again
+					}
 					return evaluated() // stays paused: resuming would break a limit
 				}
 				return err
 			}
 			changed = "watch.resumed"
 			return nil
+		case active:
+			moved, err := s.toUse(ctx, q, p, pl, row)
+			if err != nil {
+				noRoom = kelso.CodeOf(err) == problem.LimitExceeded
+				return err
+			}
+			if moved {
+				changed = "source"
+			}
 		}
 		return evaluated()
 	})
+	if noRoom {
+		if agent {
+			if holds || !pl.ownUse { // it may not read at all any more, or the agents' source has no place for it yet
+				reason = core.PauseNoRoom
+				if holds {
+					reason = core.PauseProviderRule
+				}
+				return s.pauseAll(ctx, wsp, []string{r.ID}, reason, false, func(now store.Watch) bool {
+					return now.UpdatedAt.Equal(r.UpdatedAt)
+				})
+			}
+		} else if holds {
+			// The agents' watches on its source get nothing any more and must not keep this one from reading.
+			if n, err := s.pauseAgentsOn(ctx, wsp, r.SourceID); n > 0 || err != nil {
+				if err != nil {
+					return n, err
+				}
+				m, err := s.apply(ctx, wsp, r, under, allowed, pl, p, retry)
+				return n + m, err
+			}
+		}
+		// It goes on sharing, and the next round tries again.
+		pl.ownUse = false
+		return s.apply(ctx, wsp, r, under, allowed, pl, p, retry)
+	}
 	if errors.Is(err, errByReset) {
 		return 0, nil // its agent got a new key meanwhile: it waits for the person
 	}
@@ -235,14 +291,66 @@ func (s *Watches) apply(ctx context.Context, wsp core.WorkspaceID, r store.Watch
 	}
 	switch changed {
 	case "watch.paused":
-		s.notify(ctx, wsp, row, changed, core.PausePolicy)
+		s.notify(ctx, wsp, row, changed, reason)
 		return 1, nil
 	case "watch.resumed":
 		s.takeUp(ctx, wsp)
 		s.notify(ctx, wsp, row, changed, "")
 		s.syncSources(ctx, wsp)
+	case "source":
+		s.takeUp(ctx, wsp)
+		s.syncSources(ctx, wsp)
 	}
 	return 0, nil
+}
+
+// toUse gives the active watch row a source for the use of its owner p, if its source is for the other (05 The use of a caller),
+// and reports whether it did. The source itself changes where it can, and polls on from where it is. One that also feeds a watch
+// of the other use stays, and this watch gets one of its own, which begins now. Without a rule of the service about agents, without
+// room or while the broker can't be told, it stays; but a source that an agent's watch reads by counts as an agent's.
+func (s *Watches) toUse(ctx context.Context, q *store.Queries, p core.Principal, pl plan, row store.Watch) (bool, error) {
+	without := p.Use() == core.UseWithoutAgent
+	if without && !pl.ownUse {
+		return false, nil
+	}
+	pl.strict = true
+	rows, err := q.SourceGet(ctx, row.WorkspaceID, row.SourceID)
+	if err != nil || len(rows) == 0 || rows[0].WithoutAgent == without {
+		return false, err
+	}
+	// The subscription is locked before the source, as everywhere.
+	if _, err := q.SubGetForUpdate(ctx, row.WorkspaceID, row.SubscriptionID); err != nil {
+		return false, err
+	}
+	if err := q.SourceLockConnection(ctx, row.WorkspaceID, row.ConnectionID); err != nil {
+		return false, err
+	}
+	now, to := s.cfg.Clock.Now(), row.SourceID
+	n, err := q.SourceSetUse(ctx, without, now, row.WorkspaceID, row.SourceID)
+	if err == nil && n == 0 && !pl.ownUse {
+		n, err = q.SourceForAgents(ctx, now, row.WorkspaceID, row.SourceID)
+	}
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		src, err := s.source(ctx, q, p, pl, core.WatchID(row.ID))
+		if err != nil {
+			return false, err
+		}
+		to = string(src.ID)
+		if err := q.WatchSetSource(ctx, to, now, row.WorkspaceID, row.ID); err != nil {
+			return false, err
+		}
+		if err := q.EventsToNewSource(ctx, to, row.WorkspaceID, row.SubscriptionID, row.SourceID); err != nil {
+			return false, err
+		}
+		if err := s.cfg.Sources.Release(ctx, q, p.Workspace, core.SourceID(row.SourceID)); err != nil {
+			return false, err
+		}
+	}
+	return true, s.audit(ctx, q, p.Workspace, EventWatchUpdated, now, map[string]any{"watch": row.ID, "reason": "use_changed",
+		"use": string(p.Use()), "source": to, "chain": row.Chain, "client": row.Client})
 }
 
 // allowedFor evaluates a stored watch for p under hash. Errors that mean the owner can no longer see the connection
@@ -261,6 +369,7 @@ func (s *Watches) allowedFor(ctx context.Context, p core.Principal, r store.Watc
 		return false, plan{}, internalOnly(err)
 	}
 	pl := plan{con: con, kind: k, args: r.Args}
+	s.setUse(ctx, p, &pl)
 	if pl.events, pl.capS, pl.maxLatS, err = watchCap(k, r.Events, int(r.MaxLatencyS), true); err != nil {
 		return false, plan{}, nil
 	}
@@ -299,7 +408,7 @@ func internalOnly(err error) error {
 // connection (reason connection), watches whose owner's token family is revoked, gone or past its absolute end
 // (reason revoked; an idle expiry doesn't pause: a new login of the same owner reads the same queue), watches
 // whose root user is no longer an active member or whose family lost the events:watch scope (reason membership),
-// watches on a source that has been failing for SourceFailingGrace (reason source_failing), watches made or last
+// watches on a source that has been failing for SourceFailingGrace (reason source_failing, or provider_rule where that is why), watches made or last
 // resumed before the workspace's last stop (reason stopped): those get nothing already, and without the pause nobody
 // would see it; and every watch of a workspace that is being deleted (reason stopped): its connections stay active for a
 // restore, and only without a watch the broker is told to end its polls and streams. It returns how many it paused.
@@ -337,7 +446,14 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		if err != nil {
 			return err
 		}
-		var over, reset []string
+		var over, reset, failing, ruled []string
+		for _, r := range fail {
+			if r.ByRule {
+				ruled = append(ruled, r.ID)
+			} else {
+				failing = append(failing, r.ID)
+			}
+		}
 		for _, r := range rev {
 			if r.ByReset {
 				reset = append(reset, r.ID)
@@ -347,7 +463,8 @@ func (s *Watches) Enforce(ctx context.Context, wsp core.WorkspaceID) (int, error
 		}
 		// The reset first: with another reason the agent could resume what the old key had made.
 		sets = []pauseSet{{ids: reset, reason: core.PauseReset}, {ids: con, reason: core.PauseConnection}, {ids: closed, reason: core.PauseStopped, closed: true},
-			{ids: over, reason: core.PauseRevoked}, {ids: mem, reason: core.PauseMembership}, {ids: fail, reason: core.PauseSourceFailing}}
+			{ids: over, reason: core.PauseRevoked}, {ids: mem, reason: core.PauseMembership}, {ids: failing, reason: core.PauseSourceFailing},
+			{ids: ruled, reason: core.PauseProviderRule}}
 		if merr == nil {
 			old, err := q.WatchesFromBeforeAStop(ctx, string(wsp), now.Stops)
 			if err != nil {
@@ -410,6 +527,27 @@ func (s *Watches) pauseAll(ctx context.Context, wsp core.WorkspaceID, ids []stri
 		s.syncSources(ctx, wsp)
 	}
 	return n, errors.Join(errs...)
+}
+
+// pauseAgentsOn pauses the agents' watches on a source because of the service's rule.
+func (s *Watches) pauseAgentsOn(ctx context.Context, wsp core.WorkspaceID, source string) (int, error) {
+	agents := func(r store.Watch) bool {
+		p, err := ownerOfRow(r.Principal)
+		return r.SourceID == source && (err != nil || p.Use() != core.UseWithoutAgent)
+	}
+	var ids []string
+	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		rows, err := q.WatchesOfSource(ctx, string(wsp), source)
+		for _, r := range rows {
+			if agents(r) {
+				ids = append(ids, r.ID)
+			}
+		}
+		return err
+	}); err != nil {
+		return 0, err
+	}
+	return s.pauseAll(ctx, wsp, ids, core.PauseProviderRule, false, agents)
 }
 
 // pauseOf pauses the watches of an owner whose access isn't there any more.
@@ -481,8 +619,7 @@ func (s *Watches) handOver(ctx context.Context, wsp core.WorkspaceID) error {
 		if p == nil {
 			continue
 		}
-		var was core.Principal
-		if err := json.Unmarshal(r.Principal, &was); err != nil || ownerOf(was) != ownerOf(*p) {
+		if was, err := ownerOfRow(r.Principal); err != nil || ownerOf(was) != ownerOf(*p) {
 			continue // Enforce pauses it
 		}
 		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
@@ -511,7 +648,7 @@ func unanswered(err error) error {
 	return internalOnly(err)
 }
 
-// followAccesses gives each watch the rights that its access has now, instead of those with which it was made, and pauses those
+// followAccesses gives each watch the rights and the use that its access has now, instead of those with which it was made, and pauses those
 // of an access that isn't there any more, whatever ended it. One that has just ended by the clock is left for the round
 // after it is recorded, which can hand its watches over; and Enforce finds a person who isn't active.
 func (s *Watches) followAccesses(ctx context.Context, wsp core.WorkspaceID) error {
@@ -524,8 +661,8 @@ func (s *Watches) followAccesses(ctx context.Context, wsp core.WorkspaceID) erro
 	}
 	var errs []error
 	for _, o := range owners {
-		var was core.Principal
-		if err := json.Unmarshal(o, &was); err != nil {
+		was, err := ownerOfRow(o)
+		if err != nil {
 			continue // its evaluation pauses it
 		}
 		now, err := s.cfg.Standing(ctx, wsp, was.Family)
@@ -539,6 +676,7 @@ func (s *Watches) followAccesses(ctx context.Context, wsp core.WorkspaceID) erro
 		}
 		next := was
 		next.Level, next.Roles, next.Scopes, next.Constraints = now.Level, now.Roles, now.Scopes, now.Constraints
+		next.WithoutAgent = now.WithoutAgent
 		if bytes.Equal(snapshot(next), snapshot(was)) {
 			continue
 		}

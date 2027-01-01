@@ -175,9 +175,11 @@ func (q *Queries) SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGro
 }
 
 const sourceByKey = `-- name: SourceByKey :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by, without_agent FROM sources
 WHERE workspace_id = $1 AND connection_id = $2 AND kind = $3 AND args_hash = $4
-  AND root_principal_id = $5 AND consumer = $6 AND status <> 'removed'
+  AND root_principal_id = $5 AND consumer = $6 AND ($7::boolean OR without_agent = $8)
+  AND status <> 'removed'
+ORDER BY without_agent LIMIT 1
 FOR UPDATE
 `
 
@@ -188,9 +190,12 @@ type SourceByKeyParams struct {
 	ArgsHash        []byte
 	RootPrincipalID string
 	Consumer        string
+	AnyUse          bool
+	WithoutAgent    bool
 }
 
-// The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
+// The live source of a key, locked: watches of one root, consumer and use with equal canonical arguments share it. With @any_use the
+// use doesn't count, and an agent's comes first.
 func (q *Queries) SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Source, error) {
 	rows, err := q.db.Query(ctx, sourceByKey,
 		arg.WorkspaceID,
@@ -199,6 +204,8 @@ func (q *Queries) SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Sou
 		arg.ArgsHash,
 		arg.RootPrincipalID,
 		arg.Consumer,
+		arg.AnyUse,
+		arg.WithoutAgent,
 	)
 	if err != nil {
 		return nil, err
@@ -236,6 +243,7 @@ func (q *Queries) SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Sou
 			&i.Consumer,
 			&i.CoveringSince,
 			&i.CoveringBy,
+			&i.WithoutAgent,
 		); err != nil {
 			return nil, err
 		}
@@ -258,8 +266,26 @@ func (q *Queries) SourceCountConnection(ctx context.Context, workspaceID string,
 	return count, err
 }
 
+const sourceForAgents = `-- name: SourceForAgents :execrows
+UPDATE sources s SET without_agent = false, sync = 'propose', updated_at = $1
+WHERE s.workspace_id = $2 AND s.id = $3 AND s.status <> 'removed' AND s.without_agent
+  AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.workspace_id = s.workspace_id AND o.connection_id = s.connection_id AND o.kind = s.kind
+                  AND o.args_hash = s.args_hash AND o.root_principal_id = s.root_principal_id AND o.consumer = s.consumer
+                  AND o.id <> s.id AND o.status <> 'removed')
+`
+
+// Makes a source count as an agent's whatever its other watches are, because an agent's watch reads by it. Not if the key has
+// another live source: that one is an agent's.
+func (q *Queries) SourceForAgents(ctx context.Context, now time.Time, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, sourceForAgents, now, workspaceID, iD)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sourceGet = `-- name: SourceGet :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by, without_agent FROM sources WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error) {
@@ -300,6 +326,7 @@ func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) 
 			&i.Consumer,
 			&i.CoveringSince,
 			&i.CoveringBy,
+			&i.WithoutAgent,
 		); err != nil {
 			return nil, err
 		}
@@ -312,7 +339,7 @@ func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) 
 }
 
 const sourceGetForUpdate = `-- name: SourceGetForUpdate :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by, without_agent FROM sources WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Source, error) {
@@ -353,6 +380,7 @@ func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD
 			&i.Consumer,
 			&i.CoveringSince,
 			&i.CoveringBy,
+			&i.WithoutAgent,
 		); err != nil {
 			return nil, err
 		}
@@ -366,9 +394,9 @@ func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD
 
 const sourceInsert = `-- name: SourceInsert :exec
 INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp,
-                     status, rate_group, requests_per_poll, consumer, sync, created_at, updated_at)
+                     status, rate_group, requests_per_poll, consumer, without_agent, sync, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-        'pending', $12, $13, $14, 'propose', $15, $15)
+        'pending', $12, $13, $14, $15, 'propose', $16, $16)
 `
 
 type SourceInsertParams struct {
@@ -386,6 +414,7 @@ type SourceInsertParams struct {
 	RateGroup       string
 	RequestsPerPoll int32
 	Consumer        string
+	WithoutAgent    bool
 	Now             time.Time
 }
 
@@ -405,6 +434,7 @@ func (q *Queries) SourceInsert(ctx context.Context, arg SourceInsertParams) erro
 		arg.RateGroup,
 		arg.RequestsPerPoll,
 		arg.Consumer,
+		arg.WithoutAgent,
 		arg.Now,
 	)
 	return err
@@ -593,6 +623,33 @@ func (q *Queries) SourceSetState(ctx context.Context, arg SourceSetStateParams) 
 	return err
 }
 
+const sourceSetUse = `-- name: SourceSetUse :execrows
+UPDATE sources s SET without_agent = $1, sync = 'propose', updated_at = $2,
+                     failing_since = CASE WHEN s.status = 'failing' THEN $2::timestamptz END
+WHERE s.workspace_id = $3 AND s.id = $4 AND s.status <> 'removed'
+  AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
+                  AND coalesce((w.principal->>'without_agent')::boolean, false) <> $1)
+  AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.workspace_id = s.workspace_id AND o.connection_id = s.connection_id AND o.kind = s.kind
+                  AND o.args_hash = s.args_hash AND o.root_principal_id = s.root_principal_id AND o.consumer = s.consumer
+                  AND o.id <> s.id AND o.status <> 'removed')
+`
+
+// Gives a source the other use where it is, so its poll goes on from its cursor: only if all its active watches have that use by
+// now and no other live source has the key. What kept it from the other use says nothing about this one: how long it has been failing
+// counts anew.
+func (q *Queries) SourceSetUse(ctx context.Context, withoutAgent bool, now time.Time, workspaceID string, iD string) (int64, error) {
+	result, err := q.db.Exec(ctx, sourceSetUse,
+		withoutAgent,
+		now,
+		workspaceID,
+		iD,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sourceSynced = `-- name: SourceSynced :exec
 UPDATE sources SET sync = 'none', broker_id = $1, exp = $2, status = $3,
                    state_reason = CASE WHEN state_reason = 'broker_outdated' THEN '' ELSE state_reason END,
@@ -633,16 +690,19 @@ func (q *Queries) SourceSynced(ctx context.Context, arg SourceSyncedParams) erro
 	return err
 }
 
-const sourceUnnamedAtBroker = `-- name: SourceUnnamedAtBroker :one
+const sourceTakenAtBroker = `-- name: SourceTakenAtBroker :one
 SELECT EXISTS (SELECT 1 FROM sources o JOIN sources s ON s.workspace_id = o.workspace_id AND s.connection_id = o.connection_id
     AND s.kind = o.kind AND s.args_hash = o.args_hash AND s.root_principal_id = o.root_principal_id
-  WHERE s.workspace_id = $1 AND s.id = $2 AND o.id <> s.id AND o.consumer <> '' AND o.sync <> 'none'
+  WHERE s.workspace_id = $1 AND s.id = $2 AND o.id <> s.id AND o.sync <> 'none'
+    AND (s.consumer = '' AND o.consumer <> ''
+         OR o.consumer = s.consumer AND o.without_agent <> s.without_agent AND s.broker_id IS NULL)
     AND o.broker_id = $3 AND o.exp > $4::timestamptz)
 `
 
-// Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
-func (q *Queries) SourceUnnamedAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error) {
-	row := q.db.QueryRow(ctx, sourceUnnamedAtBroker,
+// Whether the broker still has another source under the key of this one (@id), because it wasn't told of the change yet: an app's
+// without its name, or, for one that is new to it, one that has got the other use since.
+func (q *Queries) SourceTakenAtBroker(ctx context.Context, workspaceID string, iD string, brokerID *string, now time.Time) (bool, error) {
+	row := q.db.QueryRow(ctx, sourceTakenAtBroker,
 		workspaceID,
 		iD,
 		brokerID,
@@ -685,8 +745,8 @@ func (q *Queries) SourcesRetryFailing(ctx context.Context, now time.Time, worksp
 }
 
 const sourcesToRenew = `-- name: SourcesToRenew :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources s
-WHERE s.workspace_id = $1 AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '')
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by, without_agent FROM sources s
+WHERE s.workspace_id = $1 AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '' OR s.without_agent)
   AND s.broker_id IS NOT NULL
   AND ($2::text = '' OR s.broker_id = $2::text) AND s.exp <= $3::timestamptz
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
@@ -695,7 +755,7 @@ ORDER BY s.id LIMIT 5000
 `
 
 // Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
-// app's may still wait to be proposed with its name, until its broker is updated.
+// app's may still wait to be proposed with its name, until its broker is updated, and so may one with its use.
 func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error) {
 	rows, err := q.db.Query(ctx, sourcesToRenew,
 		workspaceID,
@@ -739,6 +799,7 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 			&i.Consumer,
 			&i.CoveringSince,
 			&i.CoveringBy,
+			&i.WithoutAgent,
 		); err != nil {
 			return nil, err
 		}
@@ -751,7 +812,7 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 }
 
 const sourcesToSync = `-- name: SourcesToSync :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync = 'propose'
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by, without_agent FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync = 'propose'
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = $3))
   AND s.id <> ALL(coalesce($4::text[], '{}'))
@@ -812,6 +873,7 @@ func (q *Queries) SourcesToSync(ctx context.Context, arg SourcesToSyncParams) ([
 			&i.Consumer,
 			&i.CoveringSince,
 			&i.CoveringBy,
+			&i.WithoutAgent,
 		); err != nil {
 			return nil, err
 		}
@@ -1511,12 +1573,15 @@ func (q *Queries) WatchLockWorkspace(ctx context.Context, workspaceID string) er
 }
 
 const watchOwnerChanged = `-- name: WatchOwnerChanged :exec
-UPDATE watches w SET principal = $1, policy_version = NULL, updated_at = $2
-WHERE w.workspace_id = $3 AND w.principal = $4::jsonb AND (w.status = 'active' OR w.paused_reason = 'policy')
+UPDATE watches w SET principal = $1, policy_version = NULL, updated_at = $2,
+                     paused_reason = CASE WHEN w.paused_reason = 'provider_rule' AND coalesce(($1::jsonb->>'without_agent')::boolean, false)
+                                          THEN 'no_room' ELSE w.paused_reason END
+WHERE w.workspace_id = $3 AND w.principal = $4::jsonb AND (w.status = 'active' OR w.paused_reason IN ('policy', 'provider_rule', 'no_room'))
   AND NOT kelso_watch_before_reset(w)
 `
 
-// What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset.
+// What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset. One that a
+// service's rule about agents had paused waits only for room, once no agent is behind it.
 func (q *Queries) WatchOwnerChanged(ctx context.Context, principal json.RawMessage, now time.Time, workspaceID string, was json.RawMessage) error {
 	_, err := q.db.Exec(ctx, watchOwnerChanged,
 		principal,
@@ -1529,10 +1594,10 @@ func (q *Queries) WatchOwnerChanged(ctx context.Context, principal json.RawMessa
 
 const watchOwners = `-- name: WatchOwners :many
 SELECT DISTINCT principal FROM watches
-WHERE workspace_id = $1 AND (status = 'active' OR paused_reason = 'policy') AND coalesce(principal->>'family', '') <> ''
+WHERE workspace_id = $1 AND (status = 'active' OR paused_reason IN ('policy', 'provider_rule', 'no_room')) AND coalesce(principal->>'family', '') <> ''
 `
 
-// The owners, each once, whose watches are active or paused by policy.
+// The owners, each once, whose watches are active or paused by policy, by a service's rule about agents or for lack of room.
 func (q *Queries) WatchOwners(ctx context.Context, workspaceID string) ([]json.RawMessage, error) {
 	rows, err := q.db.Query(ctx, watchOwners, workspaceID)
 	if err != nil {
@@ -1610,6 +1675,21 @@ func (q *Queries) WatchSetEvaluated(ctx context.Context, arg WatchSetEvaluatedPa
 		arg.Now,
 		arg.WorkspaceID,
 		arg.ID,
+	)
+	return err
+}
+
+const watchSetSource = `-- name: WatchSetSource :exec
+UPDATE watches SET source_id = $1, active_since = NULL, updated_at = $2 WHERE workspace_id = $3 AND id = $4
+`
+
+// Gives a watch another source. It gets what that one finds from a later time on, which WatchesTakeUp sets.
+func (q *Queries) WatchSetSource(ctx context.Context, sourceID string, now time.Time, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, watchSetSource,
+		sourceID,
+		now,
+		workspaceID,
+		iD,
 	)
 	return err
 }
@@ -1845,10 +1925,16 @@ func (q *Queries) WatchesDeleteForSubscription(ctx context.Context, workspaceID 
 }
 
 const watchesForReevaluation = `-- name: WatchesForReevaluation :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches
-WHERE workspace_id = $1 AND id > $2 AND (status = 'active' OR $3::boolean AND paused_reason = 'policy' AND managed_epoch = $4)
-  AND policy_version IS DISTINCT FROM $5::bytea
-ORDER BY id LIMIT $6
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches w
+WHERE w.workspace_id = $1 AND w.id > $2
+  AND (w.status = 'active' OR $3::boolean AND w.paused_reason IN ('policy', 'no_room') AND w.managed_epoch = $4)
+  AND (w.paused_reason = 'no_room' OR w.policy_version IS DISTINCT FROM $5::bytea
+       OR w.status = 'active' AND cardinality($6::text[]) > 0
+          AND EXISTS (SELECT 1 FROM sources s JOIN connections c ON c.workspace_id = s.workspace_id AND c.id = s.connection_id
+                      WHERE s.workspace_id = w.workspace_id AND s.id = w.source_id
+                        AND s.without_agent <> coalesce((w.principal->>'without_agent')::boolean, false)
+                        AND c.connector || '@' || c.connector_major = ANY($6::text[])))
+ORDER BY w.id LIMIT $7
 `
 
 type WatchesForReevaluationParams struct {
@@ -1857,11 +1943,14 @@ type WatchesForReevaluationParams struct {
 	Resume      bool
 	Epoch       int64
 	Hash        []byte
+	Ruled       []string
 	Lim         int32
 }
 
 // Active watches and, with @resume, those paused by policy since the last stop (@epoch) that were last evaluated under another policy version than @hash
-// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
+// (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left. Also the active ones
+// that read by a source for the other use, of the connectors (id@major) whose service has a rule about agents (@ruled), and, with
+// @resume, those that wait for room, every time.
 func (q *Queries) WatchesForReevaluation(ctx context.Context, arg WatchesForReevaluationParams) ([]Watch, error) {
 	rows, err := q.db.Query(ctx, watchesForReevaluation,
 		arg.WorkspaceID,
@@ -1869,6 +1958,7 @@ func (q *Queries) WatchesForReevaluation(ctx context.Context, arg WatchesForReev
 		arg.Resume,
 		arg.Epoch,
 		arg.Hash,
+		arg.Ruled,
 		arg.Lim,
 	)
 	if err != nil {
@@ -2187,25 +2277,32 @@ func (q *Queries) WatchesOfSource(ctx context.Context, workspaceID string, sourc
 }
 
 const watchesOnFailingSources = `-- name: WatchesOnFailingSources :many
-SELECT w.id FROM watches w JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
+SELECT w.id, s.state_reason = 'provider_rule' AS by_rule FROM watches w JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
 WHERE w.workspace_id = $1 AND w.status = 'active' AND s.status = 'failing' AND s.failing_since < $2::timestamptz
+  AND NOT (s.state_reason = 'provider_rule' AND NOT s.without_agent AND coalesce((w.principal->>'without_agent')::boolean, false))
 ORDER BY w.id LIMIT 5000
 `
 
-// Active watches whose source has been failing since before @before (the grace period).
-func (q *Queries) WatchesOnFailingSources(ctx context.Context, workspaceID string, before time.Time) ([]string, error) {
+type WatchesOnFailingSourcesRow struct {
+	ID     string
+	ByRule bool
+}
+
+// Active watches whose source has been failing since before @before (the grace period), and whether a service's rule about agents is
+// why. One without an agent that still shares an agent's source doesn't count then: it goes on once it gets its own.
+func (q *Queries) WatchesOnFailingSources(ctx context.Context, workspaceID string, before time.Time) ([]WatchesOnFailingSourcesRow, error) {
 	rows, err := q.db.Query(ctx, watchesOnFailingSources, workspaceID, before)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []WatchesOnFailingSourcesRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i WatchesOnFailingSourcesRow
+		if err := rows.Scan(&i.ID, &i.ByRule); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -84,6 +84,8 @@ const en = {
       ceiling_denied: "the connection's ceiling refuses its polls",
       use_not_permitted: "the connection's account may not be used for it",
       provider_rule: "the service's own rule doesn't let AI agents read this way",
+      broker_outdated: "the connection's broker has to be updated first",
+      no_own_source: "the connection has no room for a source apart from those of AI agents",
     } as Record<string, string>,
     paused: {
       user: "paused by its owner",
@@ -95,6 +97,8 @@ const en = {
       consent: "its app needs consent again",
       stopped: "paused by a stop until it is resumed",
       reset: "paused since its agent got a new key",
+      provider_rule: "paused because the service's own rule doesn't let AI agents read this way",
+      no_room: "paused until its connection has room for it",
     } as Record<NonNullable<Watch["paused_reason"]>, string>,
   },
   changes: {

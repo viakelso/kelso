@@ -580,6 +580,9 @@ server (called as such, or [by an operation](31-rules-and-reach.md#operations-th
 - **The broker decides by itself**, by its own manifest and clock ([06](06-broker-protocol-and-grants.md#the-use-and-a-providers-rule)).
   It takes the gateway's word for the use.
 - **The log says both:** `use` in the entry of each call, and `way` once something was sent ([12](12-audit-log.md#entry-shape)).
+- **A watch polls the API**, so an agent's can't be created or resumed any more: the refusal names the rule, its provider and what the
+  person can do. One from before stays, gets nothing more, and its source says `provider_rule`. For whose use a watch is, is in
+  [23 Source records](23-events-and-watches.md#source-records).
 - **The only way round is what is true of the caller:** its person or an admin states that no AI agent or model is behind it.
 
 The rule covers what kelso sends for a caller. What an app does with data it has received, kelso can't follow.
@@ -587,8 +590,8 @@ The rule covers what kelso sends for a caller. What an app does with data it has
 Lint (`provider_rule`): `use` is `agent` and `way` is `tool`, the connector has an MCP server, there is one rule for a use, `from` is a
 time as in RFC 3339, `provider` a short plain name and `url` an https address of at most 100 characters.
 
-**Not built yet:** no connector has such a rule. Watches and kept content don't know the use of those who asked for them, so their
-reads count as an agent's and end once a rule holds; a watch then says `provider_rule`. `abilities` and the pages don't show beforehand what a rule takes away.
+**Not built yet:** no connector has such a rule. What kelso keeps of a service's content (queued events,
+files, kept answers) doesn't say by which way it came, so a rule doesn't cover it. `abilities` and the pages don't show beforehand what a rule takes away.
 
 ## A daily limit
 

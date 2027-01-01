@@ -250,15 +250,17 @@ func (s *Sources) Ensure(ctx context.Context, q *store.Queries, wsp core.Workspa
 	}
 	h := sha256.Sum256(r.Args)
 	now := s.cfg.Clock.Now()
-	rows, err := q.SourceByKey(ctx, store.SourceByKeyParams{WorkspaceID: string(wsp), ConnectionID: string(r.Connection),
-		Kind: r.Kind, ArgsHash: h[:], RootPrincipalID: string(r.Root), Consumer: string(r.Consumer)})
+	agents := !r.WithoutAgent
+	r.WithoutAgent = r.WithoutAgent && !r.Shared
+	rows, err := q.SourceByKey(ctx, store.SourceByKeyParams{WorkspaceID: string(wsp), ConnectionID: string(r.Connection), AnyUse: r.Shared,
+		Kind: r.Kind, ArgsHash: h[:], RootPrincipalID: string(r.Root), Consumer: string(r.Consumer), WithoutAgent: r.WithoutAgent})
 	if err != nil {
 		return core.Source{}, err
 	}
 	if len(rows) > 0 {
 		row := rows[0]
 		if r.CapS < int(row.CapS) {
-			if err := s.admit(ctx, q, wsp, r.Connection, k, row.ID, r.CapS); err != nil {
+			if err := s.admit(ctx, q, wsp, r.Connection, k, r.CapS, row.ID, string(r.Leaves)); err != nil {
 				return core.Source{}, err
 			}
 			if err := q.SourceSetCadence(ctx, store.SourceSetCadenceParams{CapS: int32(r.CapS), MinS: int32(minS), //nolint:gosec // bounded by cadence
@@ -266,6 +268,13 @@ func (s *Sources) Ensure(ctx context.Context, q *store.Queries, wsp core.Workspa
 				return core.Source{}, err
 			}
 			row.CapS, row.MinS, row.MaxS = int32(r.CapS), int32(minS), int32(maxS) //nolint:gosec // bounded by cadence
+		}
+		if agents && row.WithoutAgent {
+			// The broker goes by what the source says, also on the day a rule begins and the gateway is down.
+			if _, err := q.SourceForAgents(ctx, now, string(wsp), row.ID); err != nil {
+				return core.Source{}, err
+			}
+			row.WithoutAgent = false
 		}
 		return sourceOf(row), nil
 	}
@@ -276,17 +285,17 @@ func (s *Sources) Ensure(ctx context.Context, q *store.Queries, wsp core.Workspa
 	if n >= int64(s.cfg.PerConnection) {
 		return core.Source{}, kelso.New(problem.LimitExceeded, problem.LimitSources)
 	}
-	if err := s.admit(ctx, q, wsp, r.Connection, k, "", r.CapS); err != nil {
+	if err := s.admit(ctx, q, wsp, r.Connection, k, r.CapS); err != nil {
 		return core.Source{}, err
 	}
 	group, _, _ := k.RateGroup()
 	row := store.Source{WorkspaceID: string(wsp), ID: ids.New(ids.PrefixSource), ConnectionID: string(r.Connection),
-		Kind: r.Kind, Args: r.Args, ArgsHash: h[:], RootPrincipalID: string(r.Root), Consumer: string(r.Consumer), CapS: int32(r.CapS), //nolint:gosec // bounded by cadence
+		Kind: r.Kind, Args: r.Args, ArgsHash: h[:], RootPrincipalID: string(r.Root), Consumer: string(r.Consumer), WithoutAgent: r.WithoutAgent, CapS: int32(r.CapS), //nolint:gosec // bounded by cadence
 		MinS: int32(minS), MaxS: int32(maxS), Exp: now.Add(SourceLifetime), Status: string(core.SourcePending), //nolint:gosec // bounded by cadence
 		RateGroup: group, RequestsPerPoll: int32(k.RequestsPerPoll())} //nolint:gosec // at most 64 (manifest lint)
 	if err := q.SourceInsert(ctx, store.SourceInsertParams{WorkspaceID: row.WorkspaceID, ID: row.ID,
 		ConnectionID: row.ConnectionID, Kind: row.Kind, Args: row.Args, ArgsHash: row.ArgsHash,
-		RootPrincipalID: row.RootPrincipalID, Consumer: row.Consumer, CapS: row.CapS, MinS: row.MinS, MaxS: row.MaxS, Exp: row.Exp,
+		RootPrincipalID: row.RootPrincipalID, Consumer: row.Consumer, WithoutAgent: row.WithoutAgent, CapS: row.CapS, MinS: row.MinS, MaxS: row.MaxS, Exp: row.Exp,
 		RateGroup: row.RateGroup, RequestsPerPoll: row.RequestsPerPoll, Now: now}); err != nil {
 		return core.Source{}, err
 	}
@@ -318,8 +327,8 @@ func ceilingRate(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, co
 
 // admit checks the rate groups' poll budgets (23 Cadence, budgets and backoff): Σ latency.SourcePollRate
 // (requests_per_poll every min(cap_s − 5 − 0.5 × requests_per_poll, max_s): the interval the broker really polls an
-// idle source at) over the budget's live sources, with this source at capS (replacing its own share when it
-// exists), must stay within the group's poll share of its rate. A kind whose fan-out's recency request has a rate
+// idle source at) over the budget's live sources, with this source at capS and without those in not (its own
+// share as it is, and a source that its last watch leaves for it), must stay within the group's poll share of its rate. A kind whose fan-out's recency request has a rate
 // group of its own (manifest.FirstRateGroup: Slack's DM poll's search.messages) draws on two groups, one request a
 // poll from that one and the rest from its own (manifest.GroupPollRate): both must fit, and each group counts every
 // source that draws on it, of any kind (a DM source's search beside the mention sources). The budget is the
@@ -328,7 +337,7 @@ func ceilingRate(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, co
 // or poll_budget_shared and the tightest cap at which the source would fit (FitCapS), if one does. A manifest
 // without a rate group for the kind admits by the source count alone. A group without a published rate
 // (manifest.RateGroup.CeilingRate: the mail connector's) counts at the connection's ceiling rate, as its broker runs it.
-func (s *Sources) admit(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, k *Kind, self string, capS int) error {
+func (s *Sources) admit(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, con core.ConnectionID, k *Kind, capS int, not ...string) error {
 	rate, err := ceilingRate(ctx, q, wsp, con)
 	if err != nil {
 		return err
@@ -356,7 +365,7 @@ func (s *Sources) admit(ctx context.Context, q *store.Queries, wsp core.Workspac
 			return err
 		}
 		for _, r := range rows {
-			if r.ID == self || r.CapS <= 0 {
+			if slices.Contains(not, r.ID) || r.CapS <= 0 {
 				continue
 			}
 			others[i] += k.rowRate(r, g.Name)
@@ -482,7 +491,7 @@ func record(r store.Source, exp time.Time, remove bool) brokerlocal.SourceRecord
 	}
 	return brokerlocal.SourceRecord{V: brokerlocal.Version, ID: r.ID, Con: r.ConnectionID, Kind: r.Kind, Args: r.Args,
 		Cadence: brokerlocal.Cadence{MinS: uint32(r.MinS), MaxS: uint32(r.MaxS)}, CapS: uint32(r.CapS), //nolint:gosec // checked by the table
-		Root: r.RootPrincipalID, Consumer: r.Consumer, Exp: uint64(exp.Unix())} //nolint:gosec // a time after 1970
+		Root: r.RootPrincipalID, Consumer: r.Consumer, WithoutAgent: r.WithoutAgent, Exp: uint64(exp.Unix())} //nolint:gosec // a time after 1970
 }
 
 // Sync tells the brokers about every source still marked: a SOURCE proposal of the record (exp now + 24 h) to the
@@ -538,23 +547,40 @@ func (s *Sources) syncRow(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r
 	return ok && err == nil
 }
 
-// held says whether r has to wait before brk is told of it. A broker that doesn't know consumers would refuse an app's
-// source, or poll it as the workspace's: it waits for the broker's update. The people's own waits while brk has an app's
-// from before without its name, which it would take for the same one and refuse.
-func (s *Sources) held(ctx context.Context, t Tunnel, wsp core.WorkspaceID, brk core.BrokerID, r store.Source) (bool, error) {
-	old := t.ConsumerProtocol(wsp, brk) < grant.ConsumerProtocol
-	if r.Consumer != "" && !old {
-		return false, nil
+// TellsUse implements core.SourceManager.
+func (s *Sources) TellsUse(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) (tells, reachable bool) {
+	t := s.tun()
+	if t == nil {
+		return false, false
 	}
-	hold, now, b := true, s.cfg.Clock.Now(), string(brk)
+	brk, err := t.Pick(ctx, wsp, con)
+	if err != nil {
+		return false, false
+	}
+	return t.ConsumerProtocol(wsp, brk) >= grant.SourceUseProtocol, true
+}
+
+// held says whether r has to wait before brk is told of it. A broker that doesn't know consumers, or a source's use, would
+// refuse one that says it: it waits for the broker's update. Another waits while brk has one that it would take for the same and
+// refuse this: an app's from before without its name, or one that has got the other use since.
+func (s *Sources) held(ctx context.Context, t Tunnel, wsp core.WorkspaceID, brk core.BrokerID, r store.Source) (bool, error) {
+	knows, needs := t.ConsumerProtocol(wsp, brk), uint32(0)
+	switch {
+	case r.WithoutAgent:
+		needs = grant.SourceUseProtocol
+	case r.Consumer != "":
+		needs = grant.ConsumerProtocol
+	}
+	old := knows < grant.SourceUseProtocol
+	hold, now, b := knows < needs, s.cfg.Clock.Now(), string(brk)
 	err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-		if r.Consumer == "" {
-			if hold, err = q.SourceUnnamedAtBroker(ctx, string(wsp), r.ID, &b, now); err != nil {
+		if !hold {
+			if hold, err = q.SourceTakenAtBroker(ctx, string(wsp), r.ID, &b, now); err != nil {
 				return err
 			}
 		}
 		if !hold || !old {
-			return nil // an updated broker is told the app's name first; the next Sync tries again
+			return nil // an updated broker is told of the other one first; the next Sync tries again
 		}
 		return q.SourceAwaits(ctx, now, string(wsp), r.ID, r.UpdatedAt)
 	})

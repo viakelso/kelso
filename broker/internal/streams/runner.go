@@ -725,6 +725,15 @@ func (r *runner) consumers() []string {
 	return out
 }
 
+// use says what the stream's requests are for: an agent's only if every source is. What is for the others is dropped (permit).
+func (r *runner) use() grant.Grant {
+	use := grant.UseAgent
+	if slices.ContainsFunc(r.sources(), func(s source) bool { return s.rec.WithoutAgent }) {
+		use = grant.UseWithoutAgent
+	}
+	return grant.Grant{Act: grant.Action{Use: use}}
+}
+
 // permit is Host.permit for a source on this stream.
 func (r *runner) permit(ctx context.Context, s source) error {
 	conn, m, err := r.connection()
@@ -754,6 +763,9 @@ func (r *runner) notPermitted(err error) bool {
 	return true
 }
 
+// errSourceGone: the source was removed, and what the stream brought for it is no one's.
+var errSourceGone = errors.New("streams: the source is gone")
+
 // nothing is the ticket of a batch that was dropped: nobody has to wait for it.
 type nothing struct{}
 
@@ -765,8 +777,14 @@ func (nothing) Committed() <-chan struct{} { return closed }
 
 // emit hands one source's pages to the emitter as a streamed batch with its receipt, waiting, as long as ctx
 // lets it, for room in the source's unacked window. On failure the source's next batch reports a gap. A batch for a consumer
-// that may not use the connection is dropped, which is no failure: the stream goes on for the others.
+// that may not use the connection is dropped, which is no failure: the stream goes on for the others. Whom and what the source is
+// for is read anew for each batch, because a queue lives as long as its source.
 func (r *runner) emit(ctx context.Context, s source, acct string, status int, pages [][]byte, t0 time.Time) (watch.Ticket, error) {
+	rec, ok := r.h.present(s.rec.ID)
+	if !ok {
+		return nil, errSourceGone
+	}
+	s.rec = rec
 	if err := r.h.may(ctx, r, s); err != nil {
 		if !refusesSource(state.Code(err)) {
 			r.markGap(s.rec.ID)
@@ -880,7 +898,7 @@ func (r *runner) drain(s source, l liveSource) {
 			continue // an earlier batch reported the gap this one was queued for
 		}
 		if _, err := r.emit(l.ctx, s, d.acct, d.status, d.pages, d.t0); err != nil && l.ctx.Err() == nil &&
-			!errors.Is(err, watch.ErrEmitterClosed) {
+			!errors.Is(err, watch.ErrEmitterClosed) && !errors.Is(err, errSourceGone) {
 			r.h.c.Log.Warn("streams: message not emitted; the source's next batch reports a gap", "source", s.rec.ID)
 		}
 		if len(l.queue) == 0 && r.hasGap(s.rec.ID) && l.ctx.Err() == nil {

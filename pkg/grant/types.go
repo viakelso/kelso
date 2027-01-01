@@ -135,6 +135,9 @@ const (
 // UseProtocol is the Hello.consumer_protocol of a broker that takes Action.Use too.
 const UseProtocol = 3
 
+// SourceUseProtocol is the Hello.consumer_protocol of a broker that takes the use of a source too (brokerlocal.SourceRecord).
+const SourceUseProtocol = 4
+
 // ConsumerProtocol is the Hello.consumer_protocol of a broker that takes Action.Consumer.
 const ConsumerProtocol = 2 // and above
 

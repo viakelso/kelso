@@ -7617,10 +7617,10 @@ export interface components {
             /** @enum {string} */
             status: "active" | "paused";
             /**
-             * @description Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
+             * @description Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it. provider_rule: the service's own rule doesn't let AI agents read this way, and the watch counts as an agent's. It goes on by itself once its person states that no agent is behind it. no_room: it had to read by another source, and the connection had no room for that. It goes on by itself once there is room.
              * @enum {string}
              */
-            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent" | "stopped" | "reset";
+            paused_reason?: "user" | "policy" | "revoked" | "connection" | "membership" | "source_failing" | "consent" | "stopped" | "reset" | "provider_rule" | "no_room";
             /** @enum {string} */
             source_status?: "active" | "degraded" | "failing" | "pending";
             /** @description The effective latency cap of the watch. */
@@ -7631,6 +7631,7 @@ export interface components {
             budget_shared_connections?: number;
             /** @description The owner principal. */
             owner: string;
+            use: components["schemas"]["Use"];
             created_at: components["schemas"]["Time"];
             /** @description The registered app (app_…) whose chain owns the watch; absent for kelso's own clients. */
             app?: string;
@@ -7641,7 +7642,7 @@ export interface components {
             };
             /** @description The latency the source meets now, as its broker last reported it; absent when unknown. */
             expected_latency_s?: number;
-            /** @description The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content. */
+            /** @description The broker's code for a degraded or failing source (retry_after, unauthorized, …), never content. Or what the watch waits for. `broker_outdated`: the connection's broker has to be updated first; the source is pending, or the watch shares an agent's although no AI agent is behind it. `no_own_source`: the service has a rule about AI agents, and the connection has no room for a source of the watch's own use, so it shares one of the other; free a place by deleting a watch or accepting a longer latency. Both end by themselves. */
             source_reason?: string;
             /** @description When the gateway last accepted a batch of the source; kept on the source row, so pruning old batches keeps it. */
             last_batch_at?: components["schemas"]["Time"];

@@ -55,6 +55,8 @@ type IntakeSource struct {
 	Broker BrokerID
 	// Consumer is whom the source is for (Principal.ActsFor).
 	Consumer string
+	// WithoutAgent: the source's reads are for a use without an AI agent (Principal.Use).
+	WithoutAgent bool
 	// Begun has the numbers of the live check when the batch came.
 	Begun Begun
 }

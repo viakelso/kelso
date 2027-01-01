@@ -170,9 +170,11 @@ type harness struct {
 	rl    *receipts.Log
 	idPub ed25519.PublicKey
 	// consumer is whom the next sources are for.
-	consumer string
-	cancel   context.CancelFunc
-	done     chan struct{}
+	consumer     string
+	withoutAgent bool // the use of the sources it proposes
+	proposed     map[string]brokerlocal.SourceRecord
+	cancel       context.CancelFunc
+	done         chan struct{}
 }
 
 func newHarness(t testing.TB) *harness {
@@ -329,7 +331,7 @@ func (h *harness) sourceAt(con, kind string, args map[string]any, root string, c
 	// max_s 30 is what a gateway on the manifests before the headroom change proposes (slack and mattermost now
 	// say 24): the broker still applies it (watch Sources.check).
 	rec := brokerlocal.SourceRecord{V: 1, ID: fmt.Sprintf("src_%026d", srcSeq), Con: con, Kind: kind, Args: b,
-		Cadence: brokerlocal.Cadence{MinS: 10, MaxS: 30}, CapS: 30, Root: root, Consumer: h.consumer,
+		Cadence: brokerlocal.Cadence{MinS: 10, MaxS: 30}, CapS: 30, Root: root, Consumer: h.consumer, WithoutAgent: h.withoutAgent,
 		Exp: uint64(h.env.Clock.Now().Unix()) + brokerlocal.MaxSourceLifetime}
 	if strings.HasPrefix(kind, "telegram.update.") { // the per-chat kind and the account-wide membership kind
 		rec.Cadence = brokerlocal.Cadence{MinS: 1, MaxS: 25}
@@ -337,6 +339,20 @@ func (h *harness) sourceAt(con, kind string, args map[string]any, root string, c
 	if capS > 0 {
 		rec.CapS, rec.Cadence = uint32(capS), cad
 	}
+	h.propose(rec)
+	return rec.ID
+}
+
+// restate makes or takes back the statement that no AI agent is behind a source, which goes on where it is.
+func (h *harness) restate(src string, withoutAgent bool) {
+	h.t.Helper()
+	rec := h.proposed[src]
+	rec.WithoutAgent = withoutAgent
+	h.propose(rec)
+}
+
+func (h *harness) propose(rec brokerlocal.SourceRecord) {
+	h.t.Helper()
 	enc, err := brokerlocal.Marshal(rec)
 	if err != nil {
 		h.t.Fatal(err)
@@ -344,11 +360,14 @@ func (h *harness) sourceAt(con, kind string, args map[string]any, root string, c
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
 	out := h.state.Apply(context.Background(), &brokerv1.ChangeProposal{ChangeId: fmt.Sprintf("chg_%x", id),
-		Kind: state.KindSource, ConnectionId: con, Object: enc})
+		Kind: state.KindSource, ConnectionId: rec.Con, Object: enc})
 	if s := out.GetStatus(); s != brokerlocal.OutcomeApplied && s != brokerlocal.OutcomeClipped {
 		h.t.Fatalf("source: %s %s", s, out.GetCode())
 	}
-	return rec.ID
+	if h.proposed == nil {
+		h.proposed = map[string]brokerlocal.SourceRecord{}
+	}
+	h.proposed[rec.ID] = rec
 }
 
 // together runs add, which stores sources, while the host's reconcile is held, so each stream takes up all of its

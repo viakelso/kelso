@@ -69,6 +69,7 @@ export function sourceState(
       if (w.source_reason === "broker_outdated") return { label: t.sourceLabel.pending, tone: "warning", detail: t.outdatedDetail };
       return { label: t.sourceLabel.pending, tone: "outline", detail: t.pendingDetail };
     default:
+      if ((w.source_reason === "broker_outdated" || w.source_reason === "no_own_source") && why) return { label: t.sourceLabel.shared, tone: "outline", detail: t.sharedDetail(why) };
       return undefined;
   }
 }
@@ -229,7 +230,7 @@ function WatchEntry({ w, names, onPause, onGoOn, onDelete, busy }: { w: Watch; n
         ) : null}
         {w.status === "paused" ? (
           <p className="text-muted-foreground" data-testid="watch-paused">
-            {t.paused(w.paused_reason ? t.pausedReasons[w.paused_reason] : t.noReason)} {mine ? t.resumeYou : reset ? t.resumePerson : w.app ? t.resumeApp : t.resumeCli}
+            {t.paused(w.paused_reason ? t.pausedReasons[w.paused_reason] : t.noReason)} {w.paused_reason === "provider_rule" ? t.resumeRule : w.paused_reason === "no_room" ? t.resumeRoom : mine ? t.resumeYou : reset ? t.resumePerson : w.app ? t.resumeApp : t.resumeCli}
           </p>
         ) : null}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
@@ -239,6 +240,8 @@ function WatchEntry({ w, names, onPause, onGoOn, onDelete, busy }: { w: Watch; n
           </dd>
           <dt className="text-muted-foreground">{f.events}</dt>
           <dd className="font-mono text-xs break-all">{w.events.join(", ") || "—"}</dd>
+          <dt className="text-muted-foreground">{f.use}</dt>
+          <dd data-testid="watch-use">{t.uses[w.use]}</dd>
           <dt className="text-muted-foreground">{f.latency}</dt>
           <dd>{latencyText(w, t)}</dd>
           <dt className="text-muted-foreground">{f.cadence}</dt>

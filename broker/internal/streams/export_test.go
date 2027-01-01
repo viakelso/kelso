@@ -1,5 +1,7 @@
 package streams
 
+import "viakelso.com/kelso/pkg/brokerlocal"
+
 // SetReconcileGate sets a function the host runs before each reconcile (nil: none), so a test can hold stored
 // sources back from the runners.
 func (h *Host) SetReconcileGate(f func()) {
@@ -47,3 +49,13 @@ func (h *Host) Kept() int {
 	}
 	return n
 }
+
+// SetListed sets what runs between the reading of the stored sources and their publication (Host.Changed).
+func (h *Host) SetListed(f func()) {
+	h.reading.Lock()
+	defer h.reading.Unlock()
+	h.listed = f
+}
+
+// Present returns a source as the host goes by it now.
+func (h *Host) Present(id string) (brokerlocal.SourceRecord, bool) { return h.present(id) }

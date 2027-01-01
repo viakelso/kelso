@@ -13,7 +13,7 @@ without the app ever holding a service credential and without the changes skippi
 | Word | Meaning |
 |---|---|
 | **Watch** | a standing request: "tell me about changes of this kind on this connection" (`gitlab.issue.changed` on project 42), made by an app or an admin, owned by a principal |
-| **Source** | what the broker actually polls: one connection, one watch kind, one canonical argument set, one chain root. Several watches of the same root with the same source share one poll |
+| **Source** | what the broker actually polls: one connection, one watch kind, one canonical argument set, one chain root and app, and one use where the service has a rule about agents. Several watches that agree in all of them share one poll |
 | **Poll spec** | the manifest's declarative description of how to poll a watch kind: request template, cursor, change detection, item ids, cadence limits ([09](09-connectors.md#watch-specs)) |
 | **Batch** | what one poll (or one stream message) returns: raw items, the new provider cursor, and a receipt |
 | **Event** | one normalised change (`issue.updated`, `message.created`), after the content pipeline, ready for subscribers |
@@ -151,7 +151,7 @@ goes ahead at once. A request past `pending_approvals_per_principal` is `too_man
 `limit`.
 
 What they protect, and why the defaults are what they are. Watches share sources (one per connection, kind,
-arguments, chain root and app), and the broker's polling is bounded by sources, not watches: sources per connection and
+arguments, chain root and app, and [use](#source-records) where a service has a rule about agents), and the broker's polling is bounded by sources, not watches: sources per connection and
 the poll budget of each rate group ([Latency](#latency-classes-and-caps)). A watch costs a row, a re-evaluation on
 each policy change and screening fan-out, which watches per source bounds. So a watch count guards against a runaway
 client, not a scarce session or budget: 500 fits a board with about ten connections watching mail, chat and issues
@@ -206,10 +206,11 @@ source-record = {
                                      ; a broker also accepts "agt_…" and "app_…", which nobody sends today
   exp: uint,                         ; a source lapses unless renewed (default 24 h, renewed hourly)
   ? csm: "app_…"                     ; the app whose watches it feeds; absent for the workspace's own people
+  ? wag: true                        ; no AI agent or model is behind these watches; absent: they count as an agent's
 }
 ```
 
-- **One root per source.** The source key is (connection, kind, canonical arguments, root, app). Two users, or a user
+- **One root per source.** The source key is (connection, kind, canonical arguments, root, app, use; the last as below). Two users, or a user
   and an admin, watching the same target of a shared connection get two sources and pay two polls from the budget.
   Sharing across roots would attribute one user's polls to another's root, keep polling for a root that is gone, or
   end another user's watch with it; a set of roots per source was rejected as more state for little budget.
@@ -220,6 +221,36 @@ source-record = {
   given an app's new source until it is updated. One that it already has goes on. Meanwhile the people's own source
   for the same target waits too: such a broker would take the two for one and refuse it. What waits is `pending` with
   the reason `broker_outdated`, isn't counted as failing, and starts when the updated broker connects.
+- **One use per source, where a service has a rule about agents.** A service may let AI agents in only by another way than its API
+  ([09](09-connectors.md#a-providers-rule)), and a poll uses the API. Then a source says for what
+  [use](05-identity-and-tokens.md#the-use-of-a-caller) it reads, and watches of different uses share none: the rule ends the polls of
+  an agent's watch and nobody else's. The use is that of the app or device that has the watch, read again every round like its rights.
+  **What isn't known counts as an agent's**: so does a watch from before kelso kept this, until its next round finds what its
+  app or device was stated to be.
+  - **Without such a rule in the connector's manifest the use makes no difference.** The watches share a source whatever their use, it
+    counts as an agent's, and a changed statement changes only what the watch shows. So nobody pays a second place and
+    second polls, or needs a newer broker, for a distinction that nothing depends on.
+  - **They part as soon as the manifest has the rule, not first on its date**, in the next round of the watches. So there is time to
+    make room or to update a broker.
+  - When the use changes then, the source goes on where it is and nothing is missed. If it also feeds a watch of the other use, or
+    there is one for the new use already, the watch moves to that or to a new one, which begins then: what changed since the last
+    poll of the old one may not be reported. The log says it (`watch.updated`, `use_changed`), and `covering_since` starts anew. The
+    broker takes the use that is stored for each request and each message, also in a poll or a queue that began before.
+  - Without room for one more source (sources per connection, the poll budget) the watches go on sharing one. **A source that an
+    agent's watch reads by always counts as an agent's**, whoever else reads by it, and the broker is told when that changes. So
+    the broker ends its polls on the rule's date even if the gateway is down then. The watch without an agent says
+    `no_own_source`, and each round tries again. From the date on the agents' watches on such a source are paused (`provider_rule`), so
+    that the others go on by it, and a new watch that has no room is refused (`limit_exceeded`).
+  - A watch that moves to another source and was the last on its old one frees that one's room in the same step, so the old one
+    isn't counted. If there is still no room, as when an agent's watch has to join a source that would have to poll faster for it,
+    it is paused with `no_room`. Each round tries again, and it goes on by itself once there is room. From the rule's date on an
+    agent's watch is paused with `provider_rule` instead.
+  - A broker with a `consumer_protocol` below 4 can't be told of the use. A watch without an agent shares an agent's source then, and
+    says `broker_outdated` until the broker is updated. A source that such a broker already has goes on.
+  - A watch whose source has failed for a day because of the rule is paused with `provider_rule`, not `source_failing`. Such a
+    watch goes on by itself once its person, or an admin for an app, states that no agent is behind it; if it finds no room, it waits
+    for that (`no_room`).
+  - If a rule goes from a manifest again, sources that were split stay so, until their watches end or are resumed.
 - **The ceiling applies.** A source is accepted only if the connection's ceiling allows the kind's read op for its
   root principal (access, ops glob, root principals), so a gateway can't make the broker poll more than the local
   operator allowed. Creating a source is not a widening of where credentials go: it uses a read route the manifest
@@ -1236,8 +1267,9 @@ app can do:
 
 ### Audit
 
-- `watch.created`, `watch.paused`, `watch.resumed`, `watch.deleted` with the owner chain and the policy decision (a
-  watch deleted with its subscription: cause `subscription_deleted`);
+- `watch.created` (with the `use`), `watch.paused`, `watch.resumed`, `watch.deleted` with the owner chain and the policy decision (a
+  watch deleted with its subscription: cause `subscription_deleted`); `watch.updated` with the reason `access_ended` or
+  `use_changed`;
 - `watch.batch` per accepted batch: source, epoch, `batch_seq`, item count, the count of events refused, the broker
   receipt's hash, the gap flag; no content; `watch.polls` per `PollSummary` (receipt range, poll count, stream messages
   dropped by the target filter);

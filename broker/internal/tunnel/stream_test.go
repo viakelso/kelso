@@ -174,7 +174,7 @@ func TestHelloAnnouncesDestruction(t *testing.T) {
 		if got := hello.GetDestroyProtocol(); got != tc.want {
 			t.Errorf("%s: destroy_protocol %d, want %d", name, got, tc.want)
 		}
-		if got := hello.GetConsumerProtocol(); got != grant.UseProtocol {
+		if got := hello.GetConsumerProtocol(); got != grant.SourceUseProtocol {
 			t.Errorf("%s: consumer_protocol %d: no sign-in through the gateway would get a consent", name, got)
 		}
 	}

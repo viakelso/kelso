@@ -151,7 +151,7 @@ export class AppsWorld {
     ]);
     const watch = (w: Partial<S["Watch"]> & Pick<S["Watch"], "id" | "connection" | "kind" | "subscription">): [string, S["Watch"]] => [
       w.id,
-      { events: [], status: "active", owner: user, created_at: iso(now - 2 * 86400e3), source_status: "active", ...w },
+      { events: [], status: "active", owner: user, use: "agent", created_at: iso(now - 2 * 86400e3), source_status: "active", ...w },
     ];
     this.watches = new Map([
       watch({ id: "wat_boardgithubboardgithubboa", app: boardApp, connection: githubCon, kind: "github.issue.changed", args: { repo: "acme/api" }, events: ["issue.updated", "issue.commented"], subscription: "sub_boardboardboardboardboard", cap_s: 60, cadence: { min_s: 15, max_s: 60 }, last_batch_at: iso(now - 40e3), last_gap_at: iso(now - 26 * 3600e3) }),

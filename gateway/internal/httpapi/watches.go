@@ -17,7 +17,7 @@ import (
 func genWatch(w core.Watch) gen.Watch {
 	out := gen.Watch{Id: string(w.ID), Connection: string(w.Connection), Kind: w.Kind, Events: w.Events,
 		Subscription: string(w.Subscription), Status: gen.WatchStatus(w.Status), Owner: string(w.Owner),
-		CreatedAt: w.CreatedAt}
+		CreatedAt: w.CreatedAt, Use: gen.Use(w.Use)}
 	if out.Events == nil {
 		out.Events = []string{}
 	}

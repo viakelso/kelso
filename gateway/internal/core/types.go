@@ -260,6 +260,14 @@ func (p Principal) Use() Use {
 	return UseAgent
 }
 
+// SaysTo is what a rule of the service that stands in the way of p tells it: the rule, whose it is, and what p's person can do.
+func SaysTo(rule *manifest.ProviderRule, p Principal) string {
+	if slices.ContainsFunc(p.Chain.IDs, func(id PrincipalID) bool { return id.Kind() == ids.KindAgent }) {
+		return rule.Says()
+	}
+	return rule.Says() + "; if no AI agent or model is behind this program, its person or an admin can state that in kelso"
+}
+
 // HasScope reports whether the principal holds scope s.
 func (p Principal) HasScope(s string) bool {
 	for _, x := range p.Scopes {

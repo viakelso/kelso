@@ -1416,6 +1416,7 @@ type Source struct {
 	Consumer         string
 	CoveringSince    *time.Time
 	CoveringBy       *string
+	WithoutAgent     bool
 }
 
 type StoreStanding struct {

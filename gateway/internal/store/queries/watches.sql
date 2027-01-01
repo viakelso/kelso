@@ -89,11 +89,19 @@ ORDER BY created_at, id LIMIT 64;
 
 -- name: WatchesForReevaluation :many
 -- Active watches and, with @resume, those paused by policy since the last stop (@epoch) that were last evaluated under another policy version than @hash
--- (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left.
-SELECT * FROM watches
-WHERE workspace_id = @workspace_id AND id > @after AND (status = 'active' OR @resume::boolean AND paused_reason = 'policy' AND managed_epoch = @epoch)
-  AND policy_version IS DISTINCT FROM sqlc.narg(hash)::bytea
-ORDER BY id LIMIT @lim;
+-- (NULL: no active policy), by id, after a cursor. The stored version, not a scan position, says what is left. Also the active ones
+-- that read by a source for the other use, of the connectors (id@major) whose service has a rule about agents (@ruled), and, with
+-- @resume, those that wait for room, every time.
+SELECT * FROM watches w
+WHERE w.workspace_id = @workspace_id AND w.id > @after
+  AND (w.status = 'active' OR @resume::boolean AND w.paused_reason IN ('policy', 'no_room') AND w.managed_epoch = @epoch)
+  AND (w.paused_reason = 'no_room' OR w.policy_version IS DISTINCT FROM sqlc.narg(hash)::bytea
+       OR w.status = 'active' AND cardinality(@ruled::text[]) > 0
+          AND EXISTS (SELECT 1 FROM sources s JOIN connections c ON c.workspace_id = s.workspace_id AND c.id = s.connection_id
+                      WHERE s.workspace_id = w.workspace_id AND s.id = w.source_id
+                        AND s.without_agent <> coalesce((w.principal->>'without_agent')::boolean, false)
+                        AND c.connector || '@' || c.connector_major = ANY(@ruled::text[])))
+ORDER BY w.id LIMIT @lim;
 
 -- name: WatchesOfChain :many
 -- The active watches of a chain; an empty client matches every client of the root, no connections every connection.
@@ -165,17 +173,20 @@ WHERE w.workspace_id = @workspace_id AND w.id = @id AND w.principal = @was::json
   AND (w.status = 'active' OR w.paused_reason IN ('revoked', 'policy')) AND NOT kelso_watch_before_reset(w);
 
 -- name: WatchOwners :many
--- The owners, each once, whose watches are active or paused by policy.
+-- The owners, each once, whose watches are active or paused by policy, by a service's rule about agents or for lack of room.
 SELECT DISTINCT principal FROM watches
-WHERE workspace_id = @workspace_id AND (status = 'active' OR paused_reason = 'policy') AND coalesce(principal->>'family', '') <> '';
+WHERE workspace_id = @workspace_id AND (status = 'active' OR paused_reason IN ('policy', 'provider_rule', 'no_room')) AND coalesce(principal->>'family', '') <> '';
 
 -- name: WatchesOfOwner :many
 SELECT id FROM watches WHERE workspace_id = @workspace_id AND status = 'active' AND principal = @principal::jsonb ORDER BY id LIMIT 5000;
 
 -- name: WatchOwnerChanged :exec
--- What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset.
-UPDATE watches w SET principal = @principal, policy_version = NULL, updated_at = @now
-WHERE w.workspace_id = @workspace_id AND w.principal = @was::jsonb AND (w.status = 'active' OR w.paused_reason = 'policy')
+-- What the access of these watches may do has changed: they are evaluated again in this round. None from before a reset. One that a
+-- service's rule about agents had paused waits only for room, once no agent is behind it.
+UPDATE watches w SET principal = @principal, policy_version = NULL, updated_at = @now,
+                     paused_reason = CASE WHEN w.paused_reason = 'provider_rule' AND coalesce((@principal::jsonb->>'without_agent')::boolean, false)
+                                          THEN 'no_room' ELSE w.paused_reason END
+WHERE w.workspace_id = @workspace_id AND w.principal = @was::jsonb AND (w.status = 'active' OR w.paused_reason IN ('policy', 'provider_rule', 'no_room'))
   AND NOT kelso_watch_before_reset(w);
 
 -- name: WatchesOfLostStanding :many
@@ -190,9 +201,11 @@ WHERE w.workspace_id = @workspace_id AND w.status = 'active'
 ORDER BY w.id LIMIT 5000;
 
 -- name: WatchesOnFailingSources :many
--- Active watches whose source has been failing since before @before (the grace period).
-SELECT w.id FROM watches w JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
+-- Active watches whose source has been failing since before @before (the grace period), and whether a service's rule about agents is
+-- why. One without an agent that still shares an agent's source doesn't count then: it goes on once it gets its own.
+SELECT w.id, s.state_reason = 'provider_rule' AS by_rule FROM watches w JOIN sources s ON s.workspace_id = w.workspace_id AND s.id = w.source_id
 WHERE w.workspace_id = @workspace_id AND w.status = 'active' AND s.status = 'failing' AND s.failing_since < @before::timestamptz
+  AND NOT (s.state_reason = 'provider_rule' AND NOT s.without_agent AND coalesce((w.principal->>'without_agent')::boolean, false))
 ORDER BY w.id LIMIT 5000;
 
 -- name: WatchesFromBeforeAStop :many
@@ -244,9 +257,9 @@ WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SourceInsert :exec
 INSERT INTO sources (workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp,
-                     status, rate_group, requests_per_poll, consumer, sync, created_at, updated_at)
+                     status, rate_group, requests_per_poll, consumer, without_agent, sync, created_at, updated_at)
 VALUES (@workspace_id, @id, @connection_id, @kind, @args, @args_hash, @root_principal_id, @cap_s, @min_s, @max_s, @exp,
-        'pending', @rate_group, @requests_per_poll, @consumer, 'propose', @now, @now);
+        'pending', @rate_group, @requests_per_poll, @consumer, @without_agent, 'propose', @now, @now);
 
 -- name: SourceGet :many
 SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id;
@@ -255,11 +268,40 @@ SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id;
 SELECT * FROM sources WHERE workspace_id = @workspace_id AND id = @id FOR UPDATE;
 
 -- name: SourceByKey :many
--- The live source of a key, locked: watches of one root and consumer with equal canonical arguments share it.
+-- The live source of a key, locked: watches of one root, consumer and use with equal canonical arguments share it. With @any_use the
+-- use doesn't count, and an agent's comes first.
 SELECT * FROM sources
 WHERE workspace_id = @workspace_id AND connection_id = @connection_id AND kind = @kind AND args_hash = @args_hash
-  AND root_principal_id = @root_principal_id AND consumer = @consumer AND status <> 'removed'
+  AND root_principal_id = @root_principal_id AND consumer = @consumer AND (@any_use::boolean OR without_agent = @without_agent)
+  AND status <> 'removed'
+ORDER BY without_agent LIMIT 1
 FOR UPDATE;
+
+-- name: SourceSetUse :execrows
+-- Gives a source the other use where it is, so its poll goes on from its cursor: only if all its active watches have that use by
+-- now and no other live source has the key. What kept it from the other use says nothing about this one: how long it has been failing
+-- counts anew.
+UPDATE sources s SET without_agent = @without_agent, sync = 'propose', updated_at = @now,
+                     failing_since = CASE WHEN s.status = 'failing' THEN @now::timestamptz END
+WHERE s.workspace_id = @workspace_id AND s.id = @id AND s.status <> 'removed'
+  AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
+                  AND coalesce((w.principal->>'without_agent')::boolean, false) <> @without_agent)
+  AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.workspace_id = s.workspace_id AND o.connection_id = s.connection_id AND o.kind = s.kind
+                  AND o.args_hash = s.args_hash AND o.root_principal_id = s.root_principal_id AND o.consumer = s.consumer
+                  AND o.id <> s.id AND o.status <> 'removed');
+
+-- name: SourceForAgents :execrows
+-- Makes a source count as an agent's whatever its other watches are, because an agent's watch reads by it. Not if the key has
+-- another live source: that one is an agent's.
+UPDATE sources s SET without_agent = false, sync = 'propose', updated_at = @now
+WHERE s.workspace_id = @workspace_id AND s.id = @id AND s.status <> 'removed' AND s.without_agent
+  AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.workspace_id = s.workspace_id AND o.connection_id = s.connection_id AND o.kind = s.kind
+                  AND o.args_hash = s.args_hash AND o.root_principal_id = s.root_principal_id AND o.consumer = s.consumer
+                  AND o.id <> s.id AND o.status <> 'removed');
+
+-- name: WatchSetSource :exec
+-- Gives a watch another source. It gets what that one finds from a later time on, which WatchesTakeUp sets.
+UPDATE watches SET source_id = @source_id, active_since = NULL, updated_at = @now WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SourceLockConnection :exec
 -- Serialises admission on one connection: the source count and the poll budget are checked under this lock.
@@ -346,11 +388,14 @@ UPDATE sources SET sync = 'await', updated_at = @now,
                    state_reason = CASE WHEN broker_id IS NULL OR status = 'pending' THEN 'broker_outdated' ELSE state_reason END
 WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = 'propose';
 
--- name: SourceUnnamedAtBroker :one
--- Whether the broker still has an app's source without its name: to it that is the same source as the people's own (@id).
+-- name: SourceTakenAtBroker :one
+-- Whether the broker still has another source under the key of this one (@id), because it wasn't told of the change yet: an app's
+-- without its name, or, for one that is new to it, one that has got the other use since.
 SELECT EXISTS (SELECT 1 FROM sources o JOIN sources s ON s.workspace_id = o.workspace_id AND s.connection_id = o.connection_id
     AND s.kind = o.kind AND s.args_hash = o.args_hash AND s.root_principal_id = o.root_principal_id
-  WHERE s.workspace_id = @workspace_id AND s.id = @id AND o.id <> s.id AND o.consumer <> '' AND o.sync <> 'none'
+  WHERE s.workspace_id = @workspace_id AND s.id = @id AND o.id <> s.id AND o.sync <> 'none'
+    AND (s.consumer = '' AND o.consumer <> ''
+         OR o.consumer = s.consumer AND o.without_agent <> s.without_agent AND s.broker_id IS NULL)
     AND o.broker_id = @broker_id AND o.exp > @now::timestamptz);
 
 -- name: SourceRefused :exec
@@ -361,9 +406,9 @@ WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync =
 
 -- name: SourcesToRenew :many
 -- Live sources a broker holds that end before @before and have a watch since the last stop (@epoch), for SourceRenew. An
--- app's may still wait to be proposed with its name, until its broker is updated.
+-- app's may still wait to be proposed with its name, until its broker is updated, and so may one with its use.
 SELECT * FROM sources s
-WHERE s.workspace_id = @workspace_id AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '')
+WHERE s.workspace_id = @workspace_id AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '' OR s.without_agent)
   AND s.broker_id IS NOT NULL
   AND (@broker_id::text = '' OR s.broker_id = @broker_id::text) AND s.exp <= @before::timestamptz
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'

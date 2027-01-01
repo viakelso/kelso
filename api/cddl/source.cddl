@@ -3,7 +3,7 @@
 ; Deterministic CBOR (RFC 8949 §4.2.1). ChangeProposal.object carries it for kind SOURCE.
 ;
 ; A source is broker-local state like a connection record: what the broker polls for watches. One source per
-; (connection, kind, canonical arguments, root, consumer): watches of different chain roots or products never share one. It is the
+; (connection, kind, canonical arguments, root, consumer, use): watches of different chain roots, products or uses never share one. It is the
 ; standing authority for its polls instead of a grant, bounded by the connection's ceiling, the manifest's poll spec
 ; for the kind and its own exp.
 
@@ -20,7 +20,9 @@ source-record = {
   exp: uint,                         ; unix seconds; 0 in a SOURCE proposal removes the source
   ? csm: tstr .regexp "app_[0-9A-Za-z]+" ; the app whose watches it feeds; absent for those of the workspace's people and
                                      ; their programs. A stored source without one may get it, and never changes it.
-                                     ; Sent only to brokers whose Hello.consumer_protocol is 2
+                                     ; Sent only to brokers whose Hello.consumer_protocol is 2 or more
+  ? wag: true                        ; no AI agent or model is behind those watches (docs/design/05); absent: the reads count as
+                                     ; an agent's. It may change in a stored source. Sent only from protocol 4 on
 }
 
 ; min_s ≥ the poll spec's min_s; max_s ≤ the spec's max_s and ≤ cap_s; min_s ≤ max_s.

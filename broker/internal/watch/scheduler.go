@@ -827,6 +827,11 @@ func (s *PollScheduler) execute(ctx context.Context, src *source) outcome {
 	} else {
 		p.out, p.mail, p.scan, p.lim, p.src = s.c.Outbound, s.c.Mail, s.c.Scanner, s.c.Limiter, rec.ID
 		s.mu.Lock()
+		p.now = func() (brokerlocal.SourceRecord, bool) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return src.rec, s.srcs[rec.ID] == src
+		}
 		p.noFirst = !src.first // its rate group had no budget for the recency request (reserveFirst)
 		s.mu.Unlock()
 		o.spec = p.spec
@@ -1513,9 +1518,13 @@ func (s *PollScheduler) Sources(changed []brokerlocal.SourceRecord) {
 			if r.CapS > src.rec.CapS {
 				src.onTime = max(src.onTime, onTimePolls-1) // a looser cap: the next poll shows whether it is met
 			}
+			if src.state == StateFailing && (r.Consumer != src.rec.Consumer || r.WithoutAgent != src.rec.WithoutAgent) {
+				src.due, src.regular = now, time.Time{} // what refused it may not hold for whom and what it is for now
+			}
 			// Only these fields change (Sources.ApplySource refuses another key): the id, connection, kind and
 			// arguments a running poll reads without s.mu stay as they are.
 			src.rec.V, src.rec.Cadence, src.rec.CapS, src.rec.Exp = r.V, r.Cadence, r.CapS, r.Exp
+			src.rec.Consumer, src.rec.WithoutAgent = r.Consumer, r.WithoutAgent
 			src.interval = min(max(src.interval, time.Duration(r.Cadence.MinS)*time.Second), maxInterval(src))
 			src.sent.covers = nil // a renewal, a proposal: said again, in case the gateway lost it or let go of it
 		default:

@@ -4472,7 +4472,9 @@ const (
 	WatchPausedReasonConnection    WatchPausedReason = "connection"
 	WatchPausedReasonConsent       WatchPausedReason = "consent"
 	WatchPausedReasonMembership    WatchPausedReason = "membership"
+	WatchPausedReasonNoRoom        WatchPausedReason = "no_room"
 	WatchPausedReasonPolicy        WatchPausedReason = "policy"
+	WatchPausedReasonProviderRule  WatchPausedReason = "provider_rule"
 	WatchPausedReasonReset         WatchPausedReason = "reset"
 	WatchPausedReasonRevoked       WatchPausedReason = "revoked"
 	WatchPausedReasonSourceFailing WatchPausedReason = "source_failing"
@@ -4489,7 +4491,11 @@ func (e WatchPausedReason) Valid() bool {
 		return true
 	case WatchPausedReasonMembership:
 		return true
+	case WatchPausedReasonNoRoom:
+		return true
 	case WatchPausedReasonPolicy:
+		return true
+	case WatchPausedReasonProviderRule:
 		return true
 	case WatchPausedReasonReset:
 		return true
@@ -10198,17 +10204,20 @@ type Watch struct {
 	// Owner The owner principal.
 	Owner string `json:"owner"`
 
-	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
+	// PausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it. provider_rule: the service's own rule doesn't let AI agents read this way, and the watch counts as an agent's. It goes on by itself once its person states that no agent is behind it. no_room: it had to read by another source, and the connection had no room for that. It goes on by itself once there is room.
 	PausedReason *WatchPausedReason `json:"paused_reason,omitempty"`
 
-	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), or `broker_outdated` for a pending one that waits for its broker's update; never content.
+	// SourceReason The broker's code for a degraded or failing source (retry_after, unauthorized, …), never content. Or what the watch waits for. `broker_outdated`: the connection's broker has to be updated first; the source is pending, or the watch shares an agent's although no AI agent is behind it. `no_own_source`: the service has a rule about AI agents, and the connection has no room for a source of the watch's own use, so it shares one of the other; free a place by deleting a watch or accepting a longer latency. Both end by themselves.
 	SourceReason *string            `json:"source_reason,omitempty"`
 	SourceStatus *WatchSourceStatus `json:"source_status,omitempty"`
 	Status       WatchStatus        `json:"status"`
 	Subscription string             `json:"subscription"`
+
+	// Use What a call is for, as far as kelso knows. without_agent is a person in kelso's own pages, or an app or a device of which somebody stated that no AI agent or model is behind it; everything else counts as an agent's.
+	Use Use `json:"use"`
 }
 
-// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it.
+// WatchPausedReason Why it is paused (a code, never values). stopped: the workspace or the app that runs it was stopped or suspended since the watch was made or last resumed; it goes on only when it is resumed. reset: its agent got a new key since, and the agent can't resume or change it, only delete it. provider_rule: the service's own rule doesn't let AI agents read this way, and the watch counts as an agent's. It goes on by itself once its person states that no agent is behind it. no_room: it had to read by another source, and the connection had no room for that. It goes on by itself once there is room.
 type WatchPausedReason string
 
 // WatchSourceStatus defines model for Watch.SourceStatus.

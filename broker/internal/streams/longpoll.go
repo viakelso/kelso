@@ -159,7 +159,7 @@ func (r *runner) hold(ctx context.Context, st stream, account, bot, connector st
 	timeout := time.Duration(min(max(st.spec.TimeoutS, 1), 60)) * time.Second
 	t0 := now
 	r.h.reg.beginHold(connector, bot)
-	resp, err := r.h.c.Outbound.Hold(ctx, verify.Call{Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(), Method: st.spec.Connect.Method,
+	resp, err := r.h.c.Outbound.Hold(ctx, verify.Call{Grant: r.use(), Record: conn, Manifest: m, Slot: st.slot, For: r.consumers(), Method: st.spec.Connect.Method,
 		URL: u.String(), Header: http.Header{}, MaxResponseBytes: watchwire.MaxPageBytes}, timeout)
 	interfered := r.h.reg.endHold(connector, bot)
 	if r.notPermitted(err) {
