@@ -303,6 +303,10 @@ before issuing a token. New assertions keep separate reader and agent work and n
 A copied database backup still forgets later replay records and state: the restore barrier is required before the first
 customer-connect release, as design 37 states.
 
+Enrolment and healthy background-round completions wake activation locally, with a one-second wake delay. A wake is
+only a request to recheck readiness: activation still verifies the committed pool store and every background job.
+Periodic discovery recovers a lost wake after a gateway stops.
+
 | Attacker | Can | Can't |
 |---|---|---|
 | The product itself, or whoever holds its **act** key | act and approve as any of its users, within the ceiling the operator set and for at most as many different users an hour as it allows | exceed the ceiling; reach other workspaces; read a credential; connect or destroy an account with this key |
