@@ -175,7 +175,7 @@ func (q *Queries) SourceBudgetOfGroup(ctx context.Context, arg SourceBudgetOfGro
 }
 
 const sourceByKey = `-- name: SourceByKey :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources
 WHERE workspace_id = $1 AND connection_id = $2 AND kind = $3 AND args_hash = $4
   AND root_principal_id = $5 AND consumer = $6 AND status <> 'removed'
 FOR UPDATE
@@ -234,6 +234,8 @@ func (q *Queries) SourceByKey(ctx context.Context, arg SourceByKeyParams) ([]Sou
 			&i.LastBatchAt,
 			&i.LastGapAt,
 			&i.Consumer,
+			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -257,7 +259,7 @@ func (q *Queries) SourceCountConnection(ctx context.Context, workspaceID string,
 }
 
 const sourceGet = `-- name: SourceGet :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) ([]Source, error) {
@@ -296,6 +298,8 @@ func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) 
 			&i.LastBatchAt,
 			&i.LastGapAt,
 			&i.Consumer,
+			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -308,7 +312,7 @@ func (q *Queries) SourceGet(ctx context.Context, workspaceID string, iD string) 
 }
 
 const sourceGetForUpdate = `-- name: SourceGetForUpdate :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Source, error) {
@@ -347,6 +351,8 @@ func (q *Queries) SourceGetForUpdate(ctx context.Context, workspaceID string, iD
 			&i.LastBatchAt,
 			&i.LastGapAt,
 			&i.Consumer,
+			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -508,9 +514,27 @@ func (q *Queries) SourceSetCadence(ctx context.Context, arg SourceSetCadencePara
 	return err
 }
 
+const sourceSetCovering = `-- name: SourceSetCovering :exec
+UPDATE sources SET covering_since = $1, covering_by = $2
+WHERE workspace_id = $3 AND id = $4 AND status <> 'removed'
+`
+
+// Since when the source finds every change, and the broker that said so (SourceStatus.covering); NULL both: it doesn't.
+// updated_at stays, or a proposal on its way would be made again.
+func (q *Queries) SourceSetCovering(ctx context.Context, since *time.Time, brokerID *string, workspaceID string, iD string) error {
+	_, err := q.db.Exec(ctx, sourceSetCovering,
+		since,
+		brokerID,
+		workspaceID,
+		iD,
+	)
+	return err
+}
+
 const sourceSetEpoch = `-- name: SourceSetEpoch :exec
 UPDATE sources SET epoch = greatest(epoch, $1), updated_at = $2, last_batch_at = $2,
-                   last_gap_at = CASE WHEN $3::boolean THEN $2 ELSE last_gap_at END
+                   last_gap_at = CASE WHEN $3::boolean THEN $2 ELSE last_gap_at END,
+                   covering_since = CASE WHEN $3::boolean AND covering_since IS NOT NULL THEN $2 ELSE covering_since END
 WHERE workspace_id = $4 AND id = $5
 `
 
@@ -523,7 +547,7 @@ type SourceSetEpochParams struct {
 }
 
 // The broker epoch of the newest batch accepted (never moves back), and when the newest batch and, for a gap batch, the
-// newest gap were accepted.
+// newest gap were accepted. A gap moves the time since when the source covers.
 func (q *Queries) SourceSetEpoch(ctx context.Context, arg SourceSetEpochParams) error {
 	_, err := q.db.Exec(ctx, sourceSetEpoch,
 		arg.Epoch,
@@ -538,7 +562,9 @@ func (q *Queries) SourceSetEpoch(ctx context.Context, arg SourceSetEpochParams) 
 const sourceSetState = `-- name: SourceSetState :exec
 UPDATE sources SET status = $1, state_reason = $2, expected_latency_s = $3,
                    failing_since = CASE WHEN $1 = 'failing' THEN coalesce(failing_since, $4) END,
-                   sync = CASE WHEN $5::boolean THEN 'propose' ELSE sync END, updated_at = $4
+                   sync = CASE WHEN $5::boolean THEN 'propose' ELSE sync END, updated_at = $4,
+                   covering_since = CASE WHEN $1 <> 'pending' THEN covering_since END,
+                   covering_by = CASE WHEN $1 <> 'pending' THEN covering_by END
 WHERE workspace_id = $6 AND id = $7 AND status <> 'removed'
 `
 
@@ -552,7 +578,8 @@ type SourceSetStateParams struct {
 	ID               string
 }
 
-// The state a broker reported for a source (SourceStatus): status, reason code, expected latency.
+// The state a broker reported for a source (SourceStatus): status, reason code, expected latency. A source that lapsed
+// (pending) covers nothing.
 func (q *Queries) SourceSetState(ctx context.Context, arg SourceSetStateParams) error {
 	_, err := q.db.Exec(ctx, sourceSetState,
 		arg.Status,
@@ -570,7 +597,9 @@ const sourceSynced = `-- name: SourceSynced :exec
 UPDATE sources SET sync = 'none', broker_id = $1, exp = $2, status = $3,
                    state_reason = CASE WHEN state_reason = 'broker_outdated' THEN '' ELSE state_reason END,
                    failing_since = CASE WHEN $3 = 'failing' THEN failing_since END,
-                   renewed_at = $4::timestamptz, updated_at = $4
+                   renewed_at = $4::timestamptz, updated_at = $4,
+                   covering_since = CASE WHEN covering_by = $1 THEN covering_since END,
+                   covering_by = CASE WHEN covering_by = $1 THEN covering_by END
 WHERE workspace_id = $5 AND id = $6 AND updated_at = $7 AND sync = $8 AND status = $9
 `
 
@@ -587,7 +616,8 @@ type SourceSyncedParams struct {
 }
 
 // A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
-// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again.
+// read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. The broker starts the
+// source over unless it had it, so what another one said of covering goes.
 func (q *Queries) SourceSynced(ctx context.Context, arg SourceSyncedParams) error {
 	_, err := q.db.Exec(ctx, sourceSynced,
 		arg.BrokerID,
@@ -655,7 +685,7 @@ func (q *Queries) SourcesRetryFailing(ctx context.Context, now time.Time, worksp
 }
 
 const sourcesToRenew = `-- name: SourcesToRenew :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources s
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources s
 WHERE s.workspace_id = $1 AND s.status <> 'removed' AND (s.sync = 'none' OR s.consumer <> '')
   AND s.broker_id IS NOT NULL
   AND ($2::text = '' OR s.broker_id = $2::text) AND s.exp <= $3::timestamptz
@@ -707,6 +737,8 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 			&i.LastBatchAt,
 			&i.LastGapAt,
 			&i.Consumer,
+			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -719,7 +751,7 @@ func (q *Queries) SourcesToRenew(ctx context.Context, workspaceID string, broker
 }
 
 const sourcesToSync = `-- name: SourcesToSync :many
-SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync = 'propose'
+SELECT workspace_id, id, connection_id, kind, args, args_hash, root_principal_id, cap_s, min_s, max_s, exp, status, broker_id, epoch, created_at, updated_at, rate_group, requests_per_poll, sync, state_reason, expected_latency_s, renewed_at, failing_since, last_batch_at, last_gap_at, consumer, covering_since, covering_by FROM sources s WHERE s.workspace_id = $1 AND (s.sync = 'remove' OR $2::boolean AND s.sync = 'propose'
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = $3))
 ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT $4
@@ -768,6 +800,8 @@ func (q *Queries) SourcesToSync(ctx context.Context, workspaceID string, propose
 			&i.LastBatchAt,
 			&i.LastGapAt,
 			&i.Consumer,
+			&i.CoveringSince,
+			&i.CoveringBy,
 		); err != nil {
 			return nil, err
 		}
@@ -1071,7 +1105,7 @@ func (q *Queries) WatchFromBeforeAReset(ctx context.Context, workspaceID string,
 }
 
 const watchGet = `-- name: WatchGet :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset FROM watches WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) WatchGet(ctx context.Context, workspaceID string, iD string) ([]Watch, error) {
@@ -1107,6 +1141,7 @@ func (q *Queries) WatchGet(ctx context.Context, workspaceID string, iD string) (
 			&i.MaxLatencyS,
 			&i.ManagedEpoch,
 			&i.BeforeReset,
+			&i.ActiveSince,
 		); err != nil {
 			return nil, err
 		}
@@ -1119,7 +1154,7 @@ func (q *Queries) WatchGet(ctx context.Context, workspaceID string, iD string) (
 }
 
 const watchGetForUpdate = `-- name: WatchGetForUpdate :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset FROM watches WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) WatchGetForUpdate(ctx context.Context, workspaceID string, iD string) ([]Watch, error) {
@@ -1155,6 +1190,7 @@ func (q *Queries) WatchGetForUpdate(ctx context.Context, workspaceID string, iD 
 			&i.MaxLatencyS,
 			&i.ManagedEpoch,
 			&i.BeforeReset,
+			&i.ActiveSince,
 		); err != nil {
 			return nil, err
 		}
@@ -1261,7 +1297,7 @@ func (q *Queries) WatchInsert(ctx context.Context, arg WatchInsertParams) error 
 }
 
 const watchListAll = `-- name: WatchListAll :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset FROM watches
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches
 WHERE workspace_id = $1 AND id > $2 AND ($3::text = '' OR subscription_id = $3::text)
 ORDER BY id LIMIT $4
 `
@@ -1305,6 +1341,7 @@ func (q *Queries) WatchListAll(ctx context.Context, workspaceID string, after st
 			&i.MaxLatencyS,
 			&i.ManagedEpoch,
 			&i.BeforeReset,
+			&i.ActiveSince,
 		); err != nil {
 			return nil, err
 		}
@@ -1317,7 +1354,7 @@ func (q *Queries) WatchListAll(ctx context.Context, workspaceID string, after st
 }
 
 const watchListByOwner = `-- name: WatchListByOwner :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset FROM watches
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches
 WHERE workspace_id = $1 AND root_principal_id = $2 AND client = $3 AND id > $4
   AND ($5::text = '' OR subscription_id = $5::text)
 ORDER BY id LIMIT $6
@@ -1373,6 +1410,7 @@ func (q *Queries) WatchListByOwner(ctx context.Context, arg WatchListByOwnerPara
 			&i.MaxLatencyS,
 			&i.ManagedEpoch,
 			&i.BeforeReset,
+			&i.ActiveSince,
 		); err != nil {
 			return nil, err
 		}
@@ -1385,7 +1423,7 @@ func (q *Queries) WatchListByOwner(ctx context.Context, arg WatchListByOwnerPara
 }
 
 const watchListByRoot = `-- name: WatchListByRoot :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset FROM watches
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches
 WHERE workspace_id = $1 AND root_principal_id = $2 AND id > $3
   AND ($4::text = '' OR subscription_id = $4::text)
 ORDER BY id LIMIT $5
@@ -1440,6 +1478,7 @@ func (q *Queries) WatchListByRoot(ctx context.Context, arg WatchListByRootParams
 			&i.MaxLatencyS,
 			&i.ManagedEpoch,
 			&i.BeforeReset,
+			&i.ActiveSince,
 		); err != nil {
 			return nil, err
 		}
@@ -1704,8 +1743,9 @@ func (q *Queries) WatchSubscriptionsLock(ctx context.Context, workspaceID string
 const watchUpdate = `-- name: WatchUpdate :execrows
 UPDATE watches w SET events = $1::text[], subscription_id = $2::text, source_id = $3,
                    cap_s = $4, max_latency_s = $5, principal = $6, policy_decision = $7,
-                   policy_version = $8::bytea, managed_epoch = $9, updated_at = $10
-WHERE w.workspace_id = $11 AND w.id = $12 AND NOT kelso_watch_before_reset(w)
+                   policy_version = $8::bytea, managed_epoch = $9, updated_at = $10,
+                   active_since = CASE WHEN $11::boolean THEN NULL ELSE w.active_since END
+WHERE w.workspace_id = $12 AND w.id = $13 AND NOT kelso_watch_before_reset(w)
 `
 
 type WatchUpdateParams struct {
@@ -1719,12 +1759,14 @@ type WatchUpdateParams struct {
 	PolicyVersion  []byte
 	ManagedEpoch   int64
 	Now            time.Time
+	Anew           bool
 	WorkspaceID    string
 	ID             string
 }
 
 // A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
-// it was evaluated under. None from before a reset, which may have come since the caller looked.
+// it was evaluated under. None from before a reset, which may have come since the caller looked. @anew says that it gets
+// something else from now on, so WatchesTakeUp sets its time again.
 func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64, error) {
 	result, err := q.db.Exec(ctx, watchUpdate,
 		arg.Events,
@@ -1737,6 +1779,7 @@ func (q *Queries) WatchUpdate(ctx context.Context, arg WatchUpdateParams) (int64
 		arg.PolicyVersion,
 		arg.ManagedEpoch,
 		arg.Now,
+		arg.Anew,
 		arg.WorkspaceID,
 		arg.ID,
 	)
@@ -1790,7 +1833,7 @@ func (q *Queries) WatchesDeleteForSubscription(ctx context.Context, workspaceID 
 }
 
 const watchesForReevaluation = `-- name: WatchesForReevaluation :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset FROM watches
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches
 WHERE workspace_id = $1 AND id > $2 AND (status = 'active' OR $3::boolean AND paused_reason = 'policy' AND managed_epoch = $4)
   AND policy_version IS DISTINCT FROM $5::bytea
 ORDER BY id LIMIT $6
@@ -1847,6 +1890,7 @@ func (q *Queries) WatchesForReevaluation(ctx context.Context, arg WatchesForReev
 			&i.MaxLatencyS,
 			&i.ManagedEpoch,
 			&i.BeforeReset,
+			&i.ActiveSince,
 		); err != nil {
 			return nil, err
 		}
@@ -1898,7 +1942,7 @@ func (q *Queries) WatchesOfAgentBeforeReset(ctx context.Context, now time.Time, 
 }
 
 const watchesOfChain = `-- name: WatchesOfChain :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset FROM watches
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches
 WHERE workspace_id = $1 AND root_principal_id = $2 AND ($3::text = '' OR client = $3::text)
   AND ($4::text[] IS NULL OR connection_id = ANY($4::text[]))
   AND status = 'active'
@@ -1944,6 +1988,7 @@ func (q *Queries) WatchesOfChain(ctx context.Context, workspaceID string, rootPr
 			&i.MaxLatencyS,
 			&i.ManagedEpoch,
 			&i.BeforeReset,
+			&i.ActiveSince,
 		); err != nil {
 			return nil, err
 		}
@@ -2079,7 +2124,7 @@ func (q *Queries) WatchesOfRevokedFamilies(ctx context.Context, workspaceID stri
 }
 
 const watchesOfSource = `-- name: WatchesOfSource :many
-SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset FROM watches WHERE workspace_id = $1 AND source_id = $2 AND status = 'active'
+SELECT workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, status, paused_reason, cap_s, owner_principal_id, chain, root_principal_id, client, policy_decision, created_at, updated_at, principal, policy_version, max_latency_s, managed_epoch, before_reset, active_since FROM watches WHERE workspace_id = $1 AND source_id = $2 AND status = 'active'
 ORDER BY created_at, id LIMIT 64
 `
 
@@ -2117,6 +2162,7 @@ func (q *Queries) WatchesOfSource(ctx context.Context, workspaceID string, sourc
 			&i.MaxLatencyS,
 			&i.ManagedEpoch,
 			&i.BeforeReset,
+			&i.ActiveSince,
 		); err != nil {
 			return nil, err
 		}
@@ -2182,6 +2228,17 @@ func (q *Queries) WatchesOnInactiveConnections(ctx context.Context, workspaceID 
 	return items, nil
 }
 
+const watchesTakeUp = `-- name: WatchesTakeUp :exec
+UPDATE watches SET active_since = $1::timestamptz WHERE workspace_id = $2 AND id = ANY($3::text[])
+`
+
+// Active watches get what their sources find from @now on: the ids are WatchesToTakeUp's, @now is read after them.
+// updated_at stays, for whoever is changing the watch.
+func (q *Queries) WatchesTakeUp(ctx context.Context, now time.Time, workspaceID string, ids []string) error {
+	_, err := q.db.Exec(ctx, watchesTakeUp, now, workspaceID, ids)
+	return err
+}
+
 const watchesToHandOver = `-- name: WatchesToHandOver :many
 SELECT w.id, w.principal, s.read_by::text AS family FROM watches w
 JOIN subscriptions s ON s.workspace_id = w.workspace_id AND s.id = w.subscription_id
@@ -2219,6 +2276,34 @@ func (q *Queries) WatchesToHandOver(ctx context.Context, workspaceID string) ([]
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const watchesToTakeUp = `-- name: WatchesToTakeUp :many
+SELECT id FROM watches WHERE workspace_id = $1 AND status = 'active' AND active_since IS NULL
+ORDER BY id FOR UPDATE SKIP LOCKED
+`
+
+// The active watches whose time isn't set, locked. Only a watch whose own change is committed is here, and a batch taken in
+// before that commit has passed it by, so the time to set is one after this read. A row someone else is changing waits for
+// the next round.
+func (q *Queries) WatchesToTakeUp(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, watchesToTakeUp, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

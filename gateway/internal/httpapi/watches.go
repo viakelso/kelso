@@ -65,6 +65,10 @@ func genWatch(w core.Watch) gen.Watch {
 		t := w.LastGapAt.UTC()
 		out.LastGapAt = &t
 	}
+	if !w.CoveringSince.IsZero() {
+		t := w.CoveringSince.UTC()
+		out.CoveringSince = &t
+	}
 	return out
 }
 

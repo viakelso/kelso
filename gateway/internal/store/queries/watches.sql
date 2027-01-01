@@ -39,11 +39,25 @@ ORDER BY id LIMIT @lim;
 
 -- name: WatchUpdate :execrows
 -- A watch's events, subscription, source, cap and accepted latency after an update, with the principal and decision
--- it was evaluated under. None from before a reset, which may have come since the caller looked.
+-- it was evaluated under. None from before a reset, which may have come since the caller looked. @anew says that it gets
+-- something else from now on, so WatchesTakeUp sets its time again.
 UPDATE watches w SET events = @events::text[], subscription_id = @subscription_id::text, source_id = @source_id,
                    cap_s = @cap_s, max_latency_s = @max_latency_s, principal = @principal, policy_decision = @policy_decision,
-                   policy_version = @policy_version::bytea, managed_epoch = @managed_epoch, updated_at = @now
+                   policy_version = @policy_version::bytea, managed_epoch = @managed_epoch, updated_at = @now,
+                   active_since = CASE WHEN @anew::boolean THEN NULL ELSE w.active_since END
 WHERE w.workspace_id = @workspace_id AND w.id = @id AND NOT kelso_watch_before_reset(w);
+
+-- name: WatchesTakeUp :exec
+-- Active watches get what their sources find from @now on: the ids are WatchesToTakeUp's, @now is read after them.
+-- updated_at stays, for whoever is changing the watch.
+UPDATE watches SET active_since = @now::timestamptz WHERE workspace_id = @workspace_id AND id = ANY(@ids::text[]);
+
+-- name: WatchesToTakeUp :many
+-- The active watches whose time isn't set, locked. Only a watch whose own change is committed is here, and a batch taken in
+-- before that commit has passed it by, so the time to set is one after this read. A row someone else is changing waits for
+-- the next round.
+SELECT id FROM watches WHERE workspace_id = @workspace_id AND status = 'active' AND active_since IS NULL
+ORDER BY id FOR UPDATE SKIP LOCKED;
 
 -- name: WatchSetStatus :exec
 -- Pauses (paused_reason set) or resumes (NULL) a watch.
@@ -306,11 +320,14 @@ ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT @lim;
 
 -- name: SourceSynced :exec
 -- A broker applied a proposal: who holds the source, its exp, and the status it has now. A row changed since it was
--- read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again.
+-- read (updated_at, sync or status moved) keeps its sync, so a newer change is proposed again. The broker starts the
+-- source over unless it had it, so what another one said of covering goes.
 UPDATE sources SET sync = 'none', broker_id = sqlc.narg(broker_id), exp = @exp, status = @status,
                    state_reason = CASE WHEN state_reason = 'broker_outdated' THEN '' ELSE state_reason END,
                    failing_since = CASE WHEN @status = 'failing' THEN failing_since END,
-                   renewed_at = @now::timestamptz, updated_at = @now
+                   renewed_at = @now::timestamptz, updated_at = @now,
+                   covering_since = CASE WHEN covering_by = sqlc.narg(broker_id) THEN covering_since END,
+                   covering_by = CASE WHEN covering_by = sqlc.narg(broker_id) THEN covering_by END
 WHERE workspace_id = @workspace_id AND id = @id AND updated_at = @was AND sync = @was_sync AND status = @was_status;
 
 -- name: SourceAwaits :exec
@@ -371,16 +388,26 @@ WHERE s.workspace_id = @workspace_id AND c.workspace_id = s.workspace_id AND c.i
 
 -- name: SourceSetEpoch :exec
 -- The broker epoch of the newest batch accepted (never moves back), and when the newest batch and, for a gap batch, the
--- newest gap were accepted.
+-- newest gap were accepted. A gap moves the time since when the source covers.
 UPDATE sources SET epoch = greatest(epoch, @epoch), updated_at = @now, last_batch_at = @now,
-                   last_gap_at = CASE WHEN @gap::boolean THEN @now ELSE last_gap_at END
+                   last_gap_at = CASE WHEN @gap::boolean THEN @now ELSE last_gap_at END,
+                   covering_since = CASE WHEN @gap::boolean AND covering_since IS NOT NULL THEN @now ELSE covering_since END
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: SourceSetState :exec
--- The state a broker reported for a source (SourceStatus): status, reason code, expected latency.
+-- The state a broker reported for a source (SourceStatus): status, reason code, expected latency. A source that lapsed
+-- (pending) covers nothing.
 UPDATE sources SET status = @status, state_reason = @reason, expected_latency_s = @expected_latency_s,
                    failing_since = CASE WHEN @status = 'failing' THEN coalesce(failing_since, @now) END,
-                   sync = CASE WHEN @repropose::boolean THEN 'propose' ELSE sync END, updated_at = @now
+                   sync = CASE WHEN @repropose::boolean THEN 'propose' ELSE sync END, updated_at = @now,
+                   covering_since = CASE WHEN @status <> 'pending' THEN covering_since END,
+                   covering_by = CASE WHEN @status <> 'pending' THEN covering_by END
+WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed';
+
+-- name: SourceSetCovering :exec
+-- Since when the source finds every change, and the broker that said so (SourceStatus.covering); NULL both: it doesn't.
+-- updated_at stays, or a proposal on its way would be made again.
+UPDATE sources SET covering_since = sqlc.narg(since), covering_by = sqlc.narg(broker_id)
 WHERE workspace_id = @workspace_id AND id = @id AND status <> 'removed';
 
 -- name: WatchBatchGet :many

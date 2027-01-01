@@ -4916,7 +4916,8 @@ func (x *WatchAck) GetReason() string {
 // SourceStatus reports a change of a source's health, so the gateway can record source.failing and
 // source.degraded as connection status changes (23 Cadence, budgets and backoff): a missed cap is visible, never
 // silent. Sent on every change of state (and reason), at most once a minute per source except for a return to
-// "ok", and again for every source whose state isn't "ok" at the start of each session.
+// "ok", and again for every source whose state isn't "ok" at the start of each session. A change of covering is sent
+// at once, and covering again after each renewal, so that a lost report heals.
 type SourceStatus struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	SourceId string                 `protobuf:"bytes,1,opt,name=source_id,json=sourceId,proto3" json:"source_id,omitempty"`
@@ -4931,8 +4932,12 @@ type SourceStatus struct {
 	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	// The latency the source currently meets, in seconds (degraded: when its next poll is due); 0 when unknown.
 	ExpectedLatencyS uint32 `protobuf:"varint,4,opt,name=expected_latency_s,json=expectedLatencyS,proto3" json:"expected_latency_s,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Whether the source finds every change of its kind from now on, or reports a gap (23 Covering). True: it does.
+	// False: it doesn't yet, or no longer (its first listing hasn't ended, or the stream that alone feeds it isn't up).
+	// Absent: nothing to say (no poll has worked in this run of the broker), and from an earlier broker.
+	Covering      *bool `protobuf:"varint,5,opt,name=covering,proto3,oneof" json:"covering,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SourceStatus) Reset() {
@@ -4991,6 +4996,13 @@ func (x *SourceStatus) GetExpectedLatencyS() uint32 {
 		return x.ExpectedLatencyS
 	}
 	return 0
+}
+
+func (x *SourceStatus) GetCovering() bool {
+	if x != nil && x.Covering != nil {
+		return *x.Covering
+	}
+	return false
 }
 
 // BudgetShare reports which poll budget a connection's polls draw on (23 Cadence, budgets and backoff). The
@@ -5540,12 +5552,14 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x14\n" +
 	"\x05epoch\x18\x03 \x01(\x04R\x05epoch\x12\x1a\n" +
 	"\brejected\x18\x04 \x01(\bR\brejected\x12\x16\n" +
-	"\x06reason\x18\x05 \x01(\tR\x06reason\"\x87\x01\n" +
+	"\x06reason\x18\x05 \x01(\tR\x06reason\"\xb5\x01\n" +
 	"\fSourceStatus\x12\x1b\n" +
 	"\tsource_id\x18\x01 \x01(\tR\bsourceId\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12,\n" +
-	"\x12expected_latency_s\x18\x04 \x01(\rR\x10expectedLatencyS\"H\n" +
+	"\x12expected_latency_s\x18\x04 \x01(\rR\x10expectedLatencyS\x12\x1f\n" +
+	"\bcovering\x18\x05 \x01(\bH\x00R\bcovering\x88\x01\x01B\v\n" +
+	"\t_covering\"H\n" +
 	"\vBudgetShare\x12#\n" +
 	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x14\n" +
 	"\x05share\x18\x02 \x01(\tR\x05share\"E\n" +
@@ -5750,6 +5764,7 @@ func file_kelso_broker_v1_tunnel_proto_init() {
 	file_kelso_broker_v1_tunnel_proto_msgTypes[30].OneofWrappers = []any{}
 	file_kelso_broker_v1_tunnel_proto_msgTypes[31].OneofWrappers = []any{}
 	file_kelso_broker_v1_tunnel_proto_msgTypes[41].OneofWrappers = []any{}
+	file_kelso_broker_v1_tunnel_proto_msgTypes[49].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

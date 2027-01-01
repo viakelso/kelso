@@ -46,17 +46,19 @@ func TestSessionReportsEverySourceState(t *testing.T) {
 	rec := h.messageSource(h.conA, "c1")
 	expectApplied(t, h.source(rec))
 	h.advance(time.Minute, time.Second)
-	if _, _, sts := h.gw.received(); len(sts) != 0 {
-		t.Fatalf("statuses before the restart %v", sts)
+	_, _, sts := h.gw.received()
+	if len(sts) != 1 || !sts[0].GetCovering() || len(changes(sts)) != 0 {
+		t.Fatalf("statuses before the restart %v, want the one that it covers", sts)
 	}
 	h.restart()
-	_, _, sts := h.gw.received()
-	if len(sts) != 1 || sts[0].GetSourceId() != rec.ID || sts[0].GetState() != watch.StateOK || sts[0].GetReason() != "" {
+	_, _, sts = h.gw.received()
+	if sts = sts[1:]; len(sts) == 0 || sts[0].GetSourceId() != rec.ID || sts[0].GetState() != watch.StateOK || sts[0].GetReason() != "" {
 		t.Fatalf("statuses after the restart %v", sts)
 	}
+	n := 1 + len(sts)
 	h.restartSession()
 	h.settle()
-	if _, _, sts = h.gw.received(); len(sts) != 2 || sts[1].GetState() != watch.StateOK {
+	if _, _, sts = h.gw.received(); len(sts) != n+1 || sts[n].GetState() != watch.StateOK {
 		t.Fatalf("statuses after a new session %v", sts)
 	}
 }
