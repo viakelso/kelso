@@ -187,7 +187,7 @@ func TestSettingMaxItems(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(out.(kit.Page[google.MessageSummary]).Items), rt.seen[0]
+		return len(out.(google.MailPage).Items), rt.seen[0]
 	}
 	if n, req := page(nil, `{"limit":500}`); n != kit.MaxRequests-1 || !strings.Contains(req, "maxResults=49") {
 		t.Errorf("default largest page: %d %s", n, req)

@@ -296,7 +296,7 @@ type run struct {
 	decided  bool
 	input    json.RawMessage
 	approval core.ApprovalID
-	way      string // the way the finished call took (core.RunResult.Way)
+	way      string // the way the finished call took (core.RunResult.KeptWay)
 	// read is the approval that the cursor of a long read names, or that its first page runs on; covered says that this
 	// page needed it and it held.
 	read    core.ApprovalID
@@ -1017,7 +1017,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	if err != nil {
 		return CallResponse{}, r.refuseAfterSend(ctx, r.countsAs(r.toolChanged(err)), res)
 	}
-	r.way = res.Way
+	r.way = res.KeptWay
 	r.enter(StepShape)
 	out := res.Output
 	if len(out) == 0 {
@@ -1097,7 +1097,7 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 	record := func(ctx context.Context, q *store.Queries) error {
 		if len(scr.Withheld) > 0 && p.cfg.Withheld != nil && r.pr.Session != "" {
 			if err := p.cfg.Withheld.Put(ctx, q, r.pr.Workspace, core.WithheldOwner{Session: r.pr.Session, Call: r.call, Connection: r.def.Connection.ID,
-				Way: res.Way}, scr.Withheld); err != nil {
+				Way: res.KeptWay}, scr.Withheld); err != nil {
 				return err
 			}
 		}

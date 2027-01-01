@@ -7767,7 +7767,7 @@ export interface components {
             /** @description Cursor after the last event; absent when there are none. */
             cursor?: string;
             more: boolean;
-            /** @description Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this. */
+            /** @description Sources of which events are queued that this reader can't have, with the reason. The page that reaches the end of the queue (`more` is false) names them all; one before it may name none. Absent when there are none to name. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this. */
             held_back?: components["schemas"]["EventsHeldBack"][];
         };
         EventsHeldBack: {

@@ -1,6 +1,7 @@
 package opruntime
 
 import (
+	"context"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -28,6 +29,23 @@ func (c *describeCtx) ByTool() bool { return c.byTool }
 
 // ByTool implements kit.WayChooser.
 func (c *opReadCtx) ByTool() bool { return c.byTool }
+
+// HoldsBack implements kit.FilterAware.
+func (c *describeCtx) HoldsBack() bool { return c.rd.holdsBack(c.Context) }
+
+// HoldsBack implements kit.FilterAware.
+func (c *opReadCtx) HoldsBack() bool { return c.rd.holdsBack(c.Context) }
+
+// holdsBack is kit.HoldsBack for a call on rd's connection. It only saves requests: the filter decides by the policy of its own
+// moment, so an answer that can't be had is yes.
+func (rd *reader) holdsBack(ctx context.Context) bool {
+	f := rd.rt.cfg.Sensitive
+	if f == nil {
+		return true
+	}
+	holds, err := f.HoldsSensitive(ctx, rd.p.Workspace, rd.conn.Ref, false)
+	return err != nil || holds
+}
 
 // way returns whether p's call of op goes by its tool now, or the refusal when a provider's rule leaves it no way.
 func way(m *manifest.Manifest, op manifest.Op, p core.Principal, now time.Time) (byTool bool, err error) {

@@ -1026,7 +1026,7 @@ type EventPage struct {
 	Cursor *string `json:"cursor,omitempty"`
 	Events []Event `json:"events"`
 
-	// HeldBack Sources of which events are queued that this reader can't have, with the reason; absent when there are none. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
+	// HeldBack Sources of which events are queued that this reader can't have, with the reason. The page that reaches the end of the queue (`more` is false) names them all; one before it may name none. Absent when there are none to name. The events stay queued until they expire, for a reader that may have them. An event stream doesn't say this.
 	HeldBack *[]EventsHeldBack `json:"held_back,omitempty"`
 	More     bool              `json:"more"`
 }

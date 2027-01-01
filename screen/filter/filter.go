@@ -932,9 +932,12 @@ func (a *analysis) classify() {
 			}
 		}
 		// Only a plain false says that the headers were read, and only where sign-in mail is held back does it matter.
-		if p := parseOrNil(im.NoHeaders); p != nil && (a.conn.Sensitive != screen.SensitiveMark || a.locked(screen.ItemAuthMail, it.scope)) {
-			hs := p.resolve(it.val, it.path, nil)
-			m.NoHeaders = len(hs) != 1 || hs[0].val != false
+		if im.NoHeaders != "" && (a.conn.Sensitive != screen.SensitiveMark || a.locked(screen.ItemAuthMail, it.scope)) {
+			m.NoHeaders = true
+			if p := parseOrNil(im.NoHeaders); p != nil {
+				hs := p.resolve(it.val, it.path, nil)
+				m.NoHeaders = len(hs) != 1 || hs[0].val != false
+			}
 		}
 		texts := []string{m.Subject}
 		names := make([]string, 0, len(im.Fields))

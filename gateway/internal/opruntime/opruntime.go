@@ -130,6 +130,7 @@ type Config struct {
 	Brokers     BrokerKeys           // optional: receipts are then not verified
 	Clock       core.Clock           // default: the system clock
 	Usage       MCPUsage             // optional: counts the calls to servers with a daily limit
+	Sensitive   SensitiveText        // optional: kit.HoldsBack is true without it
 	Issuer      string               // grant iss: the gateway's canonical origin
 	Timeout     time.Duration        // default DefaultTimeout
 	// OnReceiptError is told when a receipt doesn't verify (the call already ran; alerting, not a refusal).
@@ -166,6 +167,11 @@ type Config struct {
 	// HostsApp reports whether a connection's own sign-in was made with an OAuth app of its broker pool's host: then only the
 	// host can do something about a refusal of the app, and the texts say so. nil: no connection's was.
 	HostsApp func(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionID) bool
+}
+
+// SensitiveText says whether a connection holds recognised sensitive text back (policy.Engine).
+type SensitiveText interface {
+	HoldsSensitive(ctx context.Context, wsp core.WorkspaceID, con core.ConnectionRef, latest bool) (bool, error)
 }
 
 // Runtime implements core.OpRuntime.
@@ -1116,6 +1122,16 @@ func (c *runCtx) addOpenings(res *core.RunResult) {
 	res.Openings, res.Consumer = slices.Clone(c.openings), c.consumer
 	if n := len(c.ways); n > 0 {
 		res.Way = c.ways[n-1].way
+	}
+	api, tool := c.rd.took()
+	for _, w := range c.ways {
+		api, tool = api || w.way == manifest.WayAPI, tool || w.way == manifest.WayTool
+	}
+	switch {
+	case api:
+		res.KeptWay = manifest.WayAPI
+	case tool:
+		res.KeptWay = manifest.WayTool
 	}
 }
 

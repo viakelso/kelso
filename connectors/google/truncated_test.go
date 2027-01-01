@@ -139,7 +139,7 @@ func TestSummaryTruncated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := out.(kit.Page[google.MessageSummary]).Items[0]
+	s := out.(google.MailPage).Items[0]
 	if len(s.To) != 3 || total(s.Truncated, "to") != 5 || total(s.Truncated, "cc") != -1 ||
 		len(s.References) != 4 || total(s.Truncated, "references") != 7 {
 		t.Errorf("summary %d to, %d references, truncated %v", len(s.To), len(s.References), s.Truncated)
@@ -148,7 +148,7 @@ func TestSummaryTruncated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := out.(kit.Page[google.MessageSummary]).Items[0]; s.Truncated != nil {
+	if s := out.(google.MailPage).Items[0]; s.Truncated != nil {
 		t.Errorf("whole summary truncated %v", s.Truncated)
 	}
 	b2, _ := json.Marshal(s)

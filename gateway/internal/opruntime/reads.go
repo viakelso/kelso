@@ -326,6 +326,8 @@ type reader struct {
 	n    int
 	fail bool
 	why  *readFailure // the first failure
+	// api and tool say by which ways reads may have reached the service.
+	api, tool bool
 }
 
 // newReader returns the reader of one runtime entry point. The call id is the pipeline's (core.WithCall; Run passes
@@ -367,6 +369,16 @@ func (rd *reader) failed() bool {
 	rd.mu.Lock()
 	defer rd.mu.Unlock()
 	return rd.fail
+}
+
+// took reports by which ways reads may have reached the service.
+func (rd *reader) took() (api, tool bool) {
+	if rd == nil {
+		return false, false
+	}
+	rd.mu.Lock()
+	defer rd.mu.Unlock()
+	return rd.api, rd.tool
 }
 
 // count reports how many declared reads were asked for.
@@ -1001,6 +1013,15 @@ func (rd *reader) exec(ctx context.Context, ro manifest.Op, a readAction) error 
 		default:
 			out.status, err = "unknown", &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
 		}
+	}
+	if sent > 0 {
+		rd.mu.Lock()
+		if wayOf(a.act.K) == manifest.WayTool {
+			rd.tool = true
+		} else {
+			rd.api = true
+		}
+		rd.mu.Unlock()
 	}
 	if a.sent != nil {
 		a.sent(now, sent)

@@ -1297,8 +1297,11 @@ type RunResult struct {
 	Openings    []tlog.Opening // what the commitments of Receipts stand for (12 The receipt)
 	Consumer    string         // for whom the grants were signed (GrantCaller)
 	Way         string         // the way the last request took, manifest.WayAPI or WayTool; "" when none did, and for mail
-	Broker      BrokerID
-	Status      int // last upstream status
+	// KeptWay is the way that counts for what kelso keeps of the answer: WayAPI as soon as one request of the run or one of its declared
+	// reads may have reached the API, whichever came last. "" when it isn't known, which counts as the API too.
+	KeptWay string
+	Broker  BrokerID
+	Status  int // last upstream status
 	// Answered says the server answered the last mail verb sent (the broker executed it; Status is its SMTP code,
 	// 0 for IMAP): a call that fails after it is logged as answered, so reconciliation compares it with the verb's
 	// receipt as an executed request (tlog CallEntry.Calls). HTTP answers say so by their Status.
