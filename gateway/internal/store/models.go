@@ -659,35 +659,38 @@ type ConfirmChallenge struct {
 }
 
 type ConnectSession struct {
-	WorkspaceID  string
-	ID           string
-	AppID        string
-	UserID       string
-	ExternalUser string
-	Connector    string
-	Binding      json.RawMessage
-	State        string
-	Reason       string
-	Deadline     time.Time
-	CreatedAt    time.Time
-	EndedAt      *time.Time
-	Epoch        int64
-	Narrowings   int64
-	Generation   string
-	LinkHash     []byte
-	CookieHash   []byte
-	CodeHash     []byte
-	AcceptedUser *string
-	Canonical    string
-	AccountHash  []byte
-	Action       string
-	LeaseUntil   time.Time
-	Attempt      int64
-	RetryAt      time.Time
-	Failures     int32
-	PrivateEnc   []byte
-	PrivateWdek  []byte
-	PrivateKref  string
+	WorkspaceID   string
+	ID            string
+	AppID         string
+	UserID        string
+	ExternalUser  string
+	Connector     string
+	Binding       json.RawMessage
+	State         string
+	Reason        string
+	Deadline      time.Time
+	CreatedAt     time.Time
+	EndedAt       *time.Time
+	Epoch         int64
+	Narrowings    int64
+	Generation    string
+	LinkHash      []byte
+	CookieHash    []byte
+	CodeHash      []byte
+	AcceptedUser  *string
+	Canonical     string
+	AccountHash   []byte
+	Action        string
+	LeaseUntil    time.Time
+	Attempt       int64
+	RetryAt       time.Time
+	Failures      int32
+	PrivateEnc    []byte
+	PrivateWdek   []byte
+	PrivateKref   string
+	TransientEnc  []byte
+	TransientWdek []byte
+	TransientKref *string
 }
 
 type Connection struct {

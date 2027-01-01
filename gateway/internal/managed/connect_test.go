@@ -17,6 +17,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/keys/rewrap"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/team"
@@ -46,6 +47,7 @@ type connectPool struct {
 	known              bool
 	offers             []managed.SignInOffer
 	blocked            func(managed.StagingAction)
+	blockedContext     func(context.Context, managed.StagingAction)
 	answer             func(*managed.StagingResult)
 	published, retired int
 }
@@ -78,9 +80,13 @@ func (p *connectPool) Action(ctx context.Context, _ core.WorkspaceID, a managed.
 	p.mu.Lock()
 	p.calls = append(p.calls, a)
 	blocked := p.blocked
+	blockedContext := p.blockedContext
 	p.mu.Unlock()
 	if blocked != nil {
 		blocked(a)
+	}
+	if blockedContext != nil {
+		blockedContext(ctx, a)
 	}
 	if err := ctx.Err(); err != nil {
 		return managed.StagingResult{}, err
@@ -699,30 +705,31 @@ func TestConnectDataKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := managed.ConnectSessionKeys{}
 	err = w.st.WithWorkspace(t.Context(), w.workspace.ID, func(q *store.Queries) error {
-		items, err := source.Scan(t.Context(), q, w.workspace.ID, keys.FormatRef(key.Ref), "", 100, w.clock.Now())
-		if err != nil {
-			return err
-		}
-		if len(items) != 1 {
-			t.Fatal("session absent from key rotation")
-		}
-		for _, it := range items {
-			to, moved, err := w.km.RewrapDEKIn(t.Context(), q, w.workspace.ID, keywrap.PurposeData, it.Wrapped, it.AAD)
+		for _, source := range []rewrap.Source{managed.ConnectSessionKeys{}, managed.ConnectTransientKeys{}} {
+			items, err := source.Scan(t.Context(), q, w.workspace.ID, keys.FormatRef(key.Ref), "", 100, w.clock.Now())
 			if err != nil {
 				return err
 			}
-			ok, err := source.Swap(t.Context(), q, w.workspace.ID, it, to)
-			if err != nil {
-				return err
+			if len(items) != 1 {
+				t.Fatal("session absent from key rotation")
 			}
-			if !moved || !ok {
-				t.Fatal("session key did not move")
+			for _, it := range items {
+				to, moved, err := w.km.RewrapDEKIn(t.Context(), q, w.workspace.ID, keywrap.PurposeData, it.Wrapped, it.AAD)
+				if err != nil {
+					return err
+				}
+				ok, err := source.Swap(t.Context(), q, w.workspace.ID, it, to)
+				if err != nil {
+					return err
+				}
+				if !moved || !ok {
+					t.Fatal("session key did not move")
+				}
 			}
-		}
-		if n, err := source.Left(t.Context(), q, w.workspace.ID, keys.FormatRef(key.Ref), w.clock.Now()); err != nil || n != 0 {
-			t.Fatal("session left under old key")
+			if n, err := source.Left(t.Context(), q, w.workspace.ID, keys.FormatRef(key.Ref), w.clock.Now()); err != nil || n != 0 {
+				t.Fatal("session left under old key")
+			}
 		}
 		_, err = w.km.RetireKEKIn(t.Context(), q, w.workspace.ID, keywrap.PurposeData, key.Version)
 		return err

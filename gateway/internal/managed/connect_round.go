@@ -4,29 +4,35 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
+	"sync"
 	"time"
 
+	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
-// Round enforces deadlines and access, then retries each session's one durable order. A failure doesn't hold back the rest.
-// Returning the failure makes persistent cleanup visible through the ordinary job failure counter and operator log.
+const connectRoundTime = time.Minute
+const connectParallel = 8
+
+// Round enforces all local endings before retrying broker orders, oldest due first, with eight concurrent calls.
+// Returning failures keeps persistent cleanup visible through the ordinary job failure counter and operator log.
 func (s *ConnectSessions) Round(ctx context.Context, wsp core.WorkspaceID) error {
+	ctx, cancel := context.WithTimeout(ctx, connectRoundTime)
+	defer cancel()
 	var all []error
+	// Enforce every local ending before a slow remote order can take any of the round's time.
 	for after := ""; ; {
 		var rows []store.ConnectSession
-		err := s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (e error) {
-			rows, e = q.ConnectSessionPage(ctx, string(wsp), after, 100)
-			return
-		})
+		err := s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (e error) { rows, e = q.ConnectSessionPage(ctx, string(wsp), after, 100); return })
 		if err != nil {
 			return errors.Join(append(all, err)...)
 		}
 		for _, r := range rows {
-			if err = s.Run(ctx, wsp, r.ID); err != nil {
-				all = append(all, fmt.Errorf("managed: connect session %s: %w", r.ID, err))
+			if err = s.enforceLocal(ctx, wsp, r.ID); err != nil {
+				all = append(all, err)
 			}
 		}
 		if len(rows) < 100 {
@@ -34,12 +40,95 @@ func (s *ConnectSessions) Round(ctx context.Context, wsp core.WorkspaceID) error
 		}
 		after = rows[len(rows)-1].ID
 	}
-	err := s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+	var due []string
+	err := s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (e error) {
 		before := s.now().Add(-connectRetention)
-		_, err := q.ConnectSessionPrune(ctx, string(wsp), &before, s.now())
-		return err
+		if _, e = q.ConnectSessionPrune(ctx, string(wsp), &before, s.now()); e != nil {
+			return
+		}
+		due, e = q.ConnectSessionDue(ctx, string(wsp), s.now())
+		return
 	})
-	return errors.Join(append(all, err)...)
+	if err != nil {
+		return errors.Join(append(all, err)...)
+	}
+	// A failed attempt moves retry_at forward. Unstarted work keeps its original place, across rounds and replicas.
+	work := make(chan string)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for range min(connectParallel, len(due)) {
+		wg.Go(func() {
+			for id := range work {
+				e := s.Run(ctx, wsp, id)
+				if e != nil {
+					mu.Lock()
+					all = append(all, fmt.Errorf("managed: connect session %s: %w", id, e))
+					mu.Unlock()
+				}
+			}
+		})
+	}
+dispatch:
+	for _, id := range due {
+		select {
+		case work <- id:
+		case <-ctx.Done():
+			break dispatch
+		}
+	}
+	close(work)
+	wg.Wait()
+	if ctx.Err() != nil {
+		all = append(all, ctx.Err())
+	}
+	if ctx.Err() == nil {
+		var failing bool
+		err = s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) (e error) {
+			before := s.now().Add(-connectRetention)
+			if _, e = q.ConnectSessionPrune(ctx, string(wsp), &before, s.now()); e != nil {
+				return
+			}
+			failing, e = q.ConnectSessionFailing(ctx, string(wsp))
+			return
+		})
+		if failing {
+			all = append(all, errors.New("managed: connect broker actions still failing"))
+		}
+		all = append(all, err)
+	}
+	return errors.Join(all...)
+}
+
+// Local enforcement takes no later user or connection lock and opens no private material. Bulk endings follow the same order.
+func (s *ConnectSessions) enforceLocal(ctx context.Context, wsp core.WorkspaceID, id string) error {
+	st := s.cfg.Standings.Standing(ctx, wsp)
+	if st.Refusal != nil && st.Refusal.Code == problem.CheckUnavailable {
+		return st.Refusal
+	}
+	return s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
+		r, err := q.ConnectSessionLock(ctx, string(wsp), id)
+		if store.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		before := r
+		if err = s.enforce(ctx, q, st, &r); err != nil {
+			return err
+		}
+		connectScrub(&r)
+		if reflect.DeepEqual(before, r) {
+			return nil
+		}
+		if err = connectSave(ctx, q, r); err != nil {
+			return err
+		}
+		if before.State != r.State || before.Reason != r.Reason {
+			return s.audit(ctx, q, r, "connect_session.state")
+		}
+		return nil
+	})
 }
 
 // Run attempts at most one broker action, with a durable lease. Repeats use fresh grants over identical binding inputs.
@@ -72,6 +161,8 @@ func (s *ConnectSessions) Run(ctx context.Context, wsp core.WorkspaceID, id stri
 		r.Attempt++
 		attempt = r.Attempt
 		r.LeaseUntil = now.Add(connectLease)
+		// Even when this round expires before its answer can be saved, unstarted older work goes first next time.
+		r.RetryAt = now
 		return nil
 	})
 	if err != nil {

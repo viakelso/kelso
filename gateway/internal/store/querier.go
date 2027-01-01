@@ -510,6 +510,8 @@ type Querier interface {
 	ConfirmSpendUnconfirmed(ctx context.Context, arg ConfirmSpendUnconfirmedParams) (ConfirmChallenge, error)
 	// Forgets consumed tokens past their exp plus the skew (@before): such a token is refused as expired anyway.
 	ConfirmSweepTokens(ctx context.Context, workspaceID string, before time.Time) (int64, error)
+	ConnectSessionDue(ctx context.Context, workspaceID string, now time.Time) ([]string, error)
+	ConnectSessionFailing(ctx context.Context, workspaceID string) (bool, error)
 	ConnectSessionGet(ctx context.Context, workspaceID string, iD string) (ConnectSession, error)
 	ConnectSessionInsert(ctx context.Context, arg ConnectSessionInsertParams) error
 	ConnectSessionLock(ctx context.Context, workspaceID string, iD string) (ConnectSession, error)
@@ -1560,6 +1562,9 @@ type Querier interface {
 	RewrapConnectSessionSwap(ctx context.Context, arg RewrapConnectSessionSwapParams) (int64, error)
 	RewrapConnectSessions(ctx context.Context, workspaceID string, keep string, after string, lim int32) ([]RewrapConnectSessionsRow, error)
 	RewrapConnectSessionsLeft(ctx context.Context, workspaceID string, keep string) (int64, error)
+	RewrapConnectTransient(ctx context.Context, workspaceID string, keep *string, after string, lim int32) ([]RewrapConnectTransientRow, error)
+	RewrapConnectTransientLeft(ctx context.Context, workspaceID string, keep *string) (int64, error)
+	RewrapConnectTransientSwap(ctx context.Context, arg RewrapConnectTransientSwapParams) (int64, error)
 	RewrapFileHandleSwap(ctx context.Context, sealed []byte, workspaceID string, iD string, oldSealed []byte) (int64, error)
 	// Live handles only: an expired one opens nothing and the sweeper deletes it. The sealed input is JSON whose "k" is
 	// the key reference (files.Handles.Seal).

@@ -11,8 +11,44 @@ import (
 	"time"
 )
 
+const connectSessionDue = `-- name: ConnectSessionDue :many
+SELECT id FROM connect_sessions WHERE workspace_id = $1 AND action <> ''
+ AND retry_at <= $2 AND lease_until <= $2 ORDER BY retry_at, id
+`
+
+func (q *Queries) ConnectSessionDue(ctx context.Context, workspaceID string, now time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, connectSessionDue, workspaceID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const connectSessionFailing = `-- name: ConnectSessionFailing :one
+SELECT EXISTS (SELECT 1 FROM connect_sessions WHERE workspace_id = $1 AND action <> '' AND failures > 0)
+`
+
+func (q *Queries) ConnectSessionFailing(ctx context.Context, workspaceID string) (bool, error) {
+	row := q.db.QueryRow(ctx, connectSessionFailing, workspaceID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const connectSessionGet = `-- name: ConnectSessionGet :one
-SELECT workspace_id, id, app_id, user_id, external_user, connector, binding, state, reason, deadline, created_at, ended_at, epoch, narrowings, generation, link_hash, cookie_hash, code_hash, accepted_user, canonical, account_hash, action, lease_until, attempt, retry_at, failures, private_enc, private_wdek, private_kref FROM connect_sessions WHERE workspace_id = $1 AND id = $2
+SELECT workspace_id, id, app_id, user_id, external_user, connector, binding, state, reason, deadline, created_at, ended_at, epoch, narrowings, generation, link_hash, cookie_hash, code_hash, accepted_user, canonical, account_hash, action, lease_until, attempt, retry_at, failures, private_enc, private_wdek, private_kref, transient_enc, transient_wdek, transient_kref FROM connect_sessions WHERE workspace_id = $1 AND id = $2
 `
 
 func (q *Queries) ConnectSessionGet(ctx context.Context, workspaceID string, iD string) (ConnectSession, error) {
@@ -48,6 +84,9 @@ func (q *Queries) ConnectSessionGet(ctx context.Context, workspaceID string, iD 
 		&i.PrivateEnc,
 		&i.PrivateWdek,
 		&i.PrivateKref,
+		&i.TransientEnc,
+		&i.TransientWdek,
+		&i.TransientKref,
 	)
 	return i, err
 }
@@ -99,7 +138,7 @@ func (q *Queries) ConnectSessionInsert(ctx context.Context, arg ConnectSessionIn
 }
 
 const connectSessionLock = `-- name: ConnectSessionLock :one
-SELECT workspace_id, id, app_id, user_id, external_user, connector, binding, state, reason, deadline, created_at, ended_at, epoch, narrowings, generation, link_hash, cookie_hash, code_hash, accepted_user, canonical, account_hash, action, lease_until, attempt, retry_at, failures, private_enc, private_wdek, private_kref FROM connect_sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
+SELECT workspace_id, id, app_id, user_id, external_user, connector, binding, state, reason, deadline, created_at, ended_at, epoch, narrowings, generation, link_hash, cookie_hash, code_hash, accepted_user, canonical, account_hash, action, lease_until, attempt, retry_at, failures, private_enc, private_wdek, private_kref, transient_enc, transient_wdek, transient_kref FROM connect_sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE
 `
 
 func (q *Queries) ConnectSessionLock(ctx context.Context, workspaceID string, iD string) (ConnectSession, error) {
@@ -135,12 +174,15 @@ func (q *Queries) ConnectSessionLock(ctx context.Context, workspaceID string, iD
 		&i.PrivateEnc,
 		&i.PrivateWdek,
 		&i.PrivateKref,
+		&i.TransientEnc,
+		&i.TransientWdek,
+		&i.TransientKref,
 	)
 	return i, err
 }
 
 const connectSessionPage = `-- name: ConnectSessionPage :many
-SELECT workspace_id, id, app_id, user_id, external_user, connector, binding, state, reason, deadline, created_at, ended_at, epoch, narrowings, generation, link_hash, cookie_hash, code_hash, accepted_user, canonical, account_hash, action, lease_until, attempt, retry_at, failures, private_enc, private_wdek, private_kref FROM connect_sessions WHERE workspace_id = $1 AND id > $2
+SELECT workspace_id, id, app_id, user_id, external_user, connector, binding, state, reason, deadline, created_at, ended_at, epoch, narrowings, generation, link_hash, cookie_hash, code_hash, accepted_user, canonical, account_hash, action, lease_until, attempt, retry_at, failures, private_enc, private_wdek, private_kref, transient_enc, transient_wdek, transient_kref FROM connect_sessions WHERE workspace_id = $1 AND id > $2
  AND (ended_at IS NULL OR action <> '') ORDER BY id LIMIT $3
 `
 
@@ -183,6 +225,9 @@ func (q *Queries) ConnectSessionPage(ctx context.Context, workspaceID string, af
 			&i.PrivateEnc,
 			&i.PrivateWdek,
 			&i.PrivateKref,
+			&i.TransientEnc,
+			&i.TransientWdek,
+			&i.TransientKref,
 		); err != nil {
 			return nil, err
 		}
@@ -211,31 +256,35 @@ const connectSessionSave = `-- name: ConnectSessionSave :exec
 UPDATE connect_sessions SET state = $1, reason = $2, deadline = $3, ended_at = $4,
  generation = $5, cookie_hash = $6, code_hash = $7, accepted_user = $8,
  canonical = $9, account_hash = $10, action = $11, lease_until = $12, attempt = $13,
- retry_at = $14, failures = $15, private_enc = $16, private_wdek = $17, private_kref = $18
-WHERE workspace_id = $19 AND id = $20
+ retry_at = $14, failures = $15, private_enc = $16, private_wdek = $17, private_kref = $18,
+ transient_enc = $19, transient_wdek = $20, transient_kref = $21
+WHERE workspace_id = $22 AND id = $23
 `
 
 type ConnectSessionSaveParams struct {
-	State        string
-	Reason       string
-	Deadline     time.Time
-	EndedAt      *time.Time
-	Generation   string
-	CookieHash   []byte
-	CodeHash     []byte
-	AcceptedUser *string
-	Canonical    string
-	AccountHash  []byte
-	Action       string
-	LeaseUntil   time.Time
-	Attempt      int64
-	RetryAt      time.Time
-	Failures     int32
-	PrivateEnc   []byte
-	PrivateWdek  []byte
-	PrivateKref  string
-	WorkspaceID  string
-	ID           string
+	State         string
+	Reason        string
+	Deadline      time.Time
+	EndedAt       *time.Time
+	Generation    string
+	CookieHash    []byte
+	CodeHash      []byte
+	AcceptedUser  *string
+	Canonical     string
+	AccountHash   []byte
+	Action        string
+	LeaseUntil    time.Time
+	Attempt       int64
+	RetryAt       time.Time
+	Failures      int32
+	PrivateEnc    []byte
+	PrivateWdek   []byte
+	PrivateKref   string
+	TransientEnc  []byte
+	TransientWdek []byte
+	TransientKref *string
+	WorkspaceID   string
+	ID            string
 }
 
 func (q *Queries) ConnectSessionSave(ctx context.Context, arg ConnectSessionSaveParams) error {
@@ -258,6 +307,9 @@ func (q *Queries) ConnectSessionSave(ctx context.Context, arg ConnectSessionSave
 		arg.PrivateEnc,
 		arg.PrivateWdek,
 		arg.PrivateKref,
+		arg.TransientEnc,
+		arg.TransientWdek,
+		arg.TransientKref,
 		arg.WorkspaceID,
 		arg.ID,
 	)
@@ -275,7 +327,8 @@ func (q *Queries) ConnectSessionSetBinding(ctx context.Context, binding json.Raw
 
 const connectSessionsEnd = `-- name: ConnectSessionsEnd :execrows
 UPDATE connect_sessions SET state = 'cancelled', reason = 'access_ended', ended_at = $1,
- action = CASE WHEN generation <> '0' THEN 'drop' ELSE action END, retry_at = $1
+ action = CASE WHEN generation <> '0' THEN 'drop' ELSE action END, retry_at = $1,
+ transient_enc = NULL, transient_wdek = NULL, transient_kref = NULL, account_hash = NULL, canonical = ''
 WHERE workspace_id = $2 AND ended_at IS NULL
  AND ($3::text = '' OR user_id = $3)
  AND ($4::text = '' OR binding ->> 'connection' = $4
@@ -382,4 +435,80 @@ func (q *Queries) RewrapConnectSessionsLeft(ctx context.Context, workspaceID str
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const rewrapConnectTransient = `-- name: RewrapConnectTransient :many
+SELECT id, transient_wdek, transient_kref FROM connect_sessions
+WHERE workspace_id = $1 AND transient_kref <> $2 AND id > $3 ORDER BY id LIMIT $4
+`
+
+type RewrapConnectTransientRow struct {
+	ID            string
+	TransientWdek []byte
+	TransientKref *string
+}
+
+func (q *Queries) RewrapConnectTransient(ctx context.Context, workspaceID string, keep *string, after string, lim int32) ([]RewrapConnectTransientRow, error) {
+	rows, err := q.db.Query(ctx, rewrapConnectTransient,
+		workspaceID,
+		keep,
+		after,
+		lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RewrapConnectTransientRow{}
+	for rows.Next() {
+		var i RewrapConnectTransientRow
+		if err := rows.Scan(&i.ID, &i.TransientWdek, &i.TransientKref); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const rewrapConnectTransientLeft = `-- name: RewrapConnectTransientLeft :one
+SELECT count(*) FROM connect_sessions WHERE workspace_id = $1 AND transient_kref <> $2
+`
+
+func (q *Queries) RewrapConnectTransientLeft(ctx context.Context, workspaceID string, keep *string) (int64, error) {
+	row := q.db.QueryRow(ctx, rewrapConnectTransientLeft, workspaceID, keep)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const rewrapConnectTransientSwap = `-- name: RewrapConnectTransientSwap :execrows
+UPDATE connect_sessions SET transient_wdek = $1, transient_kref = $2
+WHERE workspace_id = $3 AND id = $4 AND transient_wdek = $5 AND transient_kref = $6
+`
+
+type RewrapConnectTransientSwapParams struct {
+	Wdek        []byte
+	Kref        *string
+	WorkspaceID string
+	ID          string
+	OldWdek     []byte
+	OldKref     *string
+}
+
+func (q *Queries) RewrapConnectTransientSwap(ctx context.Context, arg RewrapConnectTransientSwapParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rewrapConnectTransientSwap,
+		arg.Wdek,
+		arg.Kref,
+		arg.WorkspaceID,
+		arg.ID,
+		arg.OldWdek,
+		arg.OldKref,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

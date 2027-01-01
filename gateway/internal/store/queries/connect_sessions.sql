@@ -14,7 +14,8 @@ SELECT * FROM connect_sessions WHERE workspace_id = @workspace_id AND id = @id F
 UPDATE connect_sessions SET state = @state, reason = @reason, deadline = @deadline, ended_at = sqlc.narg(ended_at),
  generation = @generation, cookie_hash = @cookie_hash, code_hash = @code_hash, accepted_user = sqlc.narg(accepted_user),
  canonical = @canonical, account_hash = @account_hash, action = @action, lease_until = @lease_until, attempt = @attempt,
- retry_at = @retry_at, failures = @failures, private_enc = @private_enc, private_wdek = @private_wdek, private_kref = @private_kref
+ retry_at = @retry_at, failures = @failures, private_enc = @private_enc, private_wdek = @private_wdek, private_kref = @private_kref,
+ transient_enc = @transient_enc, transient_wdek = @transient_wdek, transient_kref = sqlc.narg(transient_kref)
 WHERE workspace_id = @workspace_id AND id = @id;
 
 -- name: ConnectSessionPage :many
@@ -28,7 +29,8 @@ DELETE FROM connect_sessions WHERE workspace_id = @workspace_id AND ended_at < @
 -- name: ConnectSessionsEnd :execrows
 -- Durable cleanup belongs to the transaction that ends access. No network is needed.
 UPDATE connect_sessions SET state = 'cancelled', reason = 'access_ended', ended_at = @now,
- action = CASE WHEN generation <> '0' THEN 'drop' ELSE action END, retry_at = @now
+ action = CASE WHEN generation <> '0' THEN 'drop' ELSE action END, retry_at = @now,
+ transient_enc = NULL, transient_wdek = NULL, transient_kref = NULL, account_hash = NULL, canonical = ''
 WHERE workspace_id = @workspace_id AND ended_at IS NULL
  AND (@user_id::text = '' OR user_id = @user_id)
  AND (@connection_id::text = '' OR binding ->> 'connection' = @connection_id
@@ -48,3 +50,21 @@ SELECT count(*) FROM connect_sessions WHERE workspace_id = @workspace_id AND pri
 
 -- name: ConnectSessionSetBinding :exec
 UPDATE connect_sessions SET binding = @binding WHERE workspace_id = @workspace_id AND id = @id AND state = 'created';
+
+-- name: ConnectSessionDue :many
+SELECT id FROM connect_sessions WHERE workspace_id = @workspace_id AND action <> ''
+ AND retry_at <= @now AND lease_until <= @now ORDER BY retry_at, id;
+
+-- name: ConnectSessionFailing :one
+SELECT EXISTS (SELECT 1 FROM connect_sessions WHERE workspace_id = @workspace_id AND action <> '' AND failures > 0);
+
+-- name: RewrapConnectTransient :many
+SELECT id, transient_wdek, transient_kref FROM connect_sessions
+WHERE workspace_id = @workspace_id AND transient_kref <> @keep AND id > @after ORDER BY id LIMIT @lim;
+
+-- name: RewrapConnectTransientSwap :execrows
+UPDATE connect_sessions SET transient_wdek = @wdek, transient_kref = @kref
+WHERE workspace_id = @workspace_id AND id = @id AND transient_wdek = @old_wdek AND transient_kref = @old_kref;
+
+-- name: RewrapConnectTransientLeft :one
+SELECT count(*) FROM connect_sessions WHERE workspace_id = @workspace_id AND transient_kref <> @keep;

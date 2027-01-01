@@ -332,8 +332,14 @@ routes remain closed.
 The gateway's durable session engine is built behind the closed Connect routes. It binds a one-use link to one
 browser cookie, checks the broker's exact OAuth state, and accepts a completion code only with the named person.
 Links, cookies and completion codes are stored as hashes; private callback inputs and account metadata are encrypted
-under workspace data keys. Product reads expose account data only after activation and the final session commit.
-A lost answer repeats the original staging binding, without another exchange or a new deadline. User removal and
+under workspace data keys. Disposable callback and unaccepted account data have a separate envelope, erased at every
+final decision, including bulk endings and when a pool is unreachable. Completed sessions keep their accepted account.
+Product reads expose account data only after activation and the final session commit. A lost broker answer repeats
+the original staging binding, without another exchange or a new deadline. A lost browser return can be replaced only
+by a deliberate same-cookie, same-origin POST before acceptance; it invalidates the former code, keeps the deadline,
+and grants no authority to another browser or to the product. Unchanged polls do not write or re-encrypt. Rounds
+enforce all local endings before up to eight concurrent broker calls, dispatch oldest waiting work first and stop
+within their deadline, so one slow pool does not postpone other sessions' local endings. User removal and
 disconnect record cancellation and cleanup with the end of access. Restore can cancel every open session without
 broker contact; a late activation is retired through its generation rather than reviving a cancelled session.
 Host-only settings register exact HTTPS return addresses and permitted connectors, and re-encode bounded logo images.

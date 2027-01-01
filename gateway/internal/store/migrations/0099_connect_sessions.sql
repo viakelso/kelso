@@ -31,6 +31,11 @@ CREATE TABLE connect_sessions (
   private_enc bytea NOT NULL,
   private_wdek bytea NOT NULL,
   private_kref text NOT NULL,
+  transient_enc bytea,
+  transient_wdek bytea,
+  transient_kref text,
+  CHECK ((transient_enc IS NULL AND transient_wdek IS NULL AND transient_kref IS NULL) OR
+         (transient_enc IS NOT NULL AND transient_wdek IS NOT NULL AND transient_kref IS NOT NULL)),
   PRIMARY KEY (workspace_id, id),
   FOREIGN KEY (workspace_id, user_id) REFERENCES users (workspace_id, id),
   CHECK ((ended_at IS NOT NULL) = (state IN ('completed','failed','expired','cancelled')))

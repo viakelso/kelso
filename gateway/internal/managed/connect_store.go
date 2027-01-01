@@ -1,9 +1,11 @@
 package managed
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -19,45 +21,135 @@ import (
 func connectAAD(wsp core.WorkspaceID, id string) []byte {
 	return aead.Frame(string(keywrap.PurposeData), string(wsp), "connect_sessions", id, "private_enc", "1")
 }
-func (s *ConnectSessions) seal(ctx context.Context, q *store.Queries, r *store.ConnectSession, p connectPrivate) error {
-	raw, err := json.Marshal(p)
+
+type connectSnapshot struct {
+	state   string
+	private connectPrivate
+}
+type connectTransient struct {
+	AuthorizeURL   string          `json:"authorize_url,omitempty"`
+	OAuthState     string          `json:"oauth_state,omitempty"`
+	CallbackCode   string          `json:"callback_code,omitempty"`
+	CallbackIssuer string          `json:"callback_issuer,omitempty"`
+	Account        *StagingAccount `json:"account,omitempty"`
+}
+
+func connectParts(state string, p connectPrivate) (connectPrivate, connectTransient) {
+	t := connectTransient{p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer, p.Account}
+	p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer = "", "", "", ""
+	if state != "completed" {
+		p.Account = nil
+	}
+	if state == "completed" || state == "cancelled" || state == "failed" || state == "expired" {
+		t = connectTransient{}
+	}
+	return p, t
+}
+func connectTransientAAD(wsp core.WorkspaceID, id string) []byte {
+	return aead.Frame(string(keywrap.PurposeData), string(wsp), "connect_sessions", id, "transient_enc", "1")
+}
+func (s *ConnectSessions) seal(ctx context.Context, q *store.Queries, r *store.ConnectSession, p connectPrivate, old ...connectSnapshot) error {
+	ret, trans := connectParts(r.State, p)
+	raw, err := json.Marshal(ret)
 	if err != nil {
 		return err
 	}
 	defer clear(raw)
-	aad := connectAAD(core.WorkspaceID(r.WorkspaceID), r.ID)
-	dek, w, err := s.cfg.Keys.NewDEKIn(ctx, q, core.WorkspaceID(r.WorkspaceID), aad)
+	var previous []byte
+	if len(old) > 0 {
+		prior, _ := connectParts(old[0].state, old[0].private)
+		previous, err = json.Marshal(prior)
+		if err != nil {
+			return err
+		}
+		defer clear(previous)
+	}
+	if len(old) == 0 || !bytes.Equal(raw, previous) {
+		enc, w, err := s.sealPart(ctx, q, *r, raw, connectAAD(core.WorkspaceID(r.WorkspaceID), r.ID))
+		if err != nil {
+			return err
+		}
+		r.PrivateEnc, r.PrivateWdek, r.PrivateKref = enc, w.DEK, w.KeyRef
+	}
+	if trans.AuthorizeURL == "" && trans.OAuthState == "" && trans.CallbackCode == "" && trans.CallbackIssuer == "" && trans.Account == nil {
+		r.TransientEnc, r.TransientWdek, r.TransientKref = nil, nil, nil
+		return nil
+	}
+	rawTrans, err := json.Marshal(trans)
 	if err != nil {
 		return err
+	}
+	defer clear(rawTrans)
+	if len(old) > 0 {
+		_, prior := connectParts(old[0].state, old[0].private)
+		prev, err := json.Marshal(prior)
+		if err != nil {
+			return err
+		}
+		defer clear(prev)
+		if bytes.Equal(prev, rawTrans) {
+			return nil
+		}
+	}
+	enc, w, err := s.sealPart(ctx, q, *r, rawTrans, connectTransientAAD(core.WorkspaceID(r.WorkspaceID), r.ID))
+	if err != nil {
+		return err
+	}
+	r.TransientEnc, r.TransientWdek, r.TransientKref = enc, w.DEK, &w.KeyRef
+	return nil
+}
+func (s *ConnectSessions) sealPart(ctx context.Context, q *store.Queries, r store.ConnectSession, raw, aad []byte) ([]byte, keys.Wrapped, error) {
+	dek, w, err := s.cfg.Keys.NewDEKIn(ctx, q, core.WorkspaceID(r.WorkspaceID), aad)
+	if err != nil {
+		return nil, keys.Wrapped{}, err
 	}
 	defer clear(dek)
 	enc, err := aead.SealWithKey(dek, raw, aad)
-	if err != nil {
-		return err
-	}
-	r.PrivateEnc, r.PrivateWdek, r.PrivateKref = enc, w.DEK, w.KeyRef
-	return nil
+	return enc, w, err
 }
-func (s *ConnectSessions) open(ctx context.Context, q *store.Queries, r store.ConnectSession) (p connectPrivate, err error) {
-	aad := connectAAD(core.WorkspaceID(r.WorkspaceID), r.ID)
-	dek, err := s.cfg.Keys.OpenDEKIn(ctx, q, core.WorkspaceID(r.WorkspaceID), keys.Wrapped{DEK: r.PrivateWdek, KeyRef: r.PrivateKref}, aad)
+func (s *ConnectSessions) openPart(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, wrapped keys.Wrapped, enc, aad []byte, out any) error {
+	dek, err := s.cfg.Keys.OpenDEKIn(ctx, q, wsp, wrapped, aad)
 	if err != nil {
-		return p, errors.New("managed: connect state cannot be opened")
+		return errors.New("managed: connect state cannot be opened")
 	}
 	defer clear(dek)
-	raw, err := aead.OpenWithKey(dek, r.PrivateEnc, aad)
+	raw, err := aead.OpenWithKey(dek, enc, aad)
 	if err != nil {
-		return p, errors.New("managed: connect state cannot be opened")
+		return errors.New("managed: connect state cannot be opened")
 	}
 	defer clear(raw)
-	err = json.Unmarshal(raw, &p)
-	return
+	return json.Unmarshal(raw, out)
+}
+func (s *ConnectSessions) open(ctx context.Context, q *store.Queries, r store.ConnectSession) (p connectPrivate, err error) {
+	wsp := core.WorkspaceID(r.WorkspaceID)
+	if err = s.openPart(ctx, q, wsp, keys.Wrapped{DEK: r.PrivateWdek, KeyRef: r.PrivateKref}, r.PrivateEnc, connectAAD(wsp, r.ID), &p); err != nil {
+		return p, err
+	}
+	if r.TransientKref != nil {
+		var trans connectTransient
+		if err = s.openPart(ctx, q, wsp, keys.Wrapped{DEK: r.TransientWdek, KeyRef: *r.TransientKref}, r.TransientEnc, connectTransientAAD(wsp, r.ID), &trans); err != nil {
+			return p, err
+		}
+		p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer, p.Account = trans.AuthorizeURL, trans.OAuthState, trans.CallbackCode, trans.CallbackIssuer, trans.Account
+	}
+	return p, nil
+}
+func connectScrub(r *store.ConnectSession) {
+	if !connectFinal(r) {
+		return
+	}
+	r.TransientEnc, r.TransientWdek, r.TransientKref = nil, nil, nil
+	if r.State != "completed" {
+		r.AccountHash = nil
+		r.Canonical = ""
+	}
 }
 func connectSave(ctx context.Context, q *store.Queries, r store.ConnectSession) error {
 	return q.ConnectSessionSave(ctx, store.ConnectSessionSaveParams{WorkspaceID: r.WorkspaceID, ID: r.ID, State: r.State, Reason: r.Reason,
 		Deadline: r.Deadline, EndedAt: r.EndedAt, Generation: r.Generation, CookieHash: r.CookieHash, CodeHash: r.CodeHash, AcceptedUser: r.AcceptedUser,
 		Canonical: r.Canonical, AccountHash: r.AccountHash, Action: r.Action, LeaseUntil: r.LeaseUntil, Attempt: r.Attempt, RetryAt: r.RetryAt, Failures: r.Failures,
-		PrivateEnc: r.PrivateEnc, PrivateWdek: r.PrivateWdek, PrivateKref: r.PrivateKref})
+		PrivateEnc: r.PrivateEnc, PrivateWdek: r.PrivateWdek, PrivateKref: r.PrivateKref,
+		TransientEnc: r.TransientEnc, TransientWdek: r.TransientWdek, TransientKref: r.TransientKref})
 }
 
 // edit obtains identity standing before the workspace transaction. A failed check neither activates nor ends healthy work.
@@ -107,14 +199,20 @@ func (s *ConnectSessions) change(ctx context.Context, wsp core.WorkspaceID, id s
 		if err != nil {
 			return err
 		}
+		locked := r
+		prior := connectSnapshot{r.State, p}
 		if err = s.enforce(ctx, q, st, &r); err != nil {
 			return err
 		}
 		if err = fn(q, &r, &p); err != nil {
 			return err
 		}
-		if err = s.seal(ctx, q, &r, p); err != nil {
+		connectScrub(&r)
+		if err = s.seal(ctx, q, &r, p, prior); err != nil {
 			return err
+		}
+		if reflect.DeepEqual(locked, r) {
+			return nil
 		}
 		if err = connectSave(ctx, q, r); err != nil {
 			return err
@@ -156,7 +254,7 @@ func (s *ConnectSessions) enforce(ctx context.Context, q *store.Queries, st core
 	return nil
 }
 
-// ConnectSessionKeys keeps the engine's private callback material readable across data-key rotation.
+// ConnectSessionKeys keeps the return data and accepted account readable across data-key rotation.
 type ConnectSessionKeys struct{}
 
 func (ConnectSessionKeys) Name() string             { return "connect_sessions.private" }
@@ -200,4 +298,25 @@ func EndConnectSessionsForRestore(ctx context.Context, st *store.Store, idn *sto
 		count += ended
 	}
 	return count, nil
+}
+
+// ConnectTransientKeys moves only the still-needed disposable envelope. NULL ends its lifetime immediately.
+type ConnectTransientKeys struct{}
+
+func (ConnectTransientKeys) Name() string             { return "connect_sessions.transient" }
+func (ConnectTransientKeys) Purpose() keywrap.Purpose { return keywrap.PurposeData }
+func (ConnectTransientKeys) Scan(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, keep, after string, limit int, _ time.Time) ([]rewrap.Item, error) {
+	rows, err := q.RewrapConnectTransient(ctx, string(wsp), &keep, after, int32(min(limit, 1<<20))) //nolint:gosec // clamped
+	out := make([]rewrap.Item, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rewrap.Item{ID: r.ID, Wrapped: keys.Wrapped{DEK: r.TransientWdek, KeyRef: *r.TransientKref}, AAD: connectTransientAAD(wsp, r.ID)})
+	}
+	return out, err
+}
+func (ConnectTransientKeys) Swap(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, it rewrap.Item, to keys.Wrapped) (bool, error) {
+	n, err := q.RewrapConnectTransientSwap(ctx, store.RewrapConnectTransientSwapParams{WorkspaceID: string(wsp), ID: it.ID, Wdek: to.DEK, Kref: &to.KeyRef, OldWdek: it.Wrapped.DEK, OldKref: &it.Wrapped.KeyRef})
+	return n == 1, err
+}
+func (ConnectTransientKeys) Left(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, keep string, _ time.Time) (int64, error) {
+	return q.RewrapConnectTransientLeft(ctx, string(wsp), &keep)
 }

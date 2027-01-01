@@ -1933,12 +1933,24 @@ treat an unknown state as "not usable".
 ### Session engine implementation
 
 The durable session engine and host settings are built behind the closed Connect routes. Links and completion codes
-are kept only as hashes; private return state and repeatable callback inputs are sealed under workspace data keys,
-including re-wrapping on key rotation. A row keeps the original begin bindings while its broker action can be repeated.
+are kept only as hashes. Product return state and the accepted account are sealed separately from disposable callback
+inputs and unaccepted account metadata, all under workspace data keys and covered by key rotation. Every final decision,
+including a bulk ending, erases the disposable envelope immediately, without broker contact. Completed sessions keep
+their accepted account. A row keeps the original secret-free begin bindings while its broker action can be repeated.
 The gateway records deadlines and pending cleanup in its transactions and contacts no broker while a transaction is
-held. A failed action is retried by a round and remains visible as a round failure. One failed session does not hold
-back the other sessions' deadlines or cleanup. Terminal sessions are readable for seven days; cleanup continues even
-once their public record can no longer be read.
+held. Unchanged reads write nothing; changes to leases or retry fields do not re-encrypt unchanged private data.
+
+Each round first enforces local deadlines and access for all sessions, then dispatches due broker actions, with at
+most eight calls in flight. Work waiting longest is dispatched first. Claiming an action moves its retry time forward,
+so an interrupted or failing prefix cannot continually overtake unstarted work in later rounds. A round has at most
+one minute, and each call at most twenty seconds, both shortened by its caller's deadline. A failed action is retried
+and stays visible as a round failure while it is backing off. Terminal sessions are readable for seven days; cleanup
+continues even once their public record can no longer be read.
+
+A normal browser load makes a completion code only once. If that answer is lost, the same browser may deliberately
+ask for another by a same-origin POST with its cookie. This replaces the unaccepted code hash; the last code wins,
+without renewing the staged credential or its five-minute deadline. Once a completion is accepted, the code and
+person cannot be replaced. Product reads and a consumed link without the cookie have no recovery authority.
 
 User removal and the first disconnect record session endings and drops with the end of access. Restore calls
 `managed.EndConnectSessionsForRestore(ctx, st, idn)` to end every open session without broker contact. A late activation

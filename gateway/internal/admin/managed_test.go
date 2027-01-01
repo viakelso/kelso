@@ -347,9 +347,9 @@ func TestDisconnectRecordsConnectSessionDrops(t *testing.T) {
 	insert := func(session, owner, external, reconnect string, hash []byte) {
 		t.Helper()
 		fix.Exec(`INSERT INTO connect_sessions (workspace_id, id, app_id, user_id, external_user, connector, binding, state,
-   deadline, created_at, epoch, narrowings, generation, link_hash, account_hash, private_enc, private_wdek, private_kref)
+   deadline, created_at, epoch, narrowings, generation, link_hash, account_hash, private_enc, private_wdek, private_kref, transient_enc, transient_wdek, transient_kref)
    VALUES ($1,$2,'app_desk',$3,$4,'github',jsonb_build_object('connection','con_proposed_' || $2,'reconnect',$5::text),
-    'awaiting_completion',now()+interval '5 minutes',now(),0,0,1,'\x00',$6,'\x00','\x00','test')`,
+    'awaiting_completion',now()+interval '5 minutes',now(),0,0,1,'\x00',$6,'\x00','\x00','test','\x00','\x00','test')`,
 			string(w.wsp), session, owner, external, reconnect, hash)
 	}
 	host, _ := w.admin.Account(c)
@@ -361,7 +361,7 @@ func TestDisconnectRecordsConnectSessionDrops(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, session := range []string{"cse_staged", "cse_named"} {
-		if n := fix.Count(`SELECT count(*) FROM connect_sessions WHERE workspace_id=$1 AND id=$2 AND state='cancelled' AND reason='access_ended' AND action='drop'`, string(w.wsp), session); n != 1 {
+		if n := fix.Count(`SELECT count(*) FROM connect_sessions WHERE workspace_id=$1 AND id=$2 AND state='cancelled' AND reason='access_ended' AND action='drop' AND transient_enc IS NULL AND transient_wdek IS NULL AND transient_kref IS NULL AND account_hash IS NULL`, string(w.wsp), session); n != 1 {
 			t.Fatal("disconnect did not record its session drop")
 		}
 	}

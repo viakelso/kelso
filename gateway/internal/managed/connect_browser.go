@@ -153,6 +153,27 @@ func (s *ConnectSessions) Browser(ctx context.Context, wsp core.WorkspaceID, id,
 	return
 }
 
+// RetryReturn deliberately replaces an unaccepted code for this browser. A normal load never issues a second code.
+// The HTTP adapter admits this only as a same-origin POST; the staged credential and deadline do not change.
+func (s *ConnectSessions) RetryReturn(ctx context.Context, wsp core.WorkspaceID, id, cookie string) (out ConnectPage, err error) {
+	err = s.edit(ctx, wsp, id, func(_ *store.Queries, r *store.ConnectSession, p *connectPrivate) error {
+		if !connectMatches(r.CookieHash, cookie) {
+			return connectLinkInvalid()
+		}
+		if r.State != "awaiting_completion" || connectFinal(r) || r.AcceptedUser != nil {
+			return kelso.New(problem.ConnectCodeInvalid, "")
+		}
+		code, e := connectSecret()
+		if e != nil {
+			return e
+		}
+		r.CodeHash = connectHash(code)
+		out.ReturnURL = connectReturn(*r, *p, code)
+		return nil
+	})
+	return
+}
+
 // Callback records the one-use exchange inputs only after both browser cookie and the broker's exact OAuth state match.
 // A background retry may then finish staging without any browser secret in its public result.
 func (s *ConnectSessions) Callback(ctx context.Context, wsp core.WorkspaceID, id, cookie, state, code, issuer, providerError string) error {
