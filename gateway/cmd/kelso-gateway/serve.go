@@ -689,7 +689,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	tok, err := tokens.New(tokens.Config{Issuer: cfg.Origin, Clients: clients, TopMaxTTL: f.adminSessionMax,
 		DeviceRequests: f.limits.deviceRequests, AccessTTL: f.accessTTL},
 		tokens.Deps{Store: st, Keys: km, Clock: clock, Audit: alog, StepUp: stepUp,
-			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Log: log,
+			Apps: appReg, Children: content.HandedEvents(g.children), Upstream: up, Managed: g.live, ManagingApps: managing, Locators: g.idn, Subscriptions: g.events, Log: log,
 			CatalogChanged: g.catalogChanged})
 	if err != nil {
 		return err

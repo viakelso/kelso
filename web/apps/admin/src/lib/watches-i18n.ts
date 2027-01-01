@@ -43,7 +43,7 @@ const en = {
   resumeYou: "Let it go on if you know it. Delete it if you don't.",
   resumeRule: "It goes on by itself once its person states on Devices, or an admin on the app's page, that no AI agent or model is behind it.",
   resumeRoom: "It goes on by itself once there is room: delete a watch on the connection that you don't need, or accept a longer latency on one.",
-  resumePerson: "The person whose agent it is lets it go on.",
+  resumePerson: "The person whose agent it is lets it go on, or an owner or admin if it is the workspace's.",
   goOn: "Let it go on",
   goOnLabel: (kind: string, on: string) => `Let watch ${kind} on ${on} go on`,
   resumeCli: "The CLI that made it resumes it (kelso watches resume).",

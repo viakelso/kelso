@@ -234,7 +234,7 @@ func (s *Sources) connKind(ctx context.Context, q *store.Queries, wsp core.Works
 // tighter); a new one is admitted against the connection's source limit and its rate group's poll budget at the
 // sources' caps, and inserted pending. Admission runs under a per-connection lock in q's transaction.
 func (s *Sources) Ensure(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, r core.SourceRequest) (core.Source, error) {
-	if !strings.HasPrefix(string(r.Root), "usr_") || len(r.Args) == 0 || len(r.Args) > brokerlocal.MaxSourceArgsBytes {
+	if k := r.Root.Kind(); k != ids.KindUser && k != ids.KindAgent || len(r.Args) == 0 || len(r.Args) > brokerlocal.MaxSourceArgsBytes {
 		return core.Source{}, kelso.New(problem.InvalidInput, "source")
 	}
 	k, err := s.connKind(ctx, q, wsp, r.Connection, r.Kind)
@@ -475,7 +475,7 @@ func (s *Sources) Get(ctx context.Context, wsp core.WorkspaceID, id core.SourceI
 
 func sourceOf(r store.Source) core.Source {
 	out := core.Source{ID: core.SourceID(r.ID), Connection: core.ConnectionID(r.ConnectionID), Kind: r.Kind,
-		Root: core.UserID(r.RootPrincipalID), CapS: int(r.CapS), MinS: int(r.MinS), MaxS: int(r.MaxS), Exp: r.Exp,
+		Root: core.PrincipalID(r.RootPrincipalID), CapS: int(r.CapS), MinS: int(r.MinS), MaxS: int(r.MaxS), Exp: r.Exp,
 		Status: core.SourceStatus(r.Status)}
 	copy(out.ArgsHash[:], r.ArgsHash)
 	if r.BrokerID != nil {

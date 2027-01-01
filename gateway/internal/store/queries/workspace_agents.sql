@@ -103,3 +103,9 @@ FROM token_families o WHERE o.workspace_id = @workspace_id AND o.id = @was::text
 -- name: HoldFamily :exec
 -- Holds a login as it is: whoever revokes it waits for what it is used for now, or came first.
 SELECT id FROM token_families WHERE workspace_id = @workspace_id AND id = @id FOR SHARE;
+
+-- name: AgentKeptItems :many
+-- How many items kelso keeps alive (kept_items: drafts) that were made by the agents of the workspace or their helpers.
+SELECT k.chain[1]::text AS agent_id, count(*)::int AS kept FROM kept_items k
+WHERE k.workspace_id = @workspace_id AND k.chain[1] LIKE 'agt\_%' AND k.ending_since IS NULL AND k.left_code IS NULL
+GROUP BY k.chain[1];

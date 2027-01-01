@@ -3182,7 +3182,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume a paused watch (its owner with events:watch, or a user in their web session one of their agent's from before its new key; policy is evaluated again, only allow resumes). */
+        /** Resume a paused watch (its owner with events:watch, or in a web session, for one from before an agent's new key, the agent's person, or an owner or admin if it is the workspace's; policy is evaluated again, only allow resumes). */
         post: operations["resumeWatch"];
         delete?: never;
         options?: never;
@@ -5354,6 +5354,8 @@ export interface components {
             last_used_at?: components["schemas"]["Time"];
             /** @description The address of its last token refresh. Display-escaped. */
             last_address?: string;
+            /** @description How many drafts that it made kelso keeps at a service. They stay when it ends, until somebody sends or deletes them. Absent when none. */
+            drafts?: number;
             /** @description True while it waits for a new key: nothing of it works until then. */
             awaits_key?: boolean;
             /** @description True when its work session was closed: it doesn't work again. */

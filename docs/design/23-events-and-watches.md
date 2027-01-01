@@ -202,8 +202,9 @@ source-record = {
   args: bstr,                        ; dCBOR of the canonical arguments
   cadence: { min_s: 30, max_s: 60 }  ; within the manifest's limits for the kind; max_s ≤ cap_s
   cap_s: 60,                         ; latency cap: no poll interval is longer, idle or not
-  root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's;
-                                     ; a broker also accepts "agt_…" and "app_…", which nobody sends today
+  root: "usr_…",                     ; the one chain root, checked against the ceiling like a grant's: a person, or
+                                     ; "agt_…" for an agent of the workspace; a broker also accepts "app_…", which
+                                     ; nobody sends today
   exp: uint,                         ; a source lapses unless renewed (default 24 h, renewed hourly)
   ? csm: "app_…"                     ; the app whose watches it feeds; absent for the workspace's own people
   ? wag: true                        ; no AI agent or model is behind these watches; absent: they count as an agent's
@@ -1332,7 +1333,8 @@ empty poll is not reported as `poll_unlogged`.
 
 ### Who owns a subscription
 
-- A subscription belongs to its **creating chain**: the root user and the client at the top of the chain (the app,
+- A subscription belongs to its **creating chain**: the root (a person or an [agent of the
+  workspace](05-identity-and-tokens.md#agents-of-the-workspace)) and the client at the top of the chain (the app,
   the PAT, or the agent). Only that chain may read, ack, stream, change or delete it, or attach watches to it. App X's
   queue for user Y is invisible to app Z, to any PAT of Y, and to agents, including those X minted (they create
   their own subscriptions if they need one). A PAT sees only the subscriptions it created.

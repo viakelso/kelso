@@ -44,6 +44,9 @@ func genWorkspaceAgent(a core.WorkspaceAgent) gen.WorkspaceAgent {
 	if a.Stopped {
 		g.Stopped = &a.Stopped
 	}
+	if a.Drafts > 0 {
+		g.Drafts = &a.Drafts
+	}
 	if a.Access != nil {
 		e := accessEnd(*a.Access)
 		g.Access = &e

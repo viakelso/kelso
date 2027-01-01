@@ -9,6 +9,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -32,7 +33,8 @@ func (e *env) makeWorkspaceAgent(name string, c core.ConnectionChoice) (core.Age
 
 // The agent works with what it was given and nothing else, for whoever made it too, and a new choice holds for the token it has.
 func TestMakeAWorkspaceAgent(t *testing.T) {
-	e := setup(t)
+	subs := &fakes.Subscriptions{}
+	e := setupDeps(t, func(d *tokens.Deps) { d.Subscriptions = subs })
 	given, other := e.connection("given"), e.connection("other")
 	e.connection("mail", e.owner)
 	l, k, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{Connections: []string{given}})
@@ -63,12 +65,26 @@ func TestMakeAWorkspaceAgent(t *testing.T) {
 		!v.EveryShared || len(v.Given) != 0 || !sees(given) || !sees(e.connection("later")) {
 		t.Fatalf("every shared one: %+v, %v", v, err)
 	}
+	e.exec(`INSERT INTO kept_items (workspace_id, connection_id, op, item, input, renew_at, next_try, call_id, chain, consumer, created_at, updated_at)
+		SELECT $1, $2, 'slack.draft.renew', i, '{}', now(), now(), 'call_x', ARRAY[c], 'kelso', now(), now() FROM (VALUES ('Q1', $3), ('Q2', $4)) v (i, c)`,
+		string(e.wsp), given, string(l.Agent.ID), string(e.owner))
 	list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin())
-	if err != nil || len(list) != 1 || list[0].Name != "nightly" || list[0].Responsible != core.UserID(e.owner) || list[0].Access == nil {
+	if err != nil || len(list) != 1 || list[0].Name != "nightly" || list[0].Drafts != 1 || list[0].Responsible != core.UserID(e.owner) || list[0].Access == nil {
 		t.Fatalf("%+v, %v", list, err)
+	}
+	for _, by := range []core.Principal{p, e.web(e.owner)} {
+		if _, err := subs.Create(e.ctx, by, core.SubscriptionRequest{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := e.svc.EndWorkspaceAgent(e.ctx, e.admin(), l.Agent.ID); err != nil {
 		t.Fatal(err)
+	}
+	if left, err := subs.List(e.ctx, e.web(e.owner), 10, ""); err != nil || len(left.Items) != 1 {
+		t.Errorf("subscriptions left: %+v, %v", left.Items, err)
+	}
+	if left, err := subs.List(e.ctx, p, 10, ""); err != nil || len(left.Items) != 0 {
+		t.Errorf("its own subscriptions left: %+v, %v", left.Items, err)
 	}
 	if _, err := e.refreshAt(k, l.RefreshTokens["/v1"]); err == nil || sees(given) {
 		t.Errorf("it goes on after its end: %v", err)
@@ -213,7 +229,7 @@ func TestWorkspaceAgentLimits(t *testing.T) {
 		return e.svc.CreateWorkspaceAgent(e.ctx, e.admin(), core.WorkspaceAgentRequest{Name: name, JKT: tokenstest.NewES256().JKT(),
 			Choice: core.ConnectionChoice{EveryShared: true}, Login: r})
 	}
-	for _, s := range []string{core.ScopeAdminUsers, core.ScopeApprovalsDecide, core.ScopeEventsWatch} {
+	for _, s := range []string{core.ScopeAdminUsers, core.ScopeApprovalsDecide, core.ScopeAdminConnections} {
 		if _, err := make("x", core.AgentLoginRequest{Scopes: []string{s}}); code(err) != problem.InsufficientScope {
 			t.Errorf("%s: %v", s, err)
 		}

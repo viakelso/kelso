@@ -72,7 +72,7 @@ export function NewKey({ agent, name, waits, ofWorkspace = false, ended = false,
                 <p>{t.what}</p>
                 <div>
                   <p className="font-medium">{t.stops}</p>
-                  <ul className="list-disc pl-5">{[...t.stopsList, ...(ofWorkspace ? [] : [t.stopsWatches])].map((x) => <li key={x}>{x}</li>)}</ul>
+                  <ul className="list-disc pl-5">{t.stopsList.map((x) => <li key={x}>{x}</li>)}</ul>
                 </div>
                 <div>
                   <p className="font-medium">{t.stays}</p>

@@ -61,6 +61,38 @@ func (q *Queries) AgentEndsTold(ctx context.Context, workspaceID string, userID 
 	return items, nil
 }
 
+const agentKeptItems = `-- name: AgentKeptItems :many
+SELECT k.chain[1]::text AS agent_id, count(*)::int AS kept FROM kept_items k
+WHERE k.workspace_id = $1 AND k.chain[1] LIKE 'agt\_%' AND k.ending_since IS NULL AND k.left_code IS NULL
+GROUP BY k.chain[1]
+`
+
+type AgentKeptItemsRow struct {
+	AgentID string
+	Kept    int32
+}
+
+// How many items kelso keeps alive (kept_items: drafts) that were made by the agents of the workspace or their helpers.
+func (q *Queries) AgentKeptItems(ctx context.Context, workspaceID string) ([]AgentKeptItemsRow, error) {
+	rows, err := q.db.Query(ctx, agentKeptItems, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentKeptItemsRow{}
+	for rows.Next() {
+		var i AgentKeptItemsRow
+		if err := rows.Scan(&i.AgentID, &i.Kept); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentMarks = `-- name: AgentMarks :one
 SELECT coalesce((SELECT s.taint FROM work_sessions s WHERE s.workspace_id = $1 AND s.root_principal_id = $2
     ORDER BY array_position(ARRAY['high', 'base', 'none'], s.taint) LIMIT 1), 'none')::text AS taint,

@@ -376,6 +376,7 @@ func runWorkspaceAgentKey(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	inv.note("Its old key and logins no longer work. Within 10 minutes, run `kelso agent key %s --out <a new directory>` on its machine and enter the code.", id)
+	inv.note("Its watches wait until an owner or admin lets them go on in the web admin (Watches).")
 	return inv.print(r.JSON201, nil)
 }
 

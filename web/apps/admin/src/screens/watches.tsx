@@ -18,6 +18,7 @@ import { Link, p } from "../lib/router";
 import { useSession } from "../lib/session";
 import { Empty, ErrorAlert, Loading, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
+import { isManager } from "./users";
 import { watchesText, type WatchesText } from "../lib/watches-i18n";
 import { LimitNotice } from "./workspace-settings";
 
@@ -107,7 +108,7 @@ export function groupWatches<T extends { app?: string; owner?: string }>(items: 
 export interface Names {
   connections: Map<string, string>;
   apps: Map<string, string>;
-  /** The user's own agents: only they let the watches of these go on after a new key. */
+  /** The agents the user looks after, their own and as an owner or admin the workspace's: only they let the watches of these go on after a new key. */
   agents: Map<string, string>;
   me: string | undefined;
   lang: Lang;
@@ -117,13 +118,15 @@ export interface Names {
 /** useNames loads the labels and names to show instead of ids; an account that may not list apps gets ids. */
 export function useNames(lang: Lang = "en"): Names {
   const { api, me } = useSession();
+  const manager = isManager(me);
+  const ofWorkspace = useLoad(async () => (manager ? (await api.listWorkspaceAgents()).items : []), [api, manager]);
   const cons = useLoad(() => allConnections(api), [api]);
   const apps = useLoad(() => api.listApps({ limit: 200 }).catch((e: unknown) => (e instanceof ApiError && (e.status === 403 || e.status === 404) ? { items: [], complete: true } : Promise.reject(e))), [api]);
   const devices = useLoad(() => api.listSignedInDevices().catch((e: unknown) => (e instanceof ApiError ? { items: [] } : Promise.reject(e))), [api]);
   return {
     connections: new Map((cons.data ?? []).map((c) => [c.id, c.label])),
     apps: new Map((apps.data?.items ?? []).map((a) => [a.id, a.name])),
-    agents: new Map((devices.data?.items ?? []).filter((d) => d.kind === "agent").map((d) => [d.id, d.name || d.id])),
+    agents: new Map([...(devices.data?.items ?? []).filter((d) => d.kind === "agent"), ...(ofWorkspace.data ?? [])].map((d) => [d.id, d.name || d.id])),
     me: me?.principal,
     lang,
     t: watchesText[lang],

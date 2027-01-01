@@ -10593,8 +10593,11 @@ type WorkspaceAgent struct {
 	// Connections What it was given by name; empty with every_shared.
 	Connections []GivenConnection `json:"connections"`
 	CreatedAt   Time              `json:"created_at"`
-	EveryShared bool              `json:"every_shared"`
-	Id          string            `json:"id"`
+
+	// Drafts How many drafts that it made kelso keeps at a service. They stay when it ends, until somebody sends or deletes them. Absent when none.
+	Drafts      *int   `json:"drafts,omitempty"`
+	EveryShared bool   `json:"every_shared"`
+	Id          string `json:"id"`
 
 	// LastAddress The address of its last token refresh. Display-escaped.
 	LastAddress *string `json:"last_address,omitempty"`

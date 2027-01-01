@@ -58,7 +58,7 @@ func (w *world) sourceFor(con core.ConnectionID, project, capS int) (core.Source
 	err := w.st.WithWorkspace(w.ctx, w.wsp, func(q *store.Queries) error {
 		var err error
 		src, err = w.sources.Ensure(w.ctx, q, w.wsp, core.SourceRequest{Connection: con, Kind: testKind,
-			Args: []byte("project " + strconv.Itoa(project)), Root: w.owner, CapS: capS})
+			Args: []byte("project " + strconv.Itoa(project)), Root: core.PrincipalID(w.owner), CapS: capS})
 		return err
 	})
 	return src, err

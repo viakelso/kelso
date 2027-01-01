@@ -19,6 +19,8 @@ type Querier interface {
 	AgentAwaitsKey(ctx context.Context, workspaceID string, agentID string) (bool, error)
 	// The ends of accesses of agents of the workspace that this person was told of, in seconds as in ListLivingAccesses.
 	AgentEndsTold(ctx context.Context, workspaceID string, userID string) ([]AgentEndsToldRow, error)
+	// How many items kelso keeps alive (kept_items: drafts) that were made by the agents of the workspace or their helpers.
+	AgentKeptItems(ctx context.Context, workspaceID string) ([]AgentKeptItemsRow, error)
 	// The highest marks of all sessions of an agent of the workspace: what it ever read stays with it.
 	AgentMarks(ctx context.Context, workspaceID string, agentID string) (AgentMarksRow, error)
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
@@ -1984,7 +1986,7 @@ type Querier interface {
 	WatchesOfChain(ctx context.Context, workspaceID string, rootPrincipalID string, client string, connections []string) ([]Watch, error)
 	// All active watches of a workspace that is being deleted.
 	WatchesOfClosedWorkspace(ctx context.Context, workspaceID string) ([]string, error)
-	// Active watches whose owner no longer stands: the root user is gone or not active, or the owner's (live) token
+	// Active watches whose owner no longer stands: the root user or agent of the workspace is gone or not active, or the owner's (live) token
 	// family no longer carries the events:watch scope (narrowed).
 	WatchesOfLostStanding(ctx context.Context, workspaceID string) ([]string, error)
 	WatchesOfOwner(ctx context.Context, workspaceID string, principal json.RawMessage) ([]string, error)

@@ -262,7 +262,7 @@ func resetLines(a store.Agent, lives bool) []string {
 		return []string{ofWorkspaceLine(a), "Its access has ended. It gets a new one with the same rights, which ends by the same rules, counted from now",
 			"Stays: its connections, for whoever enters the code on its machine within 10 minutes"}
 	}
-	return []string{ofWorkspaceLine(a), "Stops at once: its key and logins, what it is doing, and what waits for an approval",
+	return []string{ofWorkspaceLine(a), "Stops at once: its key and logins, what it is doing, what waits for an approval, and its watches",
 		"Stays: its connections, its limits and its end, for whoever enters the code on its machine within 10 minutes"}
 }
 
@@ -328,9 +328,17 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 	if err != nil {
 		return nil, kelso.Wrap(problem.Internal, err, "")
 	}
+	kept, err := q.AgentKeptItems(ctx, string(wsp))
+	if err != nil {
+		return nil, kelso.Wrap(problem.Internal, err, "")
+	}
+	drafts := map[string]int{}
+	for _, k := range kept {
+		drafts[k.AgentID] = int(k.Kept)
+	}
 	out := make([]core.WorkspaceAgent, 0, len(agents))
 	for _, a := range agents {
-		v := core.WorkspaceAgent{Responsible: core.UserID(deref(a.Responsible)), EveryShared: a.EveryShared, SignedInDevice: core.SignedInDevice{
+		v := core.WorkspaceAgent{Responsible: core.UserID(deref(a.Responsible)), EveryShared: a.EveryShared, Drafts: drafts[a.ID], SignedInDevice: core.SignedInDevice{
 			ID: core.PrincipalID(a.ID), Kind: "agent", Name: a.Name, CreatedAt: a.CreatedAt, LastUsedAt: a.LastSeenAt, LastAddress: a.LastSeenAddress}}
 		for _, g := range given {
 			if g.AgentID == a.ID {
@@ -387,8 +395,6 @@ func (s *Service) CreateWorkspaceAgent(ctx context.Context, p core.Principal, re
 	switch {
 	case l.scopes == nil:
 		l.scopes = slices.Clone(agentDefaultScopes)
-	case slices.Contains(l.scopes, core.ScopeEventsWatch), slices.Contains(l.scopes, core.ScopeEventsRead):
-		return out, kelso.New(problem.InsufficientScope, "scopes"+core.NoEventsForWorkspaceAgents)
 	case !subsetScopes(l.scopes, WorkspaceAgentScopes):
 		return out, kelso.New(problem.InsufficientScope, "scopes beyond what an agent of the workspace may have")
 	}
@@ -521,11 +527,21 @@ func (s *Service) ResetWorkspaceAgentKey(ctx context.Context, p core.Principal, 
 
 // EndWorkspaceAgent implements core.WorkspaceAgentAdmin. A helper hangs on the agent's families, so it ends with them.
 func (s *Service) EndWorkspaceAgent(ctx context.Context, p core.Principal, agent core.AgentID) error {
-	return s.changeAgents(ctx, p, func(q *store.Queries) error {
+	if err := s.changeAgents(ctx, p, func(q *store.Queries) error {
 		a, err := workspaceAgentOf(ctx, q, p, agent)
 		if err != nil {
 			return err
 		}
 		return s.endAgent(ctx, q, p.Workspace, a, string(p.ID))
-	})
+	}); err != nil {
+		return err
+	}
+	if s.subscriptions == nil {
+		return nil
+	}
+	// Nobody reads them any more. What fails here pauses by itself, and a queue that nobody reads runs out.
+	if _, err := s.subscriptions.DeleteForChain(context.WithoutCancel(ctx), p.Workspace, core.PrincipalID(agent), ""); err != nil {
+		s.log.WarnContext(ctx, "the subscriptions of an ended agent", "agent", string(agent), "err", err.Error())
+	}
+	return nil
 }
