@@ -46,7 +46,7 @@ func (r *Rows) Each(ctx context.Context, wsp ids.WorkspaceID, page func(ctx cont
 	end, each := time.Time{}, rowTime
 	if d, ok := ctx.Deadline(); ok {
 		left := time.Until(d)
-		end, each = time.Now().Add(left/2), min(each, left/6)
+		end, each = time.Now().Add(left/2), RowTime(ctx)
 	}
 	all, err := p.round(ctx, end, each, page, do)
 	if all {
@@ -61,6 +61,14 @@ func (r *Rows) Each(ctx context.Context, wsp ids.WorkspaceID, page func(ctx cont
 		r.mu.Unlock()
 	}
 	return errors.Join(p.failures(), err)
+}
+
+// RowTime is how long a job may wait for one row now: a sixth of the time that ctx has left, at most rowTime.
+func RowTime(ctx context.Context) time.Duration {
+	if d, ok := ctx.Deadline(); ok {
+		return min(rowTime, time.Until(d)/6)
+	}
+	return rowTime
 }
 
 // round reports whether every row was tried.

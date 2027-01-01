@@ -3,6 +3,7 @@ package team
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -430,25 +431,87 @@ func ensureIndex(ctx context.Context, q *identitydb.Queries, wsp core.WorkspaceI
 // authoritative (29 The identity schema): an active users row with an account gets its account and index row when
 // a write failed after the workspace side committed, and an index row whose users row has left (or names another
 // account) ends. An index row whose users row it didn't read stays: the accept that wrote it may have committed after
-// the read. It returns how many rows it wrote.
+// the read. It returns how many rows it wrote. Each is written in a transaction of its own, and one that can't be
+// keeps none of the others; the error names its user.
 func (s *Service) Reconcile(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	if s.cfg.Identity == nil {
 		return 0, ErrNoIdentity
 	}
+	n, wrong := 0, map[string]repair{}
+	err := s.reconciling.Each(ctx, wsp, func(ctx context.Context, after string) (users []string, err error) {
+		wrong, err = s.unreconciled(ctx, wsp)
+		for id := range wrong {
+			if id > after {
+				users = append(users, id)
+			}
+		}
+		slices.Sort(users)
+		return users, err
+	}, func(ctx context.Context, id string) error {
+		rows := 0
+		err := s.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) (err error) {
+			rows, err = s.repair(ctx, q, wsp, wrong, id)
+			return err
+		})
+		if err == nil {
+			n += rows
+		}
+		return internal(err)
+	})
+	return n, err
+}
+
+// repair is what the identity side of one user's membership lacks.
+type repair struct {
+	end []string                     // the accounts whose index rows end
+	add *store.TeamAccountMembersRow // the users row without an index row
+}
+
+// repair writes what wrong says of a user and returns how many rows that were.
+func (s *Service) repair(ctx context.Context, q *identitydb.Queries, wsp core.WorkspaceID, wrong map[string]repair, user string) (rows int, err error) {
+	for _, acc := range wrong[user].end {
+		n, err := q.EndMembership(ctx, s.now(), acc, string(wsp), user)
+		if err != nil {
+			return 0, err
+		}
+		// What the leave's identity step would have ended with it: the account's web-session grants here.
+		if _, err := q.EndSessionGrants(ctx, s.now(), "member_left", acc, string(wsp)); err != nil {
+			return 0, err
+		}
+		rows += int(n)
+	}
+	u := wrong[user].add
+	if u == nil {
+		return rows, nil
+	}
+	for other, r := range wrong { // an account has one active index row here: the one of a membership that left goes first
+		if slices.Contains(r.end, u.AccountID) {
+			n, err := s.repair(ctx, q, wsp, wrong, other)
+			if err != nil {
+				return 0, err
+			}
+			rows += n
+		}
+	}
+	return rows + 1, ensureIndex(ctx, q, wsp, core.UserID(u.ID), core.AccountID(u.AccountID), u.DisplayName)
+}
+
+// unreconciled returns the users whose index row isn't what the workspace side says.
+func (s *Service) unreconciled(ctx context.Context, wsp core.WorkspaceID) (map[string]repair, error) {
 	var users []store.TeamAccountMembersRow
-	if err := s.tx(ctx, wsp, func(q *store.Queries) error {
-		var err error
+	if err := s.tx(ctx, wsp, func(q *store.Queries) (err error) {
 		users, err = q.TeamAccountMembers(ctx, string(wsp))
 		return err
 	}); err != nil {
-		return 0, internal(err)
+		return nil, internal(err)
 	}
 	byUser := make(map[string]store.TeamAccountMembersRow, len(users))
 	for _, u := range users {
 		byUser[u.ID] = u
 	}
-	n := 0
+	var wrong map[string]repair
 	err := s.cfg.Identity.WithIdentityFor(ctx, wsp, func(q *identitydb.Queries) error {
+		wrong = map[string]repair{}
 		idx, err := q.ActiveMembershipsOfWorkspace(ctx, string(wsp))
 		if err != nil {
 			return err
@@ -466,14 +529,9 @@ func (s *Service) Reconcile(ctx context.Context, wsp core.WorkspaceID) (int, err
 				indexed[m.UserID] = true
 				continue
 			}
-			if _, err := q.EndMembership(ctx, s.now(), m.AccountID, m.WorkspaceID, m.UserID); err != nil {
-				return err
-			}
-			// What the leave's identity step would have ended with it: the account's web-session grants here.
-			if _, err := q.EndSessionGrants(ctx, s.now(), "member_left", m.AccountID, m.WorkspaceID); err != nil {
-				return err
-			}
-			n++
+			r := wrong[m.UserID]
+			r.end = append(r.end, m.AccountID)
+			wrong[m.UserID] = r
 		}
 		for _, u := range users {
 			if u.Status != core.UserActive || indexed[u.ID] {
@@ -486,12 +544,9 @@ func (s *Service) Reconcile(ctx context.Context, wsp core.WorkspaceID) (int, err
 			if len(rows) > 0 { // an ended row: a left membership never comes back
 				continue
 			}
-			if err := ensureIndex(ctx, q, wsp, core.UserID(u.ID), core.AccountID(u.AccountID), u.DisplayName); err != nil {
-				return err
-			}
-			n++
+			wrong[u.ID] = repair{add: &u}
 		}
 		return nil
 	})
-	return n, internal(err)
+	return wrong, internal(err)
 }

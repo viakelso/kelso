@@ -33,7 +33,7 @@ const (
 // DefaultSourcesPerConnection is the most live sources on one connection (23 Watches, Limits).
 const DefaultSourcesPerConnection = 50
 
-// syncBatch is how many sources one Sync tells the brokers about.
+// syncBatch is how many sources a Sync reads at once.
 const syncBatch = 100
 
 const (
@@ -87,7 +87,9 @@ type Sources struct {
 
 	mu         sync.Mutex
 	workspaces map[core.WorkspaceID]*workspaceSync
-	wg         sync.WaitGroup     // background syncs started by Kick
+	wg         sync.WaitGroup // background syncs started by Kick
+	batch      int32          // syncBatch and brokerTimeout, less in tests
+	timeout    time.Duration
 	base       context.Context    // the background syncs' context, cancelled by Close
 	stop       context.CancelFunc // cancels base
 }
@@ -97,6 +99,9 @@ type workspaceSync struct {
 	mu      sync.Mutex
 	running bool // a Kick goroutine is running (guarded by Sources.mu)
 	again   bool // a Kick came while it ran: run once more (guarded by Sources.mu)
+	// tried are the sources that a Sync got to before its time was over. The next one begins with the others, so that brokers
+	// that don't answer can't use up the time of every Sync.
+	tried []string
 }
 
 var _ core.SourceManager = (*Sources)(nil)
@@ -115,7 +120,7 @@ func NewSources(cfg SourceConfig) (*Sources, error) {
 	if cfg.PerConnection <= 0 {
 		cfg.PerConnection = DefaultSourcesPerConnection
 	}
-	s := &Sources{cfg: cfg, workspaces: map[core.WorkspaceID]*workspaceSync{}}
+	s := &Sources{cfg: cfg, batch: syncBatch, timeout: brokerTimeout, workspaces: map[core.WorkspaceID]*workspaceSync{}}
 	s.base, s.stop = context.WithCancel(context.Background())
 	s.tunnel.t = cfg.Tunnel
 	return s, nil
@@ -495,25 +500,42 @@ func (s *Sources) Sync(ctx context.Context, wsp core.WorkspaceID) (int, error) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	began, may, merr := s.cfg.InUse.Now(ctx, wsp)
-	var rows []store.Source
-	if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
-		rows, err = q.SourcesToSync(ctx, string(wsp), may, began.Stops, syncBatch)
-		return err
-	}); err != nil {
-		return 0, errors.Join(merr, err)
-	}
-	done := 0
-	for _, r := range rows {
-		ok, err := s.syncOne(ctx, t, wsp, r)
-		if err != nil {
-			s.cfg.Log.WarnContext(ctx, "source sync", "source", r.ID, "err", err.Error())
+	done, silent := 0, map[core.BrokerID]bool{}
+	for first := len(ts.tried) == 0; ; {
+		var rows []store.Source
+		if err := s.cfg.Tx(ctx, wsp, func(q *store.Queries) (err error) {
+			rows, err = q.SourcesToSync(ctx, store.SourcesToSyncParams{WorkspaceID: string(wsp), Propose: may, Epoch: began.Stops,
+				Tried: ts.tried, Lim: s.batch})
+			return err
+		}); err != nil {
+			return done, errors.Join(merr, err)
+		}
+		if len(rows) == 0 {
+			if ts.tried = nil; first {
+				return done, merr
+			}
+			first = true // now those that the Sync before had tried
 			continue
 		}
-		if ok {
-			done++
+		for _, r := range rows {
+			if ctx.Err() != nil {
+				return done, merr // they stay marked
+			}
+			ts.tried = append(ts.tried, r.ID)
+			if s.syncRow(ctx, t, wsp, r, silent) {
+				done++
+			}
 		}
 	}
-	return done, merr
+}
+
+// syncRow syncs one source and logs why it can't.
+func (s *Sources) syncRow(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source, silent map[core.BrokerID]bool) bool {
+	ok, err := s.syncOne(ctx, t, wsp, r, silent)
+	if err != nil {
+		s.cfg.Log.WarnContext(ctx, "source sync", "source", r.ID, "err", err.Error())
+	}
+	return ok && err == nil
 }
 
 // held says whether r has to wait before brk is told of it. A broker that doesn't know consumers would refuse an app's
@@ -539,7 +561,9 @@ func (s *Sources) held(ctx context.Context, t Tunnel, wsp core.WorkspaceID, brk 
 	return hold, err
 }
 
-func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source) (bool, error) {
+// syncOne tells the source's broker about it. silent are the brokers that let a proposal run out of time in this Sync: they aren't
+// waited for again.
+func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r store.Source, silent map[core.BrokerID]bool) (bool, error) {
 	now := s.cfg.Clock.Now()
 	remove := r.Sync == "remove"
 	exp := now.Add(SourceLifetime)
@@ -560,13 +584,17 @@ func (s *Sources) syncOne(ctx context.Context, t Tunnel, wsp core.WorkspaceID, r
 			return false, err
 		}
 	}
+	if silent[brk] {
+		return false, nil
+	}
 	obj, err := brokerlocal.Marshal(record(r, exp, remove))
 	if err != nil {
 		return false, err
 	}
-	pctx, cancel := context.WithTimeout(ctx, brokerTimeout)
+	pctx, cancel := context.WithTimeout(ctx, s.timeout)
 	out, err := t.Propose(pctx, wsp, brk, &brokerv1.ChangeProposal{ChangeId: ids.New(ids.PrefixChange), Object: obj,
 		Kind: brokerv1.ChangeProposal_SOURCE, ConnectionId: r.ConnectionID})
+	silent[brk] = err != nil && pctx.Err() != nil
 	cancel()
 	if err != nil {
 		return false, err

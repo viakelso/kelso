@@ -752,8 +752,8 @@ type Querier interface {
 	EventHeldSources(ctx context.Context, workspaceID string, subscriptionID string) ([]EventHeldSourcesRow, error)
 	EventHold(ctx context.Context, workspaceID string, subscriptionID string, positions []int64) error
 	EventInsert(ctx context.Context, arg EventInsertParams) error
-	// The subscription with the most queued bytes (the workspace cap drops its oldest events first).
-	EventLargestBacklog(ctx context.Context, workspaceID string) ([]EventLargestBacklogRow, error)
+	// The subscription with the most queued bytes (the workspace cap drops its oldest events first), but none of @but.
+	EventLargestBacklog(ctx context.Context, workspaceID string, but []string) ([]EventLargestBacklogRow, error)
 	// Up to @lim deliverable events after position @after, oldest first, cut where the plaintext bytes before an event
 	// reach @max_bytes (so the first event always comes, however large). @system_only skips source events (no delivery
 	// policy is wired: they stay queued, and don't hold back the system events behind them). Events scoped to a scope
@@ -1545,8 +1545,8 @@ type Querier interface {
 	// app's may still wait to be proposed with its name, until its broker is updated.
 	SourcesToRenew(ctx context.Context, workspaceID string, brokerID string, before time.Time, epoch int64) ([]Source, error)
 	// Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
-	// last stop (@epoch). The removals go first, so that no broker that is away keeps one from going out.
-	SourcesToSync(ctx context.Context, workspaceID string, propose bool, epoch int64, lim int32) ([]Source, error)
+	// last stop (@epoch), without those already tried. The removals go first, so that no broker that is away keeps one from going out.
+	SourcesToSync(ctx context.Context, arg SourcesToSyncParams) ([]Source, error)
 	// Records an actor token's jti; no row means it was used before. Two exchanges with one token at the same time take
 	// turns on the row, and the second is refused once the first commits. It returns the database's time, read once the row
 	// is there: the caller checks the token's expiry and prunes by it, so the gateways' own clocks don't matter.

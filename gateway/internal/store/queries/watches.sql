@@ -318,10 +318,11 @@ UPDATE sources SET status = 'removed', sync = 'remove', updated_at = @now WHERE 
 
 -- name: SourcesToSync :many
 -- Sources the brokers still have to be told about: the removed ones and, with @propose, the others that have a watch since the
--- last stop (@epoch). The removals go first, so that no broker that is away keeps one from going out.
+-- last stop (@epoch), without those already tried. The removals go first, so that no broker that is away keeps one from going out.
 SELECT * FROM sources s WHERE s.workspace_id = @workspace_id AND (s.sync = 'remove' OR @propose::boolean AND s.sync = 'propose'
   AND EXISTS (SELECT 1 FROM watches w WHERE w.workspace_id = s.workspace_id AND w.source_id = s.id AND w.status = 'active'
               AND w.managed_epoch = @epoch))
+  AND s.id <> ALL(coalesce(@tried::text[], '{}'))
 ORDER BY s.sync <> 'remove', s.updated_at, s.id LIMIT @lim;
 
 -- name: SourceSynced :exec

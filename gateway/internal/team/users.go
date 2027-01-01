@@ -24,6 +24,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/jobs"
 	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/store"
 )
@@ -88,7 +89,8 @@ type Config struct {
 
 // Service implements core.TeamService on the workspace store and the identity side.
 type Service struct {
-	cfg Config
+	cfg         Config
+	reconciling jobs.Rows // the rounds of Reconcile
 }
 
 var _ core.TeamService = (*Service)(nil)
