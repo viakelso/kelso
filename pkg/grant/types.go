@@ -108,9 +108,10 @@ type Action struct {
 	Egress string `cbor:"egress,omitempty"`
 
 	// credential.
-	Change string `cbor:"change,omitempty"`
-	Gen    uint64 `cbor:"gen,omitempty"` // destroy: every sign-in up to this number
-	SH     []byte `cbor:"sh,omitempty"`  // SHA-256 of the OAuth state (oauth.complete)
+	Change      string `cbor:"change,omitempty"`
+	Gen         uint64 `cbor:"gen,omitempty"`          // destroy: every sign-in up to this number; staging: the exact generation
+	StagingHash []byte `cbor:"staging_hash,omitempty"` // staging_v1: complete request binding
+	SH          []byte `cbor:"sh,omitempty"`           // SHA-256 of the OAuth state (oauth.complete, staging.stage)
 
 	// stream.
 	Kind string `cbor:"kind,omitempty"`
@@ -263,6 +264,8 @@ const (
 	RefusalCeilingDenied       = "ceiling_denied"
 	RefusalRateLimited         = "rate_limited"
 	RefusalRequestMismatch     = "request_mismatch"
+	RefusalBindingMismatch     = "binding_mismatch"
+	RefusalStagingUnsupported  = "staging_unsupported"
 	RefusalChangeRequired      = "change_required"
 	RefusalStateMismatch       = "state_mismatch"
 	RefusalRouteMismatch       = "route_mismatch"

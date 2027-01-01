@@ -47,6 +47,7 @@ import (
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/api/stagingwire"
 	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/receipts"
 	"viakelso.com/kelso/broker/internal/state"
@@ -194,14 +195,15 @@ type checked struct {
 	cost  int              // how much it takes from the group (manifest.CallRateCost); 0 counts as 1
 	// background: the grant's op is background work (manifest.Op.Background), so it takes only what the connection's limit
 	// and its rate group can spare. Step 8 holds the request to that op's routes.
-	background bool
-	write      bool
-	slot       string
-	signIn     string // a remote MCP action's sign-in slot, used first while it holds a credential (mcp.go)
-	header     http.Header
-	release    func()
-	file       *fileStep  // a file step's host and streaming slot (files.go)
-	mail       *mailState // a mail action's verb and parsed arguments (mail.go)
+	background   bool
+	stagingRetry bool
+	write        bool
+	slot         string
+	signIn       string // a remote MCP action's sign-in slot, used first while it holds a credential (mcp.go)
+	header       http.Header
+	release      func()
+	file         *fileStep  // a file step's host and streaming slot (files.go)
+	mail         *mailState // a mail action's verb and parsed arguments (mail.go)
 }
 
 // refusal is a failed check: the step and the code.
@@ -335,8 +337,13 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	// A pool carries out a destruction also for a connection or slot it doesn't know, after a restore or a deletion on its
 	// host: the number must be retired all the same, and the gateway would wait for the confirmation for ever.
 	destroying := g.Act.K == grant.ActionCredential && g.Act.Op == ceiling.OpDestroy && e.c.State.Store().TakesOrders()
+	staging, supportsStaging := e.c.Credentials.(StagingCredentials)
+	supportsStaging = supportsStaging && staging.StagingSupported()
+	dropping := g.Act.K == grant.ActionCredential && g.Act.Op == grant.OpStagingDrop && supportsStaging
+	ck.stagingRetry = g.Act.K == grant.ActionCredential && grant.IsStaging(g.Act.Op) && supportsStaging && staging.StagingTerminal(g, req.GetCredential())
+	retiring := destroying || dropping || ck.stagingRetry
 	record := e.c.State.Record
-	if destroying {
+	if retiring {
 		record = e.c.State.StoredRecord // it doesn't wait for the account's limits to be readable either
 	}
 	rec, ok, err := record(g.Con)
@@ -344,7 +351,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 		return ck, refusedCode(5, grant.RefusalStoreUnavailable)
 	}
 	if !ok {
-		if !destroying {
+		if !retiring {
 			return ck, refusedCode(5, grant.RefusalConnectionUnknown)
 		}
 		rec = brokerlocal.ConnectionRecord{ID: g.Con}
@@ -358,14 +365,16 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 			localFlow = lf.LocalFlow(g.Con, c.GetSlot(), c.GetOauthState())
 		}
 	}
-	if err := ceiling.Check(rec, g, localFlow); err != nil {
-		return ck, refused(6, err)
+	if !retiring {
+		if err := ceiling.Check(rec, g, localFlow); err != nil {
+			return ck, refused(6, err)
+		}
 	}
 	// 27: a locked connection, or a local broker's, takes no credential change over the tunnel; a flow begun on
 	// the host still completes.
-	if c := req.GetCredential(); c != nil && g.Act.K == grant.ActionCredential && !localFlow {
+	if c := req.GetCredential(); c != nil && g.Act.K == grant.ActionCredential && !localFlow && !retiring {
 		switch c.GetOp() {
-		case state.OpPut, state.OpRotate, state.OpOAuthBegin, state.OpOAuthComplete:
+		case state.OpPut, state.OpRotate, state.OpOAuthBegin, state.OpOAuthComplete, grant.OpStagingBegin, grant.OpStagingStage, grant.OpStagingActivate:
 			if err := e.c.State.RemoteCredentialAllowed(rec.ID, c.GetSlot()); err != nil {
 				// 27: a full lock, or a first credential in local mode. The grant refusal stays local_only (its
 				// codes are fixed); the reason says which.
@@ -378,10 +387,10 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 	}
 	hold := e.holdBudget(req, g)
 	bucket, rate := rec.ID, rec.Ceiling.Rate
-	if destroying {
+	if retiring {
 		bucket, rate = ceiling.DestroyBucket(string(e.c.State.Store().KeySpace())), ceiling.DestroyRate
 	}
-	ck.background = !destroying && ck.m != nil && ck.m.Manifest.IsBackground(g.Act.Op)
+	ck.background = !retiring && ck.m != nil && ck.m.Manifest.IsBackground(g.Act.Op)
 	var release, refund func()
 	var lh ceiling.Hold
 	if ck.background {
@@ -613,6 +622,27 @@ func (e *Executor) matchAction(req *brokerv1.ExecRequest, body []byte, ck *check
 			return mismatch
 		}
 		slot := slotOf(c.GetSlot())
+		if grant.IsStaging(c.GetOp()) {
+			if e.StagingProtocol() == 0 {
+				return refusedCode(7, grant.RefusalStagingUnsupported)
+			}
+			if _, err := stagingwire.Match(g, c); err != nil {
+				return refusedCode(7, grant.RefusalBindingMismatch)
+			}
+			if c.GetOp() != grant.OpStagingDrop && !ck.stagingRetry {
+				if !slices.Contains(ck.rec.Slots, slot) || brokerlocal.IsAppSlot(slot) {
+					return mismatch
+				}
+				if c.GetOp() == grant.OpStagingBegin && ck.rec.Account == "" && e.widerThanCap(ck) {
+					return refusedCode(7, brokerlocal.CodeWideningRequiresLocal)
+				}
+			}
+			ck.slot = slot
+			return nil
+		}
+		if c.GetStaging() != nil || c.GetStagingBegin() != nil {
+			return mismatch
+		}
 		if c.GetGeneration() != g.Act.Gen {
 			return mismatch
 		}
@@ -901,7 +931,18 @@ func (e *Executor) execute(ctx context.Context, req *brokerv1.ExecRequest, body 
 	case *brokerv1.ExecRequest_Mail:
 		return e.executeMail(ctx, ck, body, frame, t0) // mail.go
 	case *brokerv1.ExecRequest_Credential:
-		res, err := e.c.Credentials.ExecCredential(ctx, ck.g, a.Credential)
+		var res *brokerv1.CredentialResult
+		var err error
+		if grant.IsStaging(a.Credential.GetOp()) {
+			staging, ok := e.c.Credentials.(StagingCredentials)
+			if !ok || !staging.StagingSupported() {
+				err = &grant.Error{Code: grant.RefusalStagingUnsupported}
+			} else {
+				frame.Staging, err = staging.ExecStaging(ctx, ck.g, a.Credential)
+			}
+		} else {
+			res, err = e.c.Credentials.ExecCredential(ctx, ck.g, a.Credential)
+		}
 		acct := ck.rec.Account
 		if err != nil {
 			frame.Status, frame.Refusal = brokerv1.ExecResult_REFUSED, grant.RefusalCode(err)
@@ -1141,4 +1182,12 @@ func retryAfterMs(d time.Duration) uint32 {
 		return 0
 	}
 	return uint32(min((d+time.Millisecond-1)/time.Millisecond, math.MaxUint32))
+}
+
+// StagingProtocol is advertised only when the configured credential executor can keep staged credentials unusable.
+func (e *Executor) StagingProtocol() uint32 {
+	if s, ok := e.c.Credentials.(StagingCredentials); ok && s.StagingSupported() {
+		return grant.StagingProtocol
+	}
+	return 0
 }
