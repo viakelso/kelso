@@ -178,3 +178,36 @@ masking:
 		t.Errorf("a person's agent: %q", x.Decision.Reasons)
 	}
 }
+
+// A rule that allows by a condition about roles opens nothing for an agent of the workspace either, and is named for it. One that also
+// allows without the roles isn't, since it may open something, nor one that no role would open for it. Evaluation agrees for a call
+// where only the roles are in question.
+func TestConditionsThatAllowByRole(t *testing.T) {
+	for when, named := range map[string]bool{
+		`"member" in principal.roles`:                                      true,
+		`!("guest" in principal.roles)`:                                    true,
+		`principal.roles.exists(r, r == "member")`:                         true,
+		`principal.roles.size() > 0 && op.kind == "read"`:                  true,
+		`principal.kind == "agent" && "member" in principal.roles`:         true,
+		`principal.kind == "user" || "member" in principal.roles`:          true,
+		`principal.of == "person" ? true : "member" in principal.roles`:    true,
+		`"workspace" != principal.of || "member" in principal.roles`:       true,
+		`principal.kind == "agent" || "member" in principal.roles`:         false,
+		`op.kind == "read" || "member" in principal.roles`:                 false,
+		`principal.kind == "user" && "member" in principal.roles`:          false,
+		`principal.level == "top" && "member" in principal.roles`:          false,
+		`op.effects.exists(x, x == "send" || "member" in principal.roles)`: false,
+		`op.kind == "read"`: false,
+	} {
+		t.Run(when, func(t *testing.T) {
+			p := mustPolicy(t, fmt.Sprintf("version: 1\ndefaults: { unmatched: deny }\nrules:\n  - { id: r, match: { connection: github-org }, outcome: allow, when: '%s' }\n", when))
+			got := p.RoleRules([]core.ConnectionRef{desc().Connection})
+			if (len(got) == 1) != named || named && got[0].Outcome != "allow" {
+				t.Errorf("named %+v, want %v", got, named)
+			}
+			if named && decide(p, desc(ofWorkspace)).Outcome != core.OutcomeDeny {
+				t.Error("it is said to open nothing, and opens the call")
+			}
+		})
+	}
+}

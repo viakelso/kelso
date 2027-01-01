@@ -141,7 +141,7 @@ export function WorkspaceAgents() {
 
 const reachOf = (a: Agent) =>
   a.every_shared
-    ? "every shared one, also those made later"
+    ? `every shared one, also those made later${a.left_out?.length ? `, but not ${a.left_out.map((c) => c.label).join(", ")}: their list of who may use them doesn't name it` : ""}`
     : a.connections.map((c) => `${c.label}${c.may ? (c.may.length === 1 ? " (read only)" : " (limited)") : ""}${c.usable ? "" : " (not usable now)"}`).join(", ") || "none: it reaches no connection";
 
 function Entry({ a, responsible, shared, onDone }: { a: Agent; responsible: string | undefined; shared: Schemas["Connection"][]; onDone: () => void }) {

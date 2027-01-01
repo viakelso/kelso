@@ -286,10 +286,21 @@ func (inv *invocation) noteUnusable(ctx context.Context, s *session, id string) 
 		return
 	}
 	for _, a := range list {
-		for _, c := range a.Connections {
-			if a.Id == id && !c.Usable {
-				inv.note("It can't use %s yet: the connection is off, or its list of who may use it doesn't name the agent.", output.Clean(c.Label))
-			}
+		if a.Id == id {
+			inv.noteUnusableOf(a)
+		}
+	}
+}
+
+func (inv *invocation) noteUnusableOf(a api.WorkspaceAgent) {
+	for _, c := range a.Connections {
+		if !c.Usable {
+			inv.note("It can't use %s yet: the connection is off, or its list of who may use it doesn't name the agent.", output.Clean(c.Label))
+		}
+	}
+	if a.LeftOut != nil {
+		for _, c := range *a.LeftOut {
+			inv.note("It can't use %s yet: its list of who may use it doesn't name the agent.", output.Clean(c.Label))
 		}
 	}
 }
@@ -359,6 +370,7 @@ func runWorkspaceAgentConnections(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	inv.note("It may now use: %s.", output.Clean(givenLine(now)))
+	inv.noteUnusableOf(now)
 	return inv.print(now, nil)
 }
 

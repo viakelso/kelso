@@ -611,7 +611,7 @@ type WorkspaceAgent struct {
 	EveryShared bool
 	Given       []GivenConnection // without EveryShared
 	// LeftOut are the shared connections, given or not, that list who may use them without this agent.
-	LeftOut []ConnectionID
+	LeftOut []GivenConnection
 	// Drafts is how many drafts it made kelso keeps alive. They stay when it ends.
 	Drafts int
 }

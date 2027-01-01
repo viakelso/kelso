@@ -8116,7 +8116,7 @@ components:
         may:
           description: >-
             What it may do on some of these connections, each by an id named in `connections`; on the others there is no
-            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+            limit but its scopes and the rules. Refused with every_shared.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared:
           type: boolean
@@ -8136,7 +8136,7 @@ components:
         may:
           description: >-
             What it may do on some of these connections, each by an id named in `connections`; on the others there is no
-            limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+            limit but its scopes and the rules. Refused with every_shared.
           allOf: [{ $ref: "#/components/schemas/ConnectionRights" }]
         every_shared: { type: boolean, description: "As in WorkspaceAgentChoice." }
         ops:
@@ -8181,6 +8181,10 @@ components:
         drafts:
           type: integer
           description: How many drafts that it made kelso keeps at a service. They stay when it ends, until somebody sends or deletes them. Absent when none.
+        left_out:
+          type: array
+          description: With every_shared, the shared connections that it can't use, because their list of members doesn't name it. Absent when none.
+          items: { $ref: "#/components/schemas/GivenConnection" }
         awaits_key: { type: boolean, description: "True while it waits for a new key: nothing of it works until then." }
         stopped: { type: boolean, description: "True when its work session was closed: it doesn't work again." }
         access:

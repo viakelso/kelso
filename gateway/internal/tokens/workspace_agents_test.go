@@ -690,3 +690,29 @@ func TestOwnersAndAdminsHearOfAWorkspaceAgentsEnd(t *testing.T) {
 		t.Errorf("an admin has seen it: %v", err)
 	}
 }
+
+// "Every shared one" still leaves out those whose list of members doesn't name the agent: the confirmation and the list say which, and the
+// choice stays possible. One that only a chosen agent misses is no news for another choice.
+func TestWhatLeavesOutAnAgentWithEverySharedConnection(t *testing.T) {
+	e := setup(t)
+	e.connection("open")
+	closed := e.connection("closed")
+	storetest.AddConnectionMember(t, e.db, string(e.wsp), closed, string(e.owner), "")
+	every := core.ConnectionChoice{EveryShared: true}
+	line := "It can't use this one yet, whose list of who may use it doesn't name it: closed (github, " + closed + ")"
+	_, lines := e.agentStepUp(core.MakeWorkspaceAgent, "", core.WorkspaceAgentRequest{Name: "nightly", Choice: every})
+	if !slices.Contains(lines, line) || strings.Contains(strings.Join(lines, "\n"), "open (github") {
+		t.Errorf("making one: %q", lines)
+	}
+	l, err := e.svc.CreateWorkspaceAgent(e.ctx, e.admin(), core.WorkspaceAgentRequest{Name: "nightly", JKT: tokenstest.NewES256().JKT(), Choice: every})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin()); err != nil || len(list[0].LeftOut) != 1 || list[0].LeftOut[0].Label != "closed" {
+		t.Errorf("the list: %+v, %v", list, err)
+	}
+	storetest.AddConnectionMember(t, e.db, string(e.wsp), closed, string(l.Agent.ID), "")
+	if list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin()); err != nil || len(list[0].LeftOut) != 0 {
+		t.Errorf("once the list names it: %+v, %v", list, err)
+	}
+}

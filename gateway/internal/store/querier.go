@@ -653,7 +653,7 @@ type Querier interface {
 	// by a stop that isn't the ending's own, so that nothing holds it back from the broker (KeptHoldsStop).
 	ConnectionsEnding(ctx context.Context, workspaceID string, ids []string) error
 	// The shared connections that list who may use them without this agent; for an agent that is still to be made (''), all that have a list.
-	ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]string, error)
+	ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]ConnectionsLeavingOutRow, error)
 	ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error)
 	// The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
 	// a newer one is telling the broker): disabled or removed, not confirmed, not deleted at the broker, and not held back

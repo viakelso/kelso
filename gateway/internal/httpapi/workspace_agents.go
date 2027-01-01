@@ -38,6 +38,13 @@ func genWorkspaceAgent(a core.WorkspaceAgent) gen.WorkspaceAgent {
 		}
 		g.Connections = append(g.Connections, v)
 	}
+	if a.EveryShared && len(a.LeftOut) > 0 { // of the chosen ones each says itself whether it is usable
+		out := make([]gen.GivenConnection, 0, len(a.LeftOut))
+		for _, c := range a.LeftOut {
+			out = append(out, gen.GivenConnection{Id: string(c.ID), Label: displayLine(c.Label), Connector: c.Connector})
+		}
+		g.LeftOut = &out
+	}
 	if a.AwaitsKey {
 		g.AwaitsKey = &a.AwaitsKey
 	}

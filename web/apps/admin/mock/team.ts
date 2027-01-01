@@ -505,9 +505,17 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
       }),
     };
   };
+  /** seen adds what a list of members keeps from an agent that was given every shared connection. */
+  const seen = (a: S["WorkspaceAgent"]): S["WorkspaceAgent"] => {
+    const out = [...d.connections.values()].filter((x) => {
+      const list = tw.members.get(x.id);
+      return x.scope === "shared" && x.status !== "removed" && list && !list.everyone && !list.agents?.includes(a.id);
+    });
+    return a.every_shared && out.length ? { ...a, left_out: out.map((x) => ({ id: x.id, label: x.label, connector: x.connector, usable: false })) } : a;
+  };
   route("GET", "/v1/admin/agents", {}, (c) => {
     manager(c);
-    return { items: [...tw.agents.values()] } satisfies S["WorkspaceAgentList"];
+    return { items: [...tw.agents.values()].map(seen) } satisfies S["WorkspaceAgentList"];
   });
   route("POST", "/v1/admin/agents", { stepUp: true, status: 201 }, (c) => {
     const v = manager(c);

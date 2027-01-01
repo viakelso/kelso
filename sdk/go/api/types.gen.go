@@ -10603,6 +10603,9 @@ type WorkspaceAgent struct {
 	LastAddress *string `json:"last_address,omitempty"`
 	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
 
+	// LeftOut With every_shared, the shared connections that it can't use, because their list of members doesn't name it. Absent when none.
+	LeftOut *[]GivenConnection `json:"left_out,omitempty"`
+
 	// Name Display-escaped.
 	Name string `json:"name"`
 
@@ -10624,7 +10627,7 @@ type WorkspaceAgentChoice struct {
 	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
 	EveryShared *bool `json:"every_shared,omitempty"`
 
-	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. Refused with every_shared.
 	May *ConnectionRights `json:"may,omitempty"`
 }
 
@@ -10639,7 +10642,7 @@ type WorkspaceAgentCreate struct {
 	// Jkt RFC 7638 thumbprint of the agent's DPoP key
 	Jkt string `json:"jkt"`
 
-	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. `read` has to be among them today. Refused with every_shared.
+	// May What it may do on some of these connections, each by an id named in `connections`; on the others there is no limit but its scopes and the rules. Refused with every_shared.
 	May *ConnectionRights `json:"may,omitempty"`
 
 	// Name Letters, digits and . _ -

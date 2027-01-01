@@ -354,7 +354,7 @@ func New(cfg Config, d Deps) (*Service, error) {
 		cfg: cfg, st: d.Store, keys: d.Keys, clock: clock, audit: d.Audit, stepUp: d.StepUp, clients: clients,
 		apps: d.Apps, children: d.Children, upstream: d.Upstream, managed: d.Managed, managing: d.ManagingApps, locators: d.Locators, catalogChanged: d.CatalogChanged,
 		subscriptions: d.Subscriptions,
-		issuer: iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},
+		issuer:        iss, replay: newReplayCache(1 << 20), grace: newRefreshGrace(), vkeys: &verifierCache{entries: map[ids.WorkspaceID]*verifierEntry{}},
 	}
 	s.nonces = &nonceSource{cache: map[nonceKey]nonceTag{}, mac: func(ctx context.Context, wsp ids.WorkspaceID, label string, data []byte) ([]byte, error) {
 		m, _, err := d.Keys.MAC(ctx, wsp, label, data)

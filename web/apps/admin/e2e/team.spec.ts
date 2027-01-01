@@ -653,6 +653,18 @@ test("the watches of an agent of the workspace go on once an owner says so, and 
   await expect(w).toHaveCount(0);
 });
 
+test("an agent with every shared connection says which ones leave it out", async ({ signedIn: page }) => {
+  await team(page, { agent: "nightly", onlyBobs: github });
+  await go(page, "/team/agents");
+  const card = page.getByTestId("workspace-agent");
+  await card.getByRole("button", { name: /onnections/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: /Every shared connection/ }).check();
+  await dialog.getByRole("button", { name: /passkey|Save/ }).click();
+  await confirmStepUp(page, /onnections/);
+  await expect(card).toContainText("but not work-github: their list of who may use them doesn't name it");
+});
+
 test("somebody alone in a workspace sees nothing of its own agents, unless there are some", async ({ signedIn: page }) => {
   await team(page, { alone: true });
   await page.reload();

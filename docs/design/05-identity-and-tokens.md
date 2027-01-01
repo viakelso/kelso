@@ -437,7 +437,7 @@ in the audit log.
   approval. It needs no confirmation, no new key brings it back, and it sends nothing. Drafts that it made stay, and kelso goes
   on keeping them, until somebody sends or deletes them at the service; the page says how many there are before the agent ends.
 
-Making one and changing its connections also say which of the chosen connections it can't use yet, because their list of who
+Making one and changing its connections also say which of the chosen connections, or of every shared one, it can't use yet, because their list of who
 may use them doesn't name it. Each of these changes reads again, in the transaction that stores it, that the person is active
 and still has both rights, and that a CLI's login still holds, and keeps that from changing until it is stored: such an agent
 outlasts whoever made it, so a right lost a moment before must not reach it. It compares the confirmation again there too,

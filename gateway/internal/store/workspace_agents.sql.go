@@ -126,27 +126,33 @@ func (q *Queries) CarryEndsTold(ctx context.Context, iD string, workspaceID stri
 }
 
 const connectionsLeavingOut = `-- name: ConnectionsLeavingOut :many
-SELECT c.id FROM connections c
+SELECT c.id, c.label, c.connector FROM connections c
 WHERE c.workspace_id = $1 AND c.scope = 'shared' AND c.status <> 'removed'
   AND EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id)
   AND NOT EXISTS (SELECT 1 FROM connection_members m WHERE m.workspace_id = c.workspace_id AND m.connection_id = c.id AND m.principal_id = $2::text)
-ORDER BY c.id
+ORDER BY c.label, c.id
 `
 
+type ConnectionsLeavingOutRow struct {
+	ID        string
+	Label     string
+	Connector string
+}
+
 // The shared connections that list who may use them without this agent; for an agent that is still to be made (”), all that have a list.
-func (q *Queries) ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]string, error) {
+func (q *Queries) ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]ConnectionsLeavingOutRow, error) {
 	rows, err := q.db.Query(ctx, connectionsLeavingOut, workspaceID, agentID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ConnectionsLeavingOutRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ConnectionsLeavingOutRow
+		if err := rows.Scan(&i.ID, &i.Label, &i.Connector); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

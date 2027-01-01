@@ -235,8 +235,8 @@ func planChoice(ctx context.Context, q *store.Queries, wsp ids.WorkspaceID, a *s
 		return pl, kelso.Wrap(problem.Internal, err, "")
 	}
 	for _, con := range out {
-		if _, ok := pl.given[con]; ok {
-			pl.lines = append(pl.lines, "It can't use this one yet, whose list of who may use it doesn't name it: "+names[con])
+		if _, ok := pl.given[con.ID]; ok || c.EveryShared {
+			pl.lines = append(pl.lines, "It can't use this one yet, whose list of who may use it doesn't name it: "+con.Label+" ("+con.Connector+", "+con.ID+")")
 		}
 	}
 	return pl, nil
@@ -350,7 +350,7 @@ func workspaceAgentViews(ctx context.Context, q *store.Queries, wsp ids.Workspac
 			return nil, kelso.Wrap(problem.Internal, err, "")
 		}
 		for _, con := range without {
-			v.LeftOut = append(v.LeftOut, core.ConnectionID(con))
+			v.LeftOut = append(v.LeftOut, core.GivenConnection{ID: core.ConnectionID(con.ID), Label: con.Label, Connector: con.Connector})
 		}
 		fams, err := q.ListLiveTokenFamiliesByRoot(ctx, string(wsp), &a.ID)
 		if err != nil {
