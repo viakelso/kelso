@@ -81,6 +81,21 @@ func (c *Client) UpstreamEventWithBody(ctx context.Context, idp string, contentT
 	return c.Client.Do(req)
 }
 
+// ListWorkspaceAgents The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+//
+// Corresponds with GET /v1/admin/agents (the `ListWorkspaceAgents` operationId).
+func (c *Client) ListWorkspaceAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListWorkspaceAgentsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DisableApp Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 //
 // Corresponds with DELETE /v1/admin/apps/{app} (the `DisableApp` operationId).
@@ -2585,6 +2600,36 @@ func (r GetReadinessResponse) StatusCode() int {
 	return 0
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListWorkspaceAgentsResponse) GetJSON200() *WorkspaceAgentList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListWorkspaceAgentsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+type EndWorkspaceAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r ResetWorkspaceAgentKeyResponse) GetJSON201() *AgentKeyCode {
+	return r.JSON201
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetWorkspaceAgentKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 // GetBody returns the raw response body bytes
 func (r DisableAppResponse) GetBody() []byte {
 	return r.Body
@@ -4036,6 +4081,19 @@ func (c *ClientWithResponses) GetReadinessWithResponse(ctx context.Context, reqE
 	return ParseGetReadinessResponse(rsp)
 }
 
+// ResetWorkspaceAgentKeyWithResponse resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
+func (c *ClientWithResponses) ResetWorkspaceAgentKeyWithResponse(ctx context.Context, agent string, params *ResetWorkspaceAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetWorkspaceAgentKeyResponse, error) {
+	rsp, err := c.ResetWorkspaceAgentKey(ctx, agent, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetWorkspaceAgentKeyResponse(rsp)
+}
+
 // RegisterAppWithBodyWithResponse Register an app as a confidential client acting for users (admin:apps, step-up).
 //
 // automation is required, with no default. Granting agents:mint requires mint_taint_floor. app.registered
@@ -4733,6 +4791,39 @@ func ParseGetReadinessResponse(rsp *http.Response) (*GetReadinessResponse, error
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetWorkspaceAgentKeyResponse parses an HTTP response from a ResetWorkspaceAgentKeyWithResponse call
+func ParseResetWorkspaceAgentKeyResponse(rsp *http.Response) (*ResetWorkspaceAgentKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetWorkspaceAgentKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentKeyCode
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

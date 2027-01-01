@@ -4547,6 +4547,24 @@ func (e WatchStatus) Valid() bool {
 	}
 }
 
+// Defines values for WorkspaceAgentCreateResources.
+const (
+	WorkspaceAgentCreateResourcesApi WorkspaceAgentCreateResources = "api"
+	WorkspaceAgentCreateResourcesMcp WorkspaceAgentCreateResources = "mcp"
+)
+
+// Valid indicates whether the value is a known member of the WorkspaceAgentCreateResources enum.
+func (e WorkspaceAgentCreateResources) Valid() bool {
+	switch e {
+	case WorkspaceAgentCreateResourcesApi:
+		return true
+	case WorkspaceAgentCreateResourcesMcp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkspaceLimitSetting.
 const (
 	JoinersPerApproval           WorkspaceLimitSetting = "joiners_per_approval"
@@ -7681,6 +7699,18 @@ type FollowBundle struct {
 	Version int32 `json:"version"`
 }
 
+// GivenConnection defines model for GivenConnection.
+type GivenConnection struct {
+	Connector string `json:"connector"`
+	Id        string `json:"id"`
+
+	// Label Display-escaped.
+	Label string `json:"label"`
+
+	// Usable False while the connection is off or has a list of members without the agent.
+	Usable bool `json:"usable"`
+}
+
 // Hash SHA-256, base64url without padding (43 characters).
 type Hash = string
 
@@ -10478,6 +10508,84 @@ type WorkSession struct {
 	Taint     Taint     `json:"taint"`
 }
 
+// WorkspaceAgent defines model for WorkspaceAgent.
+type WorkspaceAgent struct {
+	// Access When its access ends; absent when it has none any more.
+	Access *AccessEnd `json:"access,omitempty"`
+
+	// AwaitsKey True while it waits for a new key: nothing of it works until then.
+	AwaitsKey *bool `json:"awaits_key,omitempty"`
+
+	// Connections What it was given by name; empty with every_shared.
+	Connections []GivenConnection `json:"connections"`
+	CreatedAt   Time              `json:"created_at"`
+	EveryShared bool              `json:"every_shared"`
+	Id          string            `json:"id"`
+
+	// LastAddress The address of its last token refresh. Display-escaped.
+	LastAddress *string `json:"last_address,omitempty"`
+	LastUsedAt  *Time   `json:"last_used_at,omitempty"`
+
+	// Name Display-escaped.
+	Name string `json:"name"`
+
+	// Responsible The user to ask about it, at first who made it. It gives them no right, and they may have left.
+	Responsible *string `json:"responsible,omitempty"`
+
+	// Scopes The scopes of its living logins
+	Scopes []string `json:"scopes"`
+
+	// Stopped True when its work session was closed: it doesn't work again.
+	Stopped *bool `json:"stopped,omitempty"`
+}
+
+// WorkspaceAgentChoice What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
+type WorkspaceAgentChoice struct {
+	// Connections The shared connections it may use, by id or label.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared Every shared connection, also those made later. One with a list of members has to name the agent too.
+	EveryShared *bool `json:"every_shared,omitempty"`
+}
+
+// WorkspaceAgentCreate defines model for WorkspaceAgentCreate.
+type WorkspaceAgentCreate struct {
+	// Connections The shared connections it may use, by id or label. Either these or every_shared has to be there.
+	Connections *[]string `json:"connections,omitempty"`
+
+	// EveryShared As in WorkspaceAgentChoice.
+	EveryShared *bool `json:"every_shared,omitempty"`
+
+	// Jkt RFC 7638 thumbprint of the agent's DPoP key
+	Jkt string `json:"jkt"`
+
+	// Name Letters, digits and . _ -
+	Name string `json:"name"`
+
+	// Ops The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+	Ops *[]string `json:"ops,omitempty"`
+
+	// Resources Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.
+	Resources *[]WorkspaceAgentCreateResources `json:"resources,omitempty"`
+
+	// Scopes Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing.
+	Scopes *[]string `json:"scopes,omitempty"`
+
+	// Ttl Go duration, 1m to 720h: a chosen end, used or not. Absent - none.
+	Ttl *string `json:"ttl,omitempty"`
+
+	// UntilEnded Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent.
+	UntilEnded *bool `json:"until_ended,omitempty"`
+}
+
+// WorkspaceAgentCreateResources defines model for WorkspaceAgentCreate.Resources.
+type WorkspaceAgentCreateResources string
+
+// WorkspaceAgentList defines model for WorkspaceAgentList.
+type WorkspaceAgentList struct {
+	Items []WorkspaceAgent `json:"items"`
+}
+
 // WorkspaceLimit defines model for WorkspaceLimit.
 type WorkspaceLimit struct {
 	// Default The gateway's default
@@ -10705,6 +10813,30 @@ type OauthRevokeFormdataBodyTokenTypeHint string
 // OauthTokenParams defines parameters for OauthToken.
 type OauthTokenParams struct {
 	DPoP *DPoPHeader `json:"DPoP,omitempty"`
+}
+
+// CreateWorkspaceAgentParams defines parameters for CreateWorkspaceAgent.
+type CreateWorkspaceAgentParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// EndWorkspaceAgentParams defines parameters for EndWorkspaceAgent.
+type EndWorkspaceAgentParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// SetWorkspaceAgentConnectionsParams defines parameters for SetWorkspaceAgentConnections.
+type SetWorkspaceAgentConnectionsParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
+
+// ResetWorkspaceAgentKeyParams defines parameters for ResetWorkspaceAgentKey.
+type ResetWorkspaceAgentKeyParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
 }
 
 // ListAppsParams defines parameters for ListApps.
@@ -11755,6 +11887,12 @@ type OauthRevokeFormdataRequestBody OauthRevokeFormdataBody
 
 // OauthTokenFormdataRequestBody defines body for OauthToken for application/x-www-form-urlencoded ContentType.
 type OauthTokenFormdataRequestBody = TokenForm
+
+// CreateWorkspaceAgentJSONRequestBody defines body for CreateWorkspaceAgent for application/json ContentType.
+type CreateWorkspaceAgentJSONRequestBody = WorkspaceAgentCreate
+
+// SetWorkspaceAgentConnectionsJSONRequestBody defines body for SetWorkspaceAgentConnections for application/json ContentType.
+type SetWorkspaceAgentConnectionsJSONRequestBody = WorkspaceAgentChoice
 
 // RegisterAppJSONRequestBody defines body for RegisterApp for application/json ContentType.
 type RegisterAppJSONRequestBody = AppRegistration

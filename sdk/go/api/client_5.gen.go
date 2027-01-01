@@ -35,6 +35,21 @@ func (c *Client) GetReadiness(ctx context.Context, reqEditors ...RequestEditorFn
 	return c.Client.Do(req)
 }
 
+// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+//
+// Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
+func (c *Client) ResetWorkspaceAgentKey(ctx context.Context, agent string, params *ResetWorkspaceAgentKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetWorkspaceAgentKeyRequest(c.Server, agent, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // RegisterAppWithBody Register an app as a confidential client acting for users (admin:apps, step-up).
 //
 // automation is required, with no default. Granting agents:mint requires mint_taint_floor. app.registered
@@ -1062,6 +1077,50 @@ func NewOauthTokenRequestWithFormdataBody(server string, params *OauthTokenParam
 	}
 	bodyReader = strings.NewReader(bodyStr.Encode())
 	return NewOauthTokenRequestWithBody(server, params, "application/x-www-form-urlencoded", bodyReader)
+}
+
+// NewCreateWorkspaceAgentRequestWithBody constructs an http.Request for the CreateWorkspaceAgent method, with any body, and a specified content type
+func NewCreateWorkspaceAgentRequestWithBody(server string, params *CreateWorkspaceAgentParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agents"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.KelsoStepUp != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Kelso-Step-Up", *params.KelsoStepUp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Kelso-Step-Up", headerParam0)
+		}
+
+	}
+
+	return req, nil
 }
 
 // NewRegisterAppRequestWithBody constructs an http.Request for the RegisterApp method, with any body, and a specified content type
@@ -2554,6 +2613,30 @@ func (r OauthTokenResponse) GetBody() []byte {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetReadinessResponse) GetJSON200() *Health {
 	return r.JSON200
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateWorkspaceAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EndWorkspaceAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EndWorkspaceAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -4092,6 +4175,49 @@ func (c *ClientWithResponses) OauthRevokeWithFormdataBodyWithResponse(ctx contex
 	return ParseOauthRevokeResponse(rsp)
 }
 
+// EndWorkspaceAgentWithResponse End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).
+func (c *ClientWithResponses) EndWorkspaceAgentWithResponse(ctx context.Context, agent string, params *EndWorkspaceAgentParams, reqEditors ...RequestEditorFn) (*EndWorkspaceAgentResponse, error) {
+	rsp, err := c.EndWorkspaceAgent(ctx, agent, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEndWorkspaceAgentResponse(rsp)
+}
+
+// SetWorkspaceAgentConnectionsWithBodyWithResponse Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+//
+// It holds from the agent's next use on, also for the logins it has.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
+func (c *ClientWithResponses) SetWorkspaceAgentConnectionsWithBodyWithResponse(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetWorkspaceAgentConnectionsResponse, error) {
+	rsp, err := c.SetWorkspaceAgentConnectionsWithBody(ctx, agent, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetWorkspaceAgentConnectionsResponse(rsp)
+}
+
+// SetWorkspaceAgentConnectionsWithResponse Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+//
+// It holds from the agent's next use on, also for the logins it has.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/admin/agents/{agent}/connections (the `SetWorkspaceAgentConnections` operationId).
+func (c *ClientWithResponses) SetWorkspaceAgentConnectionsWithResponse(ctx context.Context, agent string, params *SetWorkspaceAgentConnectionsParams, body SetWorkspaceAgentConnectionsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetWorkspaceAgentConnectionsResponse, error) {
+	rsp, err := c.SetWorkspaceAgentConnections(ctx, agent, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetWorkspaceAgentConnectionsResponse(rsp)
+}
+
 // UpdateBrokerGroupWithBodyWithResponse Change a broker group's name, labels or required assurance (step-up). Labels and the group are what policy conditions on a connection's broker read, so the change applies to every connection of the group at its next call. A required assurance above an active member broker's is refused. Changes name the group by its id, so none of them is affected by a new name.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -4868,6 +4994,68 @@ func (c *ClientWithResponses) ListWatchesWithResponse(ctx context.Context, param
 		return nil, err
 	}
 	return ParseListWatchesResponse(rsp)
+}
+
+// ParseEndWorkspaceAgentResponse parses an HTTP response from a EndWorkspaceAgentWithResponse call
+func ParseEndWorkspaceAgentResponse(rsp *http.Response) (*EndWorkspaceAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EndWorkspaceAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetWorkspaceAgentConnectionsResponse parses an HTTP response from a SetWorkspaceAgentConnectionsWithResponse call
+func ParseSetWorkspaceAgentConnectionsResponse(rsp *http.Response) (*SetWorkspaceAgentConnectionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetWorkspaceAgentConnectionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WorkspaceAgent
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseUpdateBrokerGroupResponse parses an HTTP response from a UpdateBrokerGroupWithResponse call

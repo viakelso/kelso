@@ -123,6 +123,37 @@ func (f agentLoginsFunc) AgentLimitsStepUpDetails(_ context.Context, _ core.Prin
 	return []string{fmt.Sprintf("%s at %s: %v %v %v", a, version, want.Connections, want.May, want.ReadOnly)}, nil
 }
 
+func (f agentLoginsFunc) WorkspaceAgentStepUpDetails(_ context.Context, _ core.Principal, act core.WorkspaceAgentAct, a core.AgentID,
+	r core.WorkspaceAgentRequest) ([]string, error) {
+	return []string{fmt.Sprint(act, " ", a, " ", r.Name, r.Choice.Connections, r.Choice.EveryShared)}, nil
+}
+
+// Each route about an agent of the workspace is confirmed with the words for what it does, and not with those of another one.
+func TestPolicyStepUpDetailsWorkspaceAgent(t *testing.T) {
+	details := policyStepUpDetails(nil, nil, nil, agentLoginsFunc(nil), func() *admin.Admin { return nil })
+	ask := func(method, route, body string) ([]string, error) {
+		return details(context.Background(), core.Principal{}, core.StepUpRequest{Method: method, Route: route, Params: map[string]string{"agent": "agt_x"}, Body: []byte(body)})
+	}
+	for _, c := range []struct {
+		method, route, body string
+		act                 core.WorkspaceAgentAct
+		rest                string
+	}{
+		{"POST", "/v1/admin/agents", `{"name":"n","jkt":"k","connections":["a"]}`, core.MakeWorkspaceAgent, "n[a] false"},
+		{"PUT", "/v1/admin/agents/{agent}/connections", `{"every_shared":true}`, core.ChooseForWorkspaceAgent, "[] true"},
+		{"POST", "/v1/admin/agents/{agent}/reset", "", core.ResetWorkspaceAgent, "[] false"},
+		{"DELETE", "/v1/admin/agents/{agent}", "", core.EndOfWorkspaceAgent, "[] false"},
+	} {
+		lines, err := ask(c.method, c.route, c.body)
+		if want := fmt.Sprint(c.act, " agt_x ", c.rest); err != nil || len(lines) != 1 || lines[0] != want {
+			t.Errorf("%s %s: %q, %v, want %q", c.method, c.route, lines, err, want)
+		}
+	}
+	if _, err := ask("POST", "/v1/admin/agents", `{"ttl":"soon"}`); err == nil {
+		t.Error("a body that the route refuses")
+	}
+}
+
 // The confirmation of an agent's login says what the token service says of the same request that the route carries out.
 func TestPolicyStepUpDetailsAgentLogin(t *testing.T) {
 	var agent core.AgentID

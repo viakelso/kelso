@@ -1014,7 +1014,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 			}
 			return out
 		},
-		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, Bundles: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
+		Passkeys: an, HandOffs: an, AS: tok, TokenAdmin: tok, Devices: tok, WorkspaceAgents: tok, Bundles: tok, Policy: tg.Policy(engine), PolicyStore: pstore, Permissions: pstore, LocaliseStepUpDetails: policy.LocaliseLoosening, Names: pstore, Approvals: apr, ClientApprovals: apr, Audit: alog,
 		Catalog: cat, Describer: tg.Runtime(rt), Pipeline: pl, Results: results, Discovery: disc, Admin: adm,
 		RP: webauthn.RelyingParty{ID: u.Hostname(), Origin: cfg.Origin, Name: "Kelso"}, TrustedProxies: proxies,
 		Clock: clock, Log: log, Refusals: refusals, Bodies: bodies,
@@ -1826,6 +1826,7 @@ type agentLogins interface {
 	AgentResetStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID) ([]string, error)
 	BundleStepUpDetails(ctx context.Context, p core.Principal, bundle string, w core.BundleWrite) ([]string, error)
 	AgentLimitsStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, version string, want core.LimitsOfAgent) ([]string, error)
+	WorkspaceAgentStepUpDetails(ctx context.Context, p core.Principal, act core.WorkspaceAgentAct, agent core.AgentID, req core.WorkspaceAgentRequest) ([]string, error)
 }
 
 // policyStepUpDetails gives the step-up screen everything a change of what agents may do loosens, in full: for the
@@ -1902,6 +1903,12 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 				return nil, err
 			}
 			return logins.BundleStepUpDetails(ctx, p, req.Params["bundle"], w)
+		case "POST /v1/admin/agents", "PUT /v1/admin/agents/{agent}/connections", "POST /v1/admin/agents/{agent}/reset", "DELETE /v1/admin/agents/{agent}":
+			act, war, err := httpapi.WorkspaceAgentActOf(req.Method+" "+req.Route, req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return logins.WorkspaceAgentStepUpDetails(ctx, p, act, core.AgentID(req.Params["agent"]), war)
 		case "PUT /v1/connections/{connection}/policy":
 			// The owner's widening of their personal connection: why it widens, as the store judges it.
 			return ps.PersonalStepUpDetails(ctx, p, core.ConnectionID(req.Params["connection"]), req.Body, ifMatch)

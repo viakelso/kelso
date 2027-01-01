@@ -1114,6 +1114,17 @@ func NewOauthDeviceAuthorizationRequestWithBody(server string, contentType strin
 	return req, nil
 }
 
+// NewCreateWorkspaceAgentRequest calls the generic CreateWorkspaceAgent builder with application/json body
+func NewCreateWorkspaceAgentRequest(server string, params *CreateWorkspaceAgentParams, body CreateWorkspaceAgentJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateWorkspaceAgentRequestWithBody(server, params, "application/json", bodyReader)
+}
+
 // NewRegisterAppRequest calls the generic RegisterApp builder with application/json body
 func NewRegisterAppRequest(server string, params *RegisterAppParams, body RegisterAppJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -2597,6 +2608,41 @@ func (r GetReadinessResponse) GetBody() []byte {
 	return r.Body
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListWorkspaceAgentsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListWorkspaceAgentsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateWorkspaceAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentLogin
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ResetWorkspaceAgentKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetWorkspaceAgentKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListAppsResponse) GetJSON200() *AppPage {
 	return r.JSON200
@@ -4050,6 +4096,19 @@ func (c *ClientWithResponses) UpstreamEventWithBodyWithResponse(ctx context.Cont
 	return ParseUpstreamEventResponse(rsp)
 }
 
+// ListWorkspaceAgentsWithResponse The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/admin/agents (the `ListWorkspaceAgents` operationId).
+func (c *ClientWithResponses) ListWorkspaceAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListWorkspaceAgentsResponse, error) {
+	rsp, err := c.ListWorkspaceAgents(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListWorkspaceAgentsResponse(rsp)
+}
+
 // DisableAppWithResponse Disable an app; every family of it ends, and its subscriptions are deleted with their keys and watches.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4929,6 +4988,39 @@ func ParseUpstreamEventResponse(rsp *http.Response) (*UpstreamEventResponse, err
 	switch {
 	case rsp.StatusCode == 202:
 		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListWorkspaceAgentsResponse parses an HTTP response from a ListWorkspaceAgentsWithResponse call
+func ParseListWorkspaceAgentsResponse(rsp *http.Response) (*ListWorkspaceAgentsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListWorkspaceAgentsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WorkspaceAgentList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

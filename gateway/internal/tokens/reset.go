@@ -68,9 +68,14 @@ func (s *Service) AgentResetStepUpDetails(ctx context.Context, p core.Principal,
 // family that is revoked here, so that whatever asks whether its access still lives refuses it for good; no check has to know of
 // resets. The limits and all else that a person chose, and the line of sessions, go over to the families that follow.
 func (s *Service) ResetAgentKey(ctx context.Context, p core.Principal, agent core.AgentID) (core.AgentKeyCode, error) {
+	return s.resetKey(ctx, p, func(q *store.Queries) (store.Agent, error) { return ownAgentOf(ctx, q, p, agent) })
+}
+
+// resetKey resets the agent that find reads, which refuses one that isn't p's to reset.
+func (s *Service) resetKey(ctx context.Context, p core.Principal, find func(q *store.Queries) (store.Agent, error)) (core.AgentKeyCode, error) {
 	var out core.AgentKeyCode
 	err := s.stop(ctx, p.Workspace, func(q *store.Queries) error {
-		a, err := ownAgentOf(ctx, q, p, agent)
+		a, err := find(q)
 		if err != nil {
 			return err
 		}

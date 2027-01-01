@@ -15,6 +15,7 @@ type Querier interface {
 	AccessChosenEnd(ctx context.Context, workspaceID string, iD string) (*time.Time, error)
 	// next → active; the caller retires the old active key first in the same transaction (one active per purpose).
 	ActivateWorkspaceKey(ctx context.Context, notBefore time.Time, workspaceID string, iD string) (int64, error)
+	AddAgentConnections(ctx context.Context, workspaceID string, agentID string, connections []string) error
 	AgentAwaitsKey(ctx context.Context, workspaceID string, agentID string) (bool, error)
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
 	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
@@ -739,6 +740,7 @@ type Querier interface {
 	DisableExpiredWorkspaceKeys(ctx context.Context, workspaceID string, now time.Time) ([]WorkspaceKey, error)
 	DisableKeyMaterial(ctx context.Context, workspaceID string) (int64, error)
 	DisableWorkspaceKey(ctx context.Context, workspaceID string, iD string) (int64, error)
+	DropAgentConnections(ctx context.Context, workspaceID string, agentID string) error
 	DropAgentKeyCode(ctx context.Context, workspaceID string, agentID string) error
 	// behind so many records there may be more
 	// The earlier of the gateway's time and the database's: what can't be undone waits until both have come that far.
@@ -967,6 +969,8 @@ type Querier interface {
 	// Work sessions
 	// ---------------------------------------------------------------------------------------------------------------
 	InsertWorkSession(ctx context.Context, arg InsertWorkSessionParams) (WorkSession, error)
+	// Agents of the workspace (05 Agents of the workspace).
+	InsertWorkspaceAgent(ctx context.Context, arg InsertWorkspaceAgentParams) (Agent, error)
 	// Workspace key records (11 Tables: workspace_keys; 11 Rotation). The key material itself stays in the KeyWrapper
 	// backend; a row records which backend key version serves a workspace and purpose, and its lifecycle. Every query
 	// filters by workspace_id explicitly; row-level security is the second line of defence.
@@ -1151,6 +1155,8 @@ type Querier interface {
 	// The roles bound to a user, with the scope of each binding ('workspace' or 'connection:<id>').
 	ListUserRoles(ctx context.Context, workspaceID string, userID string) ([]ListUserRolesRow, error)
 	ListUsers(ctx context.Context, workspaceID string) ([]User, error)
+	// The workspace's own agents by name, without the helpers that they registered.
+	ListWorkspaceAgents(ctx context.Context, workspaceID string) ([]Agent, error)
 	ListWorkspaceKeys(ctx context.Context, workspaceID string, purpose string) ([]WorkspaceKey, error)
 	// The limits of a workspace's accesses and those last asked for, locked against another change; and whether it has had an access.
 	LockAccessLimits(ctx context.Context, workspaceID string) (LockAccessLimitsRow, error)
@@ -1517,6 +1523,7 @@ type Querier interface {
 	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
 	SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error)
+	SetEveryShared(ctx context.Context, everyShared bool, workspaceID string, iD string) error
 	// Replaces a living family's own constraints and scopes. Unlike NarrowTokenFamily it may also widen them, so the caller has checked
 	// that the person may give that, and a family without a list reaches later connections again. follows: it goes on following its
 	// bundles, and the constraints have its own list and what was taken from it.
@@ -1536,6 +1543,8 @@ type Querier interface {
 	// The workspace's open mode (at most one).
 	SetupModeOpen(ctx context.Context, workspaceID string) (SetupMode, error)
 	SetupModeOpenForUpdate(ctx context.Context, workspaceID string) (SetupMode, error)
+	// The shared connections that refs (ids or labels) name. A label can be that of somebody's personal connection too, which is left out.
+	SharedConnectionsOf(ctx context.Context, workspaceID string, refs []string) ([]SharedConnectionsOfRow, error)
 	SignInPlaceAdd(ctx context.Context, workspaceID string, connectionID string, slot string) error
 	SignInPlaceNumbered(ctx context.Context, after int64, workspaceID string, connectionID string, slot string) error
 	SignInPlaces(ctx context.Context, workspaceID string) ([]SignInPlacesRow, error)
@@ -1988,6 +1997,8 @@ type Querier interface {
 	WithheldPurge(ctx context.Context, workspaceID string, before time.Time) (int64, error)
 	// Crypto-shreds expired values: the ciphertext and its wrapped DEK go; the row stays as a tombstone until purged.
 	WithheldShred(ctx context.Context, now time.Time, workspaceID string) (int64, error)
+	// What the workspace's own agents were given by name, and whether each can use it now: a member list has to name the agent too.
+	WorkspaceAgentConnections(ctx context.Context, workspaceID string, agentID *string) ([]WorkspaceAgentConnectionsRow, error)
 	// Whether the workspace has a disabled or destroyed key: then it gets no new one, ever.
 	WorkspaceKeyMaterialShredded(ctx context.Context, workspaceID string) (bool, error)
 	// The workspace's limit settings (core.LimitSettings): NULL keeps the gateway's default. No row (a workspace not set

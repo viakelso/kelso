@@ -5793,6 +5793,119 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ConfirmStatus" }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents:
+    get:
+      tags: [team]
+      operationId: listWorkspaceAgents
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: The agents that belong to the workspace, with what each was given. Needs admin:connections too.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agents
+      responses:
+        "200":
+          description: The agents, by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceAgentList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [team]
+      operationId: createWorkspaceAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+      description: |
+        For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+        (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+        connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+        workspace has an active agent of that name, and in a workspace that an app manages.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent-add
+      x-kelso-step-up:
+        summary: "Make an agent of the workspace"
+        fields: [name, connections, every_shared, scopes, ttl, until_ended]
+      parameters:
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceAgentCreate" }
+      responses:
+        "201":
+          description: The login, once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentLogin" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/{agent}:
+    delete:
+      tags: [team]
+      operationId: endWorkspaceAgent
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent-end
+      x-kelso-step-up:
+        summary: "End agent {agent}"
+        fields: []
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "204": { description: Ended. }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/{agent}/connections:
+    put:
+      tags: [team]
+      operationId: setWorkspaceAgentConnections
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+      description: It holds from the agent's next use on, also for the logins it has.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent-connections
+      x-kelso-step-up:
+        summary: "Change the connections of agent {agent}"
+        fields: [connections, every_shared]
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceAgentChoice" }
+      responses:
+        "200":
+          description: The agent as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceAgent" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/admin/agents/{agent}/reset:
+    post:
+      tags: [team]
+      operationId: resetWorkspaceAgentKey
+      x-kelso-workspace: home
+      x-kelso-scopes: [admin:users]
+      summary: resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
+      x-kelso-stability: beta
+      x-kelso-cli: kelso team agent-reset
+      x-kelso-step-up:
+        summary: "Give agent {agent} a new key"
+      parameters:
+        - { name: agent, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/StepUpHeader"
+      responses:
+        "201":
+          description: The code, once. The agent's machine enters it with bindAgentKey.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentKeyCode" }
+        default: { $ref: "#/components/responses/Problem" }
   /v1/admin/users:
     get:
       tags: [team]
@@ -7930,6 +8043,84 @@ components:
           type: object
           description: The refresh token of each family, by resource ("/v1", "/mcp"). Shown once, never again.
           additionalProperties: { type: string }
+    WorkspaceAgentChoice:
+      type: object
+      description: What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there.
+      properties:
+        connections:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The shared connections it may use, by id or label.
+          items: { type: string, maxLength: 63 }
+        every_shared:
+          type: boolean
+          description: Every shared connection, also those made later. One with a list of members has to name the agent too.
+    WorkspaceAgentCreate:
+      type: object
+      required: [name, jkt]
+      properties:
+        name: { type: string, maxLength: 64, description: "Letters, digits and . _ -" }
+        jkt: { type: string, description: RFC 7638 thumbprint of the agent's DPoP key }
+        connections:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The shared connections it may use, by id or label. Either these or every_shared has to be there.
+          items: { type: string, maxLength: 63 }
+        every_shared: { type: boolean, description: "As in WorkspaceAgentChoice." }
+        ops:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow.
+          items: { type: string, maxLength: 128 }
+        ttl: { type: string, description: "Go duration, 1m to 720h: a chosen end, used or not. Absent - none." }
+        until_ended: { type: boolean, description: "Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent." }
+        scopes:
+          type: array
+          maxItems: 16
+          description: Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing.
+          items: { type: string, maxLength: 64 }
+        resources:
+          type: array
+          maxItems: 2
+          description: 'Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both.'
+          items: { type: string, enum: [api, mcp] }
+    WorkspaceAgentList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/WorkspaceAgent" } }
+    WorkspaceAgent:
+      type: object
+      required: [id, name, created_at, every_shared, connections, scopes]
+      properties:
+        id: { type: string }
+        name: { type: string, description: Display-escaped. }
+        created_at: { $ref: "#/components/schemas/Time" }
+        responsible: { type: string, description: "The user to ask about it, at first who made it. It gives them no right, and they may have left." }
+        every_shared: { type: boolean }
+        connections:
+          type: array
+          description: What it was given by name; empty with every_shared.
+          items: { $ref: "#/components/schemas/GivenConnection" }
+        scopes: { type: array, items: { type: string }, description: The scopes of its living logins, together. }
+        last_used_at: { $ref: "#/components/schemas/Time" }
+        last_address: { type: string, description: The address of its last token refresh. Display-escaped. }
+        awaits_key: { type: boolean, description: "True while it waits for a new key: nothing of it works until then." }
+        stopped: { type: boolean, description: "True when its work session was closed: it doesn't work again." }
+        access:
+          description: When its access ends; absent when it has none any more.
+          allOf: [{ $ref: "#/components/schemas/AccessEnd" }]
+    GivenConnection:
+      type: object
+      required: [id, label, connector, usable]
+      properties:
+        id: { type: string }
+        label: { type: string, description: Display-escaped. }
+        connector: { type: string }
+        usable: { type: boolean, description: False while the connection is off or has a list of members without the agent. }
     AgentKeyCode:
       type: object
       required: [code, expires_at]

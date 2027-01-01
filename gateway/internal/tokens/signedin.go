@@ -613,16 +613,8 @@ type agentLogin struct {
 	resources   map[string]bool
 }
 
-// checkAgentLogin checks a request for an agent's login in q's transaction: the caller, the agent, and that the login gets no more
-// than the caller has to give. It changes nothing.
-func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.Principal, st core.Standing, agent core.AgentID,
-	req core.AgentLoginRequest) (l agentLogin, err error) {
-	if err := webUser(p); err != nil && !isDevice(p) {
-		return l, err
-	}
-	if ids.Check(ids.PrefixAgent, string(agent)) != nil {
-		return l, errNotFound("agent")
-	}
+// askedOf is what a request for a login names itself: its resources and scopes, nil for the default, once its form was checked.
+func askedOf(req core.AgentLoginRequest) (l agentLogin, err error) {
 	if req.TTL != 0 && (req.TTL < minAgentLoginTTL || req.TTL > maxAgentLoginTTL) {
 		return l, kelso.New(problem.InvalidInput, "ttl: 1m to 720h")
 	}
@@ -640,6 +632,23 @@ func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.
 		if _, ok := parseScope(strings.Join(req.Scopes, " ")); !ok || len(req.Scopes) == 0 {
 			return l, kelso.New(problem.InvalidInput, "scopes")
 		}
+	}
+	l.scopes = req.Scopes
+	return l, nil
+}
+
+// checkAgentLogin checks a request for an agent's login in q's transaction: the caller, the agent, and that the login gets no more
+// than the caller has to give. It changes nothing.
+func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.Principal, st core.Standing, agent core.AgentID,
+	req core.AgentLoginRequest) (l agentLogin, err error) {
+	if err := webUser(p); err != nil && !isDevice(p) {
+		return l, err
+	}
+	if ids.Check(ids.PrefixAgent, string(agent)) != nil {
+		return l, errNotFound("agent")
+	}
+	if l, err = askedOf(req); err != nil {
+		return l, err
 	}
 	ask := ConstraintRequest{}
 	if req.Ops != nil {
@@ -681,7 +690,6 @@ func (s *Service) checkAgentLogin(ctx context.Context, q *store.Queries, p core.
 	if c.lin != nil { // a login that was narrowed hands out no more than it holds
 		bound, parent = intersectScopes(bound, c.lin.scopes), c.lin.eff
 	}
-	l.scopes = req.Scopes
 	if l.scopes == nil {
 		l.scopes = intersectScopes(agentDefaultScopes, bound)
 	} else if !subsetScopes(l.scopes, bound) || slices.ContainsFunc(l.scopes, agentForbidden) {
@@ -889,7 +897,6 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 		} else if waits {
 			return kelso.New(problem.Conflict, "the agent waits for a new key: bind it with the code first")
 		}
-		root, scopes, resources := l.root, l.scopes, l.resources
 		if a.ParentID != deref(a.OwnerUserID) { // else it would end with the CLI's login, as what is lent does
 			n, err := q.AgentToOwner(ctx, string(p.Workspace), a.ID, a.ParentID)
 			switch {
@@ -902,91 +909,100 @@ func (s *Service) CreateAgentLogin(ctx context.Context, p core.Principal, agent 
 			}
 			a.ParentID = deref(a.OwnerUserID)
 		}
-		at, err := q.DatabaseClock(ctx, string(p.Workspace))
-		if err != nil {
-			return err
-		}
-		var notAfter *time.Time
-		if req.TTL != 0 {
-			end := at.Add(req.TTL)
-			notAfter = &end
-		}
-		if req.UntilEnded { // the agent's other logins too, or one of them would end while the list says that none does
-			if _, err := s.keepAll(ctx, q, p, string(root), a.ID, core.KeepUntilEnded, nil); err != nil {
-				return err
-			}
-		}
-		grant := "web-agent-login"
-		if isDevice(p) {
-			grant = "cli-agent-login"
-		}
-		var parent *lineage
-		out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, ExpiresAt: notAfter,
-			RefreshTokens: map[string]string{}}
-		for _, res := range []string{"api", "mcp"} {
-			if !resources[res] {
-				continue
-			}
-			aud := s.issuer + "/v1"
-			famScopes := scopes
-			if res == "mcp" {
-				aud = s.issuer + "/mcp"
-				famScopes = intersectScopes(scopes, core.MCPScopes)
-			}
-			famID := ids.New(ids.PrefixFamily)
-			wsid := ""
-			if parent == nil {
-				// The first family starts the agent's work session, as kelso_session=new does for a device's agent.
-				if wsid, err = s.resolveSession(ctx, q, sessionReq{wsp: p.Workspace, minter: ids.KindUser, newFamily: famID,
-					root: root, session: "new"}); err != nil {
-					return err
-				}
-			} else {
-				wsid = deref(parent.leaf().Wsid)
-			}
-			m, err := s.createFamily(ctx, q, fresh, familySpec{
-				wsp: p.Workspace, id: famID, principal: core.PrincipalID(a.ID), parent: parent, root: root,
-				level: core.LevelStandard, scopes: famScopes, cons: l.cons, follows: l.follows(), wsid: wsid, jkt: a.Jkt, aud: aud,
-				notAfter: notAfter, refreshable: true, grant: grant, kept: req.UntilEnded && parent == nil,
-			})
-			if err != nil {
-				return err
-			}
-			out.RefreshTokens[map[string]string{"api": "/v1", "mcp": "/mcp"}[res]] = m.refresh
-			out.Session = core.SessionID(wsid)
-			// The /mcp family is a child of the /v1 one (05 Resource exchange): revoking the login revokes both.
-			if parent == nil {
-				out.UntilEnded = m.kept
-				if parent, err = s.loadLineage(ctx, q, p.Workspace, famID, st); err != nil {
-					return err
-				}
-				out.Connections, out.May, out.Reach = parent.reaches(), parent.eff.May, parent.leaf().Reach
-				for _, b := range l.bundles {
-					out.Follows = append(out.Follows, core.Named{ID: b.ID, Name: b.Name})
-				}
-			}
-		}
-		fields := map[string]any{"agent": a.ID, "by": l.by, "scopes": scopes, "connections": l.cons.Connections, "reach": out.Reach}
-		if len(l.cons.May) > 0 {
-			fields["may"] = l.cons.May
-		}
-		if l.bundles != nil {
-			fields["follows"] = l.follows()
-		}
-		if l.cons.Ops != nil {
-			fields["ops"] = l.cons.Ops
-		}
-		if out.UntilEnded {
-			fields["until_ended"] = true
-		}
-		if notAfter != nil {
-			fields["not_after"] = notAfter.UTC().Format(time.RFC3339)
-		}
-		return s.appendAudit(ctx, q, p.Workspace, "agent.login_issued", fields)
+		l.agent = a
+		out, err = s.issueAgentLogin(ctx, q, fresh, p, st, l, req)
+		return err
 	})
 	if err != nil {
 		return core.AgentLogin{}, st.Fault(asKelso(err), p.DPoP)
 	}
 	// No access token is returned: the agent refreshes with its own key.
 	return out, nil
+}
+
+// issueAgentLogin makes the families of an access of its own for l.agent, one for each resource, and returns their refresh tokens.
+func (s *Service) issueAgentLogin(ctx context.Context, q *store.Queries, fresh *refreshIDs, p core.Principal, st core.Standing, l agentLogin,
+	req core.AgentLoginRequest) (out core.AgentLogin, err error) {
+	a, root, scopes, resources := l.agent, l.root, l.scopes, l.resources
+	at, err := q.DatabaseClock(ctx, string(p.Workspace))
+	if err != nil {
+		return out, err
+	}
+	var notAfter *time.Time
+	if req.TTL != 0 {
+		end := at.Add(req.TTL)
+		notAfter = &end
+	}
+	if req.UntilEnded { // the agent's other logins too, or one of them would end while the list says that none does
+		if _, err := s.keepAll(ctx, q, p, string(root), a.ID, core.KeepUntilEnded, nil); err != nil {
+			return out, err
+		}
+	}
+	grant := "web-agent-login"
+	if isDevice(p) {
+		grant = "cli-agent-login"
+	}
+	var parent *lineage
+	out = core.AgentLogin{Agent: agentView(a), Scopes: scopes, ExpiresAt: notAfter,
+		RefreshTokens: map[string]string{}}
+	for _, res := range []string{"api", "mcp"} {
+		if !resources[res] {
+			continue
+		}
+		aud := s.issuer + "/v1"
+		famScopes := scopes
+		if res == "mcp" {
+			aud = s.issuer + "/mcp"
+			famScopes = intersectScopes(scopes, core.MCPScopes)
+		}
+		famID := ids.New(ids.PrefixFamily)
+		wsid := ""
+		if parent == nil {
+			// The first family starts the agent's work session, as kelso_session=new does for a device's agent.
+			if wsid, err = s.resolveSession(ctx, q, sessionReq{wsp: p.Workspace, minter: ids.KindUser, newFamily: famID,
+				root: root, session: "new"}); err != nil {
+				return out, err
+			}
+		} else {
+			wsid = deref(parent.leaf().Wsid)
+		}
+		m, err := s.createFamily(ctx, q, fresh, familySpec{
+			wsp: p.Workspace, id: famID, principal: core.PrincipalID(a.ID), parent: parent, root: root,
+			level: core.LevelStandard, scopes: famScopes, cons: l.cons, follows: l.follows(), wsid: wsid, jkt: a.Jkt, aud: aud,
+			notAfter: notAfter, refreshable: true, grant: grant, kept: req.UntilEnded && parent == nil,
+		})
+		if err != nil {
+			return out, err
+		}
+		out.RefreshTokens[map[string]string{"api": "/v1", "mcp": "/mcp"}[res]] = m.refresh
+		out.Session = core.SessionID(wsid)
+		// The /mcp family is a child of the /v1 one (05 Resource exchange): revoking the login revokes both.
+		if parent == nil {
+			out.UntilEnded = m.kept
+			if parent, err = s.loadLineage(ctx, q, p.Workspace, famID, st); err != nil {
+				return out, err
+			}
+			out.Connections, out.May, out.Reach = parent.reaches(), parent.eff.May, parent.leaf().Reach
+			for _, b := range l.bundles {
+				out.Follows = append(out.Follows, core.Named{ID: b.ID, Name: b.Name})
+			}
+		}
+	}
+	fields := map[string]any{"agent": a.ID, "by": l.by, "scopes": scopes, "connections": l.cons.Connections, "reach": out.Reach}
+	if len(l.cons.May) > 0 {
+		fields["may"] = l.cons.May
+	}
+	if l.bundles != nil {
+		fields["follows"] = l.follows()
+	}
+	if l.cons.Ops != nil {
+		fields["ops"] = l.cons.Ops
+	}
+	if out.UntilEnded {
+		fields["until_ended"] = true
+	}
+	if notAfter != nil {
+		fields["not_after"] = notAfter.UTC().Format(time.RFC3339)
+	}
+	return out, s.appendAudit(ctx, q, p.Workspace, "agent.login_issued", fields)
 }

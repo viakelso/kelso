@@ -120,12 +120,13 @@ type Config struct {
 	// a page in locale; without it they are sent in English.
 	LocaliseStepUpDetails func(locale string, lines []string) []string
 	// Names writes connections by their names where a person reads them; without it the ids stay.
-	Names        ConnectionNames
-	Apps         core.AppRegistry // registered apps and the user's consents
-	Bundles      core.Bundles     // access bundles: saved selections of connections
-	Devices      core.DeviceAdmin // signed-in devices and agents, agent logins from the web admin
-	Content      ContentReleases  // content release (content.go)
-	CLIDownloads *downloads.Set   // optional: the CLI builds served under /downloads/cli/
+	Names           ConnectionNames
+	Apps            core.AppRegistry         // registered apps and the user's consents
+	Bundles         core.Bundles             // access bundles: saved selections of connections
+	Devices         core.DeviceAdmin         // signed-in devices and agents, agent logins from the web admin
+	WorkspaceAgents core.WorkspaceAgentAdmin // agents that belong to the workspace
+	Content         ContentReleases          // content release (content.go)
+	CLIDownloads    *downloads.Set           // optional: the CLI builds served under /downloads/cli/
 	// Ready reports readiness checks by name (database, keys, audit); a non-nil error fails that check. Only the names
 	// and ok/failing reach the response. Optional.
 	Ready func(ctx context.Context) map[string]error

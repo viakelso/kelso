@@ -3902,6 +3902,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agents that belong to the workspace, with what each was given. Needs admin:connections too. */
+        get: operations["listWorkspaceAgents"];
+        put?: never;
+        /**
+         * Make an agent that belongs to the workspace, with its login (step-up). The login is shown once.
+         * @description For automation that has to outlast a person: nobody's rights are behind it, and it goes on when whoever made it leaves
+         *     (docs/design/05-identity-and-tokens.md, Agents of the workspace). Needs admin:connections too. It is given shared
+         *     connections, by name or every one, and never a personal one. `jkt` is the thumbprint of a key made for it. 409 when the
+         *     workspace has an active agent of that name, and in a workspace that an app manages.
+         */
+        post: operations["createWorkspaceAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** End an agent of the workspace for good, with its logins and helpers (step-up). Needs admin:connections too. */
+        delete: operations["endWorkspaceAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{agent}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace what an agent of the workspace was given (step-up). Needs admin:connections too.
+         * @description It holds from the agent's next use on, also for the logins it has.
+         */
+        put: operations["setWorkspaceAgentConnections"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{agent}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too. */
+        post: operations["resetWorkspaceAgentKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/users": {
         parameters: {
             query?: never;
@@ -5173,6 +5251,66 @@ export interface components {
             refresh_tokens: {
                 [key: string]: string;
             };
+        };
+        /** @description What an agent of the workspace is given - `connections` or `every_shared`, and one of them has to be there. */
+        WorkspaceAgentChoice: {
+            /** @description The shared connections it may use, by id or label. */
+            connections?: string[];
+            /** @description Every shared connection, also those made later. One with a list of members has to name the agent too. */
+            every_shared?: boolean;
+        };
+        WorkspaceAgentCreate: {
+            /** @description Letters, digits and . _ - */
+            name: string;
+            /** @description RFC 7638 thumbprint of the agent's DPoP key */
+            jkt: string;
+            /** @description The shared connections it may use, by id or label. Either these or every_shared has to be there. */
+            connections?: string[];
+            /** @description As in WorkspaceAgentChoice. */
+            every_shared?: boolean;
+            /** @description The ops it may call, by id or glob (github.issue.*). Absent - all that its scopes allow. */
+            ops?: string[];
+            /** @description Go duration, 1m to 720h: a chosen end, used or not. Absent - none. */
+            ttl?: string;
+            /** @description Keep the login until somebody ends it. Otherwise lack of use ends it, as for a person's agent. */
+            until_ended?: boolean;
+            /** @description Absent - reading and writing, the catalog, and waiting for its approvals. It can decide and administer nothing. */
+            scopes?: string[];
+            /** @description Which to issue: "api" (/v1, kelso call) and "mcp" (/mcp, kelso mcp). Default both. */
+            resources?: ("api" | "mcp")[];
+        };
+        WorkspaceAgentList: {
+            items: components["schemas"]["WorkspaceAgent"][];
+        };
+        WorkspaceAgent: {
+            id: string;
+            /** @description Display-escaped. */
+            name: string;
+            created_at: components["schemas"]["Time"];
+            /** @description The user to ask about it, at first who made it. It gives them no right, and they may have left. */
+            responsible?: string;
+            every_shared: boolean;
+            /** @description What it was given by name; empty with every_shared. */
+            connections: components["schemas"]["GivenConnection"][];
+            /** @description The scopes of its living logins */
+            scopes: string[];
+            last_used_at?: components["schemas"]["Time"];
+            /** @description The address of its last token refresh. Display-escaped. */
+            last_address?: string;
+            /** @description True while it waits for a new key: nothing of it works until then. */
+            awaits_key?: boolean;
+            /** @description True when its work session was closed: it doesn't work again. */
+            stopped?: boolean;
+            /** @description When its access ends; absent when it has none any more. */
+            access?: components["schemas"]["AccessEnd"];
+        };
+        GivenConnection: {
+            id: string;
+            /** @description Display-escaped. */
+            label: string;
+            connector: string;
+            /** @description False while the connection is off or has a list of members without the agent. */
+            usable: boolean;
         };
         AgentKeyCode: {
             /** @description Shown once, as XXXX-XXXX. */
@@ -14588,6 +14726,135 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfirmStatus"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listWorkspaceAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agents, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceAgentList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createWorkspaceAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceAgentCreate"];
+            };
+        };
+        responses: {
+            /** @description The login, once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentLogin"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endWorkspaceAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setWorkspaceAgentConnections: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceAgentChoice"];
+            };
+        };
+        responses: {
+            /** @description The agent as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceAgent"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    resetWorkspaceAgentKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code, once. The agent's machine enters it with bindAgentKey. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentKeyCode"];
                 };
             };
             default: components["responses"]["Problem"];
