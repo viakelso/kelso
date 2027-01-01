@@ -407,7 +407,8 @@ This will be the first public release. **There is no upgrade path from an instal
   `POST /v1/agents/{agent}/login`. The values are `read`, `write`, `outward` and `high_risk`; `read` has to be among them. It
   holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. On
   "Connect a CLI or agent" it is chosen beside each connection, and `kelso agent token --connections slack-a:read,slack-b` gives
-  it in the CLI, also beside `--bundle` and with `--lent`. Devices names it with the connection. A login without `may` works as before.
+  it in the CLI, also beside `--bundle` and with `--lent`. Devices and `kelso devices list` name it with the connection. A login
+  without `may` works as before.
 - **An agent that may only read, on every connection:** "only read" on "Connect a CLI or agent", and `--read-only` at
   `kelso agent token`. It takes the right `ops:write` away, so it also holds on connections you add later.
 - A login whose stored limits a gateway can't read, for example after going back to an older version, is refused. The Devices page,

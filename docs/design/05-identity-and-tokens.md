@@ -439,7 +439,9 @@ other what its person may.
   without a list, or for a connection outside it, is refused.
 
 A person gives it on the page that makes an agent's login, beside each connection, or with
-`kelso agent token --connections slack-a:read,slack-b:read+write`; what they confirm names each connection that has a limit. An agent
+`kelso agent token --connections slack-a:read,slack-b:read+write`; what they confirm names each connection that has a limit. Both look
+for the limit in the gateway's answer: one that doesn't know limits made a login without them, so it isn't given out and the agent is
+removed. An agent
 that may only read **everywhere** needs no list: it gets its login without `ops:write` ("only read" on the page, `--read-only` in the
 CLI), which holds on connections added later too. A limit for single connections needs the list, so the login is `fixed`
 ([below](#what-a-login-reaches)), and the page says how many connections that are.

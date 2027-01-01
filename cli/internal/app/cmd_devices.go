@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"viakelso.com/kelso/cli/internal/argv"
@@ -21,7 +22,34 @@ var deviceColumns = []output.Column{
 	{Header: "ID", Path: "id"}, {Header: "KIND", Path: "kind"}, {Header: "NAME", Path: "name"}, {Header: "LEVEL", Path: "level"},
 	{Header: "LAST USED", Path: "last_used_at"}, {Header: "FROM", Path: "last_address"}, {Header: "ENDS", Path: "expires_at"},
 	{Header: "STOPPED", Path: "stopped"},
-	{Header: "SCOPES", Path: "scopes"},
+	{Header: "SCOPES", Path: "scopes"}, {Header: "CONNECTIONS", Path: "reaches"},
+}
+
+// reaches names the connections that a device or agent can use, with its limits there.
+func reaches(d api.SignedInDevice) string {
+	if d.Connections == nil {
+		return "all, later ones too"
+	}
+	if len(*d.Connections) == 0 {
+		return "none"
+	}
+	var labels map[string]string
+	var may api.ConnectionRights
+	if d.ConnectionLabels != nil {
+		labels = *d.ConnectionLabels
+	}
+	if d.May != nil {
+		may = *d.May
+	}
+	out := make([]string, 0, len(*d.Connections))
+	for _, id := range *d.Connections {
+		name := labels[id]
+		if name == "" {
+			name = id
+		}
+		out = append(out, sayLimit(name, may[id]))
+	}
+	return strings.Join(out, ", ")
 }
 
 func init() {
@@ -44,7 +72,18 @@ func init() {
 						output.Clean(d.Name), output.Clean(d.Id))
 				}
 			}
-			return inv.print(r.JSON200.Items, deviceColumns)
+			if inv.mode == output.JSON {
+				return inv.print(r.JSON200.Items, nil)
+			}
+			type row struct {
+				api.SignedInDevice
+				Reaches string `json:"reaches"`
+			}
+			rows := make([]row, 0, len(r.JSON200.Items))
+			for _, d := range r.JSON200.Items {
+				rows = append(rows, row{d, reaches(d)})
+			}
+			return inv.print(rows, deviceColumns)
 		},
 	})
 	register(&command{

@@ -27,7 +27,7 @@ func TestAgentTokenLimitsAConnection(t *testing.T) {
 		says        string
 	}{
 		{[]string{"--connections", "slack:read,github"}, "slack github", gen.ConnectionRights{"slack": read}, ""},
-		{[]string{"--connections", "slack:read+write, github:read"}, "slack github", gen.ConnectionRights{"slack": write, "github": read}, ""},
+		{[]string{"--connections", "slack : read + write, github: read"}, "slack github", gen.ConnectionRights{"slack": write, "github": read}, ""},
 		// A limit beside a bundle holds for the bundle's connection, by the id that the list names.
 		{[]string{"--bundle", "work", "--connections", "slack:read,linear:read+write"}, github + " " + slack + " linear",
 			gen.ConnectionRights{slack: read, "linear": write}, "github, slack (only reads), linear (only reads, writes) (from work)"},
@@ -76,6 +76,7 @@ func TestAgentTokenRefusesALimitItCantKeep(t *testing.T) {
 		{"--connections", "all:read"}, {"--connections", "slack:"}, {"--connections", "slack:reads"}, {"--connections", "slack:read+"},
 		{"--connections", ":read"}, {"--connections", "slack:read,slack"}, {"--connections", "slack,slack:read"},
 		{"--bundle", "work", "--connections", "slack:read,con_bbbbbbbbbbbbbbbbbbbbbbbbbb"},
+		{"--connections", "slack:write"}, {"--connections", "slack:read+write", "--read-only"},
 		{"--connections", "slack", "--read-only", "--scope", "ops:read ops:write"},
 	} {
 		for _, lent := range [][]string{nil, {"--lent"}} {

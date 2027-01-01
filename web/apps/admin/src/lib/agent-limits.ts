@@ -20,5 +20,9 @@ export function limitText(limit: readonly string[]): string {
   return left.length ? `only ${left.join(", ")}` : "may do nothing";
 }
 
+/** keeps says whether the gateway's answer has each limit that was asked for, by connection id, and none that allows more. */
+export const keeps = (asked: readonly { id: string; limit: readonly string[] }[], got: Readonly<Record<string, readonly string[]>> | undefined) =>
+  asked.every(({ id, limit }) => got?.[id]?.every((c) => limit.includes(c)));
+
 /** withLimit is a connection's name with the limit a login has there, if any. */
 export const withLimit = (name: string, limit: readonly string[] | undefined) => (limit ? `${name} (${limitText(limit)})` : name);

@@ -133,8 +133,11 @@ var limitNames = []struct {
 	{api.ActionCategoryOutward, "writes other people see"}, {api.ActionCategoryHighRisk, "risky actions"},
 }
 
-// sayLimit is name with the limit it has in may, if any.
+// sayLimit is name with its limit, nil for none.
 func sayLimit(name string, limit []api.ActionCategory) string {
+	if limit == nil {
+		return name
+	}
 	var words []string
 	for _, n := range limitNames {
 		if slices.Contains(limit, n.category) {
@@ -142,18 +145,19 @@ func sayLimit(name string, limit []api.ActionCategory) string {
 		}
 	}
 	if len(words) == 0 {
-		return name
+		return name + " (may do nothing)"
 	}
 	return name + " (only " + strings.Join(words, ", ") + ")"
 }
 
-// splitLimits takes the limits off the connections of --connections (slack:read+write). Which of them can be combined is the
-// gateway's to say.
+// splitLimits takes the limits off the connections of --connections (slack:read+write). What the gateway would refuse is refused
+// here, before an agent is registered.
 func splitLimits(items []string) ([]string, api.ConnectionRights, error) {
 	var conns []string
 	may, named := api.ConnectionRights{}, map[string]bool{}
 	for _, item := range items {
 		ref, words, limited := strings.Cut(item, ":")
+		ref = strings.TrimSpace(ref)
 		if ref == "" {
 			return nil, nil, clierr.Usage("--connections: " + output.Clean(item) + " names no connection")
 		}
@@ -168,11 +172,14 @@ func splitLimits(items []string) ([]string, api.ConnectionRights, error) {
 			return nil, nil, clierr.Usage("--connections all takes no limit: name the connections, or give --read-only, which holds on every one")
 		}
 		for _, w := range strings.Split(words, "+") {
-			c := api.ActionCategory(w)
+			c := api.ActionCategory(strings.TrimSpace(w))
 			if !c.Valid() {
 				return nil, nil, clierr.Usage("--connections " + output.Clean(item) + ": after the colon come read, write, outward and high_risk, joined by +")
 			}
 			may[ref] = append(may[ref], c)
+		}
+		if !slices.Contains(may[ref], api.ActionCategoryRead) {
+			return nil, nil, clierr.Usage("--connections " + output.Clean(item) + ": add read, since most changes read their target first")
 		}
 	}
 	return conns, may, nil
@@ -200,14 +207,19 @@ func agentConnections(inv *invocation, bundles []string) ([]string, api.Connecti
 	return conns, may, nil
 }
 
-// agentScopes are the scopes the flags ask for, nil for what an agent gets by default.
-func agentScopes(inv *invocation) ([]string, error) {
+// agentScopes are the scopes the flags ask for, nil for what an agent gets by default. may are the limits of --connections.
+func agentScopes(inv *invocation, may api.ConnectionRights) ([]string, error) {
 	scopes := strings.Fields(inv.str("scope"))
 	if !inv.flag("read_only") {
 		return scopes, nil
 	}
 	if slices.Contains(scopes, "ops:write") {
 		return nil, clierr.Usage("--read-only and the scope ops:write contradict each other")
+	}
+	for ref, limit := range may {
+		if slices.ContainsFunc(limit, func(c api.ActionCategory) bool { return c != api.ActionCategoryRead }) {
+			return nil, clierr.Usage("--read-only and a limit that allows changes contradict each other: give " + output.Clean(ref) + " without one")
+		}
 	}
 	if len(scopes) == 0 {
 		scopes = slices.DeleteFunc(strings.Fields(agentScope), func(s string) bool { return s == "ops:write" })
@@ -267,7 +279,7 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
-	scopes, err := agentScopes(inv)
+	scopes, err := agentScopes(inv, may)
 	if err != nil {
 		return err
 	}

@@ -4,12 +4,13 @@
 
 import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Field, Input, Select, useStepUp } from "@kelso/ui";
 import { b64url, gatewayid, type Schemas } from "@kelso/sdk-ts";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { accessEndText, endText, spanText } from "../lib/access-end-i18n";
 import { inEffect } from "../lib/access-limits";
-import { type Choice, limitOf, limitText, withLimit } from "../lib/agent-limits";
+import { type Choice, keeps, limitOf, limitText, withLimit } from "../lib/agent-limits";
 import { agentKey, loginFile, slug } from "../lib/agent-login";
+import { describe } from "../lib/errors";
 import { categories } from "../lib/permissions";
 import { tiers } from "../lib/presets";
 import { Link } from "../lib/router";
@@ -198,6 +199,7 @@ const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch"
 /** ConnectionLimit chooses what the agent may do on one connection: everything unless the person opens it. */
 function ConnectionLimit({ label, choice, onChange }: { label: string; choice: Choice | undefined; onChange: (c: Choice | undefined) => void }) {
   const what = `What it may do on ${label}`;
+  const ids = useId();
   return (
     <>
       <Select
@@ -211,14 +213,25 @@ function ConnectionLimit({ label, choice, onChange }: { label: string; choice: C
         <option value="choose">choose</option>
       </Select>
       {choice !== undefined && choice !== "read" ? (
-        <span role="group" aria-label={what} className="flex flex-wrap gap-x-3 gap-y-1">
+        <span role="group" aria-label={what} className="flex basis-full flex-col gap-1">
           {categories.map((c) => {
             const t = tiers.find((x) => x.id === c)!;
             return (
-              <label key={c} className="flex items-center gap-1 text-sm" title={c === "read" ? "Most changes read their target first, so reading stays." : t.what}>
-                <input type="checkbox" disabled={c === "read"} checked={c === "read" || choice.includes(c)} onChange={(e) => onChange(e.target.checked ? [...choice, c] : choice.filter((x) => x !== c))} />
-                {t.name}
-              </label>
+              <span key={c} className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                <label className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    aria-describedby={`${ids}-${c}`}
+                    disabled={c === "read"}
+                    checked={c === "read" || choice.includes(c)}
+                    onChange={(e) => onChange(e.target.checked ? [...choice, c] : choice.filter((x) => x !== c))}
+                  />
+                  {t.name}
+                </label>
+                <span id={`${ids}-${c}`} className="text-xs text-muted-foreground">
+                  {c === "read" ? "stays: most changes read their target first" : t.what}
+                </span>
+              </span>
             );
           })}
         </span>
@@ -229,7 +242,15 @@ function ConnectionLimit({ label, choice, onChange }: { label: string; choice: C
 
 type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
 
+/** AgentLogin is the form, or the login it made. Each agent starts from an empty form: what was chosen for one is not carried to
+ * the next. */
 function AgentLogin({ identity }: { identity: string | undefined }) {
+  const [issued, setIssued] = useState<Issued | null>(null);
+  if (issued) return <IssuedLogin issued={issued} onDone={() => setIssued(null)} />;
+  return <AgentForm identity={identity} setIssued={setIssued} />;
+}
+
+function AgentForm({ identity, setIssued }: { identity: string | undefined; setIssued: (next: (now: Issued | null) => Issued | null) => void }) {
   const { api, me } = useSession();
   const stepUp = useStepUp();
   const conns = useLoad(() => api.listConnections(), [api]);
@@ -247,19 +268,27 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
   const [ttl, setTTL] = useState("8h");
   const [scopes, setScopes] = useState<string[]>(defaultScopes);
   const [resources, setResources] = useState<"both" | "api" | "mcp">("both");
-  const [issued, setIssued] = useState<Issued | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  // The button that made the list is gone, and the choices it offered are what comes next.
+  useEffect(() => {
+    if (wasAll) list.current?.querySelector("select")?.focus();
+  }, [wasAll]);
   const usable = (conns.data?.items ?? []).filter((c) => !c.no_access && (c.status === "active" || c.status === "pending"));
   const chosen = (bundles.data?.items ?? []).filter((b) => from.includes(b.id));
   // The list the person sees is the list sent: a bundle changed meanwhile changes nothing here.
   const sum = usable.filter((c) => picked.includes(c.id) || chosen.some((b) => usableIds(b).includes(c.id)));
   const readOnly = !scopes.includes("ops:write");
-  const limited = all || readOnly ? [] : sum.flatMap((c) => (limitOf(choices[c.id]) ? [{ ...c, limit: limitOf(choices[c.id])! }] : []));
+  // Without any of these the login can't even read, so "only read" would promise too much.
+  const reads = scopes.some((s) => s === "ops:read" || s === "http:raw" || s === "graphql:raw");
+  const chosenLimits = readOnly ? [] : sum.flatMap((c) => (limitOf(choices[c.id]) ? [{ ...c, limit: limitOf(choices[c.id])! }] : []));
+  const limited = all ? [] : chosenLimits;
   const reach = all ? "all you can use, also ones added later" : sum.map((c) => c.label).join(", ");
   const reachLimited = all ? reach : sum.map((c) => withLimit(c.label, limited.find((l) => l.id === c.id)?.limit)).join(", ");
   const create = useAction(async () => {
     const n = name.trim();
     const key = await agentKey();
     const agent = await api.createAgent(n, key.jkt, newKey(), all ? [] : from);
+    let made = false;
     try {
       const res = resources === "both" ? undefined : ([resources] as ("api" | "mcp")[]);
       const ordered = [...defaultScopes, ...optionalScopes].filter((s) => scopes.includes(s));
@@ -272,16 +301,16 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
             { label: "Agent", value: n },
             { label: "Connections", value: reach },
             ...limited.map((c) => ({ label: c.label, value: limitText(c.limit) })),
-            ...(readOnly ? [{ label: "It may", value: "only read" }] : []),
+            ...(readOnly ? [{ label: "It may", value: reads ? "only read" : "neither read nor change anything through connections" }] : []),
             { label: "Scopes", value: ordered.join(" ") },
             { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway or your workspace" : "when it isn't used, if this gateway or your workspace sets a time for that" },
           ],
         }),
       );
+      made = true;
+      if (!keeps(limited, l.may)) throw new Error("This gateway doesn't know limits for single connections, and made a login without them. Update the gateway, or choose “only read”.");
       const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
-      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: reachLimited, resources });
-      setName("");
-      setChoices({});
+      setIssued(() => ({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: all ? reach : sum.map((c) => withLimit(c.label, l.may?.[c.id])).join(", "), resources }));
       // The end comes from the gateway: only that knows the limits of whoever runs it. The file, which is shown once, doesn't
       // wait for it.
       void api.listSignedInDevices().then(
@@ -289,13 +318,16 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
         () => undefined,
       );
     } catch (e) {
-      // The agent is registered but has no login: remove it, so a retry doesn't leave orphans behind.
-      await api.deleteAgent(agent.id).catch(() => undefined);
+      // The agent is registered but the person gets no login for it: remove it, which also ends a login that was made.
+      try {
+        await api.deleteAgent(agent.id);
+      } catch {
+        throw new Error(`${describe(e)} The agent “${n}” couldn't be removed again${made ? " and has that login: remove it on Devices." : ": if Devices shows it, remove it there."}`, { cause: e });
+      }
       throw e;
     }
   });
   const valid = name.trim() !== "" && (all || sum.length > 0) && scopes.length > 0;
-  if (issued) return <IssuedLogin issued={issued} onDone={() => setIssued(null)} />;
   return (
     <Card>
       <form
@@ -358,7 +390,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                       })}
                     </fieldset>
                   ) : null}
-                  <ul className="ms-6 flex flex-wrap gap-x-4 gap-y-1">
+                  <ul ref={list} className="ms-6 flex flex-wrap gap-x-4 gap-y-1">
                     {usable.map((c) => (
                       <li key={c.id} className="flex flex-wrap items-center gap-2">
                         <label className="flex items-center gap-2 text-sm">
@@ -396,8 +428,22 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
               )
             ) : null}
             <label className="flex items-center gap-2 text-sm">
-              <input type="radio" name="agent-conns" checked={all} onChange={() => setAll(true)} /> All connections you can use, now and later
+              <input
+                type="radio"
+                name="agent-conns"
+                checked={all}
+                onChange={() => {
+                  setAll(true);
+                  setWasAll(false);
+                }}
+              />{" "}
+              All connections you can use, now and later
             </label>
+            {all && chosenLimits.length ? (
+              <p className="ms-6 text-sm" role="status" data-testid="agent-limits-off">
+                The limits you chose don&apos;t apply to all connections.
+              </p>
+            ) : null}
             {all && !readOnly && usable.length ? (
               <Button
                 type="button"
@@ -433,6 +479,11 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                 </span>
               </label>
             ))}
+            {readOnly && !reads ? (
+              <p className="mt-1 text-sm" role="status">
+                Without “{scopeInfo["ops:read"]?.title}” it can&apos;t read anything there either.
+              </p>
+            ) : null}
             {readOnly && scopes.some((s) => s === "http:raw" || s === "graphql:raw") ? (
               <p className="mt-1 text-sm" role="status">
                 Reading only: raw calls that change something are refused too, whatever the policy allows.
