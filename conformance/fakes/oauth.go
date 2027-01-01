@@ -56,6 +56,8 @@ type Client struct {
 	NoScopes bool
 	// RefreshRedirect: a renewal must name the redirect URI of the authorization request, as GitLab documents.
 	RefreshRedirect bool
+	// RefreshReplay permits recovery of a lost rotating-token answer for this fixed window.
+	RefreshReplay time.Duration
 }
 
 // Fixture clients. Confidential ones have canary secrets.
@@ -101,6 +103,8 @@ type OAuthServer struct {
 
 	// AccessTTL is the lifetime of issued access tokens (default 1h).
 	AccessTTL time.Duration
+	// RefreshNow controls only the refresh-answer recovery window; nil uses the host clock.
+	RefreshNow func() time.Time
 	// CodeTTL is the lifetime of authorization codes (default 60s).
 	CodeTTL time.Duration
 	// OnIssue, when set, runs before the server answers with new tokens, so a test can change something while a token
@@ -120,10 +124,12 @@ type authCode struct {
 }
 
 type refreshToken struct {
-	client, account string
-	scopes          []string
-	redirect        string // the authorization request's redirect URI
-	used            bool
+	client, account             string
+	scopes                      []string
+	redirect                    string // the authorization request's redirect URI
+	used                        bool
+	replayUntil                 time.Time
+	replayAccess, replayRefresh string
 }
 
 func newOAuthServer(t *Tokens) *OAuthServer {
@@ -358,7 +364,7 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, c, at, rt, ac.account, ac.scopes)
 	case "refresh_token":
 		old, ok := s.refresh[f.Get("refresh_token")]
-		if !ok || old.client != c.ID || old.used {
+		if !ok || old.client != c.ID {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "unknown, used or revoked refresh token")
 			return
 		}
@@ -366,9 +372,23 @@ func (s *OAuthServer) token(w http.ResponseWriter, r *http.Request) {
 			oauthError(w, http.StatusBadRequest, "invalid_grant", "redirect_uri mismatch")
 			return
 		}
+		if old.used {
+			replacement := s.refresh[old.replayRefresh]
+			if replacement != nil && !replacement.used && s.refreshNow().Before(old.replayUntil) {
+				s.respond(w, c, old.replayAccess, old.replayRefresh, old.account, old.scopes)
+				return
+			}
+			oauthError(w, http.StatusBadRequest, "invalid_grant", "unknown, used or revoked refresh token")
+			return
+		}
 		old.used = true
 		scopes := s.granted(c.ID, old.scopes)
 		at, rt := s.issue(c, old.account, scopes)
+		if c.RefreshReplay > 0 {
+			old.replayUntil = s.refreshNow().Add(c.RefreshReplay)
+			old.replayAccess, old.replayRefresh = at, rt
+			old.scopes = slices.Clone(scopes)
+		}
 		if rt != "" {
 			s.refresh[rt].redirect = old.redirect
 		}
@@ -490,4 +510,11 @@ func (s *OAuthServer) respondSlack(w http.ResponseWriter, c Client, ac *authCode
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, body)
+}
+
+func (s *OAuthServer) refreshNow() time.Time {
+	if s.RefreshNow != nil {
+		return s.RefreshNow()
+	}
+	return time.Now()
 }

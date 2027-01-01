@@ -871,6 +871,18 @@ func (q *Queries) PoolStoreWant(ctx context.Context, workspaceID string, poolID 
 	return err
 }
 
+const poolStoreWorkspace = `-- name: PoolStoreWorkspace :one
+SELECT workspace_id FROM pool_stores WHERE broker_id = $1 AND state = 'active'
+`
+
+// broker_id is unique. The public OAuth state uses this as a locator, not as proof of a flow.
+func (q *Queries) PoolStoreWorkspace(ctx context.Context, brokerID *string) (string, error) {
+	row := q.db.QueryRow(ctx, poolStoreWorkspace, brokerID)
+	var workspace_id string
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
+}
+
 const poolStoresOpen = `-- name: PoolStoresOpen :many
 SELECT workspace_id, pool_id, app_id, state, enrolment_id, broker_id, sealing_pub, created_at, changed_at, follows, gone_epoch, gone_at, missing_epoch, missing_at, settled_at, service_endings FROM pool_stores WHERE pool_id = $1 AND state IN ('wanted', 'removing') ORDER BY created_at, workspace_id
 `

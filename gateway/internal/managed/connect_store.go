@@ -11,6 +11,7 @@ import (
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
+	"viakelso.com/kelso/gateway/internal/keeper"
 	"viakelso.com/kelso/gateway/internal/keys"
 	"viakelso.com/kelso/gateway/internal/keys/rewrap"
 	"viakelso.com/kelso/gateway/internal/store"
@@ -207,6 +208,9 @@ func (s *ConnectSessions) change(ctx context.Context, wsp core.WorkspaceID, id s
 		if err = fn(q, &r, &p); err != nil {
 			return err
 		}
+		if err = s.abandonProposal(ctx, q, &r); err != nil {
+			return err
+		}
 		connectScrub(&r)
 		if err = s.seal(ctx, q, &r, p, prior); err != nil {
 			return err
@@ -223,8 +227,30 @@ func (s *ConnectSessions) change(ctx context.Context, wsp core.WorkspaceID, id s
 		return nil
 	})
 }
+
+// abandonProposal runs only after the remote outcome is final, or before any begin could have left the gateway.
+// Its caller already holds the original connection before the session. Keeper debt survives session pruning.
+func (s *ConnectSessions) abandonProposal(ctx context.Context, q *store.Queries, r *store.ConnectSession) error {
+	if !connectFinal(r) || r.Action != "" {
+		return nil
+	}
+	b, err := connectBinding(*r)
+	if err != nil {
+		return err
+	}
+	ids, err := q.ConnectProposalAbandon(ctx, s.now(), r.Attempt > 0, r.WorkspaceID, string(b.Connection))
+	if err != nil || len(ids) == 0 || r.Attempt == 0 {
+		return err
+	}
+	return keeper.MarkEnding(ctx, q, core.WorkspaceID(r.WorkspaceID), ids, s.now())
+}
+
 func (s *ConnectSessions) enforce(ctx context.Context, q *store.Queries, st core.Standing, r *store.ConnectSession) error {
 	if connectFinal(r) {
+		// Bulk endings can precede the first begin claim. No broker authority left the gateway in that case.
+		if r.Generation == "0" && r.Attempt == 0 {
+			r.Action = ""
+		}
 		return nil
 	}
 	side, err := q.GetManagedSide(ctx, r.WorkspaceID)

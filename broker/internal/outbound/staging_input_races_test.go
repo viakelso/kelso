@@ -33,7 +33,10 @@ func TestSealedStagingLateProbeCannotUndoRetirement(t *testing.T) {
 				err error
 			}
 			done := make(chan answer, 1)
-			go func() { r, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(submit), submit); done <- answer{r, err} }()
+			go func() {
+				r, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(submit), submit)
+				done <- answer{r, err}
+			}()
 			select {
 			case <-started:
 			case <-time.After(5 * time.Second):
@@ -42,7 +45,7 @@ func TestSealedStagingLateProbeCannotUndoRetirement(t *testing.T) {
 			switch retire {
 			case "drop":
 				drop := inputNext(submit, grant.OpStagingDrop)
-				_, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(drop), drop)
+				_, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(drop), drop)
 				must(t, err)
 			case "destroy":
 				r := w.credential(t, a.Staging.Connection, usrA, &brokerv1.CredentialAction{Op: state.OpDestroy, Slot: "default", Generation: begin.Generation}, nil)

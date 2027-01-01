@@ -53,6 +53,9 @@ type work struct {
 }
 
 var allWork = []work{
+	{job: connectJob, seed: `INSERT INTO connect_sessions (workspace_id, id, app_id, user_id, external_user, connector, binding, state, deadline, created_at, ended_at, epoch, narrowings, link_hash, private_enc, private_wdek, private_kref)
+ VALUES ('@w', 'cns_a', 'app_product', '@u', 'u1', 'github', '{}', 'completed', '@end', now(), '@end', 0, 0, '\x00', '\x00', '\x00', 'k')`,
+		left: `SELECT count(*) FROM connect_sessions WHERE workspace_id = $1`, due: "connect_sessions.ended_at", rule: 7 * 24 * time.Hour},
 	{job: "watches", seed: `INSERT INTO watches (workspace_id, id, connection_id, kind, args, events, subscription_id, source_id, cap_s, owner_principal_id,
 			chain, root_principal_id, client) VALUES ('@w', 'wat_a', 'con_gone', 'k', '{}', '{e}', 'sub_a', 'src_gone', 60, '@u', '{@u}', '@u', 'c')`,
 		left: `SELECT count(*) FROM watches WHERE workspace_id = $1 AND status = 'active'`},

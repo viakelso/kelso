@@ -184,7 +184,9 @@ func connectEnd(r *store.ConnectSession, state, reason string, now time.Time) {
 	r.State, r.Reason, r.EndedAt = state, reason, &now
 	if r.Generation != "0" {
 		r.Action, r.RetryAt = "drop", now
-	} else if r.Action != "begin" {
+	} else if r.Action == "begin" && r.Attempt > 0 {
+		r.Action, r.RetryAt = "drop", now
+	} else {
 		r.Action = ""
 	}
 }

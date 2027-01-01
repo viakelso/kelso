@@ -89,7 +89,7 @@ func mailInputTarget(t *testing.T, configurable bool) pooltest.ConfiguredInputTa
 	return pooltest.ConfiguredInputTarget{CorrectServer: func() { a.StagingInput.Config["imap_host"] = "mail.example.test" }, InputTarget: pooltest.InputTarget{
 		Prepare: func(id string) pooltest.InputDecision {
 			a.StagingInput.TryId = id
-			r, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(a), a)
+			r, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(a), a)
 			if err == nil {
 				begun[id] = r
 			}
@@ -104,7 +104,7 @@ func mailInputTarget(t *testing.T, configurable bool) pooltest.ConfiguredInputTa
 				submits[id] = sealInput(t, w.hostWorld, w.key, a, begun[id], secret)
 			}
 			r := submits[id]
-			return decision(w.oauth.ExecStaging(w.ctx, stagingUnsigned(r), r))
+			return decision(w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(r), r))
 		},
 		Restart: func() { w.reopen(t, clock.Now) }, Advance: func(d time.Duration) { clock.Advance(d) },
 		Live: func() bool {
@@ -167,7 +167,7 @@ func TestMailFormCanCorrectServersWithoutChangingTheLiveConnection(t *testing.T)
 		t.Fatal("staging changed the live form")
 	}
 	w.reopen(t, nil)
-	activated, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(inputNext(submit, grant.OpStagingActivate)), inputNext(submit, grant.OpStagingActivate))
+	activated, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(inputNext(submit, grant.OpStagingActivate)), inputNext(submit, grant.OpStagingActivate))
 	must(t, err)
 	if activated.Status != "activated" {
 		t.Fatalf("activation after restart: %s", activated)
@@ -241,14 +241,14 @@ func TestMailProbeClassifiesReadingSendingAndCertificateFailures(t *testing.T) {
 				w.reopen(t, nil)
 			}
 			a := w.action(t, "cse_mail_failure", false)
-			begin, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(a), a)
+			begin, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(a), a)
 			must(t, err)
 			secret := w.srv.Password
 			if kind == "reading" {
 				secret = canary.New("wrong-mail")
 			}
 			submit := sealInput(t, w.hostWorld, w.key, a, begin, secret)
-			r, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(submit), submit)
+			r, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(submit), submit)
 			must(t, err)
 			code, part, left := "credentials_rejected", kind, uint32(4)
 			if kind == "certificate" {
@@ -259,7 +259,7 @@ func TestMailProbeClassifiesReadingSendingAndCertificateFailures(t *testing.T) {
 			}
 			n := w.dials.Load()
 			w.reopen(t, nil)
-			again, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(submit), submit)
+			again, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(submit), submit)
 			must(t, err)
 			if again.FailurePart != part || again.Code != code || w.dials.Load() != n {
 				t.Fatal("repeated failure lost its part or reprobed")

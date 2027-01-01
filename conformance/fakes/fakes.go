@@ -185,11 +185,12 @@ func start() (*Env, error) {
 		HostOAuth:     env.OAuth.handler(),
 
 		HostAtlassianCloud: atlassianSite(env.Jira.handler(), env.Confluence.handler()), HostJiraServer: env.Jira.handler(),
-		HostCalendar:    googleAPIs(env.Calendar.handler(), env.Drive.handler()),
-		HostLinear:      env.Linear.handler(),
-		HostGitLab:      env.GitLab.handler(),
-		HostNotion:      env.Notion.handler(),
-		HostNotionFiles: env.Notion.filesHandler(),
+		HostCalendar:        googleAPIs(env.Calendar.handler(), env.Drive.handler()),
+		HostLinear:          linearOAuthRoutes(env.Linear.handler(), env.OAuth),
+		HostLinearAuthorize: linearOAuthRoutes(http.NotFoundHandler(), env.OAuth),
+		HostGitLab:          env.GitLab.handler(),
+		HostNotion:          env.Notion.handler(),
+		HostNotionFiles:     env.Notion.filesHandler(),
 
 		HostMattermost: env.Mattermost.handler(),
 		HostTelegram:   env.Telegram.handler(),

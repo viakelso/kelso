@@ -119,7 +119,9 @@ func (e execution) fields(f map[string]any) {
 func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, con string, act grant.Action,
 	ca *brokerv1.CredentialAction) (*brokerv1.CredentialResult, execution, error) {
 	wsp := a.cfg.Workspace
-	begins := act.Op == "put" || act.Op == "rotate" || act.Op == "oauth.begin"
+	// A broker-host flow first reaches the gateway at completion. Reserve its slot before the call too,
+	// so a concurrent destruction order covers the result before anybody hears that sign-in succeeded.
+	begins := act.Op == "put" || act.Op == "rotate" || act.Op == "oauth.begin" || act.Op == "oauth.complete"
 	var began *core.SignInStart
 	if begins {
 		start, err := a.cfg.Hub.SignInBegins(ctx, wsp, brk, con, act.Slot)
@@ -136,7 +138,7 @@ func (a *Admin) credential(ctx context.Context, who actor, brk core.BrokerID, co
 			a.cfg.Log.Warn("a refused sign-in still counts as under way", "workspace", string(wsp), "connection", con, "err", serr)
 		}
 	}
-	if err == nil && (begins || act.Op == "oauth.complete") {
+	if err == nil && begins {
 		// Also when the caller has gone: the broker has the sign-in.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialTmo)
 		defer cancel()
@@ -1130,12 +1132,20 @@ func splitState(s string) (string, string, bool) {
 // OAuthStateBegun reports whether state is one BeginConnectionOAuth handed out, on any instance, that still waits for
 // its callback. It spends nothing.
 func (a *Admin) OAuthStateBegun(ctx context.Context, state string) bool {
-	if _, _, ok := splitState(state); !ok {
+	brk, _, ok := splitState(state)
+	if !ok {
 		return false
+	}
+	scoped, err := a.oauthWorkspace(ctx, brk)
+	if err != nil {
+		return false
+	}
+	if scoped != a {
+		return scoped.OAuthStateBegun(ctx, state)
 	}
 	sh := sha256.Sum256([]byte(state))
 	begun := false
-	err := a.tx(ctx, func(q *store.Queries) (err error) {
+	err = a.tx(ctx, func(q *store.Queries) (err error) {
 		begun, err = q.OAuthFlowBegun(ctx, string(a.cfg.Workspace), sh[:], a.cfg.Clock.Now())
 		return err
 	})
@@ -1155,6 +1165,22 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 	state := req.Params.State
 	brk, con, ok := splitState(state)
 	if !ok {
+		return nil, kelso.New(problem.OAuthStateUnknown, "")
+	}
+	scoped, err := a.oauthWorkspace(ctx, brk)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if scoped != a {
+		return scoped.OauthCallback(ctx, req)
+	}
+	// A staged flow belongs to the cookie-bound connect adapter, never ordinary oauth.complete.
+	var staged bool
+	if err = a.tx(ctx, func(q *store.Queries) error {
+		rows, e := q.ConnectSessionByBinding(ctx, string(a.cfg.Workspace), brk, con)
+		staged = len(rows) > 0
+		return e
+	}); err != nil || staged {
 		return nil, kelso.New(problem.OAuthStateUnknown, "")
 	}
 	code := ""
@@ -1192,10 +1218,9 @@ func (a *Admin) OauthCallback(ctx context.Context, req gen.OauthCallbackRequestO
 			return nil, kelso.New(problem.OAuthStateUnknown, "")
 		}
 		var err error
-		if f, err = a.brokerFlow(ctx, brk, con); err != nil {
+		if f, err = a.brokerFlow(ctx, brk, con, stateSlot(state)); err != nil {
 			return nil, err
 		}
-		f.slot = stateSlot(state)
 		// Begun by another instance (or before a restart): its row has the scopes asked for, for scopes_missing, and who began it.
 		f.scopes, signedIn = a.flowBegun(ctx, sh[:], con)
 	}
@@ -1347,7 +1372,7 @@ func brokerRefusal(err error) string {
 // brokerFlow is the flow for a callback whose state this instance didn't hand out: the connection must exist and be
 // held by the broker the state names, and that broker must be active. Every refusal is oauth_state_unknown: the
 // caller is anonymous, and which of these failed is not theirs to learn.
-func (a *Admin) brokerFlow(ctx context.Context, brk, con string) (oauthFlow, error) {
+func (a *Admin) brokerFlow(ctx context.Context, brk, con, slot string) (oauthFlow, error) {
 	unknown := kelso.New(problem.OAuthStateUnknown, "")
 	var c store.Connection
 	if err := a.tx(ctx, func(q *store.Queries) (err error) {
@@ -1362,6 +1387,11 @@ func (a *Admin) brokerFlow(ctx context.Context, brk, con string) (oauthFlow, err
 	if c.BrokerID == nil || *c.BrokerID != brk || c.ID != con {
 		return oauthFlow{}, unknown
 	}
+	// An anonymous callback may reserve only a slot this connection really uses. A refused state must not
+	// leave an invented slot in the store's durable room for destruction orders.
+	if !slices.Contains(a.credentialSlots(c), slot) || !recordHasSlot(c, slot) {
+		return oauthFlow{}, unknown
+	}
 	if _, err := a.holder(ctx, c); err != nil {
 		if code := kelso.CodeOf(err); code == problem.Conflict || code == problem.NotFound || code == problem.BrokerUnavailable {
 			return oauthFlow{}, unknown
@@ -1369,7 +1399,7 @@ func (a *Admin) brokerFlow(ctx context.Context, brk, con string) (oauthFlow, err
 		return oauthFlow{}, err
 	}
 	return oauthFlow{who: actor{chain: []string{brk}, id: core.PrincipalID(brk)}, brk: core.BrokerID(brk), con: con,
-		slot: brokerlocal.SlotDefault}, nil
+		slot: slot}, nil
 }
 
 // stateSlot is the slot a state names ("<brk>.<con>.<slot>~<random>": a sign-in to another slot than the default,
@@ -1504,4 +1534,21 @@ func (s *oauthStates) take(state string, now time.Time) (oauthFlow, bool) {
 	f, ok := s.m[state]
 	delete(s.m, state)
 	return f, ok && now.Before(f.exp)
+}
+
+// oauthWorkspace creates a fresh scoped adapter: its caches and locks never mix workspaces. Durable flow state is shared.
+func (a *Admin) oauthWorkspace(ctx context.Context, broker string) (*Admin, error) {
+	if a.cfg.OAuthWorkspace == nil {
+		return a, nil
+	}
+	wsp, err := a.cfg.OAuthWorkspace(ctx, core.BrokerID(broker))
+	if err != nil {
+		return nil, err
+	}
+	if wsp == "" || wsp == a.cfg.Workspace {
+		return a, nil
+	}
+	cfg := a.cfg
+	cfg.Workspace = wsp
+	return New(cfg)
 }

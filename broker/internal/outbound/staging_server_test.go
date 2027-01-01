@@ -421,7 +421,7 @@ func serverInputTarget(t *testing.T, connector string, configurable bool) poolte
 	return pooltest.ConfiguredInputTarget{InputTarget: pooltest.InputTarget{
 		Prepare: func(id string) pooltest.InputDecision {
 			a.StagingInput.TryId = id
-			r, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(a), a)
+			r, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(a), a)
 			if err == nil {
 				begun[id] = r
 			}
@@ -436,7 +436,7 @@ func serverInputTarget(t *testing.T, connector string, configurable bool) poolte
 				submits[id] = sealInput(t, w.hostWorld, w.key, a, begun[id], secret)
 			}
 			submit := submits[id]
-			return decision(w.oauth.ExecStaging(w.ctx, stagingUnsigned(submit), submit))
+			return decision(w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(submit), submit))
 		},
 		Restart: func() { w.reopen(t, clock.Now) }, Advance: func(d time.Duration) { clock.Advance(d) },
 		Live: func() bool {
@@ -576,7 +576,7 @@ func TestServerTokenBlanksAndControlsAreRefusedWithoutSpendingATry(t *testing.T)
 				t.Run(strconv.Itoa(int(b)), func(t *testing.T) {
 					for _, secret := range []string{string(b) + w.token, w.token + string(b), w.token[:8] + string(b) + w.token[8:]} {
 						submit := sealInput(t, w.hostWorld, w.key, a, begin, secret)
-						_, err := w.oauth.ExecStaging(w.ctx, stagingUnsigned(submit), submit)
+						_, err := w.oauth.ExecStaging(w.ctx, w.stagingUnsigned(submit), submit)
 						if grant.RefusalCode(err) != "input_invalid" {
 							t.Fatal("token with a blank or control byte was not refused as input_invalid")
 						}
@@ -658,7 +658,7 @@ func TestGitLabUnavailableTokenMetadataLeavesTimeToStageUnknownRights(t *testing
 	w.env.Inject(w.host, fakes.Fault{Path: "/personal_access_tokens/self", Status: 200, Started: started, Release: release})
 	ctx, cancel := context.WithTimeout(w.ctx, 4*time.Second)
 	defer cancel()
-	result, err := w.oauth.ExecStaging(ctx, stagingUnsigned(submit), submit)
+	result, err := w.oauth.ExecStaging(ctx, w.stagingUnsigned(submit), submit)
 	if err != nil {
 		t.Fatalf("optional metadata prevented staging: %v", err)
 	}
@@ -693,7 +693,7 @@ func TestGitLabAdmissionWithdrawnDuringOptionalMetadataStillRefusesStaging(t *te
 		err    error
 	}
 	done := make(chan answer, 1)
-	go func() { r, err := w.oauth.ExecStaging(ctx, stagingUnsigned(submit), submit); done <- answer{r, err} }()
+	go func() { r, err := w.oauth.ExecStaging(ctx, w.stagingUnsigned(submit), submit); done <- answer{r, err} }()
 	select {
 	case <-started:
 	case <-ctx.Done():

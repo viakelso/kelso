@@ -842,6 +842,14 @@ one staged credential, and only these transitions, each one transaction at the b
 | **Drop N** | retires N and destroys it if it is staged. If N isn't staged yet, it can't be any more | N was activated: says so, and changes nothing |
 | **Destroy up to N** | retires every generation up to N and destroys the live and the staged credential among them, and [this user's other staged sign-ins](#disconnecting-while-a-sign-in-waits) to the account | nothing left: the same answer again |
 
+- **A lost begin number needs no sign-in authority to settle.** A drop may carry generation zero with the complete original
+  binding. The broker resolves the existing number, or records a bound final cancellation if begin never arrived, even
+  without the original connection record. It creates no OAuth flow or input target. A late begin sees that cancellation.
+  Only this never-begun cancellation is temporary: the maximum grant life, both clock allowances and the inclusive boundary
+  second (121 seconds today). Repeated drops do not renew it; normal expiry work deletes both the receipt and binding.
+  Ordinary begun outcomes keep their existing retention. Before allocating an unknown attempt, OAuth and sealed preparation
+  check the original signed grant expiry again under the state/store lock; a queued begin cannot outlive this fence.
+  The gateway never signs a new begin for a terminal session and uses its destructive signing path for the drop.
 - **A retired generation never comes back.** The broker keeps, per slot, the newest generation ever staged, the retired
   ones and the outcome of each order, durably and in the transaction of the order itself. A generation is retired when
   it is dropped, destroyed, replaced or past its deadline. *Stage* and *activate* check this record when they commit,
@@ -874,7 +882,7 @@ is stored and again at activation, without naming the connection.
 
 The pool store keeps staged ciphertext outside its live credential bucket. Ordinary credential reads and reports have
 no path to it. Its transaction records the session binding before an exchange and keeps a compact secret-free outcome
-for the store's life: session, generation, status, code, canonical connection, whether it reconnected, and a digest of its immutable binding.
+for the store's life for an attempt that began: session, generation, status, code, canonical connection, whether it reconnected, and a digest of its immutable binding. A cancellation before begin has only the short replay fence described above.
 The digest covers workspace, managing app, session, generation, owner, proposed connection, slot, reconnect target and
 authorization and original requested scopes; it never includes account data. Every repeated action checks it, including after an attempt ended or a
 restored unknown generation was dropped; different data is `binding_mismatch`. Account id,
@@ -882,8 +890,7 @@ label and scopes are not copied into that outcome. A repeat reads them from the 
 when its credential has since been replaced. After access ends, it returns no account and says `access_ended`.
 
 A measured batch of 100,000 cancelled-session outcomes, with 30-byte session ids, occupies 63,373,312 bytes (60.4 MiB)
-in the BoltDB store, including page allocation. These small records have no count limit or age-based cleanup. Pending
-bindings and ciphertext, unlike the outcomes, go when the attempt ends.
+in the BoltDB store, including page allocation. Outcomes of attempts that began have no count limit or age-based cleanup. The temporary receipt and binding for a cancellation before begin expire together after the grant fence. Other pending bindings and ciphertext, unlike their outcomes, go when the attempt ends.
 
 The store and staged OAuth/tunnel handlers are built. A managed pool store with host-selected apps advertises
 `Hello.staging_protocol = 1` (`staging_v1`); ordinary brokers advertise zero. Its signed credential actions are
@@ -896,7 +903,7 @@ The broker chooses the allowed OAuth app. The grant binds all effect-bearing fie
 The additive message names are `CredentialAction.staging` (`session`, `generation`, `connection`, `slot`) and
 `CredentialAction.staging_begin` (`owner`, `reconnect`, `authorization`); both objects and the original outer `scopes`
 accompany every order unchanged. Stage uses the existing callback fields. The reference owns generation: it is zero
-on begin and equals the signed grant's `gen` afterwards; the old outer `generation` stays zero. A resolved default
+on begin or a drop whose number is unknown, and otherwise equals the signed grant's `gen`; the old outer `generation` stays zero. A resolved default
 variant or scope list does not replace the original selector/scopes on retries.
 The grant's `staging_hash` is SHA-256 of canonical dCBOR of the `kelso.staging.v1` domain, the complete action binding,
 original scopes, callback issuer and hashes of callback state/code (`grant.StagingHash`). The existing `sh` also binds
@@ -915,6 +922,16 @@ original ceiling is sealed with the credential so clipping the new record does n
 | `staging.stage` | `staged`: fixed 5-minute completion deadline, canonical target when known, private account metadata; a repeat never exchanges again |
 | `staging.activate` | `activated`: canonical connection and reconnected; a repeat retains this decision after replacement or destruction |
 | `staging.drop` | `dropped` or `expired`; if activation won, `already_activated` with its activation result |
+
+GitLab.com and Linear use this same path with their shipped full and read-only OAuth variants. GitLab's account pin
+is the service user id at the pinned host; Linear's is the organization id and person id together. Reconnection cannot
+replace that account. The token response supplies granted rights; selecting a full variant does not prove full rights.
+Renewal serializes each credential slot and commits the rotated pair before use. A definitive refresh refusal asks for
+a new sign-in, rather than reporting an outage. A lost answer remains uncertain: GitLab can refuse the spent token;
+[Linear documents a 30-minute recovery window](https://linear.app/developers/oauth-2-0-authentication) for the same refresh
+token, without extending that window on retries. This is a provider rule, not a new operator limit. Pasted GitLab tokens
+keep their separate sealed-input path. Local removal does not claim that either service ended its authorization;
+[the service-ending rules](40-oauth-app-use.md#revoking-at-the-service) still apply.
 
 Final refusal codes are `superseded`, `access_ended`, `other_account`, `already_connected`, `account_busy`,
 `account_limited`, `expired`, `binding_mismatch`, `exchange_lost`, `oauth_failed` and `probe_failed`. Bad syntax or
@@ -2180,8 +2197,30 @@ User removal and the first disconnect record session endings and drops with the 
 `managed.EndConnectSessionsForRestore(ctx, st, workspaces)` to end every open session without broker contact. A late activation
 answer cannot change such a final cancellation: destruction through its generation is recorded, leaving newer
 credentials alone. An ordinary cancellation racing activation still lets the broker decide which committed first.
-The runtime round, browser HTTP adapter and real pool port are not wired yet; the five Connect operations still
-answer 501. Their wiring must include deadline and retry scheduling before those routes open.
+The runtime round and real pool port are wired. The round schedules deadlines, retry leases and result retention.
+The port checks the live managed actor before signing begin, stage or activate; a recorded drop uses only its immutable
+binding and may settle after access ends. Proposed connections stay pending and absent from management reads until
+accepted completion publishes the account in its transaction. A late activation records a fixed destruction boundary,
+without making a standing order that would grow over a newer sign-in.
+
+An accepted activation may fetch the broker's durable decision after its completion deadline; it retains the original
+binding, positive generation and accepted person, and every live manager and user check. The broker still enforces the
+original deadline when it first commits. The gateway writes a pending target's own policy entry and connector default locks
+after live activation chooses it, before publishing the account, even if a different attempt proposed that canonical
+target. A failed policy write leaves it pending and is retried against the durable broker outcome. Reconnecting to
+an already published account keeps its settings and adds no proposal entry.
+
+Once an attempt settles, its original still-pending proposal becomes an abandoned, removed row with its label freed
+and gateway account metadata cleared. Reports cannot restore that display metadata. A begin never claimed needs no
+broker call; otherwise the ordinary keeper records and repeats the disabling, independently of the session's seven-day
+retention. An accepted canonical connection is never abandoned. As with ordinary removal, a disabled broker record
+keeps its immutable account pin if activation had committed; late activation also retains fixed-generation retirement.
+
+The public OAuth callback locates a pool workspace by its unique broker id, then verifies state inside that workspace.
+An attempt belonging to a connect session cannot fall through to ordinary OAuth completion. Sign-in offers are kept
+with their ordered consent report and become unknown at a new broker run until it reports again.
+The browser HTTP adapter is still closed, and the five Connect operations answer 501. No `connect_sessions` feature is
+advertised until the page, managed-user routes and whole real-stack conformance are complete.
 
 ## Branding
 

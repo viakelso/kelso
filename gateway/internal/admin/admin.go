@@ -76,6 +76,10 @@ type AppRules interface {
 
 // Config wires an Admin.
 type Config struct {
+	// OAuthWorkspace locates a pool store from the public broker id in a provider's callback. It grants no authority.
+	// An unknown broker stays in the home workspace; the normal state checks still apply there.
+	OAuthWorkspace func(context.Context, core.BrokerID) (core.WorkspaceID, error)
+
 	Workspace core.WorkspaceID
 	Tx        tunnelhub.Tx
 	Hub       Hub

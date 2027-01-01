@@ -33,7 +33,7 @@ func Fields(a *brokerv1.CredentialAction) (grant.StagingAction, error) {
 	if a.GetGeneration() != 0 || a.GetChangeId() != "" || a.GetVariant() != "" || slot != ref.GetSlot() || !brokerlocal.ValidConnectionID(ref.GetConnection()) || !brokerlocal.ValidSlot(ref.GetSlot()) || !id(ref.GetSession(), "cse_") || !id(begin.GetOwner(), "usr_") || begin.GetReconnect() != "" && !brokerlocal.ValidConnectionID(begin.GetReconnect()) || len(begin.GetAuthorization()) > 128 || len(a.GetScopes()) > 64 {
 		return grant.StagingAction{}, ErrInvalid
 	}
-	if (a.GetOp() == grant.OpStagingBegin) != (ref.GetGeneration() == 0) {
+	if a.GetOp() == grant.OpStagingBegin && ref.GetGeneration() != 0 || a.GetOp() != grant.OpStagingBegin && a.GetOp() != grant.OpStagingDrop && ref.GetGeneration() == 0 {
 		return grant.StagingAction{}, ErrInvalid
 	}
 	if a.GetOp() != grant.OpStagingStage && (a.GetOauthState() != "" || a.GetOauthCode() != "" || a.GetOauthIss() != "") {
