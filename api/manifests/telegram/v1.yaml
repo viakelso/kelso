@@ -57,7 +57,7 @@ title: Telegram
 
 end_access:
   page: https://t.me/BotFather
-  instructions: "Ask BotFather to revoke the bot token; this ends access for everyone using that bot token."
+  instructions: "Open BotFather in Telegram, select your bot and revoke its token; tools that use that token will stop working."
 
 auth:
   variants:

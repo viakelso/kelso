@@ -24,7 +24,7 @@ BEGIN
         SELECT 1 FROM jsonb_array_elements(items) e WHERE CASE WHEN jsonb_typeof(e) <> 'object' THEN true ELSE
           e - 'service' - 'not_ended' - 'page' - 'instructions' <> '{}'
           OR jsonb_typeof(e -> 'service') IS DISTINCT FROM 'string'
-          OR coalesce(e ->> 'service', '') !~ '^[a-z][a-z0-9_-]*$'
+          OR length(e ->> 'service') NOT BETWEEN 1 AND 200
           OR jsonb_typeof(e -> 'not_ended') IS DISTINCT FROM 'number'
           OR coalesce(e ->> 'not_ended', '') !~ '^[1-9][0-9]*$'
           OR jsonb_typeof(e -> 'page') IS DISTINCT FROM 'string'

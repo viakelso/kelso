@@ -1817,7 +1817,7 @@ Mail names the provider's account security or app-password controls: there is no
 Only GitHub may declare `single_token: {kind: github_app_token, url: "https://api.github.com/applications/{client_id}/token"}`.
 The recipe's exact method, authentication, confirmation and eligibility are in [40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service).
 This metadata grants no callable operation and accepts no destination from an order. The first delivery publishes it
-without sending revocation requests. Unknown connectors still get their count and generic manual instructions.
+without sending revocation requests. The resulting deletion record is specified in [37](37-managed-workspaces.md).
 
 The manifest decoder rejects unknown fields, so brokers must be upgraded before gateways offer these manifest versions.
 Before the first release all gateways of an installation are updated together.

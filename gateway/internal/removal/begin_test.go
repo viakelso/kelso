@@ -759,6 +759,8 @@ func TestTheRecordSaysWhatBecameOfTheCredentials(t *testing.T) {
 		"nobody ever had any":            {[]string{noStore}, "none/false/0/0"},
 		"two services": {[]string{strings.ReplaceAll(broker, "@s", "active"),
 			`UPDATE connections SET broker_id = 'brk_own', connector = CASE id WHEN 'con_active' THEN 'github' ELSE 'slack' END WHERE workspace_id = '@w' AND id IN ('con_active', 'con_disabled')`}, "not_confirmed/false/0/2"},
+		"an odd service name": {[]string{strings.ReplaceAll(broker, "@s", "active"),
+			`UPDATE connections SET broker_id = 'brk_own', connector = 'Odd service / legacy' WHERE workspace_id = '@w' AND id = 'con_active'`}, "not_confirmed/false/0/1"},
 		"an abandoned creation": {[]string{strings.ReplaceAll(broker, "@s", "active"),
 			`UPDATE connections SET broker_id = 'brk_own', status = 'removed', label = id WHERE workspace_id = '@w' AND id = 'con_pending'`}, "not_confirmed/false/0/0"},
 		"connections, one of them removed": {[]string{strings.ReplaceAll(broker, "@s", "active"),
@@ -777,6 +779,13 @@ func TestTheRecordSaysWhatBecameOfTheCredentials(t *testing.T) {
 			w.round(week-time.Hour, week)
 			if got := w.credentials(a); got != c.want {
 				t.Errorf("the record and the home log say %q, want %q", got, c.want)
+			}
+			if name == "an odd service name" {
+				n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1
+                    AND service_access @> '[{"service":"Odd service / legacy","not_ended":1,"page":""}]'`, string(a))
+				if n != 1 {
+					t.Fatal("odd service name held up the deletion or lost its guidance")
+				}
 			}
 			if name == "two services" {
 				n := w.fix.Count(`SELECT count(*) FROM `+w.fix.Ident("workspace_removals")+` WHERE workspace_id = $1

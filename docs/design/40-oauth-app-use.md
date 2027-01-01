@@ -618,10 +618,8 @@ old token and cannot affect a newer authorization. A new sign-in therefore neith
 app/account locks; there is no post-sign-in probe or broad-revocation warning for it. No fingerprints or ownership
 registry are needed: proven broker issuance for this connection, without a refresh pair, is the eligibility test.
 
-The deletion's permanent record and the managing app's answer retain `service_access`: counts of accesses not ended,
-grouped by service, with the manifest's page and instructions. They retain no account names or connection ids.
-An absent inventory on an older deletion means unknown, not zero. Destroying a credential never claims that access at
-the service ended. Individual disconnect controls and whole-authorization ending remain later work.
+The deletion record and app response follow [37 Access not ended at services](37-managed-workspaces.md).
+Individual disconnect controls and whole-authorization ending remain later work.
 
 #### Later: ending a whole authorization
 

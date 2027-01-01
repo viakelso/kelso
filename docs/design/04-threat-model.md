@@ -676,8 +676,7 @@ minimal broker dependency set, `govulncheck` in CI, a security review in every p
 
 ## Manual service revocation after workspace deletion
 
-The release manifest supplies the public revocation page and instructions; neither a workspace's config nor a broker
-report can substitute a destination in the permanent deletion record. That record holds service counts, not account
-names or connection ids. A missing historical inventory is unknown, and destruction never claims service revocation.
-The GitHub single-token recipe is release metadata only in the first delivery; it grants no operation or new outbound
-request. Its later executor is restricted by [40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service).
+Only the release manifest supplies manual revocation guidance: neither a workspace's config nor a broker report can
+substitute it. See [37 Access not ended at services](37-managed-workspaces.md) for the retained inventory.
+The GitHub single-token recipe grants no operation or outbound request in the first delivery; its later executor follows
+[40 Revoking at the service](40-oauth-app-use.md#revoking-at-the-service).

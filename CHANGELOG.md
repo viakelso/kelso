@@ -8,7 +8,7 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - Managed workspace deletion now records per-service counts of accesses kelso did not end, with the service's manual
   revocation page and instructions. The managed workspace API adds `service_access` entries with `service`, `not_ended`,
-  `page` and `instructions`; an absent inventory on an older deletion means unknown, not zero. Every service manifest adds
+  `page` and `instructions`, as specified in [the managed workspace design](docs/design/37-managed-workspaces.md). Every service manifest adds
   `end_access.page` and `end_access.instructions`; GitHub alone also declares the single-token recipe in
   `end_access.single_token`. This change sends no revocation requests and retains no account names. Upgrade brokers before gateways:
   older manifest decoders reject these new fields; update every gateway of the installation together before the first release.
