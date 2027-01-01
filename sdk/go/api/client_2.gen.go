@@ -520,11 +520,15 @@ func (c *Client) AcceptInvite(ctx context.Context, body AcceptInviteJSONRequestB
 
 // DeleteAccessBundle Delete an access bundle.
 //
-// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+// The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+// alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+//
+// Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+// nothing and wasn't named so: read the bundle again, show it, and ask again.
 //
 // Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
-func (c *Client) DeleteAccessBundle(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDeleteAccessBundleRequest(c.Server, bundle)
+func (c *Client) DeleteAccessBundle(ctx context.Context, bundle BundlePath, params *DeleteAccessBundleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteAccessBundleRequest(c.Server, bundle, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1870,7 +1874,7 @@ func NewListAccessBundlesRequest(server string) (*http.Request, error) {
 }
 
 // NewDeleteAccessBundleRequest constructs an http.Request for the DeleteAccessBundle method
-func NewDeleteAccessBundleRequest(server string, bundle BundlePath) (*http.Request, error) {
+func NewDeleteAccessBundleRequest(server string, bundle BundlePath, params *DeleteAccessBundleParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -1893,6 +1897,45 @@ func NewDeleteAccessBundleRequest(server string, bundle BundlePath) (*http.Reque
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Followers != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", false, "followers", *params.Followers, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.OnlyThis != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", false, "only_this", *params.OnlyThis, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
@@ -5338,12 +5381,16 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteAccessBundleWithResponse Delete an access bundle.
 	//
-	// The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+	// The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+	// alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+	//
+	// Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+	// nothing and wasn't named so: read the bundle again, show it, and ask again.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /v1/me/access-bundles/{bundle} (the `DeleteAccessBundle` operationId).
-	DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error)
+	DeleteAccessBundleWithResponse(ctx context.Context, bundle BundlePath, params *DeleteAccessBundleParams, reqEditors ...RequestEditorFn) (*DeleteAccessBundleResponse, error)
 
 	// GetAccessBundleWithResponse One of the caller's access bundles.
 	//

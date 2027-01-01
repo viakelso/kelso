@@ -773,6 +773,9 @@ type BundleFollower struct {
 	// Id The agent (agt_) or device (dev_).
 	Id string `json:"id"`
 
+	// Loses The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list.
+	Loses []string `json:"loses"`
+
 	// Name Its name. Display-escaped.
 	Name string `json:"name"`
 

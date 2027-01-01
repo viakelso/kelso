@@ -28,7 +28,7 @@ func TestCallWithholdsAndReleases(t *testing.T) {
 			op = o
 		}
 	}
-	p, err := pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{Defs: []core.OpDef{def}, Impl: map[string]kit.AnyOp{def.Op.ID: op}},
+	p, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: &fakes.Catalog{Defs: []core.OpDef{def}, Impl: map[string]kit.AnyOp{def.Op.ID: op}},
 		Runtime: &fakes.OpRuntime{Output: json.RawMessage(`{"number":7,"title":"Report","body":"the original text"}`)},
 		Policy:  w.cfg.Policy, Approvals: w.apr, Filter: filter.New(), Audit: w.audit, Tx: w.st.WithWorkspace,
 		Clock: w.clock, Results: w.results, Withheld: w.svc, InternalOps: w.svc.Ops(), FilterConfig: w.cfg.Filters})

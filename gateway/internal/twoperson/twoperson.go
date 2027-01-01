@@ -439,7 +439,8 @@ func (s *Service) hold(ctx context.Context, p core.Principal, op string, bind ma
 			KelsoPageOnly: bind[ownerWideningKey] != ""}}
 	text := strings.Join(reasons, "\n")
 	return s.cfg.Approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), Descriptor: d, Decision: dec,
-		DH: [32]byte(dh), Bind: bind, N: 1, Summary: summary, Preview: previewOf(text), Input: input})
+		DH: [32]byte(dh), Bind: bind, N: 1, Summary: summary, Preview: previewOf(text), Input: input,
+		Origin: core.OfNoService()})
 }
 
 // ownerWideningKey binds, in a held activation, the personal connections its requester confirmed widening as their

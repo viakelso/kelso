@@ -306,5 +306,9 @@ The same machinery covers non-write approvals ([10](10-content-pipeline.md)):
   stricter of those recorded with the request and the current ones, so tightening a rule while a release waits
   applies to it and loosening one does not. kelso keeps with the value by which way it was read, for a
   [provider's rule](09-connectors.md#a-providers-rule) about who may get what came by the API.
+- **No approval is asked for when the caller may not [use the connection's
+  credential](40-oauth-app-use.md#where-it-is-decided)** (`use_not_permitted`). If that ends while one is open, it
+  can be denied and not approved, also with a statement that was made before. Once whoever it came for withdrew, or the
+  credential is for others only, its preview and result aren't shown: `withheld` says why and who can change it.
 - `detokenize`: a write carrying pseudonyms to a target other than their origin. The preview shows the
   real values highlighted.

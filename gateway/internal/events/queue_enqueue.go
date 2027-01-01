@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/pkg/aead"
+	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/latency"
 )
 
@@ -209,6 +210,7 @@ type lost struct {
 	// sources the new gap carries on.
 	id     string
 	gapEnc []byte
+	why    *core.Withheld // set if it was withheld from its readers
 }
 
 // capSubscription enforces the per-subscription caps (23 The queue: 10 000 unacked events or 50 MB): the oldest
@@ -301,7 +303,10 @@ func (s *Queue) pendingOverflowGap(ctx context.Context, q *store.Queries, wsp co
 // drop is still audited.
 func (s *Queue) gap(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, r store.Subscription, dek []byte,
 	gone []lost, reason string, now time.Time) error {
-	type span struct{ from, to time.Time }
+	type span struct {
+		from, to time.Time
+		why      *core.Withheld
+	}
 	spans := map[string]*span{}
 	dropped := 0
 	var carried []lost
@@ -318,7 +323,7 @@ func (s *Queue) gap(ctx context.Context, q *store.Queries, wsp core.WorkspaceID,
 		}
 		sp := spans[*g.src]
 		if sp == nil {
-			spans[*g.src] = &span{g.at, g.at}
+			spans[*g.src] = &span{g.at, g.at, g.why}
 			continue
 		}
 		if g.at.Before(sp.from) {
@@ -352,6 +357,9 @@ func (s *Queue) gap(ctx context.Context, q *store.Queries, wsp core.WorkspaceID,
 			"to": spans[id].to.UTC().Format(time.RFC3339Nano)}
 		if k := kinds[id]; k != "" {
 			e["kind"] = k
+		}
+		if w := spans[id].why; w != nil {
+			e["withheld"] = w
 		}
 		sources = append(sources, e)
 	}
@@ -406,6 +414,10 @@ func (s *Queue) gap(ctx context.Context, q *store.Queries, wsp core.WorkspaceID,
 
 // gapOverflow is the reason of a gap the subscription's caps made.
 const gapOverflow = "overflow"
+
+// gapWithheld is the reason of a gap for events that came for somebody who may no longer use the connection's credential;
+// each source says why (withheld).
+const gapWithheld = grant.RefusalUseNotPermitted
 
 // mergeOverflowGap merges an overflow's losses (sources as gap builds them, dropped) into the subscription's newest
 // gap event no reader has been given, if that is an overflow gap: dropped adds up, each source's range widens, and

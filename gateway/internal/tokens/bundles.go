@@ -237,11 +237,16 @@ func (s *Service) followedChanged(ctx context.Context, q *store.Queries, p core.
 }
 
 // DeleteBundle implements core.Bundles.
-func (s *Service) DeleteBundle(ctx context.Context, p core.Principal, id string) error {
+func (s *Service) DeleteBundle(ctx context.Context, p core.Principal, id string, shown core.ShownFollowers) error {
 	return s.asOwner(ctx, p, true, func(q *store.Queries, user string) error {
 		was, err := bundleOf(ctx, q, p, user, id)
 		if err != nil {
 			return err
+		}
+		for _, f := range was.Followers {
+			if !slices.Contains(shown.All, f.ID) || f.OnlyThis && !slices.Contains(shown.OnlyThis, f.ID) {
+				return kelso.New(problem.Conflict, "who follows the bundle, or what they lose with it, isn't what you were shown: look at it again")
+			}
 		}
 		if _, err := q.DeleteAccessBundle(ctx, string(p.Workspace), user, id); err != nil {
 			return kelso.Wrap(problem.Internal, err, "")
@@ -419,21 +424,24 @@ func followersOf(ctx context.Context, q *store.Queries, wsp, user string, at map
 		}
 	}
 	for _, r := range rows {
-		l, loses := logins[r.FamilyID], 0
+		l, loses := logins[r.FamilyID], []core.ConnectionID(nil)
 		for _, id := range gives(l, r.BundleID) {
 			if l.from[id] == 1 {
-				loses++
+				loses = append(loses, core.ConnectionID(id))
 			}
 		}
-		only := loses == len(l.from)
+		only := len(loses) == len(l.from)
 		b := at[r.BundleID]
 		if n := len(b.Followers); n > 0 && b.Followers[n-1].ID == r.PrincipalID { // ordered by whose login it is
 			f := &b.Followers[n-1]
 			f.OnlyThis = f.OnlyThis && only
+			f.Loses = append(f.Loses, loses...)
+			slices.Sort(f.Loses)
+			f.Loses = slices.Compact(f.Loses)
 			f.Lost = slices.DeleteFunc(f.Lost, func(id string) bool { return !slices.Contains(l.except, id) })
 			continue
 		}
-		b.Followers = append(b.Followers, core.Follower{Named: core.Named{ID: r.PrincipalID, Name: r.Name}, OnlyThis: only, Lost: slices.Clone(l.except)})
+		b.Followers = append(b.Followers, core.Follower{Named: core.Named{ID: r.PrincipalID, Name: r.Name}, OnlyThis: only, Loses: loses, Lost: slices.Clone(l.except)})
 	}
 	return nil
 }

@@ -37,7 +37,7 @@ func TestContentReleaseOverMCP(t *testing.T) {
 			input, _ := json.Marshal(map[string]string{"withheld_id": string(id)})
 			con := w.conns.list[0].Ref
 			dh, _ := grant.DescriptorHash(string(p.Workspace), string(con.ID), "kelso.content.release@1", input)
-			return w.approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
+			return w.approvals.Hold(ctx, core.HoldRequest{Origin: core.OfNoService(), Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
 				Descriptor: core.Descriptor{Workspace: p.Workspace, Tier: core.TierOp, Action: core.ActionRelease, Principal: p,
 					Connection: con, Op: &core.OpRef{ID: "kelso.content.release", Version: 1, Kind: "read"}},
 				Decision: core.Decision{Outcome: core.OutcomeAsk, Rules: []string{"floor.release"}}, Input: input,
@@ -45,7 +45,7 @@ func TestContentReleaseOverMCP(t *testing.T) {
 		}
 	})
 	var err error
-	pipe, err = pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
+	pipe, err = pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
 		Approvals: w.approvals, Filter: w.filter, Audit: w.audit, Results: results,
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) },
 		InternalOps: core.InternalOps{"kelso.content.release@1": fakes.InternalOp(func(a core.Approval) ([]byte, error) {
@@ -118,7 +118,7 @@ func TestContentReleaseOnlyToTheRequestingSession(t *testing.T) {
 			input, _ := json.Marshal(map[string]string{"withheld_id": string(id)})
 			con := w.conns.list[0].Ref
 			dh, _ := grant.DescriptorHash(string(p.Workspace), string(con.ID), "kelso.content.release@1", input)
-			return w.approvals.Hold(ctx, core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
+			return w.approvals.Hold(ctx, core.HoldRequest{Origin: core.OfNoService(), Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
 				Descriptor: core.Descriptor{Workspace: p.Workspace, Tier: core.TierOp, Action: core.ActionRelease, Principal: p,
 					Connection: con, Op: &core.OpRef{ID: "kelso.content.release", Version: 1, Kind: "read"},
 					Session: core.SessionRef{ID: p.Session}},
@@ -126,7 +126,7 @@ func TestContentReleaseOnlyToTheRequestingSession(t *testing.T) {
 				Summary: "Release a value withheld (bodies) from work-github to the agent that asked"})
 		}
 	})
-	pipe, err := pipeline.New(pipeline.Config{Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
+	pipe, err := pipeline.New(pipeline.Config{Consents: fakes.NoConsents, Catalog: &fakes.Catalog{}, Runtime: &fakes.OpRuntime{}, Policy: w.policy,
 		Approvals: w.approvals, Filter: w.filter, Audit: w.audit, Results: results,
 		Tx: func(ctx context.Context, _ core.WorkspaceID, fn func(q *store.Queries) error) error { return fn(nil) },
 		InternalOps: core.InternalOps{"kelso.content.release@1": fakes.InternalOp(func(a core.Approval) ([]byte, error) {

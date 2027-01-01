@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/screen"
@@ -129,7 +128,7 @@ func asRead(d core.Descriptor, read core.OpRef) core.Descriptor {
 // and of a raw request how the service answered.
 func (e resultEntry) withoutContent(no error) CallResponse {
 	left := &leftOut{failed: e.failed}
-	if ke := asKelso(no); ke.Code == problem.ProviderRule {
+	if ke := asKelso(no); saysWhy(ke) {
 		left.rules, left.why = []string{string(ke.Code)}, ke.Detail
 	} else if ke.Rule != "" {
 		left.rules = []string{ke.Rule}

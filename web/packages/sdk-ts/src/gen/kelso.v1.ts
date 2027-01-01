@@ -627,7 +627,11 @@ export interface paths {
         post?: never;
         /**
          * Delete an access bundle.
-         * @description The agents authorized from it keep what they have. A login that follows it loses what the bundle held at once, and reaches nothing if it had nothing else (`only_this`).
+         * @description The agents authorized from it keep what they have. A login that follows it loses at once what it has from this bundle
+         *     alone (`loses`), and reaches nothing if it had nothing else (`only_this`).
+         *
+         *     Name the followers that the person was shown. Conflict if another one follows it by now, or if one would now reach
+         *     nothing and wasn't named so: read the bundle again, show it, and ask again.
          */
         delete: operations["deleteAccessBundle"];
         options?: never;
@@ -5287,6 +5291,8 @@ export interface components {
             name: string;
             /** @description Without the bundle, its logins that follow it reach nothing. */
             only_this: boolean;
+            /** @description The connections its logins would lose with the bundle, by id: those of the bundle that they can use now and have neither from another bundle nor in their own list. */
+            loses: string[];
         };
         FollowBundle: {
             /** @description One of the caller's own access bundles (bdl_…). */
@@ -6505,6 +6511,15 @@ export interface components {
             /** @description Once the approved call ran: a short, value-free reason (for broker_refused the refusal code first, as in "ceiling_denied: …"). */
             result_summary?: string;
             file?: components["schemas"]["ApprovalFile"];
+            /** @description Set when the preview, the file and the result's summary are left out because whoever the call is for may no longer use the connection's credential. */
+            withheld?: components["schemas"]["Withheld"];
+        };
+        /** @description Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again. */
+        Withheld: {
+            /** @description Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason. */
+            reason?: string;
+            /** @description What is the matter, and who can change it. Never content. */
+            detail: string;
         };
         /** @description Where the inbox shows an approval (30 Approving in bulk): the account (connection), the service (the connector, or the MCP server of a tier-2 tool) and the action (the op without its version, or the tool). key is opaque and equal for approvals of one group; a hint for the UI, never an authorization. */
         ApprovalGroup: {
@@ -7558,6 +7573,8 @@ export interface components {
             state?: "present" | "pruned" | "erased";
             /** @description True when `entry` and `content` are only what the caller may see of the logged body: the metadata of an entry on another member's personal connection, an approval decision without the evidence that holds the approver's ID token (GET /v1/audit/approvals/{approval} carries it for a person who may read it), or one without its statement, which only those who may decide the approval see (getApprovalEvidence). The salts are withheld then, so the body can't be checked against `commit`; `commit`, `leaf` and `prev` are the log's, and the entry's place in the log still verifies. Absent when the body is whole, pruned or erased. */
             redacted?: boolean;
+            /** @description Set when `content` is left out because whoever the entry's call was for may no longer use the connection's credential. The entry is `redacted` then; for an entry of version 1 `entry` is only its metadata. */
+            withheld?: components["schemas"]["Withheld"];
             inclusion?: components["schemas"]["Proof"];
         };
         AuditEntryPage: components["schemas"]["PageInfo"] & {
@@ -9633,7 +9650,12 @@ export interface operations {
     };
     deleteAccessBundle: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The ids in `followers` of the bundle as the person was shown it. Without it, nobody. */
+                followers?: string[];
+                /** @description Those of them that were shown with `only_this`. */
+                only_this?: string[];
+            };
             header?: never;
             path: {
                 /** @description The id of an access bundle of the caller. */

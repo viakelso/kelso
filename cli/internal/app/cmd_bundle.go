@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -9,21 +10,22 @@ import (
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/output"
+	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/api"
 )
 
 // Access bundles (05 Access bundles): a person's saved selections of connections. `kelso agent token --bundle` copies one
-// into the agent's login; a later change of the bundle reaches no agent.
+// into the agent's login, which a later change of the bundle doesn't reach; with --follow the login follows the bundle.
 
 var bundleColumns = []output.Column{
-	{Header: "ID", Path: "id"}, {Header: "NAME", Path: "name"}, {Header: "CONNECTIONS", Path: "connections"}, {Header: "AGENTS", Path: "agents"},
+	{Header: "ID", Path: "id"}, {Header: "NAME", Path: "name"}, {Header: "CONNECTIONS", Path: "connections"}, {Header: "AGENTS", Path: "agents"}, {Header: "FOLLOWED BY", Path: "followers"},
 }
 
 var bundleEntryColumns = []output.Column{
 	{Header: "CONNECTION", Path: "connection"}, {Header: "LABEL", Path: "label"}, {Header: "STATE", Path: "state"},
 }
 
-const bundleKept = "Agents authorized from it earlier keep what they have; to take a connection from all agents at once, disable it."
+const bundleKept = "Agents that got a copy of it earlier keep what they have; to take a connection from all agents at once, disable it."
 
 func init() {
 	arg := []argv.Arg{{Name: "bundle", Required: true}}
@@ -58,35 +60,100 @@ func init() {
 		run: runBundleCreate,
 	})
 	register(&command{
-		name:     "bundle edit",
-		summary:  "Change an access bundle's connections, name or description; agents authorized earlier keep what they have",
+		name: "bundle edit",
+		summary: "Change an access bundle's connections, name or description. It reaches the logins that follow the bundle at once, and you " +
+			"confirm in the browser what is added for them; agents that got a copy keep what they have",
 		examples: []string{"kelso bundle edit work --add gmail --remove slack", "kelso bundle edit work --name office"},
 		spec: argv.Spec{Args: arg, Flags: []argv.Flag{
 			{Name: "add", Kind: argv.String, Help: "comma-separated labels or ids of connections to add"},
 			{Name: "remove", Kind: argv.String, Help: "comma-separated labels or ids of connections to take out"},
 			{Name: "name", Kind: argv.String, Help: "its new name"},
 			{Name: "description", Kind: argv.String, Help: `its new description; "" removes it`},
+			noBrowser,
 		}},
 		run: runBundleEdit,
 	})
 	register(&command{
 		name:     "bundle delete",
-		summary:  "Delete an access bundle; agents authorized from it keep what they have",
-		examples: []string{"kelso bundle delete work", "kelso bundle delete bdl_…"},
-		spec:     argv.Spec{Args: arg},
+		summary:  "Delete an access bundle; logins that follow it lose what they have from it alone, agents that got a copy keep theirs",
+		examples: []string{"kelso bundle delete work", "kelso bundle delete bdl_…", "kelso bundle delete work --yes"},
+		spec: argv.Spec{Args: arg, Flags: []argv.Flag{
+			{Name: "yes", Kind: argv.Bool, Help: "delete it although logins follow it"},
+		}},
 		run: func(ctx context.Context, inv *invocation) error {
 			s, b, err := inv.bundleArg(ctx)
 			if err != nil {
 				return err
 			}
-			r, err := s.api().DeleteAccessBundleWithResponse(ctx, b.Id)
-			if err := check(r, err, http.StatusNoContent); err != nil {
+			if len(b.Followers) > 0 && !inv.flag("yes") {
+				return clierr.New("conflict", clierr.ExitOther, deletes(b), "to delete it all the same: kelso bundle delete "+b.Id+" --yes")
+			}
+			shown := api.DeleteAccessBundleParams{}
+			if len(b.Followers) > 0 {
+				all, only := []string{}, []string{}
+				for _, f := range b.Followers {
+					if all = append(all, f.Id); f.OnlyThis {
+						only = append(only, f.Id)
+					}
+				}
+				if shown.Followers = &all; len(only) > 0 {
+					shown.OnlyThis = &only
+				}
+			}
+			r, err := s.api().DeleteAccessBundleWithResponse(ctx, b.Id, &shown)
+			err = check(r, err, http.StatusNoContent)
+			var p *kelso.Problem
+			if errors.As(err, &p) && p.Code == "conflict" { // somebody began to follow it since it was read
+				if _, b, err = inv.bundleArg(ctx); err != nil {
+					return err
+				}
+				return clierr.New("conflict", clierr.ExitOther, "not deleted, it changed meanwhile: "+deletes(b), "to delete it all the same: kelso bundle delete "+b.Id+" --yes")
+			}
+			if err != nil {
 				return err
 			}
-			inv.note("Deleted %s (%s). Agents authorized from it keep what they have.", output.Clean(b.Name), b.Id)
+			inv.note("Deleted %s (%s). Agents that got a copy of it keep what they have.", output.Clean(b.Name), b.Id)
+			if len(b.Followers) > 0 {
+				inv.note("%s", deletes(b))
+			}
 			return nil
 		},
 	})
+}
+
+func followerNames(b api.AccessBundle) []string {
+	names := make([]string, 0, len(b.Followers))
+	for _, f := range b.Followers {
+		names = append(names, output.Clean(f.Name))
+	}
+	return names
+}
+
+// deletes says what each login that follows b loses with it, and which of them then reach nothing.
+func deletes(b api.AccessBundle) string {
+	label := map[string]string{}
+	for _, e := range b.Entries {
+		label[e.Connection] = entryName(e)
+	}
+	var each, nothing []string
+	for _, f := range b.Followers {
+		lost := make([]string, 0, len(f.Loses))
+		for _, id := range f.Loses {
+			lost = append(lost, label[id])
+		}
+		if len(lost) == 0 {
+			lost = []string{"no connection"}
+		}
+		each = append(each, output.Clean(f.Name)+" loses "+strings.Join(lost, ", "))
+		if f.OnlyThis {
+			nothing = append(nothing, output.Clean(f.Name))
+		}
+	}
+	out := "logins that follow " + output.Clean(b.Name) + ": " + strings.Join(each, "; ")
+	if len(nothing) > 0 {
+		out += ". These then reach nothing: " + strings.Join(nothing, ", ")
+	}
+	return out
 }
 
 func listBundles(ctx context.Context, s *session) ([]api.AccessBundle, error) {
@@ -144,7 +211,10 @@ func (inv *invocation) printBundle(b api.AccessBundle) error {
 		for _, a := range b.Agents {
 			names = append(names, output.Clean(a.Name))
 		}
-		inv.note("Agents authorized from it: %s. They keep what they have when it changes.", strings.Join(names, ", "))
+		inv.note("Agents that got a copy of it: %s. They keep what they have when it changes.", strings.Join(names, ", "))
+	}
+	if len(b.Followers) > 0 {
+		inv.note("Logins that follow it: %s. Each change reaches them at once.", strings.Join(followerNames(b), ", "))
 	}
 	return inv.print(b.Entries, bundleEntryColumns)
 }
@@ -171,7 +241,7 @@ func runBundleList(ctx context.Context, inv *invocation) error {
 				names = append(names, entryName(e))
 			}
 		}
-		rows = append(rows, map[string]any{"id": b.Id, "name": b.Name, "connections": strings.Join(names, ", "), "agents": len(b.Agents)})
+		rows = append(rows, map[string]any{"id": b.Id, "name": b.Name, "connections": strings.Join(names, ", "), "agents": len(b.Agents), "followers": len(b.Followers)})
 	}
 	return inv.print(rows, bundleColumns)
 }
@@ -233,7 +303,18 @@ func runBundleEdit(ctx context.Context, inv *invocation) error {
 		body.Description = &d
 	}
 	r, err := s.api().UpdateAccessBundleWithResponse(ctx, b.Id, nil, body)
-	if err := check(r, err, http.StatusOK); err != nil {
+	err = check(r, err, http.StatusOK)
+	var p *kelso.Problem
+	if errors.As(err, &p) && p.Code == "step_up_required" { // the gateway knows who follows it now; this CLI read that earlier
+		hdr, cerr := inv.confirmAs(ctx, s, asSelf(s), http.MethodPut, "/v1/me/access-bundles/{bundle}", map[string]string{"bundle": b.Id}, body, "",
+			"more connections for the logins that follow the access bundle "+b.Name+": "+strings.Join(followerNames(b), ", ")+", and what these have lent to others")
+		if cerr != nil {
+			return cerr
+		}
+		r, err = s.api().UpdateAccessBundleWithResponse(ctx, b.Id, &api.UpdateAccessBundleParams{KelsoStepUp: &hdr}, body)
+		err = check(r, err, http.StatusOK)
+	}
+	if err != nil {
 		return err
 	}
 	if len(add)+len(remove) > 0 && len(b.Agents) > 0 {
@@ -242,25 +323,34 @@ func runBundleEdit(ctx context.Context, inv *invocation) error {
 	return inv.printBundle(*r.JSON200)
 }
 
-// fromBundles adds the connections of the named bundles to conns, those beside them, and returns the bundles' ids. A connection
-// from a bundle goes by its id, in may too: a limit given beside the bundle holds for it. What it leaves out is said, never
-// dropped in silence, and a bundle with nothing left is refused.
-func (inv *invocation) fromBundles(ctx context.Context, s *session, refs []string, conns *[]string, may api.ConnectionRights) (bundles []string, err error) {
+// bundled is what an agent gets from bundles and the connections beside them.
+type bundled struct {
+	bundles     []string           // their ids
+	connections []string           // to ask for, by id where they come from a bundle; with --follow only those beside the bundles
+	follow      []api.FollowBundle // the bundles as they were read
+}
+
+// fromBundles is what an agent authorized from the named bundles, and from the connections beside them, gets. A connection from a
+// bundle goes by its id, in may too: a limit given beside the bundle holds for it. What it leaves out is said, never dropped in
+// silence, and a bundle with nothing left is refused.
+func (inv *invocation) fromBundles(ctx context.Context, s *session, refs, beside []string, may api.ConnectionRights) (bundled, error) {
+	var out bundled
 	all, err := listBundles(ctx, s)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	beside := *conns
+	follow := inv.flag("follow")
 	var connections, names, sum []string
 	for _, ref := range refs {
 		b, err := findBundle(all, ref)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
-		if slices.Contains(bundles, b.Id) {
+		if slices.Contains(out.bundles, b.Id) {
 			continue
 		}
-		bundles, names = append(bundles, b.Id), append(names, output.Clean(b.Name))
+		out.bundles, names = append(out.bundles, b.Id), append(names, output.Clean(b.Name))
+		out.follow = append(out.follow, api.FollowBundle{Bundle: b.Id, Version: b.Version})
 		usable := 0
 		for _, e := range b.Entries {
 			if e.State != api.AccessBundleEntryStateUsable {
@@ -271,30 +361,42 @@ func (inv *invocation) fromBundles(ctx context.Context, s *session, refs []strin
 			if slices.Contains(connections, e.Connection) {
 				continue
 			}
-			connections, sum = append(connections, e.Connection), append(sum, entryName(e))
+			limit := may[e.Connection]
 			if e.Label != nil && slices.Contains(beside, *e.Label) {
-				limit, limited := may[*e.Label]
-				if slices.Contains(beside, e.Connection) && (limited || may[e.Connection] != nil) {
-					return nil, clierr.Usage("--connections names " + entryName(e) + " twice, with a limit")
+				byLabel, limited := may[*e.Label]
+				if slices.Contains(beside, e.Connection) && (limited || limit != nil) {
+					return out, clierr.Usage("--connections names " + entryName(e) + " twice, with a limit")
 				}
 				if limited {
+					limit = byLabel
+				}
+				if limited && !follow {
 					delete(may, *e.Label)
 					may[e.Connection] = limit
 				}
 			}
-			beside = slices.DeleteFunc(beside, func(c string) bool { return c == e.Connection || e.Label != nil && c == *e.Label })
+			connections, sum = append(connections, e.Connection), append(sum, sayLimit(entryName(e), limit))
+			if !follow { // one named beside a followed bundle stays when the bundle loses it
+				beside = slices.DeleteFunc(beside, func(c string) bool { return c == e.Connection || e.Label != nil && c == *e.Label })
+			}
 		}
 		if usable == 0 {
-			return nil, clierr.Usage("nothing in the access bundle " + output.Clean(b.Name) + " can be used; `kelso bundle show " + b.Id + "` says why")
+			return out, clierr.Usage("nothing in the access bundle " + output.Clean(b.Name) + " can be used; `kelso bundle show " + b.Id + "` says why")
 		}
 	}
+	always := make([]string, 0, len(beside))
 	for _, c := range beside {
-		connections, sum = append(connections, c), append(sum, output.Clean(c))
+		always = append(always, sayLimit(output.Clean(c), may[c]))
 	}
-	for i, c := range connections {
-		sum[i] = sayLimit(sum[i], may[c])
+	if follow {
+		out.connections = beside
+		inv.note("The agent can use: %s (in %s now), and what you add there later.", strings.Join(sum, ", "), strings.Join(names, ", "))
+		if len(beside) > 0 {
+			inv.note("Beside that, always: %s.", strings.Join(always, ", "))
+		}
+		return out, nil
 	}
-	inv.note("The agent can use: %s (from %s). Later changes of a bundle don't reach it.", strings.Join(sum, ", "), strings.Join(names, ", "))
-	*conns = connections
-	return bundles, nil
+	out.connections = append(connections, beside...)
+	inv.note("The agent can use: %s (from %s). Later changes of a bundle don't reach it.", strings.Join(append(sum, always...), ", "), strings.Join(names, ", "))
+	return out, nil
 }

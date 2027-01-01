@@ -533,7 +533,7 @@ func (q *Queries) RewrapWithheldValueSwap(ctx context.Context, arg RewrapWithhel
 }
 
 const rewrapWithheldValues = `-- name: RewrapWithheldValues :many
-SELECT workspace_id, id, session_id, call_id, path, reason, value_enc, value_wdek, value_kref, created_at, expires_at, released_at, connection_id, subscription_id, event_id, shredded_at, way FROM withheld_items
+SELECT workspace_id, id, session_id, call_id, path, reason, value_enc, value_wdek, value_kref, created_at, expires_at, released_at, connection_id, subscription_id, event_id, shredded_at, way, origin FROM withheld_items
 WHERE workspace_id = $1 AND shredded_at IS NULL AND length(value_wdek) > 0 AND value_kref <> $2
   AND id > $3
 ORDER BY id LIMIT $4
@@ -571,6 +571,7 @@ func (q *Queries) RewrapWithheldValues(ctx context.Context, workspaceID string, 
 			&i.EventID,
 			&i.ShreddedAt,
 			&i.Way,
+			&i.Origin,
 		); err != nil {
 			return nil, err
 		}

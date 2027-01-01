@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"viakelso.com/kelso/api/problem"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/fakes"
 	"viakelso.com/kelso/gateway/internal/httpapi"
@@ -80,7 +81,8 @@ func (w *world) rest(apr core.ApprovalService) *httpapi.Server {
 	w.t.Helper()
 	srv, err := httpapi.New(httpapi.Config{Workspace: w.wsp, PublicOrigin: origin, Approvals: apr, Results: w.results, Pipeline: w.p,
 		Audit: w.audit, AuditMembers: &fakes.Membership{}, Catalog: &fakes.Catalog{}, Policy: &fakes.PolicyEngine{}, Clock: w.clock,
-		Tokens: &fakes.TokenService{}, TokenAdmin: &fakes.TokenAdmin{}, Authenticator: struct{ core.Authenticator }{},
+		Consents: consents.New(w.st.WithWorkspace),
+		Tokens:   &fakes.TokenService{}, TokenAdmin: &fakes.TokenAdmin{}, Authenticator: struct{ core.Authenticator }{},
 		Passkeys: struct{ core.PasskeyService }{}, AS: struct{ core.AuthorizationServer }{}, PolicyStore: struct{ core.PolicyStore }{}})
 	if err != nil {
 		w.t.Fatal(err)

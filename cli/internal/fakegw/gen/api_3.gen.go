@@ -1434,6 +1434,15 @@ type WatchKind struct {
 	Subject *WatchKindSubject `json:"subject,omitempty"`
 }
 
+// Withheld Content that kelso has and doesn't hand out. It isn't deleted, and comes back once the consent is given again.
+type Withheld struct {
+	// Detail What is the matter, and who can change it. Never content.
+	Detail string `json:"detail"`
+
+	// Reason Why, as the `reason` of `use_not_permitted`. Absent when this gateway doesn't know the broker's reason.
+	Reason *string `json:"reason,omitempty"`
+}
+
 // WorkspaceSettingsUpdate The settings to change; absent ones stay.
 type WorkspaceSettingsUpdate struct {
 	// Limits The limits to change (WorkspaceSettings.limits); absent ones stay, 0 puts one back to its default.
@@ -1549,6 +1558,15 @@ type DeleteManagedWorkspaceParams struct {
 
 // DeleteManagedWorkspaceParamsGrace defines parameters for DeleteManagedWorkspace.
 type DeleteManagedWorkspaceParamsGrace string
+
+// DeleteAccessBundleParams defines parameters for DeleteAccessBundle.
+type DeleteAccessBundleParams struct {
+	// Followers The ids in `followers` of the bundle as the person was shown it. Without it, nobody.
+	Followers *[]string `form:"followers,omitempty" json:"followers,omitempty"`
+
+	// OnlyThis Those of them that were shown with `only_this`.
+	OnlyThis *[]string `form:"only_this,omitempty" json:"only_this,omitempty"`
+}
 
 // CheckAppReturnParams defines parameters for CheckAppReturn.
 type CheckAppReturnParams struct {
@@ -4695,6 +4713,7 @@ func (response ListAccessBundles200JSONResponse) VisitListAccessBundlesResponse(
 
 type DeleteAccessBundleRequestObject struct {
 	Bundle BundlePath `json:"bundle"`
+	Params DeleteAccessBundleParams
 }
 
 func (response DeleteAccessBundledefaultApplicationProblemPlusJSONResponse) VisitDeleteAccessBundleResponse(w http.ResponseWriter) error {

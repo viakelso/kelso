@@ -48,6 +48,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/accessuse"
 	"viakelso.com/kelso/gateway/internal/audit"
 	"viakelso.com/kelso/gateway/internal/catalog"
+	"viakelso.com/kelso/gateway/internal/consents"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/pkg/aead"
@@ -189,6 +190,15 @@ func New(cfg Config) (*Runtime, error) {
 		cfg.Timeout = DefaultTimeout
 	}
 	cfg.Signer = usingSigner{of: cfg.Signer}
+	cfg.Router = slotRouter{cfg.Router}
+	if cfg.Uploads != nil {
+		u := *cfg.Uploads
+		u.Router, cfg.Uploads = slotUploads{u.Router}, &u
+	}
+	if cfg.Files != nil {
+		f := *cfg.Files
+		f.Streams, cfg.Files = slotStreams{f.Streams}, &f
+	}
 	return &Runtime{cfg: cfg, limits: newLimiter(cfg.ReadRate)}, nil
 }
 
@@ -236,6 +246,20 @@ func (r *Runtime) entry(ctx context.Context, wsp core.WorkspaceID, def core.OpDe
 	return conn, e, nil
 }
 
+// toolSlots are the credential slots that op's tool can use (core.Descriptor.Slots).
+func toolSlots(m *manifest.Manifest, op manifest.Op) []string {
+	for _, rt := range op.Routes {
+		if rt.Tool == nil {
+			continue
+		}
+		id, _ := manifest.SplitTool(rt.Tool.Name)
+		if srv, ok := m.MCPServer(id); ok {
+			return m.SlotsOf(srv)
+		}
+	}
+	return nil
+}
+
 // Describe implements core.OpRuntime: it validates input, renders the summary and the canonical targets (with the
 // op's rule fields) and builds the descriptor. Nothing of the call's own is sent; a canonicaliser's lookups are
 // declared reads (purpose lookup), and a failed one refuses the call with target_unresolved.
@@ -269,6 +293,9 @@ func (r *Runtime) Describe(ctx context.Context, p core.Principal, def core.OpDef
 		Workspace: p.Workspace, Connection: def.Connection, Tier: core.TierOp, Action: core.ActionCall, Op: &opRef,
 		Args: d.Args, Targets: d.Targets, Principal: p,
 		Session: core.SessionRef{ID: p.Session, Taint: core.TaintNone}, Now: dc.now,
+	}
+	if byTool {
+		desc.Slots = toolSlots(e.Manifest, e.Op)
 	}
 	if desc.Args == nil {
 		desc.Args = map[string]any{}
@@ -1144,7 +1171,7 @@ func refusal(code string) error {
 		return &kelso.Error{Code: problem.BrokerRefused, Refusal: code, Detail: "the connection now goes to a server its " +
 			"credential wasn't entered for: an admin enters it again (kelso connections credential)"}
 	case grant.RefusalUseNotPermitted:
-		return notPermitted("")
+		return consents.Refusal("")
 	case grant.RefusalProviderRule: // refusalOf names the rule where the broker does
 		return &kelso.Error{Code: problem.ProviderRule, Refusal: code,
 			Detail: nothingWasSent + "the service's own terms don't let AI agents in this way; this is the service's rule, not a setting of kelso"}
@@ -1181,7 +1208,7 @@ func refusalOf(r *brokerv1.ExecResult) error {
 		}
 	}
 	if r.GetRefusal() == grant.RefusalUseNotPermitted {
-		return notPermitted(appuse.Reason(r.GetRefusalDetail()))
+		return consents.Refusal(appuse.Reason(r.GetRefusalDetail()))
 	}
 	return refusal(r.GetRefusal())
 }
@@ -1203,32 +1230,6 @@ func (r *Runtime) hostsApp(ctx context.Context, wsp core.WorkspaceID, con core.C
 
 func (c *runCtx) hostsApp(err error) error {
 	return c.rt.hostsApp(c, c.call.Descriptor.Workspace, c.conn.Ref.ID, err)
-}
-
-// whoChanges says for each reason who can change it (40 Where it is decided). No sentence names another product or its app.
-var whoChanges = map[appuse.Reason]string{
-	appuse.NotAuthorizedForConsumer: "nobody agreed to this use of the connection's account, or they withdrew it; " +
-		"whoever may reconnect the account can agree again by signing in, or by entering its token again, or connect the account " +
-		"separately for this use; if neither helps, whoever runs kelso has to look at it",
-	appuse.ScopesNotAgreed: "the service gave this connection more rights than were agreed to for this use, as it does after an earlier " +
-		"sign-in, and this needs them or doesn't say what it needs; signing in again doesn't change that, but operations " +
-		"within what was agreed to work",
-	appuse.SharedAppOutsideProduct: "the app behind this connection is shared, and this use of it isn't permitted; whoever runs kelso can permit it",
-	appuse.AppOfAnotherProduct: "the app behind this connection belongs to another product; whoever runs kelso may permit it, " +
-		"or the account is connected through another app",
-	appuse.AppNotVerified:   "the app that this connection was signed in with isn't known; whoever may reconnect the account signs in again",
-	appuse.OwnAppNotStated:  "an owner has to state that the app behind this connection is their own",
-	appuse.AppNotAuthorized: "this isn't enabled for the app behind this connection; whoever runs kelso can enable it",
-}
-
-// notPermitted is the broker's refusal to use a connection's credential. A reason that this gateway doesn't know isn't passed
-// on: it is the broker's text.
-func notPermitted(why appuse.Reason) error {
-	d, ok := whoChanges[why]
-	if !ok {
-		d, why = "the broker doesn't permit this use of the connection's account", ""
-	}
-	return &kelso.Error{Code: problem.UseNotPermitted, Refusal: grant.RefusalUseNotPermitted, Reason: string(why), Detail: d}
 }
 
 func (c *runCtx) sign(slot string, rh []byte) ([]byte, []byte, error) {

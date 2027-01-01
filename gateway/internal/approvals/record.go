@@ -57,6 +57,11 @@ type recordContext struct {
 	ReadEnded bool `json:"read_ended,omitempty"`
 	// ReadAccount is the connection's core.ConnectionRef.AccountKey when a long read was held.
 	ReadAccount string `json:"read_account,omitempty"`
+	// Origin is what the preview's content came by (HoldRequest.Origin).
+	Origin *core.Origin `json:"origin,omitempty"`
+	// Use is what the call will use. It is nil for an op of kelso's own, and for an approval from before it was kept: what the
+	// call of that one needs isn't known, and only the broker decides it.
+	Use *core.SlotUse `json:"use,omitempty"`
 }
 
 // record is a decoded approvals row.
@@ -108,6 +113,7 @@ func unmarshalJSON(b []byte, v any) error {
 // logged is f, the members of an entry about r, with the access of the request.
 func (r record) logged(f map[string]any) map[string]any {
 	audit.AddAccess(f, r.ctx.Access)
+	audit.AddOrigin(f, r.origin())
 	return f
 }
 
@@ -115,6 +121,22 @@ func (r record) id() core.ApprovalID           { return core.ApprovalID(r.row.ID
 func (r record) workspace() core.WorkspaceID   { return core.WorkspaceID(r.row.WorkspaceID) }
 func (r record) status() core.ApprovalStatus   { return core.ApprovalStatus(r.row.Status) }
 func (r record) connection() core.ConnectionID { return core.ConnectionID(deref(r.row.ConnectionID)) }
+
+// origin is what the approval's content came by. One from before that was kept says by its connection and its requester.
+func (r record) origin() core.Origin {
+	switch {
+	case r.ctx.Origin != nil:
+		return *r.ctx.Origin
+	case r.connection() == "": // a change held for the workspace
+		return core.OfNoService()
+	}
+	return core.CameBy(r.connection(), r.consumer())
+}
+
+// consumer is the requester's Principal.Consumer. What only the keeper's principal has isn't held.
+func (r record) consumer() string {
+	return core.Principal{App: string(r.ctx.App), WebSession: r.ctx.WebSession, Family: core.FamilyID(r.row.FamilyID)}.Consumer()
+}
 
 func (r record) target() string { return core.ApprovalTarget(r.workspace(), r.connection()) }
 
@@ -265,5 +287,6 @@ func (r record) view(decisions []store.ApprovalDecision, withPreview bool) core.
 	a.Categories, a.DecidedAs = slices.Clone(r.ctx.Categories), slices.Clone(r.ctx.DecidedAs)
 	a.Group = r.group()
 	a.Group.ConnectionLabel = a.ConnectionLabel
+	a.Origin = r.origin()
 	return a
 }

@@ -416,7 +416,7 @@ func (cl *Client) session(ctx context.Context) (bool, error) {
 			}
 		case <-health.C:
 			// A renewal changes a slot's expiry without a change from anyone: the next report carries it.
-			if d := credentialsDigest(cl.c.State.CredentialStates()); d != s.credsSent() {
+			if d := credentialsDigest(cl.c.State.CredentialStates(), cl.c.State.ConsentReport(ctx)); d != s.credsSent() {
 				s.report()
 			}
 			s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Health{Health: &brokerv1.Health{
@@ -461,7 +461,7 @@ type session struct {
 	wg        sync.WaitGroup
 	files     streams                // streamed executions and their credit (stream.go)
 	mcpBody   atomic.Bool            // the gateway's Welcome.mcp_result_body: MCP answers may follow in ExecBody frames
-	creds     [32]byte               // digest of the credential slot states the last report carried
+	creds     [32]byte               // credentialsDigest of the last report
 	uploads   map[string]*uploadBody // upload steps whose body is arriving (upload.go)
 }
 
@@ -737,7 +737,7 @@ func (s *session) report() {
 		s.cl.c.State.Requeue(rep.GetChanges())
 		return
 	}
-	d := credentialsDigest(rep.GetCredentials())
+	d := credentialsDigest(rep.GetCredentials(), rep.GetConsents())
 	s.mu.Lock()
 	s.creds = d
 	s.mu.Unlock()
@@ -749,13 +749,20 @@ func (s *session) credsSent() [32]byte {
 	return s.creds
 }
 
-// credentialsDigest identifies a list of credential slot states (deterministic encoding).
-func credentialsDigest(cs []*brokerv1.CredentialSlotState) [32]byte {
+// credentialsDigest identifies what a report says of the credentials and their consents, without the number of the report
+// (deterministic encoding).
+func credentialsDigest(cs []*brokerv1.CredentialSlotState, consents *brokerv1.ConsentReport) [32]byte {
 	h := sha256.New()
-	for _, c := range cs {
-		b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(c)
+	add := func(m proto.Message) {
+		b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(m)
 		_ = binary.Write(h, binary.BigEndian, uint32(len(b))) //nolint:gosec // G115: a small message
 		h.Write(b)
+	}
+	for _, c := range cs {
+		add(c)
+	}
+	if consents != nil {
+		add(&brokerv1.ConsentReport{Slots: consents.GetSlots()})
 	}
 	var out [32]byte
 	h.Sum(out[:0])

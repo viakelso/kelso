@@ -205,6 +205,7 @@ function Reach({ d }: { d: Item }) {
       </>
     );
   if (!d.connections) return "all you can use, also ones added later";
+  if (!d.connections.length && d.follows?.length) return "none now: nothing it can use is in the bundles it follows";
   if (!d.connections.length)
     return (
       <>
@@ -261,6 +262,12 @@ function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () 
           <dt className="text-muted-foreground">Connections</dt>
           <dd>
             <Reach d={d} />
+            {d.follows?.length ? (
+              <span className="text-muted-foreground">
+                {" "}
+                (follows <PlainText escaped={d.follows.map((b) => b.name).join(", ")} max={200} />: what you add there reaches it)
+              </span>
+            ) : null}
             {d.bundles?.length ? (
               <span className="text-muted-foreground">
                 {" "}

@@ -605,16 +605,18 @@ For a login that follows bundles:
   itself all that is added isn't named, and alone is no reason to ask. Putting back is adding. A login that began to follow meanwhile
   has the person asked again. A connection that is disabled and enabled was never out; one that is removed and connected again is a new one.
 - A connection named beside the bundle, for a limit on it say, is the login's own: it stays when the bundle loses it.
-- One login can lose a connection that its bundle holds. It stays away from that login, whatever is done with the bundle. The
-  gateway keeps to that already; the route by which a person does it comes with the one that changes a login's limits.
+- One login can lose a connection that its bundle holds. It stays away from that login, whatever is done with the bundle. Its
+  person takes it away where they [change the agent's limits](#limits-on-one-connection).
 - An [agent of the workspace](#agents-of-the-workspace) has no person, so it follows no bundle: it can't ask for one, and a login that followed one
   while the agent was a person's has at most the connections in its own list left.
 - With nothing left it reaches nothing and goes on, since something may be put back: its principal then carries a list that allows
   no connection, never an empty one.
 - A login never reaches more than the one it was made from. One of an agent's own, which outlives the login that made it, can't
   follow bundles when that login is itself limited to some connections.
-- Deleting a bundle takes its connections from the logins that follow it. `followers` of a bundle says who they are, and
-  `only_this` which of them then reach nothing.
+- What another followed bundle or the login's own list also holds, the login keeps when this bundle loses it or is deleted.
+- Deleting a bundle takes from the logins that follow it what they have from it alone. `followers` of a bundle says who they
+  are, `loses` what each loses, and `only_this` which of them then reach nothing. `DELETE` names the followers that the person was
+  shown, and is refused (`conflict`) when another one follows by then, or one would now reach nothing and wasn't shown so.
 - Each change of a bundle that logins follow is an audit entry with what was added and removed and who follows it
   (`bundle.changed`, `bundle.deleted`).
 - The lists are read in one place, with the chain of the login, so that no reader can see one without the other.

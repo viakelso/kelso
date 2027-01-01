@@ -387,7 +387,7 @@ func (s *side) asking() (hold func(g *gateway, n int)) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := g.approve.Hold(t.Context(), core.HoldRequest{Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
+		if _, err := g.approve.Hold(t.Context(), core.HoldRequest{Origin: core.CameBy(core.ConnectionID(con), p.Consumer()), Call: core.CallID(ids.New(ids.PrefixCall)), DH: [32]byte(dh),
 			Descriptor: core.Descriptor{Workspace: wsp, Tier: core.TierOp, Action: core.ActionCall, Principal: p, Now: time.Now(),
 				Connection: core.ConnectionRef{ID: core.ConnectionID(con), Label: "github", Connector: "github", Scope: "shared"},
 				Op:         &core.OpRef{ID: "github.issue.comment.create", Version: 1, Kind: "write", Risk: 3}},

@@ -9,7 +9,7 @@ export { FileCard, fileSize } from "./components/file-card";
 export { Field, Input, Label, Select, Textarea } from "./components/form";
 export { SegmentedControl, type SegmentOption, Switch } from "./components/segmented";
 export { cn } from "./lib";
-export { ApprovalPreview, inconsistencies, StatementFields } from "./security/approval-view";
+export { ApprovalPreview, inconsistencies, StatementFields, WithheldNote } from "./security/approval-view";
 export { IdleWarning, secondsLeft, warnSeconds } from "./security/idle";
 export { JsonDiff, jsonDiff, type DiffEntry } from "./security/json-diff";
 export { escapedOf, mixedScripts, mixedWords, PlainText, segments, truncate, type Segment } from "./security/plain-text";
