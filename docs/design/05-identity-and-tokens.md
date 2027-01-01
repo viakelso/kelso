@@ -413,7 +413,8 @@ one:
 - It has no app, and an app that manages a workspace vouches only for the people in it: there is no such agent in a managed
   workspace.
 - No identity provider is asked about it, and it goes on when the person who made it leaves. `responsible` names the person to
-  ask about it, at first who made it; it gives that person no right.
+  ask about it, at first who made it or accepted it. Owners and admins can name another active member; it gives that person no right,
+  so it takes no confirmation.
 - Policy rules can name it with `principal.of`, and rules about roles treat it with care
   ([07](07-policy-model.md#no-role)).
 
@@ -445,6 +446,44 @@ while the connections that it names are held as they are.
 
 A person's [access bundle](#access-bundles) can't be followed by such an agent, and [the limits of a
 login](#limits-on-one-connection) aren't changed for it: its choice is what limits it.
+
+<a id="handing-an-agent-over"></a>**Handing an agent over.** An agent of a person can become one of the workspace, so that it goes on
+when they leave. It takes two: its person offers it, and an owner or admin accepts. No role and no setting stands in for the person, also
+not when they are removed: what an agent keeps on its machine, and what it was let do, was theirs. An owner or admin who hands over an
+agent of their own does both in one step.
+
+1. **The offer** (`POST /v1/agents/{agent}/offer`, `kelso agent offer`, or the Devices page) is a
+   [confirmation](#confirmations). It names the shared connections that the agent is to keep, chosen as for a new one; the person has to be
+   able to use each of them. It can be offered when the person or a CLI of theirs made it and it has a login of its own; one that an app or
+   another agent registered can't. Until it is accepted nothing changes: the agent is the person's, and they can take the offer back.
+   It is open for 7 days and ends with the membership and when the person is disabled. Another offer takes its place, under another id. kelso tells
+   nobody about an offer; the Team page and `kelso team agent offers` list it.
+2. **Accepting** (`POST /v1/admin/agent-offers/{agent}/accept`, `kelso team agent accept`, or the Team page) is a confirmation too, with the
+   agent, who offers it, its connections and its rights. It answers the offer that was read, by its id. It can give the agent another name,
+   and has to when the workspace has one with this name. The offer, the person's membership and what the confirmation said are read again in the
+   transaction that stores it. Declining needs no confirmation and leaves the agent as it was.
+3. **At that moment** everything that the agent's key began ends, as with a [new key](#resetting-an-agents-credentials), because its person may
+   have a copy of the key: its logins, its helpers, what it is doing and what waits for an approval. Whoever accepts gets a code for the
+   agent's machine, good for 10 minutes; another one is a new key for an agent of the workspace.
+
+| What | With the workspace from then on | Ends, or stays with the person |
+|---|---|---|
+| the agent | its id, and the audit log's entries about it | its person's [access bundles](#access-bundles) don't reach it any more |
+| its access | its age, its last use and its chosen end; its scopes, as far as an agent of the workspace may have them; its limits on actions, ops, addresses and session time | its selection of connections: the offer's choice takes its place |
+| what it has read | the marks of its sessions ([10](10-content-pipeline.md#taint)): the hand-over is no way to lose one | – |
+| its watches and subscriptions | those on shared connections. Each waits until an owner or admin lets it go on, and what was queued for it is dropped | watches on personal connections, and those of its helpers, end |
+| connections | the shared ones in the offer | personal ones, always |
+| files, drafts and the records of its calls | – | they stay the person's: the agent can't read a file, a result or an approval from before |
+| what it keeps on its machine | goes with it, also what it read from personal connections. The offer says so before the confirmation | – |
+
+Each login that followed the former person's bundles instead owns the offer's connection choice after the hand-over. Its action caps
+remain on those entries, intersected with the offer's caps, so a helper lent access without naming connections inherits both the choice
+and its limits. An offer of every shared connection cannot be accepted while a login has per-connection action caps: named shared
+connections are needed to retain those caps. Its scopes are bounded by the person's roles at acceptance as well as by what a workspace
+agent may hold; moving cannot restore a scope they already lost.
+
+The audit log has `agent.offered`, `agent.offer_closed` with how it ended, and `agent.handed_over` with both owners, both names, the
+connections and the scopes.
 
 **Its access ends like any other** ([The clock](#the-clock)): by lack of use, unless an end is chosen or it is kept until somebody
 ends it, and at every maximum. The notices of an end that is near and of one that has come go to each owner and admin, marked

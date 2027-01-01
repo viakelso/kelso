@@ -1,5 +1,6 @@
 # The scopes each operation that needs a principal takes (one of them; -: the handler checks).
 # KELSO_UPDATE_GOLDEN=1 go test -run TestScopeTableGolden ./internal/httpapi rewrites it.
+AcceptAgentOffer admin:users
 AckSubscription events:read
 ActivatePolicyVersion admin:policy
 AddMyAppConnection -
@@ -51,6 +52,7 @@ DecideApprovalBatch approvals:decide
 DecideApprovalByClient approvals:decide
 DecideAuthorization -
 DecideDeviceAuthorization -
+DeclineAgentOffer admin:users
 DeleteAccessBundle -
 DeleteAgent -
 DeleteIdentityProvider admin:users
@@ -129,6 +131,7 @@ KeepAccessUntilEnded -
 KeepAccessWhileUsed -
 LeaveWorkspace -
 ListAccessBundles -
+ListAgentOffers admin:users
 ListAgents -
 ListApprovals -
 ListApps admin:apps
@@ -164,6 +167,7 @@ MoveBroker admin:brokers
 NarrowBrokerSettings admin:brokers
 NarrowChangeSet -
 NarrowConnectionCeiling admin:connections admin:personal_connections
+OfferAgent -
 OpenBrowserSession ops:write
 OpenConnectionConfirmationHandOff -
 OpenHeldMail admin:connections admin:personal_connections
@@ -215,6 +219,7 @@ RevokeUserRole admin:users
 SeeEndedAccess -
 SetRecoveryKey admin:users
 SetWorkspaceAgentConnections admin:users
+SetWorkspaceAgentResponsible admin:users
 SignOut -
 StageNotificationDestination -
 StartRemoteSignIn -
@@ -236,5 +241,6 @@ UpdateUser admin:users
 UpdateWatch events:watch
 UpdateWorkspaceSettings admin:connections
 WaitApproval approvals:wait ops:read ops:write
+WithdrawAgentOffer -
 WithdrawBrowserHost admin:brokers admin:personal_connections
 WithdrawDeviceWithoutAgent -

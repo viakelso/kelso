@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"viakelso.com/kelso/cli/internal/argv"
 	"viakelso.com/kelso/cli/internal/clierr"
@@ -151,6 +152,18 @@ func (inv *invocation) warnShared(ctx context.Context, s *session, user string) 
 }
 
 func (inv *invocation) noteShared(l *api.MemberLeaving) {
+	ends := []string{}
+	for _, a := range l.Agents {
+		ends = append(ends, output.Clean(a.Name))
+		if a.Offered != nil && *a.Offered {
+			inv.note("Their agent %s is offered to the workspace, and the offer ends with this. If it is to go on, accept it before: "+
+				"kelso team agent accept %s", output.Clean(a.Name), a.Id)
+		}
+	}
+	if len(ends) > 0 {
+		inv.note("Removing this member ends their agents (%s). One that others rely on goes on only if they hand it over before, with "+
+			"`kelso agent offer`; nobody else can.", strings.Join(ends, ", "))
+	}
 	for _, c := range l.SharedTheirs {
 		account := ""
 		if c.AccountLabel != nil {

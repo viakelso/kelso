@@ -451,6 +451,11 @@ type DeviceAdmin interface {
 	// SetAgentLimits replaces them in all its own logins at once, if they are still of version. A change that gives any of them
 	// more needs a step-up (stepped); one that only takes away doesn't.
 	SetAgentLimits(ctx context.Context, p Principal, agent AgentID, version string, want LimitsOfAgent, stepped bool) (AgentLimits, error)
+	// OfferAgent offers an agent of the user to the workspace (05 Handing an agent over), in place of an earlier offer. The HTTP layer
+	// has verified the step-up: it is the user's consent, and nothing else stands in for it.
+	OfferAgent(ctx context.Context, p Principal, agent AgentID, req AgentOfferRequest) (AgentOffered, error)
+	// WithdrawAgentOffer takes an offer back that nobody has accepted yet, conflict without one.
+	WithdrawAgentOffer(ctx context.Context, p Principal, agent AgentID) error
 }
 
 // LimitsOfAgent is what a person lets an agent's own logins do.
@@ -561,6 +566,8 @@ type SignedInDevice struct {
 	// LimitsUnreadable: this gateway can't read the limits stored for one of its families, or for one that family was lent from,
 	// and refuses that family. Connections and May are about the others.
 	LimitsUnreadable bool
+	// Offer is the open offer of this agent to the workspace, nil without one.
+	Offer *AgentOffer
 	// AwaitsKey: the agent was reset, and nothing of it works before its machine has entered the code (BindAgentKey).
 	AwaitsKey bool
 }
@@ -578,7 +585,45 @@ type WorkspaceAgentAdmin interface {
 	ResetWorkspaceAgentKey(ctx context.Context, p Principal, agent AgentID) (AgentKeyCode, error)
 	// EndWorkspaceAgent needs no step-up: stopping an agent mustn't wait for a passkey.
 	EndWorkspaceAgent(ctx context.Context, p Principal, agent AgentID) error
+	// SetAgentResponsible names another person to ask about it, who gets no right by that.
+	SetAgentResponsible(ctx context.Context, p Principal, agent AgentID, user UserID) (WorkspaceAgent, error)
+
+	// ListAgentOffers lists the agents that their persons offer to the workspace (05 Handing an agent over).
+	ListAgentOffers(ctx context.Context, p Principal) ([]AgentOffer, error)
+	// AcceptAgentOffer makes the agent the workspace's and gives the code for its new key, as ResetAgentKey does.
+	AcceptAgentOffer(ctx context.Context, p Principal, agent AgentID, req AgentOfferAnswer) (AgentKeyCode, error)
+	DeclineAgentOffer(ctx context.Context, p Principal, agent AgentID, offer string) error
 }
+
+// AgentOffer is a person's offer of an agent of theirs to the workspace, while it is open. Given and Scopes are what the agent would
+// have: a connection that was removed and a right that no agent of the workspace has are left out.
+type AgentOffer struct {
+	ID                   string
+	Agent                AgentID
+	Name                 string
+	By                   UserID
+	EveryShared          bool
+	Given                []GivenConnection
+	Scopes               []string
+	CreatedAt, ExpiresAt time.Time
+}
+
+// AgentOfferRequest is what a person offers: the agent with these shared connections. With Accept somebody who may accept it too does
+// both in one step, and Name is as in AgentOfferAnswer.
+type AgentOfferRequest struct {
+	Choice ConnectionChoice
+	Accept bool
+	Name   string
+}
+
+// AgentOffered is the open offer, or the code for the agent's new key if it was accepted in the same step.
+type AgentOffered struct {
+	Offer *AgentOffer
+	Code  *AgentKeyCode
+}
+
+// AgentOfferAnswer names the offer that is accepted: one that took its place meanwhile isn't. Name, when set, is the agent's from then on.
+type AgentOfferAnswer struct{ Offer, Name string }
 
 // ConnectionChoice is what an agent of the workspace is given: the shared connections named (each by its id), or every shared one,
 // also those made later. Neither is a mistake of the caller, and never every one.

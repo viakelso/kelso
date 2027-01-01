@@ -68,6 +68,7 @@ const (
 	PrefixStage        Prefix = "stg_" // staged upload
 	PrefixNotifyDest   Prefix = "nds_" // staged notification destination (ADR-0054)
 	PrefixBundle       Prefix = "bdl_" // access bundle (05 Access bundles)
+	PrefixAgentOffer   Prefix = "aof_" // an agent offered to the workspace (05 Handing an agent over)
 	PrefixChangeSet    Prefix = "chs_" // change set (30 Agent-driven setup)
 	PrefixSetupMode    Prefix = "stm_" // setup mode (30 Agent-driven setup)
 

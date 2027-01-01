@@ -108,6 +108,7 @@ func TestRemoveRunsTheLeaveProcedure(t *testing.T) {
 	w, b := string(e.wsp), string(bob)
 	fam, agent, dev, pat := ids.New(ids.PrefixFamily), ids.New(ids.PrefixAgent), ids.New(ids.PrefixDevice), ids.New(ids.PrefixPAT)
 	e.exec(`INSERT INTO agents (workspace_id, id, parent_id, owner_user_id, name, jkt) VALUES ($1, $2, $3, $3, 'bot', 'jkt')`, w, agent, b)
+	e.offer(agent, bob)
 	e.exec(`INSERT INTO devices (workspace_id, id, user_id, name) VALUES ($1, $2, $3, 'laptop')`, w, dev, b)
 	e.exec(`INSERT INTO token_families (workspace_id, id, principal_id, root_principal_id, level)
 		VALUES ($1, $2, $3, $4, 'standard')`, w, fam, agent, b)
@@ -143,6 +144,7 @@ func TestRemoveRunsTheLeaveProcedure(t *testing.T) {
 	}
 	checks := map[string]string{
 		"family": `SELECT count(*) FROM token_families WHERE id = '` + fam + `' AND revoked_at IS NULL`,
+		"offer":  `SELECT count(*) FROM agent_offers`,
 		"agent":  `SELECT count(*) FROM agents WHERE id = '` + agent + `' AND status = 'active'`,
 		"device": `SELECT count(*) FROM devices WHERE id = '` + dev + `' AND status = 'active'`,
 		"bundle": `SELECT count(*) - 1 FROM access_bundles WHERE owner_user_id IN ('` + b + `', '` + string(admin) + `')`, // the admin's stays

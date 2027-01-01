@@ -45,6 +45,7 @@ type TeamState struct {
 
 	// Agents are the workspace's own; AgentsDid is what the CLI asked for and the gateway then did, with the bodies.
 	Agents    []gen.WorkspaceAgent
+	Offers    []gen.AgentOffer // what the persons of agents offer to the workspace
 	AgentsDid []string
 	LeavesOut []string // the ids of connections whose member list doesn't name a new agent
 	// AgentRules is the answer to which rules about roles hold for one.

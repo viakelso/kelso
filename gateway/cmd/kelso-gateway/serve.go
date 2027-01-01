@@ -1900,6 +1900,8 @@ type agentLogins interface {
 	AgentResetStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID) ([]string, error)
 	BundleStepUpDetails(ctx context.Context, p core.Principal, bundle string, w core.BundleWrite) ([]string, error)
 	AgentLimitsStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, version string, want core.LimitsOfAgent) ([]string, error)
+	AgentOfferStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentOfferRequest) ([]string, error)
+	AgentAcceptStepUpDetails(ctx context.Context, p core.Principal, agent core.AgentID, req core.AgentOfferAnswer) ([]string, error)
 	WorkspaceAgentStepUpDetails(ctx context.Context, p core.Principal, act core.WorkspaceAgentAct, agent core.AgentID, req core.WorkspaceAgentRequest) ([]string, error)
 }
 
@@ -1970,6 +1972,18 @@ func policyStepUpDetails(ps *policy.Store, sets *changeset.Service, reg *apps.Re
 			return logins.AgentLimitsStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), version, want)
 		case "POST /v1/agents/{agent}/reset":
 			return logins.AgentResetStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]))
+		case "POST /v1/agents/{agent}/offer":
+			or, err := httpapi.AgentOfferRequestOf(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return logins.AgentOfferStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), or)
+		case "POST /v1/admin/agent-offers/{agent}/accept":
+			oa, err := httpapi.AgentOfferAnswerOf(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			return logins.AgentAcceptStepUpDetails(ctx, p, core.AgentID(req.Params["agent"]), oa)
 		case "PUT /v1/me/access-bundles/{bundle}":
 			// What is added to a bundle that logins follow, and whom it reaches.
 			w, err := httpapi.BundleUpdateOf(req.Body)

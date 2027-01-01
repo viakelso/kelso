@@ -1196,6 +1196,17 @@ func NewPreviewAgentRulesRequestWithBody(server string, contentType string, body
 	return req, nil
 }
 
+// NewSetWorkspaceAgentResponsibleRequest calls the generic SetWorkspaceAgentResponsible builder with application/json body
+func NewSetWorkspaceAgentResponsibleRequest(server string, agent string, body SetWorkspaceAgentResponsibleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetWorkspaceAgentResponsibleRequestWithBody(server, agent, "application/json", bodyReader)
+}
+
 // NewRegisterAppRequestWithBody constructs an http.Request for the RegisterApp method, with any body, and a specified content type
 func NewRegisterAppRequestWithBody(server string, params *RegisterAppParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
@@ -2722,6 +2733,16 @@ func (r GetReadinessResponse) GetJSON200() *Health {
 	return r.JSON200
 }
 
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAgentOffersResponse) GetJSON200() *AgentOfferList {
+	return r.JSON200
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AcceptAgentOfferResponse) GetJSON201() *AgentKeyCode {
+	return r.JSON201
+}
+
 // Status returns HTTPResponse.Status
 func (r CreateWorkspaceAgentResponse) Status() string {
 	if r.HTTPResponse != nil {
@@ -2752,6 +2773,15 @@ func (r EndWorkspaceAgentResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+type SetWorkspaceAgentResponsibleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *WorkspaceAgent
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -4317,6 +4347,32 @@ func (c *ClientWithResponses) OauthRevokeWithFormdataBodyWithResponse(ctx contex
 	return ParseOauthRevokeResponse(rsp)
 }
 
+// DeclineAgentOfferWithBodyWithResponse Decline an offered agent. It stays its person's, as it was. Needs admin:connections too.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agent-offers/{agent}/decline (the `DeclineAgentOffer` operationId).
+func (c *ClientWithResponses) DeclineAgentOfferWithBodyWithResponse(ctx context.Context, agent string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DeclineAgentOfferResponse, error) {
+	rsp, err := c.DeclineAgentOfferWithBody(ctx, agent, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeclineAgentOfferResponse(rsp)
+}
+
+// DeclineAgentOfferWithResponse Decline an offered agent. It stays its person's, as it was. Needs admin:connections too.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agent-offers/{agent}/decline (the `DeclineAgentOffer` operationId).
+func (c *ClientWithResponses) DeclineAgentOfferWithResponse(ctx context.Context, agent string, body DeclineAgentOfferJSONRequestBody, reqEditors ...RequestEditorFn) (*DeclineAgentOfferResponse, error) {
+	rsp, err := c.DeclineAgentOffer(ctx, agent, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeclineAgentOfferResponse(rsp)
+}
+
 // EndWorkspaceAgentWithResponse End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -4675,6 +4731,61 @@ func (c *ClientWithResponses) BindAgentKeyWithResponse(ctx context.Context, agen
 		return nil, err
 	}
 	return ParseBindAgentKeyResponse(rsp)
+}
+
+// WithdrawAgentOfferWithResponse Take back an offer that nobody has accepted yet. 409 when there is none.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/agents/{agent}/offer (the `WithdrawAgentOffer` operationId).
+func (c *ClientWithResponses) WithdrawAgentOfferWithResponse(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*WithdrawAgentOfferResponse, error) {
+	rsp, err := c.WithdrawAgentOffer(ctx, agent, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseWithdrawAgentOfferResponse(rsp)
+}
+
+// OfferAgentWithBodyWithResponse Offer one of the user's agents to the workspace, with the shared connections it is to keep (step-up).
+//
+// Only the person whose agent it is can do it, on the web or after kelso login --admin; no setting, role or rule stands in
+// for it (docs/design/05-identity-and-tokens.md, Handing an agent over). Nothing of the agent changes before an owner or
+// admin accepts. The offer is open for 7 days, takes the place of an earlier one, and ends when its person leaves, is
+// removed or is disabled. It names shared connections that the person can use, each by its id, or every shared one; a
+// personal one is refused. Somebody who may accept it too does both at once with `accept`, and the answer then has the
+// code for the agent's new key. 409 for an agent that an app or another agent registered, for one without a login of its
+// own, and in a workspace that an app manages.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/offer (the `OfferAgent` operationId).
+func (c *ClientWithResponses) OfferAgentWithBodyWithResponse(ctx context.Context, agent string, params *OfferAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*OfferAgentResponse, error) {
+	rsp, err := c.OfferAgentWithBody(ctx, agent, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOfferAgentResponse(rsp)
+}
+
+// OfferAgentWithResponse Offer one of the user's agents to the workspace, with the shared connections it is to keep (step-up).
+//
+// Only the person whose agent it is can do it, on the web or after kelso login --admin; no setting, role or rule stands in
+// for it (docs/design/05-identity-and-tokens.md, Handing an agent over). Nothing of the agent changes before an owner or
+// admin accepts. The offer is open for 7 days, takes the place of an earlier one, and ends when its person leaves, is
+// removed or is disabled. It names shared connections that the person can use, each by its id, or every shared one; a
+// personal one is refused. Somebody who may accept it too does both at once with `accept`, and the answer then has the
+// code for the agent's new key. 409 for an agent that an app or another agent registered, for one without a login of its
+// own, and in a workspace that an app manages.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents/{agent}/offer (the `OfferAgent` operationId).
+func (c *ClientWithResponses) OfferAgentWithResponse(ctx context.Context, agent string, params *OfferAgentParams, body OfferAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*OfferAgentResponse, error) {
+	rsp, err := c.OfferAgent(ctx, agent, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOfferAgentResponse(rsp)
 }
 
 // ResetAgentKeyWithResponse Take an agent's key away and give out a code for a new one (step-up).
@@ -5138,6 +5249,35 @@ func (c *ClientWithResponses) ListWatchesWithResponse(ctx context.Context, param
 		return nil, err
 	}
 	return ParseListWatchesResponse(rsp)
+}
+
+// ParseDeclineAgentOfferResponse parses an HTTP response from a DeclineAgentOfferWithResponse call
+func ParseDeclineAgentOfferResponse(rsp *http.Response) (*DeclineAgentOfferResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeclineAgentOfferResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseEndWorkspaceAgentResponse parses an HTTP response from a EndWorkspaceAgentWithResponse call
@@ -5647,6 +5787,68 @@ func ParseBindAgentKeyResponse(rsp *http.Response) (*BindAgentKeyResponse, error
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseWithdrawAgentOfferResponse parses an HTTP response from a WithdrawAgentOfferWithResponse call
+func ParseWithdrawAgentOfferResponse(rsp *http.Response) (*WithdrawAgentOfferResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &WithdrawAgentOfferResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseOfferAgentResponse parses an HTTP response from a OfferAgentWithResponse call
+func ParseOfferAgentResponse(rsp *http.Response) (*OfferAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &OfferAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentOffered
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem

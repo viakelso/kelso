@@ -181,6 +181,10 @@ is written, and `kelso team agent add` and `kelso team agent connections` before
 by what the rule names of the caller; whether the rule meets a certain call depends on the rest of it. An answer of `policy
 explain`, and the reason of a refused call, says when a rule holds only because such an agent has no role.
 
+An agent that is [handed over](05-identity-and-tokens.md#handing-an-agent-over) changes sides with its first call after that: rules that
+named its person, by id or by role, don't name it any more, and those with `of: workspace` do. The rules about roles are named before it is
+accepted, and a rule that names the agent's own id stays.
+
 To leave these agents out of a rule about roles, add `of: person` to it. To write one for them alone, use `of: workspace`. A data rule
 takes `of` too.
 

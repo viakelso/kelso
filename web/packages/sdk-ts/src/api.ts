@@ -55,6 +55,12 @@ export const routes = {
   getAgentLimits: ["GET", "/v1/agents/{agent}/limits"],
   putAgentLimits: ["PUT", "/v1/agents/{agent}/limits"],
   deleteAgent: ["DELETE", "/v1/agents/{agent}"],
+  offerAgent: ["POST", "/v1/agents/{agent}/offer"],
+  withdrawAgentOffer: ["DELETE", "/v1/agents/{agent}/offer"],
+  listAgentOffers: ["GET", "/v1/admin/agent-offers"],
+  acceptAgentOffer: ["POST", "/v1/admin/agent-offers/{agent}/accept"],
+  declineAgentOffer: ["POST", "/v1/admin/agent-offers/{agent}/decline"],
+  setWorkspaceAgentResponsible: ["PUT", "/v1/admin/agents/{agent}/responsible"],
   listWorkspaceAgents: ["GET", "/v1/admin/agents"],
   createWorkspaceAgent: ["POST", "/v1/admin/agents"],
   previewAgentRules: ["POST", "/v1/admin/agents/rules"],
@@ -376,6 +382,16 @@ export class Api {
   putAgentLimits = (agent: string, l: Schemas["AgentLimits"], ifMatch: string, stepUp?: StepUpSigner) =>
     this.op<Schemas["AgentLimitsView"]>("putAgentLimits", { params: { agent }, body: j(l), ifMatch, ...(stepUp ? { stepUp } : {}) });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
+  /** offerAgent offers an agent of the user to the workspace, or with `accept` hands it over in one step (step-up): the answer has the
+   * offer or the code for its new key. */
+  offerAgent = (agent: string, b: Schemas["AgentOfferCreate"], stepUp: StepUpSigner) => this.data<Schemas["AgentOffered"]>("offerAgent", { params: { agent }, body: j(b), stepUp });
+  withdrawAgentOffer = (agent: string) => this.data<undefined>("withdrawAgentOffer", { params: { agent } });
+  /** listAgentOffers are the open offers, for an owner or admin. Accepting one is a step-up and gives the code for the agent's new key. */
+  listAgentOffers = () => this.data<Schemas["AgentOfferList"]>("listAgentOffers");
+  acceptAgentOffer = (agent: string, b: Schemas["AgentOfferAnswer"], stepUp: StepUpSigner) => this.data<Schemas["AgentKeyCode"]>("acceptAgentOffer", { params: { agent }, body: j(b), stepUp });
+  declineAgentOffer = (agent: string, b: Schemas["AgentOfferAnswer"]) => this.data<undefined>("declineAgentOffer", { params: { agent }, body: j(b) });
+  /** setWorkspaceAgentResponsible names whom to ask about an agent of the workspace; it gives them no right. */
+  setWorkspaceAgentResponsible = (agent: string, user: string) => this.data<Schemas["WorkspaceAgent"]>("setWorkspaceAgentResponsible", { params: { agent }, body: j({ user }) });
   /** listWorkspaceAgents are the agents that belong to the workspace, for an owner or admin. Each change of one is a step-up. */
   listWorkspaceAgents = () => this.data<Schemas["WorkspaceAgentList"]>("listWorkspaceAgents");
   createWorkspaceAgent = (b: Schemas["WorkspaceAgentCreate"], stepUp: StepUpSigner) => this.data<Schemas["AgentLogin"]>("createWorkspaceAgent", { body: j(b), stepUp });

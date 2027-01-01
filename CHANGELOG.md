@@ -388,6 +388,13 @@ This will be the first public release. **There is no upgrade path from an instal
   nothing used it, a new key brings it back. A connection's member list can name it (`agents`, `kelso connections members
   --agents`). **Update all gateways of an installation together** before you make one: an older gateway doesn't know such an
   agent.
+- A person can hand an agent of theirs over to the workspace, so that it goes on when they leave: on the Devices page or with
+  `kelso agent offer` they choose the shared connections it keeps, and an owner or admin accepts on the Team page or with `kelso
+  team agent accept`. Nobody can do it in the person's place. The agent's old key and logins end at that moment, and a code gives its
+  machine a new key. Its personal connections, files and drafts stay with the person; what it keeps on its machine goes with it.
+  Without that, an agent still ends with its person, and the removal now says so with the agents' names. In the API: `offer` under
+  `/v1/agents/{agent}`, `/v1/admin/agent-offers`, and `/v1/admin/agents/{agent}/responsible`, which names another person to ask
+  about an agent of the workspace.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
 - The two-person rule, under which a change that gives more power waits for a second owner or admin, holds only where

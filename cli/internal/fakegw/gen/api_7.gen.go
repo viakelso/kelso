@@ -1620,6 +1620,9 @@ type CreateWatchParams struct {
 // OauthDeviceAuthorizationFormdataRequestBody defines body for OauthDeviceAuthorization for application/x-www-form-urlencoded ContentType.
 type OauthDeviceAuthorizationFormdataRequestBody = DeviceAuthorizationForm
 
+// SetWorkspaceAgentResponsibleJSONRequestBody defines body for SetWorkspaceAgentResponsible for application/json ContentType.
+type SetWorkspaceAgentResponsibleJSONRequestBody SetWorkspaceAgentResponsibleJSONBody
+
 // UpdateAppJSONRequestBody defines body for UpdateApp for application/json ContentType.
 type UpdateAppJSONRequestBody = AppPatch
 
@@ -3134,6 +3137,11 @@ type GetReadinessdefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+type ListAgentOffersdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
 func (response ListWorkspaceAgents200JSONResponse) VisitListWorkspaceAgentsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -3166,6 +3174,8 @@ type ResetWorkspaceAgentKeydefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
 }
+
+type SetWorkspaceAgentResponsible200JSONResponse WorkspaceAgent
 
 type DisableAppResponseObject interface {
 	VisitDisableAppResponse(w http.ResponseWriter) error
@@ -3772,6 +3782,12 @@ type PutAgentLimits200JSONResponse struct {
 	Body    AgentLimitsView
 	Headers PutAgentLimits200ResponseHeaders
 }
+
+type OfferAgentResponseObject interface {
+	VisitOfferAgentResponse(w http.ResponseWriter) error
+}
+
+type OfferAgent201JSONResponse AgentOffered
 
 type ResetAgentKeyRequestObject struct {
 	Agent  string `json:"agent"`
@@ -4757,6 +4773,15 @@ type StrictServerInterface interface {
 	// GetReadiness The gateway can serve (database, keys, audit sequencer). A status only.
 	// (GET /readyz)
 	GetReadiness(ctx context.Context, request GetReadinessRequestObject) (GetReadinessResponseObject, error)
+	// ListAgentOffers The agents that their persons offer to the workspace. Needs admin:connections too.
+	// (GET /v1/admin/agent-offers)
+	ListAgentOffers(ctx context.Context, request ListAgentOffersRequestObject) (ListAgentOffersResponseObject, error)
+	// AcceptAgentOffer Accept an offered agent for the workspace (step-up). Needs admin:connections too.
+	// (POST /v1/admin/agent-offers/{agent}/accept)
+	AcceptAgentOffer(ctx context.Context, request AcceptAgentOfferRequestObject) (AcceptAgentOfferResponseObject, error)
+	// DeclineAgentOffer Decline an offered agent. It stays its person's, as it was. Needs admin:connections too.
+	// (POST /v1/admin/agent-offers/{agent}/decline)
+	DeclineAgentOffer(ctx context.Context, request DeclineAgentOfferRequestObject) (DeclineAgentOfferResponseObject, error)
 	// ListWorkspaceAgents The agents that belong to the workspace, with what each was given. Needs admin:connections too.
 	// (GET /v1/admin/agents)
 	ListWorkspaceAgents(ctx context.Context, request ListWorkspaceAgentsRequestObject) (ListWorkspaceAgentsResponseObject, error)
@@ -4775,6 +4800,9 @@ type StrictServerInterface interface {
 	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
 	// (POST /v1/admin/agents/{agent}/reset)
 	ResetWorkspaceAgentKey(ctx context.Context, request ResetWorkspaceAgentKeyRequestObject) (ResetWorkspaceAgentKeyResponseObject, error)
+	// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+	// (PUT /v1/admin/agents/{agent}/responsible)
+	SetWorkspaceAgentResponsible(ctx context.Context, request SetWorkspaceAgentResponsibleRequestObject) (SetWorkspaceAgentResponsibleResponseObject, error)
 	// ListApps Registered apps (scope admin:apps).
 	// (GET /v1/admin/apps)
 	ListApps(ctx context.Context, request ListAppsRequestObject) (ListAppsResponseObject, error)
@@ -5090,6 +5118,12 @@ type StrictServerInterface interface {
 	// CreateAgentLogin Give an agent that the caller registered an access of its own (step-up). Shown once.
 	// (POST /v1/agents/{agent}/login)
 	CreateAgentLogin(ctx context.Context, request CreateAgentLoginRequestObject) (CreateAgentLoginResponseObject, error)
+	// WithdrawAgentOffer Take back an offer that nobody has accepted yet. 409 when there is none.
+	// (DELETE /v1/agents/{agent}/offer)
+	WithdrawAgentOffer(ctx context.Context, request WithdrawAgentOfferRequestObject) (WithdrawAgentOfferResponseObject, error)
+	// OfferAgent Offer one of the user's agents to the workspace, with the shared connections it is to keep (step-up).
+	// (POST /v1/agents/{agent}/offer)
+	OfferAgent(ctx context.Context, request OfferAgentRequestObject) (OfferAgentResponseObject, error)
 	// ResetAgentKey Take an agent's key away and give out a code for a new one (step-up).
 	// (POST /v1/agents/{agent}/reset)
 	ResetAgentKey(ctx context.Context, request ResetAgentKeyRequestObject) (ResetAgentKeyResponseObject, error)

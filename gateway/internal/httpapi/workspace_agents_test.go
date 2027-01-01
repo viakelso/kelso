@@ -52,6 +52,89 @@ func (a *workspaceAgents) EndWorkspaceAgent(context.Context, core.Principal, cor
 	return nil
 }
 
+func (a *workspaceAgents) ListAgentOffers(context.Context, core.Principal) ([]core.AgentOffer, error) {
+	return []core.AgentOffer{{ID: "aof_x", Agent: "agt_x", Name: "nightly\u202e", By: "usr_x", Given: []core.GivenConnection{{ID: "con_a", Label: "a", Connector: "github", May: []string{"read"}}}}}, nil
+}
+
+func (a *workspaceAgents) AcceptAgentOffer(_ context.Context, _ core.Principal, _ core.AgentID, r core.AgentOfferAnswer) (core.AgentKeyCode, error) {
+	a.did = append(a.did, "accept "+r.Offer+" "+r.Name)
+	return core.AgentKeyCode{Code: "BCDF-GHJK", ExpiresAt: time.Now()}, nil
+}
+
+func (a *workspaceAgents) DeclineAgentOffer(_ context.Context, _ core.Principal, _ core.AgentID, offer string) error {
+	a.did = append(a.did, "decline "+offer)
+	return nil
+}
+
+func (a *workspaceAgents) SetAgentResponsible(_ context.Context, _ core.Principal, _ core.AgentID, user core.UserID) (core.WorkspaceAgent, error) {
+	a.did = append(a.did, "ask "+string(user))
+	return core.WorkspaceAgent{}, nil
+}
+
+// offering is a person's side of a hand-over.
+type offering struct {
+	core.DeviceAdmin
+	did []string
+}
+
+func (o *offering) OfferAgent(_ context.Context, _ core.Principal, a core.AgentID, r core.AgentOfferRequest) (core.AgentOffered, error) {
+	o.did = append(o.did, fmt.Sprint("offer ", a, " ", r.Choice.Connections, r.Choice.EveryShared, r.Accept, r.Name))
+	if r.Accept {
+		return core.AgentOffered{Code: &core.AgentKeyCode{Code: "BCDF-GHJK"}}, nil
+	}
+	return core.AgentOffered{Offer: &core.AgentOffer{ID: "aof_x"}}, nil
+}
+
+func (o *offering) WithdrawAgentOffer(context.Context, core.Principal, core.AgentID) error {
+	o.did = append(o.did, "withdraw")
+	return nil
+}
+
+// Offering and accepting each take a fresh confirmation of their own; an offer that is refused, taken back or read needs none. A member
+// has no say about the workspace's side, and the code for the new key stays in no cache.
+func TestHandOverRoutes(t *testing.T) {
+	a, d := &workspaceAgents{}, &offering{}
+	w, _ := appsWorld(t, func(c *httpapi.Config) { c.WorkspaceAgents, c.Devices = a, d })
+	admin, member := w.principal(core.ScopeAdminUsers, core.ScopeAdminConnections), w.principal(core.ScopeOpsRead)
+	const mine, offers = "/v1/agents/agt_x/offer", "/v1/admin/agent-offers"
+	for _, c := range []struct {
+		did, method, path string
+		body              any
+		want              int
+		person, step      bool
+		once              bool
+	}{
+		{"offer agt_x [a] false false", http.MethodPost, mine, map[string]any{"connections": []string{"a"}}, http.StatusCreated, true, true, false},
+		{"offer agt_x [] true truen", http.MethodPost, mine, map[string]any{"every_shared": true, "accept": true, "name": "n"}, http.StatusCreated, true, true, true},
+		{"withdraw", http.MethodDelete, mine, nil, http.StatusNoContent, true, false, false},
+		{"", http.MethodGet, offers, nil, http.StatusOK, false, false, false},
+		{"accept aof_x n", http.MethodPost, offers + "/agt_x/accept", map[string]any{"offer": "aof_x", "name": "n"}, http.StatusCreated, false, true, true},
+		{"decline aof_x", http.MethodPost, offers + "/agt_x/decline", map[string]any{"offer": "aof_x"}, http.StatusNoContent, false, false, false},
+		{"ask usr_x", http.MethodPut, "/v1/admin/agents/agt_x/responsible", map[string]any{"user": "usr_x"}, http.StatusOK, false, false, false},
+	} {
+		name := c.method + " " + c.path
+		did := func() string { return strings.Join(append(a.did, d.did...), ", ") }
+		a.did, d.did = nil, nil
+		if !c.person {
+			if r := w.send(member, c.method, c.path, c.body, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusForbidden || did() != "" {
+				t.Errorf("%s as a member: %d %s, did %s", name, r.code, r.body, did())
+			}
+		}
+		if c.step {
+			if r := w.send(admin, c.method, c.path, c.body); r.code != http.StatusUnauthorized || r.problem()["code"] != string(problem.StepUpRequired) || did() != "" {
+				t.Errorf("%s without a step-up: %d %s, did %s", name, r.code, r.body, did())
+			}
+		}
+		r := w.send(admin, c.method, c.path, c.body, "Kelso-Step-Up", stepUpHeader())
+		if r.code != c.want || did() != c.did || c.once && r.h.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %v %s, did %s", name, r.code, r.h, r.body, did())
+		}
+		if strings.Contains(string(r.body), "\u202e") {
+			t.Errorf("%s: a name goes out as it came: %s", name, r.body)
+		}
+	}
+}
+
 // Each change of an agent of the workspace needs the right, and what gives it more a fresh confirmation too; without them it does
 // nothing. What is shown once stays in no cache.
 func TestWorkspaceAgentRoutes(t *testing.T) {

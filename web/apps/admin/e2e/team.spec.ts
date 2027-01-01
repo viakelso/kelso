@@ -8,6 +8,11 @@ const ada = "usr_adaadaadaadaadaadaadaadaaa";
 const bobMail = "con_bobmailbobmailbobmailbobma";
 const github = "con_bbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+/** An agent of whoever is signed in, with an access of its own and a connection that it may only read. */
+const offeredAgent = {
+  id: "agt_sweepersweepersweepersweep", kind: "agent", name: "sweeper", parent: "me", created_at: "2026-12-01T00:00:00Z", level: "standard", scopes: ["ops:read", "ops:write", "catalog:read"],
+  reach: "fixed", connections: [github], connection_labels: { [github]: "work-github" }, may: { [github]: ["read"] }, families: 1, access: { ends_at: "2031-03-04T05:06:07Z", unless_used: true, soon: false, until_ended: false },
+};
 const team = (page: import("@playwright/test").Page, b: Record<string, unknown>) => page.request.post(`${origin()}/__mock/team`, { data: b, headers: { "Kelso-Client": "web-admin" } });
 
 test("an owner sees the members with their roles, and the team pages are axe clean", async ({ signedIn: page }) => {
@@ -664,6 +669,100 @@ test("an agent with every shared connection says which ones leave it out", async
   await dialog.getByRole("button", { name: /passkey|Save/ }).click();
   await confirmStepUp(page, /onnections/);
   await expect(card).toContainText("but not work-github: their list of who may use them doesn't name it");
+});
+
+test("an owner hands an agent of their own over, and sees the code although it leaves their list", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/devices");
+  // One that only holds a lent access has nothing of its own to hand over.
+  await expect(page.getByRole("button", { name: "Hand over triage" })).toHaveCount(0);
+  await page.request.post(`${origin()}/__mock/signed-in`, { data: { items: [offeredAgent] } });
+  await page.reload();
+  const card = page.getByTestId("signed-in").filter({ hasText: "sweeper" });
+  const hand = card.getByRole("button", { name: "Hand over sweeper" });
+  const dialog = page.getByRole("dialog", { name: "Hand sweeper over to the workspace?" });
+  await hand.click();
+  await expect(dialog.getByRole("checkbox", { name: "work-github", exact: true })).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: "Read only: work-github" })).toBeChecked();
+  await expect(dialog).toContainText("kelso doesn't tell them, so you do.");
+  await axe(page, "offering an agent");
+  await dialog.getByRole("button", { name: "Offer it with passkey" }).click();
+  await confirmStepUp(page, "Offer an agent to the workspace", ["Agent: sweeper", "Connection: work-github", "where it may only read"]);
+  const open = card.getByTestId("open-offer");
+  await expect(open).toContainText("You offer it to the workspace, with work-github (read only)");
+  await expect(hand).toHaveCount(0);
+  await axe(page, "an offered agent");
+  await open.getByRole("button", { name: "Take it back: the offer of sweeper" }).click();
+  await expect(open).toHaveCount(0);
+
+  await hand.click();
+  await dialog.getByRole("checkbox", { name: "Accept it for the workspace right away" }).check();
+  await dialog.getByLabel("Its name from then on").fill("weekly");
+  await dialog.getByRole("button", { name: "Hand it over with passkey" }).click();
+  await confirmStepUp(page, "Hand an agent over to the workspace", ["from now on weekly"]);
+  const done = page.getByRole("dialog", { name: "sweeper belongs to the workspace now" });
+  await expect(done.getByTestId("new-key-code")).toContainText("BCDF-GHJK");
+  await expect(card).toHaveCount(0);
+  await done.getByRole("button", { name: "Done" }).click();
+  await go(page, "/team/agents");
+  await expect(page.getByTestId("workspace-agent")).toContainText("weekly");
+
+  const { log } = await mockLog();
+  const sent = log.filter((x) => x.path.endsWith("/offer") && x.status < 300).map((x) => [x.method, x.requestBody ? (JSON.parse(x.requestBody) as unknown) : undefined]);
+  const choice = { connections: [github], may: { [github]: ["read"] } };
+  expect(sent).toEqual([["POST", choice], ["DELETE", undefined], ["POST", { ...choice, accept: true, name: "weekly" }]]);
+});
+
+test("a member offers an agent, and can't accept it themselves", async ({ signedIn: page }) => {
+  await team(page, { viewer: "member" });
+  await page.request.post(`${origin()}/__mock/signed-in`, { data: { items: [offeredAgent] } });
+  await page.reload();
+  await go(page, "/devices");
+  await page.getByRole("button", { name: "Hand over sweeper" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Offer it with passkey" })).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "Accept it for the workspace right away" })).toHaveCount(0);
+});
+
+test("an owner accepts or declines what a colleague offers, and names whom to ask about it", async ({ signedIn: page, mockLog }) => {
+  await team(page, { offer: true, personal: true });
+  // Removing the person would end the offer, so the removal says it.
+  await go(page, "/team");
+  await page.getByTestId("team-member").filter({ hasText: "Bob Member" }).getByRole("button", { name: /Manage/ }).click();
+  await page.getByRole("dialog", { name: /Bob Member/ }).getByRole("button", { name: "Remove from the workspace…" }).click();
+  const ends = page.getByTestId("leave-consequences");
+  await expect(ends).toContainText("They offer deploy-bot to the workspace, and nobody has accepted yet.");
+  await expect(ends).toContainText("only if they hand it over to the workspace before");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+
+  await go(page, "/team/agents");
+  const offer = page.getByTestId("agent-offer");
+  await expect(offer).toContainText("Bob Member's agent");
+  await expect(offer).toContainText("work-github (read only)");
+  await axe(page, "an offer to the workspace");
+  await offer.getByRole("button", { name: "Decline deploy-bot" }).click();
+  await expect(offer).toHaveCount(0);
+  await expect(page.getByTestId("workspace-agent")).toHaveCount(0);
+
+  await team(page, { offer: true, roleRule: "members-only" });
+  await page.reload();
+  await offer.getByRole("button", { name: "Accept deploy-bot" }).click();
+  const dialog = page.getByRole("dialog", { name: "Accept deploy-bot for the workspace?" });
+  await expect(dialog.getByTestId("held-role-rules")).toContainText("members-only");
+  await axe(page, "accepting an agent");
+  await dialog.getByRole("button", { name: "Accept with passkey" }).click();
+  await confirmStepUp(page, "Accept an agent for the workspace", ["offered by Bob Member", "Connection: work-github", "where it may only read"]);
+  const done = page.getByRole("dialog", { name: "deploy-bot belongs to the workspace now" });
+  await expect(done.getByTestId("new-key-code")).toContainText("BCDF-GHJK");
+  await done.getByRole("button", { name: "Done" }).click();
+  await expect(offer).toHaveCount(0);
+
+  const card = page.getByTestId("workspace-agent");
+  await card.getByRole("button", { name: "Change whom to ask about deploy-bot" }).click();
+  await card.getByLabel("Who to ask about deploy-bot").selectOption("Ada Admin");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card).toContainText("Ada Admin");
+  const { log } = await mockLog();
+  expect(log.filter((x) => /agent-offers\/.*(accept|decline)$/.test(x.path) && x.status < 300)).toHaveLength(2);
 });
 
 test("somebody alone in a workspace sees nothing of its own agents, unless there are some", async ({ signedIn: page }) => {

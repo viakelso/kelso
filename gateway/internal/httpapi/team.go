@@ -156,6 +156,9 @@ func (s *Server) GetUserLeaving(ctx context.Context, req gen.GetUserLeavingReque
 		if !a.LastUsed.IsZero() {
 			out.Agents[i].LastUsedAt = &a.LastUsed
 		}
+		if a.Offered {
+			out.Agents[i].Offered = &a.Offered
+		}
 	}
 	for i, a := range l.Apps {
 		out.Apps[i] = gen.LeavingApp{Id: a.ID, Name: a.Name}
