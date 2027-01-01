@@ -105,3 +105,68 @@ func TestAgentPairingFinishesAfterTheTokenWasSaved(t *testing.T) {
 		t.Fatal("completion created a personal CLI login")
 	}
 }
+
+// A closed pending request must not trap its key and directory under the old name; an open request stays protected.
+func TestAgentPairingCanReplaceOnlyAClosedPendingRequest(t *testing.T) {
+	for _, state := range []string{"expired", "invalid grant", "open"} {
+		t.Run(state, func(t *testing.T) {
+			h := newHarness(t)
+			clock := h.fakeClock()
+			h.g.Now = clock.Now
+			h.g.Checker.Now = clock.Now
+			h.g.AgentAccess = &gen.AccessEnd{}
+			dir := filepath.Join(t.TempDir(), "agent")
+			args := []string{"agent", "pair", "triage", "--out", dir, "--gateway", h.g.URL(), "--gateway-identity", h.g.Fingerprint(), "--no-prompts", "--tls-binding-only"}
+			h.sleep = func(context.Context, time.Duration) error { return context.Canceled }
+			if r := h.run(args...); r.code == 0 {
+				t.Fatal("interrupted pairing succeeded")
+			}
+			target := config.Store{Dir: dir}
+			pending, err := target.LoadPairing()
+			if err != nil || pending == nil {
+				t.Fatal("the interrupted request was lost")
+			}
+			originalKey := pending.JKT
+			h.sleep = nil
+			switch state {
+			case "expired":
+				if err := clock.Sleep(t.Context(), 11*time.Minute); err != nil {
+					t.Fatal(err)
+				}
+			case "invalid grant":
+				pending.Authorization.DeviceCode = "dc-no-longer-open"
+				if err := target.SavePairing(pending); err != nil {
+					t.Fatal(err)
+				}
+				if r := h.run(args...); r.code == 0 || !strings.Contains(r.err, "invalid_grant") {
+					t.Fatal("the refused grant did not end")
+				}
+				if p, err := target.LoadPairing(); err != nil || p != nil {
+					t.Fatal("an unfinishable pairing kept its pending file")
+				}
+			}
+			args[2] = "another-name"
+			r := h.run(args...)
+			if state == "open" {
+				if r.code == 0 || !strings.Contains(r.err, "another pending pairing") {
+					t.Fatal("an open request was replaced")
+				}
+				p, err := target.LoadPairing()
+				if err != nil || p == nil || p.Name != "triage" || p.JKT != originalKey || len(h.g.DeviceScopes) != 1 {
+					t.Fatal("the open request or its key changed")
+				}
+				return
+			}
+			if r.code != 0 {
+				t.Fatalf("another name could not use the closed request's directory: %d %s", r.code, r.err)
+			}
+			key, err := (config.FileKeystore{S: target}).Load()
+			if err != nil || key.Thumbprint() != originalKey || len(h.g.DeviceScopes) != 2 {
+				t.Fatal("a new request did not keep the original local key")
+			}
+			if p, err := target.LoadPairing(); err != nil || p != nil {
+				t.Fatal("the completed replacement kept its pending file")
+			}
+		})
+	}
+}

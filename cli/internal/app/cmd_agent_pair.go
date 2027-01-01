@@ -88,6 +88,12 @@ func runAgentPair(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
+	if pending != nil && !collected && !inv.env.Now().Before(pending.ExpiresAt) {
+		if err := out.RemovePairing(); err != nil {
+			return configError(err)
+		}
+		pending = nil
+	}
 	if pending != nil && (pending.Gateway != cfg.Gateway || pending.Name != inv.str("name") || pending.Connection != inv.str("connection") || pending.JKT != key.Thumbprint()) {
 		return clierr.New("conflict", clierr.ExitDenied, "the directory has another pending pairing", "rerun its original command, or choose another --out")
 	}
@@ -122,8 +128,11 @@ func runAgentPair(ctx context.Context, inv *invocation) error {
 		remaining := pending.Authorization
 		remaining.ExpiresIn = int(pending.ExpiresAt.Sub(inv.env.Now()) / time.Second)
 		if err := client.PollDeviceToken(ctx, &remaining, inv.env.Sleep); err != nil {
-			if errors.Is(err, kelso.ErrDeviceDenied) || errors.Is(err, kelso.ErrDeviceExpired) {
-				_ = out.RemovePairing()
+			var refused *kelso.OAuthError
+			if errors.Is(err, kelso.ErrDeviceDenied) || errors.Is(err, kelso.ErrDeviceExpired) || (errors.As(err, &refused) && refused.Code == "invalid_grant") {
+				if err := out.RemovePairing(); err != nil {
+					return configError(err)
+				}
 				inv.note("This pairing ended. Rerun the command to start another request with the same local key.")
 			} else {
 				inv.note("Rerun the same command to resume. If collection finished but saving failed, inspect Devices in kelso and end the agent there before pairing again.")

@@ -177,6 +177,16 @@ func (s *Service) grantDeviceCode(ctx context.Context, wsp ids.WorkspaceID, req 
 		if !now.Before(da.ExpiresAt) || da.Status == "consumed" || da.Status == "expired" {
 			return oauthErr("expired_token", "")
 		}
+		// A removal locks the person before their devices. Take that lock before recording a poll or minting either login.
+		if da.UserID != nil {
+			active, err := lockActive(ctx, q, wsp, *da.UserID)
+			if err != nil {
+				return oauthInternal(err)
+			}
+			if !active {
+				return oauthErr("access_denied", "the approving person is not an active member")
+			}
+		}
 		// Rate: a poll inside the interval gets slow_down and a longer interval (RFC 8628 §3.5).
 		interval := da.PollInterval
 		if da.LastPolledAt != nil && now.Before(da.LastPolledAt.Add(time.Duration(interval)*time.Second)) {

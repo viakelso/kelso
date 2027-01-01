@@ -1,7 +1,9 @@
 package tokens
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -295,5 +297,29 @@ func TestAgentPairingRequiresTheBuiltInCLI(t *testing.T) {
 	_, err := startPairing(core.DeviceAuthorizationRequest{Pairing: &core.AgentPairingRequest{Name: "worker", Machine: "local"}}, Client{ID: "another-cli", DeviceBound: true}, &jkt)
 	if err == nil {
 		t.Fatal("another key-bound client started a built-in CLI pairing")
+	}
+}
+
+// Handover replaces a person's dynamic account selector without dropping the login's other limits.
+func TestHandoverReplacesPersonalReach(t *testing.T) {
+	for _, every := range []bool{false, true} {
+		t.Run(fmt.Sprint(every), func(t *testing.T) {
+			raw, err := json.Marshal(constraintSet{Personal: true, Ops: []string{"github.issue.*"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := handoverLimits(raw, every, map[string][]string{"con_aaaaaaaaaaaaaaaaaaaaaaaaaa": {"read"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reach := "fixed"
+			if every {
+				reach = "all"
+			}
+			got, err := reached(out, reach, nil)
+			if err != nil || got.Personal || !slices.Equal(got.Ops, []string{"github.issue.*"}) {
+				t.Fatalf("handover kept personal reach or changed other limits: %v", err)
+			}
+		})
 	}
 }

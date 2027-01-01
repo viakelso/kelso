@@ -81,7 +81,7 @@ export function AgentLimits({ agent, name, onDone, onCancel }: { agent: string; 
   const now = loaded.data?.now;
   const was: Draft = {
     personal: now?.personal_only ?? false,
- all: !now?.connections,
+    all: !now?.connections,
     picked: now?.connections ?? [],
     choices: Object.fromEntries(Object.entries(now?.may ?? {}).map(([id, limit]) => [id, choiceOf(limit)])),
     readOnly: now?.read_only ?? false,

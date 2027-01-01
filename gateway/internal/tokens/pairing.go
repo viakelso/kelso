@@ -103,6 +103,17 @@ func pairingChoice(ctx context.Context, q *store.Queries, p core.Principal, da s
 	return cs, scopes, err
 }
 
+func pairingNameAvailable(ctx context.Context, q *store.Queries, p core.Principal, a *agentPairing) error {
+	taken, err := q.HasOwnAgentNamed(ctx, string(p.Workspace), string(p.ID), a.Name, a.ID)
+	if err != nil {
+		return kelso.Wrap(problem.Internal, err, "")
+	}
+	if taken {
+		return errAgentNameTaken
+	}
+	return nil
+}
+
 func pairingLines(a *agentPairing, d core.DeviceDecision, scopes []string) []string {
 	lines := []string{"Agent: " + strconv.Quote(a.Name), "Machine: " + strconv.Quote(a.Machine), "Agent id: " + a.ID, "Key fingerprint: " + a.JKT, "Use: kelso API and MCP, within the granted rights", "Rights: " + rightsLine(scopes)}
 	switch d.Pairing.Reach {
@@ -141,6 +152,9 @@ func (s *Service) AgentPairingStepUpDetails(ctx context.Context, p core.Principa
 		}
 		if da.Status != "pending" || !s.now().Before(da.ExpiresAt) {
 			return kelso.New(problem.ApprovalClosed, "pairing")
+		}
+		if err := pairingNameAvailable(ctx, q, p, a); err != nil {
+			return err
 		}
 		_, scopes, err := pairingChoice(ctx, q, p, da, a, d)
 		if err != nil {
@@ -192,6 +206,9 @@ func (s *Service) decideAgentPairing(ctx context.Context, p core.Principal, user
 		status := "denied"
 		var scopes []string
 		if d.Verdict == "approve" {
+			if err := pairingNameAvailable(ctx, q, p, a); err != nil {
+				return err
+			}
 			_, scopes, err = pairingChoice(ctx, q, p, da, a, d)
 			if err != nil {
 				return err
