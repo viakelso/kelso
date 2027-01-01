@@ -759,7 +759,7 @@ Comments in the code name the slices.
 |---|---|---|
 | **W0, W1: accounts** | built | the identity schema, accounts, memberships, invitations that attach a membership to an account, leaving and the last-owner rule, passkey provenance, the credential locators' table (used for enrol codes, invites, join tokens, refresh tokens and broker CAs so far), `Kelso-Workspace` checked against the caller's workspace, one provider per workspace, a workspace class on every route, the setup of a workspace apart from its first owner (nothing offers it yet) |
 | **WN: the rename** | built | "tenant" became "workspace" in ids, claims, code and schema |
-| **W2a: many workspaces, runtime** | planned | the workspace resolved per request for tokens, locators for the remaining credentials, the tunnel and background work for many workspaces, `kelso-gateway workspace create`, every operation closed to other workspaces until it is converted |
+| **W2a: many workspaces, runtime** | partly built | tokens resolve their workspace, refresh tokens and broker CAs have locators, the tunnel and background jobs serve many workspaces, and managed workspaces wait for their store and first job rounds. Unconverted routes stay home-only. Locators for the remaining credentials and `kelso-gateway workspace create` remain |
 | **W2b: many workspaces, people** | planned | sign-in without a configured workspace, several session grants, the switcher and `/w/<slug>` URLs, the workspace choice in device flow and consent, the inbox across workspaces; opening an account without an invite and creating a workspace, both only when an instance setting allows it (off by default) |
 | **W3: identity per workspace** | planned | several providers per workspace, the instance default IdP, `require_sso` with the owner bypass, account linking by verified e-mail, discovery by slug, `connections.personal` |
 | **W4: domains and provisioning** | planned | verified domains, discovery by domain, request-to-join and auto-join, then the group-mapped roles and back-channel logout of [14](14-team-mode.md#later-provisioning-from-the-identity-provider) |
@@ -767,7 +767,7 @@ Comments in the code name the slices.
 W2a replaces the one configured workspace on every path a token, a broker or a job takes, so it needs an adversarial
 review of its own. Until W2b, web sessions and passkeys work only in the workspace the gateway was set up with, and
 every route that needs one refuses other workspaces. W2 needs no new version of the signed structures: they already
-carry the workspace id, under the key `ten`. [Managed workspaces](37-managed-workspaces.md) (proposed) need W2a only.
+carry the workspace id, under the key `ten`. [Managed workspaces](37-managed-workspaces.md) need W2a only.
 
 Opening accounts without an invite is planned only for an instance whose operator configured one outside identity provider
 for all of it. Sign-up, its protection against abuse, sign-in and getting back in after losing a passkey or password are
