@@ -238,7 +238,8 @@ must be bound to a passkey on kelso's relying party.
 
 A pending approval is never edited: what it binds is what its approver decides. A requester that needs a change
 (another body, another target) cancels its own pending request (`POST /v1/approvals/{id}/cancel`,
-`kelso approvals cancel <id>`) and sends a new one, which gets an approval of its own.
+`kelso approvals cancel <id>`, or **Take back** on the approval's page for a person who asked and can't decide it) and
+sends a new one, which gets an approval of its own. Taking back needs no passkey: it only ends what waits.
 
 **Dry run:** any write may be sent with `dry_run: true` and returns the outcome, the approver spec and the
 descriptor hash without creating an approval. It applies the checks the real call applies before it is held or sent:
