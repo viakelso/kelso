@@ -72,6 +72,10 @@ func StartPool(t testing.TB, g PoolGateway) *FakePool {
 	t.Helper()
 	p := &FakePool{g: g, keys: NewKeys(t), stores: map[string]*poolStore{}}
 	res, err := p.gateway().register(t, p.keys, g.Token, true)
+	if err == nil && g.Approve != nil {
+		g.Approve(t, p.keys.ID)
+		res, err = p.gateway().register(t, p.keys, g.Token, true)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +164,13 @@ func (p *FakePool) Holds(_ testing.TB, workspace, connection, slot string) bool 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.stores[workspace] != nil && p.stores[workspace].creds[[2]string{connection, slot}] != 0
+}
+
+// InUse reports whether the store has its tunnel, without which nobody can sign in.
+func (p *FakePool) InUse(workspace string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.run != nil && p.run.tunnel[workspace] != nil
 }
 
 // Gone reports whether only the record of the store's removal is left.

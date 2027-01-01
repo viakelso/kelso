@@ -207,7 +207,7 @@ shred -u /root/kelso-db.env
 
 Drop `--release-url` and `--insecure-skip-verify` for a signed published release. To sign in at your OpenID
 provider instead of with passkeys, add `--sign-in upstream` with the provider's options and `--confirm`
-([README, Sign-in and confirmations](README.md#sign-in-and-confirmations)). The installer then prints the redirect
+([Sign-in and confirmations](identity-providers.md#sign-in-and-confirmations)). The installer then prints the redirect
 URIs to register and asks whether the hosts the provider's discovery document names are the provider's, before it
 stores the provider: with `--answers-from-stdin`, the input must hold that answer (`yes`). Once the provider is
 added, delete your own copy of its client secret file (the installer reminds you). In step 5, the enrol page then continues at

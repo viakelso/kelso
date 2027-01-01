@@ -131,6 +131,12 @@ document: a design change that touches a boundary updates this file in the same 
 - **Residual:** data the agent may read and send to its own model provider; abuse of allowed-without-approval
   writes. Keep `allow` rules narrow; start agents on `approve-writes` presets.
 
+A [handover](05-identity-and-tokens.md#handing-an-agent-over) changes ownership with the person's confirmation and an owner or admin's
+acceptance. Its login limits remain, but the confirmed connection choice replaces the old selection, and policy rules about the former
+person can stop holding. The accepting administrator sees affected restrictive rules and how to retain them, derived again in the
+confirmation. The former identity is not kept as a hidden policy bound. Old credentials end, and copies already on the agent's machine
+go with it; kelso's old personal records do not become the workspace agent's records.
+
 ### Compromised gateway
 
 *The attacker controls one gateway process and its database role, with honest brokers.* This is the case the broker
@@ -310,13 +316,21 @@ power. It verifies the log by itself and records the decision first, but the nam
 who can only write to the database can do neither. What still proves a change is a checkpoint that a client or an
 export kept.
 
-**A deleted workspace keeps its credentials for the grace period,** 7 days, and until the steps after it are done, about 15
-days in the worst case. This holds for every workspace, not only for a managed one. During these days it is as with a
+**A deleted workspace keeps its credentials for the grace period,** 7 days, and until the steps after it are done; a missing
+confirmation or a failed step can keep it waiting. This holds for every workspace, not only for a managed one. During these days it is as with a
 suspended workspace: kelso refuses every call, but the refusal is the gateway's. Whoever controls the gateway can still use
 the connections within their ceilings, and whoever controls the broker can read the credentials. That is the price of a
 restore that gives the connections back. Who doesn't want to pay it disconnects the connections before the deletion, or has
 their credentials removed at the broker. For a managed workspace the product can also disconnect them during these days, or
 skip the grace period where the operator allows that.
+
+After the grace period the gateway now finishes the deletion, including orders held by an earlier build. An expired order
+cannot be restored. Before starting the upgraded gateway the operator can inspect these with `admin managed-workspaces list
+--state deleting`; startup logs name them. Confirmed pool credentials and browser profiles, workspace keys and rows go for
+good, and the audit log later. The seal rechecks present and former pool stores under row and epoch locks; a known return
+before it requires removal again and invalidates an earlier settlement. After the seal the record is history.
+An operator's settlement leaves destruction unconfirmed. Backups and copies people kept can
+remain, and access at the services is not revoked. No deletion route for an ordinary workspace owner is added.
 
 Two parts of this exist at the broker. An account keeps its limit when its connection is destroyed, so reconnecting it
 in the same workspace widens nothing. One thing isn't proved: a sign-in in a slot without an identity probe, such as a
@@ -374,6 +388,14 @@ the key: what concerns a workspace as a whole in the operator's log, users and a
   steer the agent, or have it answer for the person. It is delimited as untrusted, the address and state needed to
   answer stay at the broker, and kelso sends no answer
   ([31](31-rules-and-reach.md#mcp-servers-with-and-without-sessions)).
+- **A remembered protocol is not authority.** A cached MCP version is bound to the connection, server id and exact
+  endpoint. It skips discovery only: each action still checks the fence, credential, tool definition and grant. A removed
+  connection cannot acquire an orphan cache entry from an in-flight negotiation.
+- **A question the client cannot preserve.** Confirmation parsing bounds size, question and choice counts, rejects
+  ambiguous JSON and unsupported schemas, and preserves every supported label and description. Opaque continuation
+  state is separate from the human-readable value and cannot escape through its JSON encoding or formatting. The
+  executor does not advertise the answering capability until the complete person-facing flow is available
+  ([ADR-0068](../adr/0068-service-confirmations.md)).
 - **Tools without a review.** With `pinned`, a tool nobody pinned asks at least, also at a server no pattern describes. An owner may let a service's own tools run on any definition (`tool_definitions: any`,
   [30](30-agent-permissions.md#how-far-allow-reaches)). Then a server that changes what a tool does, or what its
   description tells the agent, is not stopped. What holds: the class comes from the pattern for the tool's name, never
@@ -561,6 +583,7 @@ Watches make the broker poll on standing authority, and events carry service con
 | member uses a shared connection beyond their role | policy rules on `principal.roles`; per-connection member lists ([14](14-team-mode.md)) |
 | admin uses another user's **personal** connection | personal connections are usable only by act chains rooted at their owner; the rule is in code, not policy, and the grant carries the root principal, which the broker checks. This holds against admins who use the API. It does **not** hold against an admin who controls the gateway host, who can sign any chain and read content in transit. Owners who need that keep the connection on their own broker with a narrow ceiling; owner evidence at the broker comes with the later broker-verified approvals ([14](14-team-mode.md#shared-and-personal-connections)) |
 | somebody uses an agent of the workspace to get past what they may do themselves | such an agent has no role and holds no scope to decide or to administer. It reaches only shared connections that it was given, never a personal one, and a member list has to name it. A rule about roles that refuses or asks holds for it, and one that allows doesn't. Only an owner or admin makes one or gives it more, with a confirmation that names its connections; who loses that right, or whose login ends, before the change is stored doesn't get it through. Taking away and ending need no confirmation: a stolen session of an owner or admin could stop such an agent's work, and couldn't give it anything; whoever makes it can still approve its requests where a rule lets them, unless it asks for two people. A watch of its own polls only what it may read, and after a new key waits until an owner or admin lets it go on. Every owner and admin sees all of them and can end them ([05](05-identity-and-tokens.md#agents-of-the-workspace), [07](07-policy-model.md#no-role)) |
+| a person's agent is taken over, or comes with more than it seems | only its person can offer it, with a confirmation that names what it keeps; no role and no setting does it for them, also not at their removal. Only an owner or admin accepts, with a confirmation of the same connections and rights, read again in the transaction. It gets no connection that the offer doesn't name, never a personal one, and no right to decide or to administer. Its old key and everything begun with it end at once, so a copy that its person kept opens nothing; its watches wait for an owner or admin. The marks of what it has read go with it. **Not covered:** the program on its machine and what that has kept are as its person left them, also text from their personal connections; and until the code is entered, whoever has the code chooses the machine ([05](05-identity-and-tokens.md#handing-an-agent-over)) |
 | admin widens policy to let their agent act unapproved | widening changes need step-up and are audit entries; the two-person rule for policy publication (a choice, offered once there are two admins; [14](14-team-mode.md#approvals-in-a-team)) |
 | admin reaches a member's personal connection through approvals, releases or policy | approvals and releases of a personal connection go to its owner only; only the owner widens it, with their own touch; when somebody else loosens the workspace it keeps its permission settings, trusting more authors on it is refused, and every tightening holds for it; what the workspace gave everybody besides (other rules, content rules) the workspace can take back, and the owner is told ([14](14-team-mode.md#personal-connection-privacy)) |
 | a connection is renamed, or gets the name another one had | the policy holds ids, so a name carries no right; a name typed into a policy is resolved once, when it is saved, and the diff the person confirms shows the connection it leads to; a change of a connection or a broker group, sent, stepped up for or held in a change set, takes the id only ([07](07-policy-model.md#connections-by-id)) |

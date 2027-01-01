@@ -16,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keys"
+	"viakelso.com/kelso/gateway/internal/policy"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/migrations"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
@@ -83,7 +84,7 @@ func setupDeps(t *testing.T, dm func(*tokens.Deps), mod ...func(*tokens.Config))
 		t.Fatal(err)
 	}
 	t.Cleanup(e.idn.Close)
-	deps := tokens.Deps{Store: st, Keys: e.keys, Clock: e.clock, Audit: e.audit, StepUp: e.stepUp, Locators: e.idn}
+	deps := tokens.Deps{Policies: policy.NewStore(policy.StoreConfig{WithWorkspace: st.WithWorkspace, Clock: e.clock}), Store: st, Keys: e.keys, Clock: e.clock, Audit: e.audit, StepUp: e.stepUp, Locators: e.idn}
 	if dm != nil {
 		dm(&deps)
 	}

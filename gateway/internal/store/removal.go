@@ -25,7 +25,7 @@ const RemovalBatch = 1000
 // RemovalOrder are the workspace's tables in an order in which their rows can go, and LogRemovalOrder those that wait for the
 // audit log's time.
 var (
-	RemovalOrder = strings.Fields(`access_bundle_entries agent_actor_jtis agent_bundles agent_connections agent_ends_told agent_key_codes app_consents approval_decisions approval_statements authorization_codes broker_cas
+	RemovalOrder = strings.Fields(`access_bundle_entries agent_actor_jtis agent_bundles agent_connections agent_ends_told agent_key_codes agent_offers app_consents approval_decisions approval_statements authorization_codes broker_cas
 		broker_consents broker_join_tokens broker_keysets broker_runs broker_sessions browser_profiles browser_runs call_starts change_set_items
 		confirm_challenges connection_activity connection_budget_shares connection_members connection_policies
 		content_releases content_session_events credential_consents credentials_sealed device_authorizations devices enrol_codes
@@ -462,9 +462,28 @@ func (i *Identity) UnsignRemoval(ctx context.Context, wsp ids.WorkspaceID, gen i
 	return first, err
 }
 
-// SealRemoval ends all writing for the workspace on the identity side for good.
+// ErrOutsideChanged means a store returned before the seal; the committed reset requires outside cleanup again.
+var ErrOutsideChanged = errors.New("store: a workspace's store returned before the seal")
+
+// SealRemoval ends all writing for the workspace on the identity side for good. A store's return before that commits a reset of
+// its outside result and returns ErrOutsideChanged after the transaction, so the retry has to obtain new confirmation.
 func (i *Identity) SealRemoval(ctx context.Context, wsp ids.WorkspaceID, gen int64) error {
-	return i.removal(ctx, wsp, `SELECT kelso_removal_seal($1, $2)`, gen)
+	var sealed bool
+	err := i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT kelso_removal_seal($1, $2)`, string(wsp), gen); err != nil {
+			return err
+		}
+		var err error
+		sealed, err = identitydb.New(tx).RemovalSealed(ctx, string(wsp), gen)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if !sealed {
+		return ErrOutsideChanged
+	}
+	return nil
 }
 
 // Removals returns the deletions, and the restores, that aren't finished, oldest first.
@@ -534,13 +553,6 @@ func (i *Identity) RemoveWorkspace(ctx context.Context, wsp ids.WorkspaceID, gen
 			}
 		}
 		return nil
-	})
-}
-
-func (i *Identity) removal(ctx context.Context, wsp ids.WorkspaceID, call string, args ...any) error {
-	return i.removalTx(ctx, wsp, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, call, append([]any{string(wsp)}, args...)...)
-		return err
 	})
 }
 

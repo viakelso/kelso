@@ -705,6 +705,15 @@ type AgentLimits struct {
 	ReadOnly bool `json:"read_only"`
 }
 
+// AgentOfferAnswer defines model for AgentOfferAnswer.
+type AgentOfferAnswer struct {
+	// Name Accepting - the agent's name from then on. Absent - the one it has.
+	Name *string `json:"name,omitempty"`
+
+	// Offer The id of the offer that was read. One that took its place isn't answered.
+	Offer string `json:"offer"`
+}
+
 // AppGrant A grant an app may use. The device_code grant is refused for apps for now: the device flow doesn't yet go through the app's ceiling, the consent and its revocation.
 type AppGrant string
 
@@ -1497,6 +1506,12 @@ type KelsoRequest string
 
 // ManagedUserPath The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 type ManagedUserPath = ManagedExternalId
+
+// AcceptAgentOfferParams defines parameters for AcceptAgentOffer.
+type AcceptAgentOfferParams struct {
+	// KelsoStepUp base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens.
+	KelsoStepUp *StepUpHeader `json:"Kelso-Step-Up,omitempty"`
+}
 
 // UpdateBrokerGroupParams defines parameters for UpdateBrokerGroup.
 type UpdateBrokerGroupParams struct {
@@ -3204,6 +3219,41 @@ func (response GetReadiness200JSONResponse) VisitGetReadinessResponse(w http.Res
 	return err
 }
 
+func (response ListAgentOffers200JSONResponse) VisitListAgentOffersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAgentOfferRequestObject struct {
+	Agent  string `json:"agent"`
+	Params AcceptAgentOfferParams
+	Body   *AcceptAgentOfferJSONRequestBody
+}
+
+func (response AcceptAgentOfferdefaultApplicationProblemPlusJSONResponse) VisitAcceptAgentOfferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineAgentOfferRequestObject struct {
+	Agent string `json:"agent"`
+	Body  *DeclineAgentOfferJSONRequestBody
+}
+
 type ListWorkspaceAgentsRequestObject struct {
 }
 
@@ -3221,6 +3271,18 @@ func (response SetWorkspaceAgentConnectionsdefaultApplicationProblemPlusJSONResp
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response SetWorkspaceAgentResponsible200JSONResponse) VisitSetWorkspaceAgentResponsibleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4300,6 +4362,39 @@ func (response PutAgentLimits200JSONResponse) VisitPutAgentLimitsResponse(w http
 		}
 	}
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawAgentOfferResponseObject interface {
+	VisitWithdrawAgentOfferResponse(w http.ResponseWriter) error
+}
+
+func (response WithdrawAgentOffer204Response) VisitWithdrawAgentOfferResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+func (response WithdrawAgentOfferdefaultApplicationProblemPlusJSONResponse) VisitWithdrawAgentOfferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response OfferAgentdefaultApplicationProblemPlusJSONResponse) VisitOfferAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
 	_, err := buf.WriteTo(w)
 	return err
 }

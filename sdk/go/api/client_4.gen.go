@@ -37,6 +37,40 @@ func (c *Client) OauthRevokeWithFormdataBody(ctx context.Context, body OauthRevo
 	return c.Client.Do(req)
 }
 
+// DeclineAgentOfferWithBody Decline an offered agent. It stays its person's, as it was. Needs admin:connections too.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/admin/agent-offers/{agent}/decline (the `DeclineAgentOffer` operationId).
+func (c *Client) DeclineAgentOfferWithBody(ctx context.Context, agent string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeclineAgentOfferRequestWithBody(c.Server, agent, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeclineAgentOffer Decline an offered agent. It stays its person's, as it was. Needs admin:connections too.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/admin/agent-offers/{agent}/decline (the `DeclineAgentOffer` operationId).
+func (c *Client) DeclineAgentOffer(ctx context.Context, agent string, body DeclineAgentOfferJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeclineAgentOfferRequest(c.Server, agent, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // EndWorkspaceAgent End an agent of the workspace for good, with its logins and helpers. Needs admin:connections too, and no step-up.
 //
 // Corresponds with DELETE /v1/admin/agents/{agent} (the `EndWorkspaceAgent` operationId).
@@ -463,6 +497,71 @@ func (c *Client) BindAgentKeyWithBody(ctx context.Context, agent string, params 
 // Corresponds with POST /v1/agents/{agent}/key (the `BindAgentKey` operationId).
 func (c *Client) BindAgentKey(ctx context.Context, agent string, params *BindAgentKeyParams, body BindAgentKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBindAgentKeyRequest(c.Server, agent, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// WithdrawAgentOffer Take back an offer that nobody has accepted yet. 409 when there is none.
+//
+// Corresponds with DELETE /v1/agents/{agent}/offer (the `WithdrawAgentOffer` operationId).
+func (c *Client) WithdrawAgentOffer(ctx context.Context, agent string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewWithdrawAgentOfferRequest(c.Server, agent)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OfferAgentWithBody Offer one of the user's agents to the workspace, with the shared connections it is to keep (step-up).
+//
+// Only the person whose agent it is can do it, on the web or after kelso login --admin; no setting, role or rule stands in
+// for it (docs/design/05-identity-and-tokens.md, Handing an agent over). Nothing of the agent changes before an owner or
+// admin accepts. The offer is open for 7 days, takes the place of an earlier one, and ends when its person leaves, is
+// removed or is disabled. It names shared connections that the person can use, each by its id, or every shared one; a
+// personal one is refused. Somebody who may accept it too does both at once with `accept`, and the answer then has the
+// code for the agent's new key. 409 for an agent that an app or another agent registered, for one without a login of its
+// own, and in a workspace that an app manages.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/agents/{agent}/offer (the `OfferAgent` operationId).
+func (c *Client) OfferAgentWithBody(ctx context.Context, agent string, params *OfferAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOfferAgentRequestWithBody(c.Server, agent, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// OfferAgent Offer one of the user's agents to the workspace, with the shared connections it is to keep (step-up).
+//
+// Only the person whose agent it is can do it, on the web or after kelso login --admin; no setting, role or rule stands in
+// for it (docs/design/05-identity-and-tokens.md, Handing an agent over). Nothing of the agent changes before an owner or
+// admin accepts. The offer is open for 7 days, takes the place of an earlier one, and ends when its person leaves, is
+// removed or is disabled. It names shared connections that the person can use, each by its id, or every shared one; a
+// personal one is refused. Somebody who may accept it too does both at once with `accept`, and the answer then has the
+// code for the agent's new key. 409 for an agent that an app or another agent registered, for one without a login of its
+// own, and in a workspace that an app manages.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/agents/{agent}/offer (the `OfferAgent` operationId).
+func (c *Client) OfferAgent(ctx context.Context, agent string, params *OfferAgentParams, body OfferAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOfferAgentRequest(c.Server, agent, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1962,6 +2061,40 @@ func NewBindAgentKeyRequestWithBody(server string, agent string, params *BindAge
 	return req, nil
 }
 
+// NewWithdrawAgentOfferRequest constructs an http.Request for the WithdrawAgentOffer method
+func NewWithdrawAgentOfferRequest(server string, agent string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0 + "/offer"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewDecideApprovalRequest calls the generic DecideApproval builder with application/json body
 func NewDecideApprovalRequest(server string, approval ApprovalPath, body DecideApprovalJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -2625,6 +2758,22 @@ func (r OauthTokenResponse) StatusCode() int {
 		return r.HTTPResponse.StatusCode
 	}
 	return 0
+}
+
+type AcceptAgentOfferResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentKeyCode
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+type DeclineAgentOfferResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
 }
 
 type ListWorkspaceAgentsResponse struct {
@@ -3371,6 +3520,19 @@ func (r CreateAgentLoginResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetBody returns the raw response body bytes
+func (r WithdrawAgentOfferResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r WithdrawAgentOfferResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -4267,6 +4429,8 @@ func (c *ClientWithResponses) OauthTokenWithBodyWithResponse(ctx context.Context
 // `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
 // made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
 // answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+// With handover_from and handover_agent it also names restrictive rules that can cease holding after the ownership change,
+// on the chosen shared connections, using the active policy. Acceptance derives its confirmation again independently.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

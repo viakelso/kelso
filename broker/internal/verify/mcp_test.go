@@ -271,26 +271,36 @@ func TestRemoteMCPWriteAnswered401(t *testing.T) {
 func TestRemoteMCPCallsSent(t *testing.T) {
 	const args = `{"owner":"kelso","repo":"api","issue_number":7}`
 	for name, tc := range map[string]struct {
-		at   int // the request that is answered differently, from 1; the call is the fifth
-		resp *verify.Response
-		err  error
-		want uint32
+		method string
+		at     int // the occurrence of this method that answers differently, from 1
+		resp   *verify.Response
+		err    error
+		want   uint32
 	}{
-		"answered":             {0, nil, nil, 1},
-		"no session":           {1, &verify.Response{Status: http.StatusBadGateway}, nil, 0},
-		"no list":              {4, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, 0},
-		"failed":               {5, &verify.Response{Status: http.StatusBadGateway}, nil, 1},
-		"answer too long":      {5, &verify.Response{Status: http.StatusOK, Truncated: true}, nil, 1},
-		"never went out":       {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError}, 0},
-		"answer lost":          {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, 1},
-		"repeated":             {5, &verify.Response{Status: http.StatusBadGateway, Repeated: true}, nil, 2},
-		"repeated, lost":       {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true, Repeated: true}, 2},
-		"not repeated anymore": {5, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Repeated: true}, 1},
+		"answered":             {"", 0, nil, nil, 1},
+		"no session":           {"initialize", 1, &verify.Response{Status: http.StatusBadGateway}, nil, 0},
+		"no list":              {"tools/list", 2, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, 0},
+		"failed":               {"tools/call", 1, &verify.Response{Status: http.StatusBadGateway}, nil, 1},
+		"answer too long":      {"tools/call", 1, &verify.Response{Status: http.StatusOK, Truncated: true}, nil, 1},
+		"never went out":       {"tools/call", 1, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError}, 0},
+		"answer lost":          {"tools/call", 1, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true}, 1},
+		"repeated":             {"tools/call", 1, &verify.Response{Status: http.StatusBadGateway, Repeated: true}, nil, 2},
+		"repeated, lost":       {"tools/call", 1, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true, Repeated: true}, 2},
+		"not repeated anymore": {"tools/call", 1, nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Repeated: true}, 1},
 	} {
 		w := newMCPWorld(t, nil)
 		next, n := w.out.answer, 0
+		matched := 0
 		w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
-			if n++; n == tc.at {
+			n++
+			var request struct {
+				Method string `json:"method"`
+			}
+			_ = json.Unmarshal(c.Body, &request)
+			if request.Method == tc.method {
+				matched++
+			}
+			if request.Method == tc.method && matched == tc.at {
 				return tc.resp, tc.err
 			}
 			return next(c, secret)
@@ -338,22 +348,27 @@ func TestRemoteMCPSaysItsSlot(t *testing.T) {
 func TestRemoteMCPLimit(t *testing.T) {
 	for name, tc := range map[string]struct {
 		kind, tool, header string
-		at                 int // the request it answers, from 1
+		method             string // the protocol phase that answers differently
 		status             int
 		want               brokerv1.ExecResult_Status
 		wait               uint32
 	}{
-		"the call":           {manifest.KindRead, fakes.MCPToolRead, "7", 5, 429, brokerv1.ExecResult_FAILED, 7000},
-		"the first request":  {manifest.KindRead, fakes.MCPToolRead, "", 1, 429, brokerv1.ExecResult_FAILED, 60000},
-		"a time long past":   {manifest.KindRead, fakes.MCPToolRead, "Thu, 01 Jan 2015 00:00:00 GMT", 5, 429, brokerv1.ExecResult_FAILED, 1000},
-		"a very long number": {manifest.KindRead, fakes.MCPToolRead, "99999999999999999999999", 5, 429, brokerv1.ExecResult_FAILED, 86400000},
-		"no limit, just bad": {manifest.KindRead, fakes.MCPToolRead, "7", 5, 503, brokerv1.ExecResult_FAILED, 0},
-		"a write":            {manifest.KindWrite, fakes.MCPToolWrite, "7", 5, 429, brokerv1.ExecResult_UNKNOWN_OUTCOME, 0},
+		"the call":           {manifest.KindRead, fakes.MCPToolRead, "7", "tools/call", 429, brokerv1.ExecResult_FAILED, 7000},
+		"the first request":  {manifest.KindRead, fakes.MCPToolRead, "", "server/discover", 429, brokerv1.ExecResult_FAILED, 60000},
+		"a time long past":   {manifest.KindRead, fakes.MCPToolRead, "Thu, 01 Jan 2015 00:00:00 GMT", "tools/call", 429, brokerv1.ExecResult_FAILED, 1000},
+		"a very long number": {manifest.KindRead, fakes.MCPToolRead, "99999999999999999999999", "tools/call", 429, brokerv1.ExecResult_FAILED, 86400000},
+		"no limit, just bad": {manifest.KindRead, fakes.MCPToolRead, "7", "tools/call", 503, brokerv1.ExecResult_FAILED, 0},
+		"a write":            {manifest.KindWrite, fakes.MCPToolWrite, "7", "tools/call", 429, brokerv1.ExecResult_UNKNOWN_OUTCOME, 0},
 	} {
 		w := newMCPWorld(t, nil)
 		next, n := w.out.answer, 0
 		w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
-			if n++; n != tc.at {
+			n++
+			var request struct {
+				Method string `json:"method"`
+			}
+			_ = json.Unmarshal(c.Body, &request)
+			if request.Method != tc.method {
 				return next(c, secret)
 			}
 			if !slices.Contains(c.KeepResponse, "Retry-After") {

@@ -399,6 +399,8 @@ func TestEveryOperationHasItsPlace(t *testing.T) {
 			"oauthToken oauthAuthorize oauthRevoke oauthJWKS oauthCallback"},
 		{"the agents of the workspace, what they may use and the rules for them", "listWorkspaceAgents createWorkspaceAgent setWorkspaceAgentConnections " +
 			"resetWorkspaceAgentKey endWorkspaceAgent previewAgentRules"},
+		{"an agent's ownership offer, connection choice and responsible person, without service content",
+			"offerAgent withdrawAgentOffer listAgentOffers acceptAgentOffer declineAgentOffer setWorkspaceAgentResponsible"},
 		{"managed workspaces, their users and connections", "createManagedWorkspace listManagedWorkspaces listManagedConnectors getManagedWorkspace " +
 			"updateManagedWorkspace deleteManagedWorkspace suspendManagedWorkspace resumeManagedWorkspace restoreManagedWorkspace putManagedUser " +
 			"getManagedUser deleteManagedUser getManagedOutcome createConnectSession getConnectSession cancelConnectSession completeConnectSession " +

@@ -120,6 +120,40 @@ func (c *Client) CreateWorkspaceAgent(ctx context.Context, params *CreateWorkspa
 	return c.Client.Do(req)
 }
 
+// SetWorkspaceAgentResponsibleWithBody Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/admin/agents/{agent}/responsible (the `SetWorkspaceAgentResponsible` operationId).
+func (c *Client) SetWorkspaceAgentResponsibleWithBody(ctx context.Context, agent string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetWorkspaceAgentResponsibleRequestWithBody(c.Server, agent, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/admin/agents/{agent}/responsible (the `SetWorkspaceAgentResponsible` operationId).
+func (c *Client) SetWorkspaceAgentResponsible(ctx context.Context, agent string, body SetWorkspaceAgentResponsibleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetWorkspaceAgentResponsibleRequest(c.Server, agent, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // UndoChangeSetWithBody Undo the applied items of a set or an ended setup mode (Undo all), with a passkey touch.
 //
 // Undoes the applied items in reverse order, all of them or those listed: connections the set renamed get
@@ -3080,6 +3114,14 @@ func (r GetReadinessResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// Status returns HTTPResponse.Status
+func (r ListAgentOffersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
 func (r CreateWorkspaceAgentResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
@@ -3114,6 +3156,11 @@ func (r ResetWorkspaceAgentKeyResponse) Status() string {
 		return r.HTTPResponse.Status
 	}
 	return http.StatusText(0)
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetWorkspaceAgentResponsibleResponse) GetJSON200() *WorkspaceAgent {
+	return r.JSON200
 }
 
 type ListAppsResponse struct {
@@ -3840,6 +3887,27 @@ func (r CreateAgentLoginResponse) GetApplicationproblemJSONDefault() *Problem {
 // GetBody returns the raw response body bytes
 func (r CreateAgentLoginResponse) GetBody() []byte {
 	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r WithdrawAgentOfferResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r OfferAgentResponse) GetJSON201() *AgentOffered {
+	return r.JSON201
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r OfferAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
@@ -4625,6 +4693,25 @@ func (c *ClientWithResponses) OauthRevokeWithBodyWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseOauthRevokeResponse(rsp)
+}
+
+// AcceptAgentOfferWithResponse Accept an offered agent for the workspace (step-up). Needs admin:connections too.
+//
+// The agent belongs to the workspace from then on, with the connections of the offer, and the caller is who to ask about it.
+// Its key, its logins, its helpers and what it had begun end at once, and its watches wait until an owner or admin lets each
+// go on. Its access goes on, with its age, its end and everything it has read, for whoever enters the code on its machine
+// (bindAgentKey). What it did before stays with its former person. 409 when the offer isn't the one named any more, or when
+// the workspace has an agent of that name.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/admin/agent-offers/{agent}/accept (the `AcceptAgentOffer` operationId).
+func (c *ClientWithResponses) AcceptAgentOfferWithResponse(ctx context.Context, agent string, params *AcceptAgentOfferParams, body AcceptAgentOfferJSONRequestBody, reqEditors ...RequestEditorFn) (*AcceptAgentOfferResponse, error) {
+	rsp, err := c.AcceptAgentOffer(ctx, agent, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAcceptAgentOfferResponse(rsp)
 }
 
 // ListBrokerGroupsWithResponse Broker groups.

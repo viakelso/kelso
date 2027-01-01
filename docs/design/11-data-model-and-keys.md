@@ -19,6 +19,7 @@ All tables have `workspace_id` as the first column of the primary key and of eve
 | | `oidc_links` | user_id, issuer, subject, last_checked_at | `idp_refresh_token` (for the hourly re-check) |
 | | `devices`, `agents`, `apps`, `services` | principal records; parent ids; agents: the owner, none for an [agent of the workspace](05-identity-and-tokens.md#agents-of-the-workspace), which has `responsible` and `every_shared` instead; devices: when `without_agent` was stated; apps: redirect URIs, client auth method, JWKS or CIMD URL | app secrets for confidential clients are not stored (private_key_jwt only) |
 | | `agent_connections` | agent_id, connection_id: the shared connections an agent of the workspace was given, unless it has `every_shared` | — |
+| | `agent_offers` | agent_id, id (`aof_…`), offered_by, every_shared, connections (jsonb: each id with its limit), expires_at: a person's open offer of an agent to the workspace, at most one per agent | — |
 | Tokens | `token_families` | principal_id, parent_family_id, level, constraints (jsonb), reach ([05](05-identity-and-tokens.md#what-a-login-reaches)), constraints_version, wsid, dpop_jkt, not_after, not_before, renewed_at, revoked_at, counts_for, last_used_at, use_lag_s, idle_lifted, held_since, told_end, told_idle_s, with_access; when it ends is worked out ([05](05-identity-and-tokens.md#the-clock)) | — |
 | | `access_bundles`, `access_bundle_entries`, `agent_bundles`, `token_family_bundles` | a person's saved selections of connections, the bundles an agent was made from (a note), and those a login follows, which each request reads ([05](05-identity-and-tokens.md#access-bundles)) | — |
 | | `refresh_tokens` | family_id, secret_hash, rotated_from, used_at | — |
@@ -305,8 +306,7 @@ can't, so a pool's store doesn't open with it.
 
 ## Deletion and crypto-shredding
 
-- **Workspace deletion** (planned; beginning, restoring and the job are built, but no deletion ends yet) removes every row of a workspace,
-  the audit log at a time of its own. No single moment ends all writing by itself: a gateway may be off, or hang in the
+- **Workspace deletion** removes every row of a workspace, the audit log at a time of its own. No single moment ends all writing by itself: a gateway may be off, or hang in the
   middle of a request, and go on later. So the database keeps two marks for each workspace, and its triggers check them
   before every insert and update, on both sides (`workspace_fences`, and `workspace_removals` in the identity schema):
   - **closed**: nothing new begins, neither a sign-in, a token, an approval, a watch nor a connection. What runs may finish
@@ -367,10 +367,9 @@ can't, so a pool's store doesn't open with it.
     older either. One that fails is tried again after pauses that grow up to 5 minutes, and the others go on
     meanwhile. The job begins within a minute of an order, also of one from another process. The gateway's log names a
     deletion that hangs or fails with the step, and so it does with a deletion that waits for brokers and browser
-    hosts to confirm.
-    **Today no deletion gets past its grace period:** the gateway holds each one before the first of these steps and says so once
-    in its log, because parts that a deletion needs aren't built yet ([#138](https://github.com/viakelso/kelso/issues/138)). Such a
-    workspace stays closed, and can't be restored any more: a restore goes by the grace period alone. The steps after it are:
+    hosts to confirm. On startup it names pending deletions whose grace period has already expired before continuing them;
+    they cannot be restored. The operator can inspect their restorability with `admin managed-workspaces list --state deleting`
+    before starting the upgraded gateway. The steps after the grace period are:
     1. **Final:** from here on a restore is refused, and only then is anything ended that can't be given back. Exactly one of the
        two wins when they meet. Before it, the job signs the log to its end once more, and a log for which that fails stops the
        deletion. It does so during the grace period too, at once and then every hour. When that fails, the gateway's log says at
@@ -408,7 +407,12 @@ can't, so a pool's store doesn't open with it.
        one, or when a browser host is gone with its profiles; `none` when nobody had any. The home workspace's log has an entry
        with that word and with how many connections had their authorization ended at the service: none yet.
        All this comes only when no connection of the workspace can be used any more: closing the workspace refuses no call.
-    7. **Seal:** waits until every recorded call has ended ([12](12-audit-log.md#before-a-call)). Then the log's last entries
+    7. **Seal:** the identity-side database function locks present and former stores, then their pools' epochs, before the
+       fence and deletion record. Every managed store must have a confirmation at its pool's current epoch or an operator's
+       settlement. A return before this decision takes back the outside result and its credential proof: the job orders removal
+       again and names the wait as before. A settlement made before a reported return no longer counts. A return after the seal
+       is removed again, but the deletion record stays historical. The seal also waits until every recorded call has ended
+       ([12](12-audit-log.md#before-a-call)). Then the log's last entries
        get their numbers and a last checkpoint, and both sides are sealed. The record keeps that checkpoint and the log's
        public keys, and the home workspace's log its size and root hash. So a log that stays, and an export up to that size,
        can be verified when every key of the workspace is gone.

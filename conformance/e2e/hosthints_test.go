@@ -172,7 +172,7 @@ func hintedHostCommands(t *testing.T) map[string][]string {
 		}
 	}
 	// The operator docs.
-	for _, doc := range []string{"deploy/README.md", "gateway/cmd/kelso-gateway/README.md"} {
+	for _, doc := range []string{"deploy/README.md", "deploy/identity-providers.md", "deploy/upgrades.md", "deploy/development.md", "gateway/cmd/kelso-gateway/README.md"} {
 		b, err := os.ReadFile(filepath.Join(repoRoot, doc))
 		if err != nil {
 			t.Fatal(err)

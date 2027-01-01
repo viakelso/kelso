@@ -54,6 +54,7 @@ func (c LeavingConnection) because(reason string) LeavingConnection {
 type LeavingAgent struct {
 	ID, Name string
 	LastUsed time.Time // zero: never
+	Offered  bool      // to the workspace, by the member, and nobody has accepted it yet: their removal ends the offer
 }
 
 // LeavingApp is an app that the member let in.
@@ -107,8 +108,12 @@ func (s *Service) Leaving(ctx context.Context, p core.Principal, id core.UserID)
 		if err != nil {
 			return err
 		}
+		offers, err := q.ListAgentOffers(ctx, wsp, &user)
+		if err != nil {
+			return err
+		}
 		for _, a := range agents {
-			v := LeavingAgent{ID: a.ID, Name: a.Name}
+			v := LeavingAgent{ID: a.ID, Name: a.Name, Offered: slices.ContainsFunc(offers, func(o store.ListAgentOffersRow) bool { return o.AgentOffer.AgentID == a.ID })}
 			if a.LastUsed > 0 {
 				v.LastUsed = time.Unix(a.LastUsed, 0).UTC()
 			}

@@ -13,6 +13,18 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   removed profile away while its record keeps the distinction. A single passkey review carries the deletion or release
   warning. Exceptional review of an uncertain provider run shows only run information, outside the ordinary profile list.
 
+- The broker remembers the MCP version negotiated for each connection's server endpoint. Later calls to a stateless
+  server need no initialize or discovery request. A refused version is learned again before a tool call, and legacy
+  endpoints are probed again after 24 hours to detect upgrades. Ordinary tool-definition and permission checks still run.
+
+- Upgrading an installation built from main now completes pending workspace deletions whose grace period has expired; they
+  cannot be restored. Before starting the upgraded gateway, an operator who is unsure should use its
+  `kelso-gateway admin managed-workspaces list --state deleting` command and check `CAN BE RESTORED`; `no more` means the deletion
+  cannot be taken back. The gateway names these pending deletions in its startup log before continuing them. There has been no
+  release yet. The database seal rechecks present and former pool stores; a return before it requires removal again and a
+  new confirmation or settlement, and the final credential outcome follows that decision. Earlier former-store records without
+  an epoch or an operator's settlement need a new confirmation or a fresh settlement after their pool is revoked.
+
 - A managed workspace's deletion counts an earlier store as destroyed only when its pool confirmed the removal. An operator's
   settlement leaves it unconfirmed, and a store that returns from a backup needs a new confirmation. Earlier records that kept
   no distinction count as unconfirmed until the pool confirms again; sealed deletion records stay as they were. Before the first
@@ -301,6 +313,8 @@ This will be the first public release. **There is no upgrade path from an instal
   Connection, action, pattern and tool identifiers stay quoted; every reason stays present, including unknown details.
 - Before you loosen a permission in the web admin, the confirmation names your signed-in agents and connected apps that it
   reaches at once.
+- `kelso permissions set` labels its preview "If saved", so a refused, pending or dry-run change does not read as
+  the current settings. The saved version and result are still printed after success.
 - **You decide about codes and keys.** A fourth setting, `sensitive`, says what becomes of sign-in codes, sign-in links and
   keys that kelso recognises in what a service returns: held back as before (`hold`), or let through to the agent and marked
   (`mark`), in files too. *Full access* sets it; the log and the previews never show the text. Existing connections stay as
@@ -414,6 +428,13 @@ This will be the first public release. **There is no upgrade path from an instal
   nothing used it, a new key brings it back. A connection's member list can name it (`agents`, `kelso connections members
   --agents`). **Update all gateways of an installation together** before you make one: an older gateway doesn't know such an
   agent.
+- A person can hand an agent of theirs over to the workspace, so that it goes on when they leave: on the Devices page or with
+  `kelso agent offer` they choose the shared connections it keeps, and an owner or admin accepts on the Team page or with `kelso
+  team agent accept`. Nobody can do it in the person's place. The agent's old key and logins end at that moment, and a code gives its
+  machine a new key. Its personal connections, files and drafts stay with the person; what it keeps on its machine goes with it.
+  Without that, an agent still ends with its person, and the removal now says so with the agents' names. In the API: `offer` under
+  `/v1/agents/{agent}`, `/v1/admin/agent-offers`, and `/v1/admin/agents/{agent}/responsible`, which names another person to ask
+  about an agent of the workspace.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
 - A new member's Home points to Connect and Team until they connect a CLI or agent. Approval lists say View request when the person cannot decide it;
@@ -548,6 +569,8 @@ This will be the first public release. **There is no upgrade path from an instal
   `paused_reason` `reset`, until you let each go on or delete it on the Watches page. In the API: `POST /v1/agents/{agent}/reset`
   and `POST /v1/agents/{agent}/key`, `awaits_key` in the list of devices, and a person's web session may resume such a watch.
 - Connect and `kelso agent token` give Claude Code and codex commands with the agent's own login directory.
+- When an agent name is already taken, `kelso agent token` points to `kelso agent list` and `kelso agent remove <id>`
+  for an interrupted attempt, or choosing another name. It never removes an agent on its own.
 - `kelso agent token` now gives an agent a login of its own, as the web admin does. You confirm it once in a browser, on any
   device, and it goes on when your own sign-in ends: until you end it, or until the agent hasn't worked for 30 days or the time
   that whoever runs kelso has set. `--until-ended` keeps it also then, and `--ttl` (1m to 720h) ends it at a time you choose. The
@@ -611,6 +634,9 @@ This will be the first public release. **There is no upgrade path from an instal
   another connection. A connection's name written by hand in `config.toml`, as a default or in a focus, is refused with the id
   to write; aliases, `me` and `bot` stay as they are.
 - A public REST API and a Go SDK.
+- The README distinguishes registered apps that work with existing kelso accounts from managed customer-account
+  connections, which still need the fake. The sample guide names the source SDK, TypeScript runner, store and HTTPS
+  return handler it needs; design 37 labels its implemented parts accurately.
 - The contract of managed workspaces, for a product that runs a workspace for each of its customers, is in the OpenAPI
   document. A gateway serves only its first part: an app's own token and its keys, and creating, reading, listing,
   suspending, deleting and restoring its workspaces, setting their policy, adding and removing their users, and asking what
@@ -618,7 +644,10 @@ This will be the first public release. **There is no upgrade path from an instal
   `not_implemented`. A fake gateway and a suite (`conformance/managed`) let a product be built and tested against it already. `kelso-gateway admin managing-apps` keeps
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
-  suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). Each gets its store
+  suspends, resumes, deletes and restores these workspaces, and sets how many users one may hold (`limit`). A deleted one goes
+  for good after its grace period: kelso orders removal of its pool credentials and browser profiles, then removes its rows, and
+  its audit log later. The record distinguishes confirmed destruction from copies nobody confirmed. kelso doesn't end the access
+  at the services, which people do there. Each gets its store
   from the broker pool that was paired first, and is `active` once it has it. It can't be used yet: no account can be
   connected there. An app can already list and disconnect its users' accounts: the pool then destroys the credential, after the
   scheduled drafts that need it. What can't be deleted there stays named. `kelso-gateway serve --backup-days` tells apps how long your backups may still hold one.
@@ -629,7 +658,13 @@ This will be the first public release. **There is no upgrade path from an instal
   fails because of the app, people are told that it is for the host (`host_oauth_app`), not to enter one:
   after the sign-in, on the connection's page, in the health report and by a refused call. The host's log says what is wrong with which app.
 
+- `kelso-fake-managed --help` lists its commands. Both commands' help exits successfully too; unknown commands
+  and invalid flags remain errors.
+
 ### Operating it
+
+- The deployment guide leads with the installation modes, first run and CA trust. Identity providers, upgrades and
+  release files and tests have their own guides; existing section links still reach the matching guide.
 
 - `kelso browser setup` and `kelso browser remove` manage a browser worker on Linux with Docker 28 or later. Setup
   builds its images from a checkout, checks its gateway registration and keeps its limits when run again. Remove keeps
@@ -652,11 +687,13 @@ This will be the first public release. **There is no upgrade path from an instal
   know how the new one records calls, and the migrations remove columns that it reads, so this one upgrade can't be a
   rolling one, and an older gateway can't go back onto the database: make a backup first. The installer stops the gateway
   of its host before the migrations by itself with systemd and Compose. For `--systemd none`, several gateways and going back, see
-  [the steps](deploy/README.md#the-release-that-records-calls).
+  [the steps](deploy/upgrades.md#the-release-that-records-calls).
 - Upgrade all gateways before the first broker this time. Once a Notion or Google connection has its new account id, an
   older gateway takes kelso's own writes at Notion for somebody else's, and compares the rules for a Google account with
   the id instead of the address. Don't go back to an older broker after that: it would refuse every check and sign-in of
   the connection (`account_mismatch`), though calls go on.
+- CLI help starts with where to get the first login line, before the command list; a first login missing its address
+  points there too. `kelso call --help` explains the markers around returned service text.
 - The README starts with running kelso, connecting one account and connecting an agent. Docker Compose and binary
   source installs each have their own block, and the Compose block includes the local registry. Service setup guides
   and the test-only development stack are linked from the first-run path.

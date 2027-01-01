@@ -1114,6 +1114,12 @@ type OauthAuthorizeParams struct {
 	KelsoTtl *int `form:"kelso_ttl,omitempty" json:"kelso_ttl,omitempty"`
 }
 
+// SetWorkspaceAgentResponsibleJSONBody defines body for SetWorkspaceAgentResponsible for application/json ContentType.
+type SetWorkspaceAgentResponsibleJSONBody struct {
+	// User The user (usr_…).
+	User string `json:"user"`
+}
+
 // UpdateAppParams defines parameters for UpdateApp.
 type UpdateAppParams struct {
 	IfMatch *IfMatch `json:"If-Match,omitempty"`
@@ -1816,6 +1822,56 @@ func (siw *ServerInterfaceWrapper) UpdateWorkspaceSettings(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// OfferAgent operation middleware
+func (siw *ServerInterfaceWrapper) OfferAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params OfferAgentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Kelso-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Kelso-Step-Up")]; found {
+		var KelsoStepUp StepUpHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Kelso-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Kelso-Step-Up", valueList[0], &KelsoStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Kelso-Step-Up", Err: err})
+			return
+		}
+
+		params.KelsoStepUp = &KelsoStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OfferAgent(w, r, agent, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResetAgentKey operation middleware
 func (siw *ServerInterfaceWrapper) ResetAgentKey(w http.ResponseWriter, r *http.Request) {
 
@@ -2487,6 +2543,20 @@ type OauthTokenRequestObject struct {
 
 type GetReadinessResponseObject interface {
 	VisitGetReadinessResponse(w http.ResponseWriter) error
+}
+
+type ListAgentOffersResponseObject interface {
+	VisitListAgentOffersResponse(w http.ResponseWriter) error
+}
+
+type AcceptAgentOfferdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type DeclineAgentOfferdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
 }
 
 type ListWorkspaceAgentsdefaultApplicationProblemPlusJSONResponse struct {
@@ -3454,6 +3524,40 @@ func (sh *strictHandler) UpdateWorkspaceSettings(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateWorkspaceSettingsResponseObject); ok {
 		if err := validResponse.VisitUpdateWorkspaceSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OfferAgent operation middleware
+func (sh *strictHandler) OfferAgent(w http.ResponseWriter, r *http.Request, agent string, params OfferAgentParams) {
+	var request OfferAgentRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	var body OfferAgentJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OfferAgent(ctx, request.(OfferAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OfferAgent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OfferAgentResponseObject); ok {
+		if err := validResponse.VisitOfferAgentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

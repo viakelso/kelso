@@ -188,7 +188,7 @@ func (s *Store) init(ctx context.Context, create bool) error {
 		if s.enrolment != nil && isNew && !create {
 			return ErrNoStore
 		}
-		for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketSettings, bucketAccounts, bucketEarlier, bucketCreds, bucketLogs, bucketConsents} {
+		for _, b := range [][]byte{bucketMeta, bucketRecords, bucketIDs, bucketSettings, bucketAccounts, bucketEarlier, bucketCreds, bucketLogs, bucketConsents, bucketMCPProtocols} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}

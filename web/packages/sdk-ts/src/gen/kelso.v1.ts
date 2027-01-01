@@ -1044,6 +1044,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent}/offer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Offer one of the user's agents to the workspace, with the shared connections it is to keep (step-up).
+         * @description Only the person whose agent it is can do it, on the web or after kelso login --admin; no setting, role or rule stands in
+         *     for it (docs/design/05-identity-and-tokens.md, Handing an agent over). Nothing of the agent changes before an owner or
+         *     admin accepts. The offer is open for 7 days, takes the place of an earlier one, and ends when its person leaves, is
+         *     removed or is disabled. It names shared connections that the person can use, each by its id, or every shared one; a
+         *     personal one is refused. Somebody who may accept it too does both at once with `accept`, and the answer then has the
+         *     code for the agent's new key. 409 for an agent that an app or another agent registered, for one without a login of its
+         *     own, and in a workspace that an app manages.
+         */
+        post: operations["offerAgent"];
+        /** Take back an offer that nobody has accepted yet. 409 when there is none. */
+        delete: operations["withdrawAgentOffer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/{agent}/key": {
         parameters: {
             query?: never;
@@ -4105,6 +4132,8 @@ export interface paths {
          *     `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
          *     made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
          *     answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+         *     With handover_from and handover_agent it also names restrictive rules that can cease holding after the ownership change,
+         *     on the chosen shared connections, using the active policy. Acceptance derives its confirmation again independently.
          */
         post: operations["previewAgentRules"];
         delete?: never;
@@ -4166,6 +4195,81 @@ export interface paths {
          *     rules for its end, counted from now. One that was ended with endWorkspaceAgent stays ended.
          */
         post: operations["resetWorkspaceAgentKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agents/{agent}/responsible": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too. */
+        put: operations["setWorkspaceAgentResponsible"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agent-offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agents that their persons offer to the workspace. Needs admin:connections too. */
+        get: operations["listAgentOffers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agent-offers/{agent}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an offered agent for the workspace (step-up). Needs admin:connections too.
+         * @description The agent belongs to the workspace from then on, with the connections of the offer, and the caller is who to ask about it.
+         *     Its key, its logins, its helpers and what it had begun end at once, and its watches wait until an owner or admin lets each
+         *     go on. Its access goes on, with its age, its end and everything it has read, for whoever enters the code on its machine
+         *     (bindAgentKey). What it did before stays with its former person. 409 when the offer isn't the one named any more, or when
+         *     the workspace has an agent of that name.
+         */
+        post: operations["acceptAgentOffer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/agent-offers/{agent}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decline an offered agent. It stays its person's, as it was. Needs admin:connections too. */
+        post: operations["declineAgentOffer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5455,6 +5559,10 @@ export interface components {
             };
         };
         AgentRulesQuery: {
+            /** @description For a handover preview, the former person's user id; requires handover_agent. */
+            handover_from?: string;
+            /** @description For a handover preview, the agent id; uses the active policy. */
+            handover_agent?: string;
             /** @description A draft policy document as YAML; the active version without it. */
             source?: string;
             /** @description Shared connections, by id or name, that an agent is to get. */
@@ -5463,6 +5571,8 @@ export interface components {
             every_shared?: boolean;
         };
         AgentRules: {
+            /** @description Restrictive rules that may cease holding after the ownership change, with how to retain them. */
+            handover_warnings?: string[];
             rules: components["schemas"]["AgentRule"][];
         };
         AgentRule: {
@@ -5485,6 +5595,61 @@ export interface components {
             may?: components["schemas"]["ConnectionRights"];
             /** @description Every shared connection, also those made later. One with a list of members has to name the agent too. */
             every_shared?: boolean;
+        };
+        /** @description What a person offers - `connections` or `every_shared`, and one of them has to be there. */
+        AgentOfferCreate: {
+            /** @description The shared connections it is to keep, each by its id. The person has to be able to use each now. */
+            connections?: string[];
+            /** @description As in WorkspaceAgentChoice. */
+            may?: components["schemas"]["ConnectionRights"];
+            /** @description As in WorkspaceAgentChoice. */
+            every_shared?: boolean;
+            /** @description Accept it in the same step. Needs admin:users and admin:connections. */
+            accept?: boolean;
+            /** @description With accept - its name from then on. Absent - the one it has. */
+            name?: string;
+        };
+        AgentOfferAnswer: {
+            /** @description The id of the offer that was read. One that took its place isn't answered. */
+            offer: string;
+            /** @description Accepting - the agent's name from then on. Absent - the one it has. */
+            name?: string;
+        };
+        AgentOffer: {
+            /** @description aof_…, another one for each offer. */
+            id: string;
+            agent: string;
+            /** @description The agent's name. Display-escaped. */
+            name: string;
+            /** @description The user whose agent it is. */
+            by: string;
+            every_shared: boolean;
+            /** @description What it would be given by name; empty with every_shared. One that was removed meanwhile is missing. */
+            connections: components["schemas"]["OfferedConnection"][];
+            /** @description An existing login has per-connection action caps, so an offer of every shared connection cannot be accepted. */
+            requires_named_connections?: boolean;
+            /** @description The policy identity change; rule details are shown only to policy readers or accepting administrators. */
+            policy_warnings?: string[];
+            /** @description The scopes it would keep. */
+            scopes: string[];
+            created_at: components["schemas"]["Time"];
+            expires_at: components["schemas"]["Time"];
+        };
+        OfferedConnection: {
+            id: string;
+            /** @description Display-escaped. */
+            label: string;
+            connector: string;
+            /** @description What it may do there; absent when it would have no limit of its own. */
+            may?: components["schemas"]["ActionCategory"][];
+        };
+        AgentOfferList: {
+            items: components["schemas"]["AgentOffer"][];
+        };
+        /** @description One of the two. */
+        AgentOffered: {
+            offer?: components["schemas"]["AgentOffer"];
+            key?: components["schemas"]["AgentKeyCode"];
         };
         WorkspaceAgentCreate: {
             /** @description Letters, digits and . _ - */
@@ -5516,7 +5681,7 @@ export interface components {
             /** @description Display-escaped. */
             name: string;
             created_at: components["schemas"]["Time"];
-            /** @description The user to ask about it, at first who made it. It gives them no right, and they may have left. */
+            /** @description The user to ask about it, at first who made or accepted it. It gives them no right, and they may have left. */
             responsible?: string;
             every_shared: boolean;
             /** @description What it was given by name; empty with every_shared. */
@@ -5722,6 +5887,8 @@ export interface components {
             name: string;
         };
         SignedInDevice: {
+            /** @description An own login has per-connection action caps; choose named shared connections when offering this agent. */
+            handover_named_connections?: boolean;
             /** @description The device (dev_) or agent (agt_) principal. */
             id: string;
             /** @enum {string} */
@@ -5764,6 +5931,8 @@ export interface components {
             without_agent_at?: components["schemas"]["Time"];
             /** @description True when its work session was closed: its tokens don't work and aren't renewed. Revoke it to take it off the list. */
             stopped?: boolean;
+            /** @description Agents: its open offer to the workspace; absent without one. */
+            offer?: components["schemas"]["AgentOffer"];
             /** @description Agents: true when it was reset and its machine hasn't entered the code yet: nothing of it works until then. Another reset gives another code. */
             awaits_key?: boolean;
             /** @description The access it holds itself; absent when it was only lent one, which ends with the lender's. */
@@ -6197,6 +6366,8 @@ export interface components {
             name: string;
             /** @description Absent when it was never used. */
             last_used_at?: components["schemas"]["Time"];
+            /** @description True when its person offers it to the workspace and nobody has accepted yet. Removing or disabling them ends the offer. */
+            offered?: boolean;
         };
         LeavingApp: {
             id: string;
@@ -10792,6 +10963,57 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentKeyCode"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    offerAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentOfferCreate"];
+            };
+        };
+        responses: {
+            /** @description The open offer, or the code for the new key if it was accepted too. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOffered"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    withdrawAgentOffer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };
@@ -15544,6 +15766,112 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentKeyCode"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setWorkspaceAgentResponsible: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The user (usr_…). */
+                    user: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agent as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceAgent"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAgentOffers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open offers, by the agent's name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentOfferList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    acceptAgentOffer: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description base64url(JSON StepUpAssertion) bound to this exact request; required when the change widens. */
+                "Kelso-Step-Up"?: components["parameters"]["StepUpHeader"];
+            };
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentOfferAnswer"];
+            };
+        };
+        responses: {
+            /** @description The code for its new key, once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentKeyCode"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    declineAgentOffer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentOfferAnswer"];
+            };
+        };
+        responses: {
+            /** @description Declined. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

@@ -11,7 +11,7 @@ import (
 )
 
 const formerPoolStore = `-- name: FormerPoolStore :many
-SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at FROM former_pool_stores WHERE enrolment_id = $1 OR broker_id = $2
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at FROM former_pool_stores WHERE enrolment_id = $1 OR broker_id = $2
 `
 
 func (q *Queries) FormerPoolStore(ctx context.Context, enrolmentID string, brokerID string) ([]FormerPoolStore, error) {
@@ -31,6 +31,9 @@ func (q *Queries) FormerPoolStore(ctx context.Context, enrolmentID string, broke
 			&i.BrokerID,
 			&i.State,
 			&i.ReplacedAt,
+			&i.GoneEpoch,
+			&i.GoneAt,
+			&i.SettledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -43,31 +46,33 @@ func (q *Queries) FormerPoolStore(ctx context.Context, enrolmentID string, broke
 }
 
 const formerPoolStoreBack = `-- name: FormerPoolStoreBack :exec
-UPDATE former_pool_stores f SET state = 'removing' WHERE f.enrolment_id = $1 AND f.state <> 'removing'
+UPDATE former_pool_stores f SET state = 'removing', gone_epoch = NULL, gone_at = NULL, settled_at = NULL
+WHERE f.enrolment_id = $1
   AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = $2::bigint)
   AND NOT EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'sealed')
 `
 
-// The pool has it again, from a backup. Once the workspace is sealed, its deletion has recorded what was true before, and the row
-// takes no change any more.
+// A return takes back the pool's word and the operator's settlement until the workspace is sealed. After it, the record is history.
 func (q *Queries) FormerPoolStoreBack(ctx context.Context, enrolmentID string, epoch int64) error {
 	_, err := q.db.Exec(ctx, formerPoolStoreBack, enrolmentID, epoch)
 	return err
 }
 
 const formerPoolStoreGone = `-- name: FormerPoolStoreGone :exec
-UPDATE former_pool_stores f SET state = 'removed' WHERE f.enrolment_id = $1 AND f.state <> 'removed'
-  AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = $2::bigint)
+UPDATE former_pool_stores f SET state = 'removed', gone_epoch = $1::bigint,
+  gone_at = CASE WHEN f.gone_epoch = $1::bigint THEN f.gone_at ELSE clock_timestamp() END
+WHERE f.enrolment_id = $2
+  AND EXISTS (SELECT 1 FROM broker_pools p WHERE p.id = f.pool_id AND p.epoch = $1::bigint)
 `
 
-// Only by a word of the pool's present connection: a late one of an older may be from before the store came back.
-func (q *Queries) FormerPoolStoreGone(ctx context.Context, enrolmentID string, epoch int64) error {
-	_, err := q.db.Exec(ctx, formerPoolStoreGone, enrolmentID, epoch)
+// Only the present connection's word counts; a repeat at that epoch keeps its time.
+func (q *Queries) FormerPoolStoreGone(ctx context.Context, epoch int64, enrolmentID string) error {
+	_, err := q.db.Exec(ctx, formerPoolStoreGone, epoch, enrolmentID)
 	return err
 }
 
 const formerPoolStoreLock = `-- name: FormerPoolStoreLock :many
-SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at FROM former_pool_stores WHERE enrolment_id = $1 FOR UPDATE
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at FROM former_pool_stores WHERE enrolment_id = $1 FOR UPDATE
 `
 
 func (q *Queries) FormerPoolStoreLock(ctx context.Context, enrolmentID string) ([]FormerPoolStore, error) {
@@ -87,6 +92,179 @@ func (q *Queries) FormerPoolStoreLock(ctx context.Context, enrolmentID string) (
 			&i.BrokerID,
 			&i.State,
 			&i.ReplacedAt,
+			&i.GoneEpoch,
+			&i.GoneAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const formerPoolStoreSettle = `-- name: FormerPoolStoreSettle :exec
+UPDATE former_pool_stores SET state = 'removed', gone_epoch = NULL, gone_at = NULL, settled_at = $1::timestamptz
+WHERE enrolment_id = $2
+`
+
+func (q *Queries) FormerPoolStoreSettle(ctx context.Context, now time.Time, enrolmentID string) error {
+	_, err := q.db.Exec(ctx, formerPoolStoreSettle, now, enrolmentID)
+	return err
+}
+
+const formerPoolStores = `-- name: FormerPoolStores :many
+SELECT enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at, gone_epoch, gone_at, settled_at FROM former_pool_stores WHERE workspace_id = $1 ORDER BY enrolment_id
+`
+
+func (q *Queries) FormerPoolStores(ctx context.Context, workspaceID string) ([]FormerPoolStore, error) {
+	rows, err := q.db.Query(ctx, formerPoolStores, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FormerPoolStore{}
+	for rows.Next() {
+		var i FormerPoolStore
+		if err := rows.Scan(
+			&i.EnrolmentID,
+			&i.WorkspaceID,
+			&i.PoolID,
+			&i.AppID,
+			&i.BrokerID,
+			&i.State,
+			&i.ReplacedAt,
+			&i.GoneEpoch,
+			&i.GoneAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const formerPoolStoresInPool = `-- name: FormerPoolStoresInPool :many
+SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at FROM former_pool_stores f JOIN broker_pools p ON p.id = f.pool_id
+WHERE f.pool_id = $1 AND f.app_id <> '' AND f.settled_at IS NULL
+  AND NOT coalesce(f.state = 'removed' AND f.gone_at IS NOT NULL AND f.gone_epoch = p.epoch, false)
+  AND EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'closed' AND r.final_at IS NOT NULL)
+ORDER BY f.enrolment_id
+`
+
+func (q *Queries) FormerPoolStoresInPool(ctx context.Context, poolID string) ([]FormerPoolStore, error) {
+	rows, err := q.db.Query(ctx, formerPoolStoresInPool, poolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FormerPoolStore{}
+	for rows.Next() {
+		var i FormerPoolStore
+		if err := rows.Scan(
+			&i.EnrolmentID,
+			&i.WorkspaceID,
+			&i.PoolID,
+			&i.AppID,
+			&i.BrokerID,
+			&i.State,
+			&i.ReplacedAt,
+			&i.GoneEpoch,
+			&i.GoneAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const formerPoolStoresLock = `-- name: FormerPoolStoresLock :many
+SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at FROM former_pool_stores f JOIN workspace_removals r ON r.workspace_id = f.workspace_id
+WHERE f.workspace_id = $1 AND r.state = 'closed' AND r.final_at IS NOT NULL
+ORDER BY f.enrolment_id FOR UPDATE OF f
+`
+
+// Only a final deletion asks the operator to settle former stores too.
+func (q *Queries) FormerPoolStoresLock(ctx context.Context, workspaceID string) ([]FormerPoolStore, error) {
+	rows, err := q.db.Query(ctx, formerPoolStoresLock, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FormerPoolStore{}
+	for rows.Next() {
+		var i FormerPoolStore
+		if err := rows.Scan(
+			&i.EnrolmentID,
+			&i.WorkspaceID,
+			&i.PoolID,
+			&i.AppID,
+			&i.BrokerID,
+			&i.State,
+			&i.ReplacedAt,
+			&i.GoneEpoch,
+			&i.GoneAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const formerPoolStoresWaiting = `-- name: FormerPoolStoresWaiting :many
+SELECT f.enrolment_id, f.workspace_id, f.pool_id, f.app_id, f.broker_id, f.state, f.replaced_at, f.gone_epoch, f.gone_at, f.settled_at, p.status AS pool_status, p.epoch AS pool_epoch
+FROM former_pool_stores f JOIN broker_pools p ON p.id = f.pool_id
+WHERE f.app_id <> '' AND f.settled_at IS NULL
+  AND NOT coalesce(f.state = 'removed' AND f.gone_at IS NOT NULL AND f.gone_epoch = p.epoch, false)
+  AND EXISTS (SELECT 1 FROM workspace_removals r WHERE r.workspace_id = f.workspace_id AND r.state = 'closed' AND r.final_at IS NOT NULL)
+ORDER BY f.replaced_at, f.enrolment_id
+`
+
+type FormerPoolStoresWaitingRow struct {
+	FormerPoolStore FormerPoolStore
+	PoolStatus      string
+	PoolEpoch       int64
+}
+
+func (q *Queries) FormerPoolStoresWaiting(ctx context.Context) ([]FormerPoolStoresWaitingRow, error) {
+	rows, err := q.db.Query(ctx, formerPoolStoresWaiting)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FormerPoolStoresWaitingRow{}
+	for rows.Next() {
+		var i FormerPoolStoresWaitingRow
+		if err := rows.Scan(
+			&i.FormerPoolStore.EnrolmentID,
+			&i.FormerPoolStore.WorkspaceID,
+			&i.FormerPoolStore.PoolID,
+			&i.FormerPoolStore.AppID,
+			&i.FormerPoolStore.BrokerID,
+			&i.FormerPoolStore.State,
+			&i.FormerPoolStore.ReplacedAt,
+			&i.FormerPoolStore.GoneEpoch,
+			&i.FormerPoolStore.GoneAt,
+			&i.FormerPoolStore.SettledAt,
+			&i.PoolStatus,
+			&i.PoolEpoch,
 		); err != nil {
 			return nil, err
 		}
@@ -566,15 +744,15 @@ func (q *Queries) PoolStoreGone(ctx context.Context, epoch int64, now time.Time,
 }
 
 const poolStoreKeepFormer = `-- name: PoolStoreKeepFormer :exec
-INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, replaced_at)
+INSERT INTO former_pool_stores (enrolment_id, workspace_id, pool_id, app_id, broker_id, state, gone_epoch, gone_at, settled_at, replaced_at)
 SELECT s.enrolment_id, s.workspace_id, s.pool_id, s.app_id, s.broker_id,
-       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END,
+       CASE WHEN s.state = 'removed' AND NOT coalesce(s.gone_at IS NOT NULL AND s.gone_epoch = p.epoch, false) THEN 'active' ELSE s.state END, s.gone_epoch, s.gone_at, s.settled_at,
        $1::timestamptz FROM pool_stores s JOIN broker_pools p ON p.id = s.pool_id
 WHERE s.workspace_id = $2 AND s.enrolment_id IS NOT NULL
 `
 
 // Before PoolStoreForget. A store that was never offered leaves nothing. One that the operator settled isn't kept as removed: nobody
-// knows what became of it, and a deletion of the workspace would call its credentials destroyed.
+// knows what became of it. Its settlement is kept separately from the pool's confirmation.
 func (q *Queries) PoolStoreKeepFormer(ctx context.Context, now time.Time, workspaceID string) error {
 	_, err := q.db.Exec(ctx, poolStoreKeepFormer, now, workspaceID)
 	return err

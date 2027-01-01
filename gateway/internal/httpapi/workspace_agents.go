@@ -28,15 +28,7 @@ func genWorkspaceAgent(a core.WorkspaceAgent) gen.WorkspaceAgent {
 		g.Scopes = []string{}
 	}
 	for _, c := range a.Given {
-		v := gen.GivenConnection{Id: string(c.ID), Label: displayLine(c.Label), Connector: c.Connector, Usable: c.Usable}
-		if c.May != nil {
-			may := make([]gen.ActionCategory, 0, len(c.May))
-			for _, m := range c.May {
-				may = append(may, gen.ActionCategory(m))
-			}
-			v.May = &may
-		}
-		g.Connections = append(g.Connections, v)
+		g.Connections = append(g.Connections, gen.GivenConnection{Id: string(c.ID), Label: displayLine(c.Label), Connector: c.Connector, May: genCategories(c.May), Usable: c.Usable})
 	}
 	if a.EveryShared && len(a.LeftOut) > 0 { // of the chosen ones each says itself whether it is usable
 		out := make([]gen.GivenConnection, 0, len(a.LeftOut))
@@ -59,6 +51,17 @@ func genWorkspaceAgent(a core.WorkspaceAgent) gen.WorkspaceAgent {
 		g.Access = &e
 	}
 	return g
+}
+
+func genCategories(may []string) *[]gen.ActionCategory {
+	if may == nil {
+		return nil
+	}
+	out := make([]gen.ActionCategory, 0, len(may))
+	for _, m := range may {
+		out = append(out, gen.ActionCategory(m))
+	}
+	return &out
 }
 
 // ListWorkspaceAgents lists them for an owner or admin.

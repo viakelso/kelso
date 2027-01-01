@@ -97,6 +97,8 @@ func (c *Client) OauthTokenWithBody(ctx context.Context, params *OauthTokenParam
 // `of: person` (docs/design/07-policy-model.md), and one that allows by role opens nothing for it. Asked before an agent is
 // made, with the connections it is to get, or before a policy is saved, with the draft in `source`. Without connections it
 // answers for the agents that the workspace has, and leaves out the connections whose member list doesn't name them.
+// With handover_from and handover_agent it also names restrictive rules that can cease holding after the ownership change,
+// on the chosen shared connections, using the active policy. Acceptance derives its confirmation again independently.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1271,6 +1273,42 @@ func NewPreviewAgentRulesRequest(server string, body PreviewAgentRulesJSONReques
 	}
 	bodyReader = bytes.NewReader(buf)
 	return NewPreviewAgentRulesRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetWorkspaceAgentResponsibleRequestWithBody constructs an http.Request for the SetWorkspaceAgentResponsible method, with any body, and a specified content type
+func NewSetWorkspaceAgentResponsibleRequestWithBody(server string, agent string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "agent", agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/admin/agents/" + pathParam0 + "/responsible"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
 }
 
 // NewRegisterAppRequest calls the generic RegisterApp builder with application/json body
@@ -2917,6 +2955,48 @@ func (r GetReadinessResponse) GetBody() []byte {
 	return r.Body
 }
 
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListAgentOffersResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAgentOffersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AcceptAgentOfferResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AcceptAgentOfferResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeclineAgentOfferResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeclineAgentOfferResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // StatusCode returns HTTPResponse.StatusCode
 func (r ListWorkspaceAgentsResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
@@ -2959,6 +3039,14 @@ func (r ResetWorkspaceAgentKeyResponse) GetApplicationproblemJSONDefault() *Prob
 // GetBody returns the raw response body bytes
 func (r ResetWorkspaceAgentKeyResponse) GetBody() []byte {
 	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetWorkspaceAgentResponsibleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response

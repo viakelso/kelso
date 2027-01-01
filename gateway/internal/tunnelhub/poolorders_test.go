@@ -1111,13 +1111,13 @@ func TestAFormerStoreIsGoneOnlyByItsPoolsWord(t *testing.T) {
 	}{
 		"its pool removed it":                {false, false, nil, "removed", "destroyed"},
 		"the operator settled it":            {true, false, nil, "active", "not_confirmed"},
-		"the present confirmation was stale": {false, true, nil, "active", "not_confirmed"},
+		"the present confirmation was stale": {false, true, nil, "active", "waiting"},
 		"a settled store came back": {true, false, func(_ *poolWorld, _ *fakeBroker, c *poolClient, old *brokerv1.StoreRef) {
 			back(c, old)
-		}, "removing", "not_confirmed"},
+		}, "removing", "waiting"},
 		"it came back": {false, false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
 			back(p.connectPool(pool), old)
-		}, "removing", "not_confirmed"},
+		}, "removing", "waiting"},
 		"it came back and was removed again": {false, false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
 			c := p.connectPool(pool)
 			back(c, old)
@@ -1132,13 +1132,13 @@ func TestAFormerStoreIsGoneOnlyByItsPoolsWord(t *testing.T) {
 			if err := p.pools().FormerGone(p.ctx, core.WorkspaceID(old.GetWorkspace()), old.GetEnrolmentId(), 1); err != nil {
 				p.t.Fatal(err)
 			}
-		}, "removing", "not_confirmed"},
+		}, "removing", "waiting"},
 		"an older connection names it late": {false, false, func(p *poolWorld, pool *fakeBroker, _ *poolClient, old *brokerv1.StoreRef) {
 			p.connectPool(pool)
 			if err := p.pools().FormerBack(p.ctx, core.WorkspaceID(old.GetWorkspace()), old.GetEnrolmentId(), 1); err != nil {
 				p.t.Fatal(err)
 			}
-		}, "removed", "destroyed"},
+		}, "removed", "waiting"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPoolWorld(t, quick)
@@ -1189,9 +1189,14 @@ func TestAFormerStoreIsGoneOnlyByItsPoolsWord(t *testing.T) {
 			fix.Exec(`UPDATE `+fix.Ident("pool_stores")+` s SET state = 'removed', gone_at = now(), gone_epoch = p.epoch FROM `+fix.Ident("broker_pools")+` p
 				WHERE p.id = s.pool_id AND s.workspace_id = $1`, string(wsp))
 			word := ""
-			if err := errors.Join(p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}),
+			err := errors.Join(p.idn.BeginRemoval(p.ctx, wsp, 1, 0, 0, "test", nil, store.HomeEntry{}),
 				p.idn.NoteRemoval(p.ctx, wsp, 1, store.RemovalNote{Step: store.StepFinal}),
-				p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, func(credentials string) (store.HomeEntry, error) { word = credentials; return store.HomeEntry{}, nil })); err != nil || word != tc.want {
+				p.idn.NoteOutside(p.ctx, wsp, 1, false, nil, func(credentials string) (store.HomeEntry, error) { word = credentials; return store.HomeEntry{}, nil }))
+			if tc.want == "waiting" {
+				if err == nil || !strings.Contains(err.Error(), "hasn't ended") || word != "" {
+					t.Errorf("the unconfirmed former store did not stop outside cleanup: %q, %v", word, err)
+				}
+			} else if err != nil || word != tc.want {
 				t.Errorf("the record says %q %v, want %s", word, err, tc.want)
 			}
 		})

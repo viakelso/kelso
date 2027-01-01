@@ -487,14 +487,25 @@ difference, a mail server for example. Then only kelso's operations call its too
 ### MCP servers with and without sessions
 
 The broker speaks the MCP versions 2025-03-26 to 2025-11-25, which open a session, and 2026-07-28, which has none. It finds
-out which with each action and there is nothing to set:
+out which once for each connection's server endpoint and remembers the answer:
 
-- **It opens a session first.** A server that has them gets the same requests as before the new version. Only when a
-  server refuses `initialize` with a 400, a 404 or a JSON-RPC error does the broker ask `server/discover`; a server that
-  answers with 2026-07-28 is used without a session, and for any other its first refusal stands. The specification suggests
-  trying the new version first. That would send every older server a request it doesn't know, and a server that speaks both
-  works either way. The broker keeps no record of the answer, so a changed server needs no reset; a server without
-  sessions gets one request per action that it refuses.
+- **Learn the newest common version.** Probe a new endpoint with `server/discover`, using 2026-07-28 metadata.
+  A server that lists that version is used without a session. A legacy-only refusal falls back to `initialize`,
+  offering 2025-11-25 and, for a server that rejects an unfamiliar offer, 2025-06-18. A remembered older legacy
+  revision remains a final compatibility offer. Any answered probe without a clear modern response falls back to
+  `initialize`, except 401, 403 or 429; a missing answer also stops without a second request. An `initialize` selects
+  legacy semantics even at a server that speaks both families;
+  discovery first therefore avoids hiding its stateless protocol and questions.
+- **The remembered version is a hint.** A cached stateless server needs neither initialize nor discovery again.
+  A legacy server still initializes each action's session, offering the newest legacy revision; its hint expires
+  after 24 hours, so an upgrade to stateless service is discovered automatically. An unreadable or unknown hint
+  is a miss, and a failed cache write never fails the action. Changing the endpoint invalidates that binding;
+  deleting the connection removes it. Concurrent negotiations need no broker-wide lock.
+- **Repair a refused version before dispatch.** If the pre-call handshake or tool listing refuses the remembered
+  version or era, forget it and learn again once in the same action. Both attempts share the action's response budget,
+  including refused answers; an exhausted allowance stops before another request. Tool definitions are checked after recovery.
+  Nothing has been carried out at this point. Once `tools/call` has been sent, its refusal or unreadable result
+  never causes a new negotiation or another tool dispatch.
 - **Without a session** every request names its version, the client and what it can do in `_meta`, and repeats version,
   method and tool in headers, as well as the arguments the tool's definition marks with `x-mcp-header`. A tool whose marks
   break the specification's rules isn't listed, and the broker's log names it. The marks are part of the definition hash.
@@ -512,12 +523,17 @@ broker's own, `unsupported` for a request that is no question to the person. The
 only what it can do, so it doesn't announce that it takes questions. A server that keeps to the specification then asks
 none: it finishes without asking or refuses the call with an error of its own.
 
-**Proposed, not built:** the question becomes an approval of its own kind, bound to the held call (tool, definition hash,
-arguments hash) and to a digest of the question. The broker keeps `requestState` sealed for a short time and gives the
-gateway a handle, and from then on it tells servers that it takes questions. The approval page shows the service's words as such, with the form's fields or the page's host; a person
-who may approve the call answers there with a passkey, never an agent, a rule or a standing permission. The broker then
-sends the call once more with that answer, under a new grant that names the digest; a further question starts over, up to
-a small number of rounds. A form that asks for a secret is refused.
+**Confirmation support is being built in parts** ([ADR-0068](../adr/0068-service-confirmations.md)). The client has
+strict finite-choice parsing and stateless continuation primitives, but the executor does not enable them or advertise
+elicitation. They do not yet create approvals. Live-session questions are unsupported; forms needing data entry and
+URL navigation are also unsupported. They are never guessed into a confirmation.
+
+The complete stateless flow will show the service's exact words and ordered choices as plain text in a separate
+approval. It uses the connection's ordinary eligibility and confirmation method. A lasting or unknown-lifetime choice
+also needs permission to change the connection's settings. Only a person can answer; refusal uses the protocol's own
+action, while closing the page sends nothing. The broker keeps opaque continuation state; the gateway seals questions
+and terminal results with the workspace key. A fresh grant and current access, policy and consent checks precede one
+claimed dispatch. A late or duplicate answer cannot send it again, and an uncertain outcome stays unknown.
 
 ## Staged sign-in flows
 

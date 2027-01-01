@@ -135,6 +135,17 @@ type AgentKeyCode struct {
 	ExpiresAt   time.Time
 }
 
+type AgentOffer struct {
+	WorkspaceID string
+	AgentID     string
+	ID          string
+	OfferedBy   string
+	EveryShared bool
+	Connections json.RawMessage
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}
+
 type App struct {
 	WorkspaceID      string
 	ID               string
@@ -940,6 +951,9 @@ type FormerPoolStore struct {
 	BrokerID    string
 	State       string
 	ReplacedAt  time.Time
+	GoneEpoch   *int64
+	GoneAt      *time.Time
+	SettledAt   *time.Time
 }
 
 type GatewayInstance struct {

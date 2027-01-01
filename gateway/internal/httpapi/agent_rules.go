@@ -6,6 +6,7 @@ import (
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 )
@@ -90,6 +91,19 @@ func (s *Server) PreviewAgentRules(ctx context.Context, req gen.PreviewAgentRule
 			}
 		}
 		out.Rules = append(out.Rules, g)
+	}
+	if b.HandoverFrom != nil || b.HandoverAgent != nil {
+		if b.HandoverFrom == nil || b.HandoverAgent == nil || core.PrincipalID(str(b.HandoverFrom)).Kind() != ids.KindUser ||
+			core.PrincipalID(str(b.HandoverAgent)).Kind() != ids.KindAgent || str(b.Source) != "" {
+			return nil, kelso.New(problem.InvalidInput, "handover: name the person and agent, using the active policy")
+		}
+		warnings, err := s.cfg.PolicyStore.HandoverWarnings(ctx, p.Workspace, *b.HandoverFrom, *b.HandoverAgent, asked)
+		if err != nil {
+			return nil, err
+		}
+		if len(warnings) > 0 {
+			out.HandoverWarnings = &warnings
+		}
 	}
 	return out, nil
 }

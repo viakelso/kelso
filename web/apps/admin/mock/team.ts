@@ -22,6 +22,8 @@ const invalid = (d: string) => new MockError(400, "invalid_input", d);
 export const ownerID = "usr_dddddddddddddddddddddddddd";
 export const adaID = "usr_adaadaadaadaadaadaadaadaaa";
 export const bobID = "usr_eeeeeeeeeeeeeeeeeeeeeeeeee";
+/** Bob's agent, which he can offer to the workspace (teamControl, `offer`). */
+export const bobsAgent = "agt_bobsdeploybobsdeploybobsde";
 export const bobMailID = "con_bobmailbobmailbobmailbobma";
 export const releaseID = "apr_releasereleasereleaserelea";
 export const quorumID = "apr_quorumquorumquorumquorumqu";
@@ -61,6 +63,7 @@ export interface TeamDeps extends StepUpWorld {
   register(cred: Record<string, unknown>, ch: { kind: "create"; challenge: string }, name: string | undefined): Promise<unknown>;
   take(challengeID: string | undefined, kind: "create" | "get" | "stepup" | "approval" | "connection"): { kind: string; challenge: string };
   policy: { active(): S["PolicyVersion"] };
+  signedIn: S["SignedInDevice"][];
   appsWorld: { watches: Map<string, S["Watch"]>; subscriptions: Map<string, S["Subscription"]> };
 }
 
@@ -86,6 +89,9 @@ export class TeamWorld {
   /** The workspace's own agents, and the rules about roles that also hold for them. */
   agents = new Map<string, S["WorkspaceAgent"]>();
   roleRules: S["AgentRule"][] = [];
+  handoverWarnings: string[] = [];
+  /** Agents that their persons offer to the workspace, by the agent. */
+  agentOffers = new Map<string, S["AgentOffer"]>();
   policies = new Map<string, { entry: S["PersonalPolicy"]; version: number }>();
   offers = new Set<string>();
   /** The two-person rule as stored; unset means off, and undecided from two active owners or admins. */
@@ -251,7 +257,7 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     return {
       shared_theirs: [...shared("github").map((x) => ({ ...x, reason: "signed_in" as const })), ...shared("linear").map((x) => ({ ...x, reason: "same_account" as const }))],
       shared_unknown: shared("slack"),
-      agents: known ? [{ id: "agt_bobsdeploybobsdeploybobsde", name: "deploy-bot", last_used_at: iso(Date.now() - 2 * 3600e3) }, { id: "agt_bobsunusedbobsunusedbobsun", name: "draft-bot" }] : [],
+      agents: known ? [{ id: bobsAgent, name: "deploy-bot", ...(tw.agentOffers.has(bobsAgent) ? { offered: true } : {}), last_used_at: iso(Date.now() - 2 * 3600e3) }, { id: "agt_bobsunusedbobsunusedbobsun", name: "draft-bot" }] : [],
       apps: known ? [{ id: "app_boardboardboardboardboardb", name: "Board" }] : [],
       personal: all.filter((x) => x.scope === "personal" && x.owner === t.id).map(of),
       watches: known ? 3 : 0,
@@ -556,13 +562,70 @@ export function teamRoutes(tw: TeamWorld, d: TeamDeps, route: Route) {
     for (const w of [...d.appsWorld.watches.values()]) if (w.owner === id) d.appsWorld.watches.delete(w.id);
     return new Response(null, { status: 204 });
   });
+  // Handing over: the person offers, an owner or admin accepts; the code answers, and the agent leaves its person's list.
+  const code = () => ({ code: "BCDF-GHJK", expires_at: iso(Date.now() + 10 * 60e3) }) satisfies S["AgentKeyCode"];
+  const handOver = (o: S["AgentOffer"], name: string | undefined, by: string) => {
+    if ([...tw.agents.values()].some((a) => a.name === (name ?? o.name))) throw new MockError(409, "conflict", "the workspace has an agent with this name already; accept it under another one");
+    const connections = o.connections.map((x) => ({ ...x, usable: true }));
+    tw.agents.set(o.agent, { id: o.agent, name: name ?? o.name, created_at: o.created_at, responsible: by, every_shared: o.every_shared, connections, scopes: o.scopes, awaits_key: true, access: { ends_at: iso(Date.now() + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
+    tw.agentOffers.delete(o.agent);
+    d.signedIn = d.signedIn.filter((x) => x.id !== o.agent);
+    return code();
+  };
+  const openOffer = (c: Ctx) => {
+    manager(c);
+    const o = tw.agentOffers.get(c.params.agent ?? "");
+    if (!o || o.id !== B<S["AgentOfferAnswer"]>(c).offer) throw new MockError(409, "conflict", "this offer is no longer there");
+    return o;
+  };
+  route("POST", "/v1/agents/{agent}/offer", { stepUp: true, status: 201 }, (c) => {
+    const v = viewer(c);
+    const x = d.signedIn.find((y) => y.id === c.params.agent && y.kind === "agent");
+    if (!x) throw new MockError(404, "not_found", "agent");
+    if (!x.access) throw new MockError(409, "conflict", "the agent has no login of its own");
+    const b = B<S["AgentOfferCreate"]>(c);
+    if (b.name && !b.accept) throw invalid("name");
+    if (b.every_shared && x.handover_named_connections) throw new MockError(409, "conflict", "name shared connections to retain existing action limits");
+    if (b.accept) manager(c);
+    const g = given(b, x.id);
+    const o: S["AgentOffer"] = { id: "aof_" + b32(26), agent: x.id, name: x.name, by: v.id, requires_named_connections: !!x.handover_named_connections, policy_warnings: v.roles.some((r) => managers.has(r)) ? tw.handoverWarnings : ["Workspace rules about you no longer hold for the agent after handover; whoever accepts sees which rules change."], every_shared: g.every_shared, connections: g.connections.map((y) => ({ id: y.id, label: y.label, connector: y.connector, ...(y.may ? { may: y.may } : {}) })), scopes: x.scopes, created_at: iso(Date.now()), expires_at: iso(Date.now() + 7 * 86400e3) };
+    if (b.accept) return { key: handOver(o, b.name, v.id) } satisfies S["AgentOffered"];
+    tw.agentOffers.set(x.id, o);
+    x.offer = o;
+    return { offer: o } satisfies S["AgentOffered"];
+  });
+  route("DELETE", "/v1/agents/{agent}/offer", { status: 204 }, (c) => {
+    const x = d.signedIn.find((y) => y.id === c.params.agent);
+    if (!x?.offer) throw new MockError(409, "conflict", "this offer is no longer there");
+    delete x.offer;
+    tw.agentOffers.delete(x.id);
+    return new Response(null, { status: 204 });
+  });
+  route("GET", "/v1/admin/agent-offers", {}, (c) => {
+    manager(c);
+    return { items: [...tw.agentOffers.values()] } satisfies S["AgentOfferList"];
+  });
+  route("POST", "/v1/admin/agent-offers/{agent}/accept", { stepUp: true, status: 201 }, (c) => handOver(openOffer(c), B<S["AgentOfferAnswer"]>(c).name, viewer(c).id));
+  route("POST", "/v1/admin/agent-offers/{agent}/decline", { status: 204 }, (c) => {
+    const o = openOffer(c);
+    tw.agentOffers.delete(o.agent);
+    for (const x of d.signedIn) if (x.id === o.agent) delete x.offer;
+    return new Response(null, { status: 204 });
+  });
+  route("PUT", "/v1/admin/agents/{agent}/responsible", {}, (c) => {
+    const a = agent(c);
+    const { user } = B<{ user: string }>(c);
+    if (tw.users.get(user)?.status !== "active") throw invalid("user: no active member of this workspace");
+    a.responsible = user;
+    return a;
+  });
   // A draft has the rule when its text speaks of roles; otherwise the rules are those that the test set.
   route("POST", "/v1/admin/agents/rules", {}, (c) => {
     manager(c);
     const b = B<S["AgentRulesQuery"]>(c);
     const names = [...tw.agents.values()].map((a) => a.name);
     const rules = tw.roleRules.filter((r) => b.source === undefined || b.source.includes(r.rule));
-    return { rules: rules.map((r) => ({ ...r, agents: b.connections || b.every_shared ? [] : names })).filter((r) => b.connections || b.every_shared || r.agents.length) } satisfies S["AgentRules"];
+    return { ...(b.handover_agent ? { handover_warnings: tw.handoverWarnings } : {}), rules: rules.map((r) => ({ ...r, agents: b.connections || b.every_shared ? [] : names })).filter((r) => b.connections || b.every_shared || r.agents.length) } satisfies S["AgentRules"];
   });
   const personal = (c: Ctx) => {
     const v = viewer(c);
@@ -624,12 +687,30 @@ export function endDrafts(cs: S["Connection"][], tried = ""): S["ConnectionDraft
   return { waiting: 1, deleted, left, ...(at ? { first_posts_at: at } : {}) };
 }
 
+/** handOverDetails are the lines that the gateway shows before the passkey when an agent is handed over (tokens/handover.go). */
+export function handOverDetails(tw: TeamWorld, d: TeamDeps, target: { route: string; params: Record<string, string>; body: unknown }): string[] {
+  const agent = target.params.agent ?? "";
+  const nameOf = (id: string) => tw.users.get(id)?.display_name ?? id;
+  const renamed = (now: string, next?: string) => (next && next !== now ? `, from now on ${next}` : "");
+  const conns = (ids: string[] = [], may: Record<string, string[]> = {}) => ids.map((id) => `Connection: ${d.connections.get(id)?.label ?? id} (${id})${may[id]?.join() === "read" ? ", where it may only read" : ""}`);
+  if (target.route === "/v1/agents/{agent}/offer") {
+    const x = d.signedIn.find((y) => y.id === agent);
+    const b = target.body as S["AgentOfferCreate"];
+    if (!x) return [];
+    return [`Agent: ${x.name} (${agent}), yours until ${b.accept ? "now" : "an owner or admin accepts it"}${renamed(x.name ?? "", b.name)}`, ...conns(b.connections, b.may), `Rights: ${x.scopes.join(", ")}`, ...tw.handoverWarnings, "From then on it isn't yours: you can't take it back, and it goes on when you leave"];
+  }
+  const o = tw.agentOffers.get(agent);
+  const b = target.body as S["AgentOfferAnswer"];
+  if (!o || o.id !== b.offer) return [];
+  return [`Agent: ${o.name} (${agent}), offered by ${nameOf(o.by)}${renamed(o.name, b.name)}`, ...conns(o.connections.map((c) => c.id), Object.fromEntries(o.connections.flatMap((c) => (c.may ? [[c.id, c.may]] : [])))), `Rights: ${o.scopes.join(", ")}`, ...(o.policy_warnings ?? []), "It belongs to the workspace from then on, and you are who to ask about it"];
+}
+
 /** keptNotice is what a loosening by somebody else left with a personal connection. */
 export const keptNotice = { kept: ["Other changes was Ask first"], loosened: ["rule ask-mails (ask) is gone or less restrictive"] };
 
 /** teamControl is the tests' /__mock/team: who the sessions are, the personal connection, the team approvals and
  * data rules, the two-person rule, the provider requirement, and a fresh invite (its token in the answer). */
-export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; agent?: string; agentEnded?: boolean; keyIn?: boolean; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
+export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; offer?: boolean; agent?: string; agentEnded?: boolean; keyIn?: boolean; handoverWarning?: string; roleRule?: string; roleOutcome?: string; onlyBobs?: string; onlyOwners?: string; allPersonal?: boolean; viewer?: "owner" | "member"; personal?: boolean; kept?: boolean; loosened?: boolean; fullBefore?: boolean; pinned?: boolean; approvals?: boolean; dataRules?: boolean; twoPerson?: "on" | "off" | "undecided"; idpRequired?: boolean; leavingFails?: boolean; invite?: string }) {
   const now = Date.now();
   if (b.viewer) for (const s of d.sessions.values()) s.user = b.viewer === "member" ? bobID : ownerID;
   if (b.alone) for (const u of [...tw.users.values()]) if (u.id !== ownerID) tw.users.delete(u.id);
@@ -638,6 +719,11 @@ export function teamControl(tw: TeamWorld, d: TeamDeps, b: { alone?: boolean; ag
     const id = "agt_" + "nightly".repeat(4).slice(0, 26);
     tw.agents.set(id, { id, name: b.agent, created_at: iso(now - 86400e3), responsible: adaID, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, usable: true }], scopes: ["ops:read", "catalog:read", "events:read", "events:watch"], drafts: 2, access: { ends_at: iso(now + 30 * 86400e3), unless_used: true, soon: false, until_ended: false } });
     if (b.agentEnded) delete tw.agents.get(id)!.access;
+  }
+  if (b.handoverWarning) tw.handoverWarnings = [b.handoverWarning];
+  if (b.offer) {
+    const x = [...d.connections.values()].find((c) => c.scope === "shared" && c.status === "active")!;
+    tw.agentOffers.set(bobsAgent, { id: "aof_" + b32(26), agent: bobsAgent, name: "deploy-bot", by: bobID, policy_warnings: tw.handoverWarnings, requires_named_connections: true, every_shared: false, connections: [{ id: x.id, label: x.label, connector: x.connector, may: ["read"] }], scopes: ["ops:read", "catalog:read"], created_at: iso(now - 3600e3), expires_at: iso(now + 6 * 86400e3) });
   }
   if (b.keyIn) for (const a of tw.agents.values()) delete a.awaits_key; // the machine has entered the code
   if (b.roleRule) tw.roleRules = [{ rule: b.roleRule, outcome: b.roleOutcome ?? "deny", data: false, connections: ["work-github"], agents: [] }];
