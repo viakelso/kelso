@@ -8,7 +8,10 @@ import { useState } from "react";
 
 import { accessEndText, endText, spanText } from "../lib/access-end-i18n";
 import { inEffect } from "../lib/access-limits";
+import { type Choice, limitOf, limitText, withLimit } from "../lib/agent-limits";
 import { agentKey, loginFile, slug } from "../lib/agent-login";
+import { categories } from "../lib/permissions";
+import { tiers } from "../lib/presets";
 import { Link } from "../lib/router";
 import { scopeInfo } from "../lib/scopes";
 import { useSession } from "../lib/session";
@@ -192,6 +195,38 @@ const endsUnder = (l: ReturnType<typeof inEffect> | undefined) => [
 const defaultScopes = ["ops:read", "ops:write", "catalog:read", "approvals:wait"];
 const optionalScopes = ["http:raw", "graphql:raw", "events:read", "events:watch", "content:release"];
 
+/** ConnectionLimit chooses what the agent may do on one connection: everything unless the person opens it. */
+function ConnectionLimit({ label, choice, onChange }: { label: string; choice: Choice | undefined; onChange: (c: Choice | undefined) => void }) {
+  const what = `What it may do on ${label}`;
+  return (
+    <>
+      <Select
+        aria-label={what}
+        className="h-8 w-auto py-1"
+        value={choice === undefined ? "everything" : choice === "read" ? "read" : "choose"}
+        onChange={(e) => onChange(e.target.value === "everything" ? undefined : e.target.value === "read" ? "read" : ["read", "write"])}
+      >
+        <option value="everything">everything</option>
+        <option value="read">only read</option>
+        <option value="choose">choose</option>
+      </Select>
+      {choice !== undefined && choice !== "read" ? (
+        <span role="group" aria-label={what} className="flex flex-wrap gap-x-3 gap-y-1">
+          {categories.map((c) => {
+            const t = tiers.find((x) => x.id === c)!;
+            return (
+              <label key={c} className="flex items-center gap-1 text-sm" title={c === "read" ? "Most changes read their target first, so reading stays." : t.what}>
+                <input type="checkbox" disabled={c === "read"} checked={c === "read" || choice.includes(c)} onChange={(e) => onChange(e.target.checked ? [...choice, c] : choice.filter((x) => x !== c))} />
+                {t.name}
+              </label>
+            );
+          })}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 type Issued = { name: string; file: string; fileName: string; access?: Schemas["AccessEnd"] | undefined; scopes: string[]; connections: string; resources: string };
 
 function AgentLogin({ identity }: { identity: string | undefined }) {
@@ -206,6 +241,8 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
   const [all, setAll] = useState(false);
   const [picked, setPicked] = useState<string[]>([]); // connection ids: a login keeps them, whatever the connections are called later
   const [from, setFrom] = useState<string[]>([]); // ids of the bundles ticked; their connections count beside picked
+  const [choices, setChoices] = useState<Readonly<Record<string, Choice | undefined>>>({}); // by connection id
+  const [wasAll, setWasAll] = useState(false); // the list was made from all connections, to limit one
   const [end, setEnd] = useState<"unused" | "kept" | "chosen">("unused");
   const [ttl, setTTL] = useState("8h");
   const [scopes, setScopes] = useState<string[]>(defaultScopes);
@@ -215,7 +252,10 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
   const chosen = (bundles.data?.items ?? []).filter((b) => from.includes(b.id));
   // The list the person sees is the list sent: a bundle changed meanwhile changes nothing here.
   const sum = usable.filter((c) => picked.includes(c.id) || chosen.some((b) => usableIds(b).includes(c.id)));
+  const readOnly = !scopes.includes("ops:write");
+  const limited = all || readOnly ? [] : sum.flatMap((c) => (limitOf(choices[c.id]) ? [{ ...c, limit: limitOf(choices[c.id])! }] : []));
   const reach = all ? "all you can use, also ones added later" : sum.map((c) => c.label).join(", ");
+  const reachLimited = all ? reach : sum.map((c) => withLimit(c.label, limited.find((l) => l.id === c.id)?.limit)).join(", ");
   const create = useAction(async () => {
     const n = name.trim();
     const key = await agentKey();
@@ -225,20 +265,23 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
       const ordered = [...defaultScopes, ...optionalScopes].filter((s) => scopes.includes(s));
       const l = await api.createAgentLogin(
         agent.id,
-        { ...(end === "chosen" ? { ttl } : end === "kept" ? { until_ended: true } : {}), ...(all ? {} : { connections: sum.map((c) => c.id) }), scopes: ordered, ...(res ? { resources: res } : {}) },
+        { ...(end === "chosen" ? { ttl } : end === "kept" ? { until_ended: true } : {}), ...(all ? {} : { connections: sum.map((c) => c.id) }), ...(limited.length ? { may: Object.fromEntries(limited.map((c) => [c.id, c.limit])) } : {}), scopes: ordered, ...(res ? { resources: res } : {}) },
         stepUp({
           title: "Give an agent a login",
           lines: [
             { label: "Agent", value: n },
             { label: "Connections", value: reach },
+            ...limited.map((c) => ({ label: c.label, value: limitText(c.limit) })),
+            ...(readOnly ? [{ label: "It may", value: "only read" }] : []),
             { label: "Scopes", value: ordered.join(" ") },
             { label: "Ends", value: end === "chosen" ? `after ${ttls.find((t) => t.value === ttl)?.label ?? ttl} at the latest` : end === "kept" ? "only when you end it, or at a maximum of this gateway or your workspace" : "when it isn't used, if this gateway or your workspace sets a time for that" },
           ],
         }),
       );
       const file = JSON.stringify(loginFile(window.location.origin, identity, key, l), null, 2) + "\n";
-      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: reach, resources });
+      setIssued({ name: n, file, fileName: `kelso-agent-${slug(n)}.json`, scopes: l.scopes, connections: reachLimited, resources });
       setName("");
+      setChoices({});
       // The end comes from the gateway: only that knows the limits of whoever runs it. The file, which is shown once, doesn't
       // wait for it.
       void api.listSignedInDevices().then(
@@ -274,7 +317,16 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
           <fieldset className="flex flex-col gap-2">
             <legend className="text-sm font-medium">Connections it may use</legend>
             <label className="flex items-center gap-2 text-sm">
-              <input type="radio" name="agent-conns" checked={!all} onChange={() => setAll(false)} /> Only these
+              <input
+                type="radio"
+                name="agent-conns"
+                checked={!all}
+                onChange={() => {
+                  setAll(false);
+                  setWasAll(false);
+                }}
+              />{" "}
+              Only these
             </label>
             {!all ? (
               conns.loading && !conns.data ? (
@@ -308,7 +360,7 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                   ) : null}
                   <ul className="ms-6 flex flex-wrap gap-x-4 gap-y-1">
                     {usable.map((c) => (
-                      <li key={c.id}>
+                      <li key={c.id} className="flex flex-wrap items-center gap-2">
                         <label className="flex items-center gap-2 text-sm">
                           <input
                             type="checkbox"
@@ -318,12 +370,18 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                           />
                           <span className="font-mono">{c.label}</span>
                         </label>
+                        {sum.includes(c) && !readOnly ? <ConnectionLimit label={c.label} choice={choices[c.id]} onChange={(x) => setChoices({ ...choices, [c.id]: x })} /> : null}
                       </li>
                     ))}
                   </ul>
                   {chosen.length ? (
                     <p className="ms-6 text-sm" role="status" data-testid="agent-sum">
-                      It can use: {reach || "nothing"}. Later changes of a bundle don't reach it.
+                      It can use: {reachLimited || "nothing"}. Later changes of a bundle don't reach it.
+                    </p>
+                  ) : null}
+                  {sum.length && (limited.length || wasAll) ? (
+                    <p className="ms-6 text-sm" role="status" data-testid="agent-exactly">
+                      This agent gets exactly {sum.length === 1 ? "this connection" : `these ${sum.length} connections`}. Ones you add later aren&apos;t included.
                     </p>
                   ) : null}
                 </>
@@ -340,10 +398,34 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
             <label className="flex items-center gap-2 text-sm">
               <input type="radio" name="agent-conns" checked={all} onChange={() => setAll(true)} /> All connections you can use, now and later
             </label>
+            {all && !readOnly && usable.length ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="ms-6 self-start"
+                onClick={() => {
+                  setAll(false);
+                  setWasAll(true);
+                  setPicked(usable.map((c) => c.id));
+                }}
+              >
+                Limit what it may do on some of them
+              </Button>
+            ) : null}
           </fieldset>
           <fieldset className="flex flex-col gap-1">
             <legend className="mb-1 text-sm font-medium">What it may do</legend>
-            {[...defaultScopes, ...optionalScopes].map((s) => (
+            <div role="radiogroup" aria-label="It may" className="mb-2 flex flex-wrap gap-x-4 gap-y-1">
+              <span className="text-sm">It may:</span>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="radio" name="agent-may" checked={!readOnly} onChange={() => setScopes([...scopes, "ops:write"])} /> do what you may
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="radio" name="agent-may" checked={readOnly} onChange={() => setScopes(scopes.filter((x) => x !== "ops:write"))} /> only read
+              </label>
+            </div>
+            {[...defaultScopes, ...optionalScopes].filter((s) => s !== "ops:write").map((s) => (
               <label key={s} className="flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-0.5" checked={scopes.includes(s)} onChange={(e) => setScopes(e.target.checked ? [...scopes, s] : scopes.filter((x) => x !== s))} />
                 <span>
@@ -351,9 +433,9 @@ function AgentLogin({ identity }: { identity: string | undefined }) {
                 </span>
               </label>
             ))}
-            {!scopes.includes("ops:write") && scopes.some((s) => s === "http:raw" || s === "graphql:raw") ? (
+            {readOnly && scopes.some((s) => s === "http:raw" || s === "graphql:raw") ? (
               <p className="mt-1 text-sm" role="status">
-                Reading only: without “{scopeInfo["ops:write"]?.title}”, raw calls that change something are refused, whatever the policy allows.
+                Reading only: raw calls that change something are refused too, whatever the policy allows.
               </p>
             ) : null}
             <p className="mt-1 text-xs text-muted-foreground">Policy still decides each call, and asks you for approval where it says so. By itself, this login can't decide approvals or change settings.</p>

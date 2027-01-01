@@ -348,7 +348,7 @@ export class Api {
   /** updateAccessBundle replaces a bundle; version is the one that was read (conflict when it changed since). */
   updateAccessBundle = (bundle: string, body: Schemas["AccessBundleUpdate"]) => this.data<Schemas["AccessBundle"]>("updateAccessBundle", { params: { bundle }, body: j(body) });
   deleteAccessBundle = (bundle: string) => this.data<undefined>("deleteAccessBundle", { params: { bundle } });
-  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
+  createAgentLogin = (agent: string, b: { ttl?: string; until_ended?: boolean; connections?: string[]; may?: Schemas["ConnectionRights"]; ops?: string[]; scopes?: string[]; resources?: ("api" | "mcp")[] }, stepUp: StepUpSigner) =>
     this.data<Schemas["AgentLogin"]>("createAgentLogin", { params: { agent }, body: j(b), stepUp });
   deleteAgent = (agent: string) => this.data<undefined>("deleteAgent", { params: { agent } });
   listCLIDownloads = () => this.data<Schemas["CLIDownloadList"]>("listCLIDownloads");

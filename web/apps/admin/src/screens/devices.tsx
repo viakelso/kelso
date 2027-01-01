@@ -8,6 +8,7 @@ import type { Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
 import { soonFirst } from "../lib/access-end-i18n";
+import { withLimit } from "../lib/agent-limits";
 import { agentOrigin } from "../lib/devices";
 import { Link, p, useRouter } from "../lib/router";
 import { scopeInfo, scopeTitle } from "../lib/scopes";
@@ -187,7 +188,7 @@ export function Devices() {
   );
 }
 
-/** Reach names the connections a login is limited to. An empty list is a limit too: the login reaches none. */
+/** Reach names the connections a login is limited to, and what it may do on one that has a limit of its own. An empty list is a limit too: the login reaches none. */
 function Reach({ d }: { d: Item }) {
   if (d.limits_unreadable)
     return (
@@ -210,7 +211,7 @@ function Reach({ d }: { d: Item }) {
         </Link>
       </>
     );
-  return d.connections.map((id) => d.connection_labels?.[id] ?? `${id} (you can't use it now)`).join(", ");
+  return d.connections.map((id) => withLimit(d.connection_labels?.[id] ?? `${id} (you can't use it now)`, d.may?.[id])).join(", ");
 }
 
 function Entry({ d, onRevoke, onKept, agents, origin }: { d: Item; onRevoke: () => void; onKept: () => void; agents?: number; origin?: string }) {

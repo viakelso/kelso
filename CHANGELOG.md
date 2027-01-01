@@ -395,8 +395,11 @@ This will be the first public release. **There is no upgrade path from an instal
 - **A login can be limited to reading on one connection and do more on another.** `may`, beside `connections`, names what may be
   done there: `{"connections":["slack-a","slack-b"],"may":{"slack-a":["read"]}}`, in `kelso_constraints` and in
   `POST /v1/agents/{agent}/login`. The values are `read`, `write`, `outward` and `high_risk`; `read` has to be among them. It
-  holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. The
-  web admin and `kelso agent token` don't offer it yet. A login without `may` works as before.
+  holds whatever the policy allows, for operations, raw requests and a service's own tools, and `GET /v1/me/devices` shows it. On
+  "Connect a CLI or agent" it is chosen beside each connection, and `kelso agent token --connections slack-a:read,slack-b` gives
+  it in the CLI, also beside `--bundle` and with `--lent`. Devices names it with the connection. A login without `may` works as before.
+- **An agent that may only read, on every connection:** "only read" on "Connect a CLI or agent", and `--read-only` at
+  `kelso agent token`. It takes the right `ops:write` away, so it also holds on connections you add later.
 - A login whose stored limits a gateway can't read, for example after going back to an older version, is refused. The Devices page,
   `kelso devices list` and the API (`limits_unreadable`) say so, and don't show it as a login without a limit.
 - The CLI and the Go SDK keep an agent's login for `/mcp` when the gateway refuses it for a while, for example while it is

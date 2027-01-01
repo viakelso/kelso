@@ -36,6 +36,13 @@ describe("whom a looser setting reaches", () => {
     expect(reachedNames(raw, on({ con_a: "write" }))).toEqual(["raw-writes"]);
   });
 
+  it("names a login limited on a connection only for what its limit leaves there", () => {
+    const limited = { devices: [device("half", { scopes: ["ops:read", "ops:write"], connections: ["con_a", "con_b"], may: { con_a: ["read"] } }), device("shut", { scopes: ["ops:write"], may: { con_a: [] } })], apps: [] };
+    expect(reachedNames(limited, on({ con_a: "write" }))).toEqual([]);
+    expect(reachedNames(limited, on({ con_a: "any" }))).toEqual(["half"]);
+    expect(reachedNames(limited, on({ con_b: "write" }))).toEqual(["half", "shut"]);
+  });
+
   it("never says nobody when the accesses couldn't be read", () => {
     expect(reachedText(t, "unread", on({}), false)).toBe(t.reached.unread);
     expect(reachedText(t, undefined, on({}), false)).toBeUndefined();

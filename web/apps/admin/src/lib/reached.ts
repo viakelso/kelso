@@ -9,7 +9,7 @@ import { canon, fourOf, type Perm, reachFields, reachOf, reachValues, sendAsYouO
 import { useSession } from "./session";
 import { useLoad } from "./use-async";
 
-type Device = Pick<Schemas["SignedInDevice"], "name" | "scopes" | "connections" | "stopped">;
+type Device = Pick<Schemas["SignedInDevice"], "name" | "scopes" | "connections" | "may" | "stopped">;
 type App = Pick<Schemas["ConnectedApp"], "name" | "scopes" | "connections" | "access">;
 
 /** Holders are the accesses the reader has given; undefined while they load, "unread" when they couldn't be read. */
@@ -27,8 +27,10 @@ const callScopes: Record<Loosens, readonly string[]> = { any: ["ops:read", "ops:
 
 /** reachedNames are the names (display-escaped) of those that may make such a call on one of the connections. */
 export function reachedNames(h: { devices: readonly Device[]; apps: readonly App[] }, looser: ReadonlyMap<string, Loosens>): string[] {
-  const calls = (x: { scopes: readonly string[]; connections?: readonly string[] }) =>
-    [...looser].some(([id, l]) => (!x.connections || x.connections.includes(id)) && x.scopes.some((s) => callScopes[l].includes(s)));
+  // A login's own limit on a connection stays, however loose the settings get.
+  const left = (may: readonly string[] | undefined, l: Loosens) => !may || may.some((c) => l === "any" || c !== "read");
+  const calls = (x: { scopes: readonly string[]; connections?: readonly string[]; may?: Schemas["ConnectionRights"] }) =>
+    [...looser].some(([id, l]) => (!x.connections || x.connections.includes(id)) && left(x.may?.[id], l) && x.scopes.some((s) => callScopes[l].includes(s)));
   const names = [...h.devices.filter((d) => !d.stopped && calls(d)), ...h.apps.filter((a) => a.access && calls(a))].map((x) => x.name);
   return [...new Set(names)].sort((a, b) => a.localeCompare(b));
 }

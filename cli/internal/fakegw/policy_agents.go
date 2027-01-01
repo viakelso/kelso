@@ -26,6 +26,7 @@ type PolicyState struct {
 	Removed     []string
 	Logins      []AgentLogin // made with CreateAgentLogin
 	FailLogin   bool         // CreateAgentLogin fails after its confirmation
+	NoLimits    bool         // makes logins as a gateway that ignores what may be done on single connections
 	// OnTest, when set, runs while a policy test is answered (a file changing between the test and the push).
 	OnTest func()
 	// Check is what a policy check answers (a valid draft without findings when zero); Checked and Drafts record
@@ -352,6 +353,9 @@ func (g *Gateway) CreateAgentLogin(ctx context.Context, req gen.CreateAgentLogin
 	g.Policy.Logins = append(g.Policy.Logins, AgentLogin{Agent: a.Id, Body: *req.Body})
 	out := gen.CreateAgentLogin201JSONResponse{Agent: *a, Connections: req.Body.Connections, RefreshTokens: map[string]string{},
 		Scopes: []string{"ops:read"}, Session: ptr("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"), UntilEnded: req.Body.UntilEnded != nil && *req.Body.UntilEnded}
+	if !g.Policy.NoLimits {
+		out.May = req.Body.May
+	}
 	if v := req.Body.Ttl; v != nil {
 		d, err := time.ParseDuration(*v)
 		if err != nil || d > 720*time.Hour {

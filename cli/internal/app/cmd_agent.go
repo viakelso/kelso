@@ -51,12 +51,16 @@ func init() {
 			"kelso agent token my-agent --connections github --out ~/.config/kelso-agent",
 			"KELSO_CONFIG_DIR=~/.config/kelso-agent kelso mcp",
 			"kelso agent token my-agent --bundle work --bundle private --connections linear --out ./agent",
+			"kelso agent token triage --connections all --read-only --out ./agent",
+			"kelso agent token triage --connections slack:read,github:read+write,linear --out ./agent",
 			"kelso agent token triage --connections github,gmail --ops github.issue.list,google.message.list --ttl 48h --out ./agent",
 			"kelso agent token job --connections github --lent --ttl 1h --out ./job",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "name", Required: true}}, Flags: []argv.Flag{
 			{Name: "out", Kind: argv.String, Required: true, Help: "the agent's new config directory (created 0700; must not hold a login)"},
-			{Name: "connections", Kind: argv.String, Help: "comma-separated connections the agent may use, by label or id, or `all` for every connection you can use, later ones too"},
+			{Name: "connections", Kind: argv.String, Help: "comma-separated connections the agent may use, by label or id, or `all` for every connection you can use, later ones too; " +
+				"slack:read limits it to reading there, slack:read+write to these of read, write, outward and high_risk"},
+			{Name: "read-only", Kind: argv.Bool, Help: "the agent may only read, on every connection"},
 			{Name: "bundle", Kind: argv.Each, Help: "one access bundle, by its name or id (`kelso bundle list`), whose connections the agent may use, as they are now; repeat it for several, also beside --connections"},
 			{Name: "ops", Kind: argv.String, Help: "comma-separated op ids the agent may call (default: all); ops that look up state read through other ops, which must be listed too (GitHub writes need github.repo.get)"},
 			{Name: "ttl", Kind: argv.String, Help: "end the login after this time, used or not: a Go duration, 1m to 720h (default: it goes on until you end it, " +
@@ -120,23 +124,95 @@ func splitList(v string) []string {
 // creates none longer than 7 days (the gateway's SessionMax default).
 const maxAgentTTL = 168 * time.Hour
 
-// agentConnections are the connections of --connections, nil for all. With bundles there may be none beside them.
-func agentConnections(inv *invocation, bundles []string) ([]string, error) {
-	conns := splitList(inv.str("connections"))
+// limitNames are the words of --connections for what an agent may do on one connection, and how they are said.
+var limitNames = []struct {
+	category api.ActionCategory
+	say      string
+}{
+	{api.ActionCategoryRead, "reads"}, {api.ActionCategoryWrite, "writes"},
+	{api.ActionCategoryOutward, "writes other people see"}, {api.ActionCategoryHighRisk, "risky actions"},
+}
+
+// sayLimit is name with the limit it has in may, if any.
+func sayLimit(name string, limit []api.ActionCategory) string {
+	var words []string
+	for _, n := range limitNames {
+		if slices.Contains(limit, n.category) {
+			words = append(words, n.say)
+		}
+	}
+	if len(words) == 0 {
+		return name
+	}
+	return name + " (only " + strings.Join(words, ", ") + ")"
+}
+
+// splitLimits takes the limits off the connections of --connections (slack:read+write). Which of them can be combined is the
+// gateway's to say.
+func splitLimits(items []string) ([]string, api.ConnectionRights, error) {
+	var conns []string
+	may, named := api.ConnectionRights{}, map[string]bool{}
+	for _, item := range items {
+		ref, words, limited := strings.Cut(item, ":")
+		if ref == "" {
+			return nil, nil, clierr.Usage("--connections: " + output.Clean(item) + " names no connection")
+		}
+		if _, before := may[ref]; named[ref] && (limited || before) {
+			return nil, nil, clierr.Usage("--connections names " + output.Clean(ref) + " twice, with a limit")
+		}
+		conns, named[ref] = append(conns, ref), true
+		if !limited {
+			continue
+		}
+		if ref == "all" {
+			return nil, nil, clierr.Usage("--connections all takes no limit: name the connections, or give --read-only, which holds on every one")
+		}
+		for _, w := range strings.Split(words, "+") {
+			c := api.ActionCategory(w)
+			if !c.Valid() {
+				return nil, nil, clierr.Usage("--connections " + output.Clean(item) + ": after the colon come read, write, outward and high_risk, joined by +")
+			}
+			may[ref] = append(may[ref], c)
+		}
+	}
+	return conns, may, nil
+}
+
+// agentConnections are the connections of --connections, nil for all, and the limits of some of them. With bundles there may be
+// none beside them.
+func agentConnections(inv *invocation, bundles []string) ([]string, api.ConnectionRights, error) {
+	conns, may, err := splitLimits(splitList(inv.str("connections")))
 	switch {
+	case err != nil:
+		return nil, nil, err
 	case len(bundles) > 0 && slices.Contains(conns, "all"):
-		return nil, clierr.Usage("--connections all already holds every bundle; give one or the other")
+		return nil, nil, clierr.Usage("--connections all already holds every bundle; give one or the other")
 	case len(bundles) > 0:
-		return conns, nil
+		return conns, may, nil
 	case len(conns) == 0:
-		return nil, clierr.New("usage", clierr.ExitUsage, "--connections is missing: it names the connections that the agent may use, or `all`; --bundle takes them from an access bundle",
+		return nil, nil, clierr.New("usage", clierr.ExitUsage, "--connections is missing: it names the connections that the agent may use, or `all`; --bundle takes them from an access bundle",
 			"for every connection you can use, now and later: "+withAllConnections(inv.env.Args))
 	case len(conns) == 1 && conns[0] == "all":
-		return nil, nil
+		return nil, nil, nil
 	case slices.Contains(conns, "all"):
-		return nil, clierr.Usage("--connections all stands alone")
+		return nil, nil, clierr.Usage("--connections all stands alone")
 	}
-	return conns, nil
+	return conns, may, nil
+}
+
+// agentScopes are the scopes the flags ask for, nil for what an agent gets by default.
+func agentScopes(inv *invocation) ([]string, error) {
+	scopes := strings.Fields(inv.str("scope"))
+	if !inv.flag("read_only") {
+		return scopes, nil
+	}
+	if slices.Contains(scopes, "ops:write") {
+		return nil, clierr.Usage("--read-only and the scope ops:write contradict each other")
+	}
+	if len(scopes) == 0 {
+		scopes = slices.DeleteFunc(strings.Fields(agentScope), func(s string) bool { return s == "ops:write" })
+	}
+	return scopes, nil
 }
 
 // withAllConnections is the command of args once more, with every connection.
@@ -158,10 +234,13 @@ func withAllConnections(args []string) string {
 }
 
 // agentConstraints is the kelso_constraints JSON of a lent login's flags, and its lifetime.
-func agentConstraints(inv *invocation, conns []string) (json.RawMessage, time.Duration, error) {
+func agentConstraints(inv *invocation, conns []string, may api.ConnectionRights) (json.RawMessage, time.Duration, error) {
 	c := map[string]any{}
 	if conns != nil {
 		c["connections"] = conns
+	}
+	if len(may) > 0 {
+		c["may"] = may
 	}
 	if v := splitList(inv.str("ops")); len(v) > 0 {
 		c["ops"] = v
@@ -184,7 +263,11 @@ func agentConstraints(inv *invocation, conns []string) (json.RawMessage, time.Du
 
 func runAgentToken(ctx context.Context, inv *invocation) error {
 	fromBundle := inv.list("bundle")
-	conns, err := agentConnections(inv, fromBundle)
+	conns, may, err := agentConnections(inv, fromBundle)
+	if err != nil {
+		return err
+	}
+	scopes, err := agentScopes(inv)
 	if err != nil {
 		return err
 	}
@@ -199,7 +282,7 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	var ttl time.Duration
 	if lent {
 		// Checked before anything is asked of the gateway; the bundles' connections are added below.
-		if cons, ttl, err = agentConstraints(inv, conns); err != nil {
+		if cons, ttl, err = agentConstraints(inv, conns, may); err != nil {
 			return err
 		}
 	} else if f := inv.str("ttl"); f != "" {
@@ -239,12 +322,12 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 
 	body := api.CreateAgentJSONRequestBody{Name: inv.str("name"), Jkt: key.Thumbprint()}
 	if len(fromBundle) > 0 {
-		bundles, sum, err := inv.fromBundles(ctx, s, fromBundle, conns)
+		bundles, err := inv.fromBundles(ctx, s, fromBundle, &conns, may)
 		if err != nil {
 			return err
 		}
-		if conns = sum; lent {
-			if cons, ttl, err = agentConstraints(inv, conns); err != nil {
+		if lent {
+			if cons, ttl, err = agentConstraints(inv, conns, may); err != nil {
 				return err
 			}
 		}
@@ -257,9 +340,9 @@ func runAgentToken(ctx context.Context, inv *invocation) error {
 	n := newAgent{Agent: *ar.JSON201, s: s, key: key, out: out, ks: ks}
 	var res map[string]any
 	if lent {
-		res, err = inv.lendAgent(ctx, n, cons, ttl)
+		res, err = inv.lendAgent(ctx, n, scopes, cons, ttl)
 	} else {
-		res, err = inv.agentOwnLogin(ctx, n, conns)
+		res, err = inv.agentOwnLogin(ctx, n, scopes, conns, may)
 	}
 	if err == nil {
 		// The agent's login is saved and works: from here nothing takes it back.
@@ -333,7 +416,7 @@ func (n newAgent) saveTokens(ctx context.Context, toks *kelso.Tokens) error {
 
 // agentOwnLogin gives the agent a login of its own, which the person confirms, and returns what to print. An error means that the
 // agent has none.
-func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, conns []string) (map[string]any, error) {
+func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, scopes, conns []string, may api.ConnectionRights) (map[string]any, error) {
 	// Before the person is asked, so that a directory that can't be written doesn't cost them a confirmation.
 	if err := n.save(); err != nil {
 		return nil, err
@@ -343,11 +426,14 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, conns []st
 	if conns != nil {
 		body.Connections = &conns
 	}
+	if len(may) > 0 {
+		body.May = &may
+	}
 	if v := splitList(inv.str("ops")); len(v) > 0 {
 		body.Ops = &v
 	}
-	if v := strings.Fields(inv.str("scope")); len(v) > 0 {
-		body.Scopes = &v
+	if len(scopes) > 0 {
+		body.Scopes = &scopes
 	}
 	if v := inv.str("resource"); v == "api" || v == "mcp" {
 		body.Resources = &[]api.CreateAgentLoginJSONBodyResources{api.CreateAgentLoginJSONBodyResources(v)}
@@ -375,6 +461,9 @@ func (inv *invocation) agentOwnLogin(ctx context.Context, n newAgent, conns []st
 		"lent": false, "until_ended": l.UntilEnded, "session": deref(l.Session)}
 	if l.Connections != nil {
 		res["connections"] = *l.Connections
+	}
+	if l.May != nil {
+		res["may"] = *l.May
 	}
 	if body.Ops != nil {
 		res["ops"] = *body.Ops
@@ -416,6 +505,10 @@ func (inv *invocation) ownLogin(ctx context.Context, s *session, a api.Agent, bo
 		return nil, nil, err
 	}
 	l := r.JSON201
+	if body.May != nil && l.May == nil {
+		return nil, nil, clierr.New("unsupported", clierr.ExitOther, "this gateway doesn't know limits for single connections, and made a login without them",
+			"update the gateway, or give --read-only")
+	}
 	toks := &kelso.Tokens{Session: deref(l.Session)}
 	for _, res := range []string{kelso.ResourceAPI, kelso.ResourceMCP} {
 		switch rt := l.RefreshTokens[res]; {
@@ -431,11 +524,11 @@ func (inv *invocation) ownLogin(ctx context.Context, s *session, a api.Agent, bo
 
 // lendAgent gives the agent a part of this CLI's own login (05 Delegation), and returns what to print. An error means that the agent
 // has none.
-func (inv *invocation) lendAgent(ctx context.Context, n newAgent, cons json.RawMessage, ttl time.Duration) (map[string]any, error) {
+func (inv *invocation) lendAgent(ctx context.Context, n newAgent, scopes []string, cons json.RawMessage, ttl time.Duration) (map[string]any, error) {
 	s, resources := n.s, agentResources(inv)
 	scope := agentScope
-	if v := strings.Join(strings.Fields(inv.str("scope")), " "); v != "" {
-		scope = v
+	if len(scopes) > 0 {
+		scope = strings.Join(scopes, " ")
 	}
 	start := inv.env.Now()
 	// The agent's families work in one new work session (05 Work sessions: only a user or device starts one). The
@@ -465,7 +558,7 @@ func (inv *invocation) lendAgent(ctx context.Context, n newAgent, cons json.RawM
 			Constraints: cons, Session: session})
 		if err != nil {
 			return nil, fail(clierr.New("exchange_failed", clierr.ExitOther, "the token exchange for the agent failed: "+output.Clean(err.Error()),
-				"check --connections, --bundle, --ops, --scope and --ttl against your own login"))
+				"check --connections, --bundle, --read-only, --ops, --scope and --ttl against your own login"))
 		}
 		toks.Access[res] = t.Access[res]
 		if i == 0 {
@@ -550,6 +643,7 @@ type agentLoginFile struct {
 	Session         string                    `json:"session"`
 	Scopes          []string                  `json:"scopes"`
 	Connections     []string                  `json:"connections"`
+	May             api.ConnectionRights      `json:"may"`
 	ExpiresAt       time.Time                 `json:"expires_at"`
 }
 
@@ -692,6 +786,9 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 	inv.note("Run it with KELSO_CONFIG_DIR=%s, e.g. `kelso mcp`; check it with `KELSO_CONFIG_DIR=%s kelso whoami`.", output.Clean(dir), output.Clean(dir))
 	res := map[string]any{"agent": map[string]string{"id": f.Agent.ID, "name": f.Agent.Name}, "config_dir": dir,
 		"scopes": f.Scopes, "connections": f.Connections, "gateway": gw, "gateway_identity": cfg.GatewayIdentity}
+	if len(f.May) > 0 {
+		res["may"] = f.May
+	}
 	if !f.ExpiresAt.IsZero() {
 		res["expires_at"] = f.ExpiresAt
 	}

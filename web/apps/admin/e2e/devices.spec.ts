@@ -107,6 +107,54 @@ test("an agent login for picked connections asks, says and lists them by name", 
   await expect(page.getByTestId("signed-in").filter({ hasText: "Picky bot" })).toContainText("Connectionswork-github");
 });
 
+// What the person chose beside a connection has to be what is sent, asked and listed; the connection without a choice has no limit.
+test("an agent login is limited on one connection, and the confirmation and the list say so", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Half bot");
+  await page.getByRole("radio", { name: /^All connections you can use/ }).check();
+  await expect(page.getByTestId("agent-exactly")).toBeHidden();
+  await page.getByRole("button", { name: "Limit what it may do on some of them" }).click();
+  await expect(page.getByTestId("agent-exactly")).toContainText(/exactly these \d+ connections\. Ones you add later aren't included/);
+  const limit = page.getByRole("combobox", { name: "What it may do on work-github" });
+  await expect(limit).toHaveValue("everything");
+  await limit.selectOption("choose");
+  const ticks = page.getByRole("group", { name: "What it may do on work-github" });
+  await expect(ticks.getByRole("checkbox", { name: "Reads" })).toBeDisabled();
+  await expect(ticks.getByRole("checkbox", { name: "Risky actions" })).not.toBeChecked();
+  await axe(page, "a login with a limit on one connection");
+  await limit.selectOption("read");
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await expect(page.getByTestId("agent-login")).toContainText("work-github (only reads)");
+  const { log, stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("work-github: only reads");
+  expect(stepUps.at(-1)?.summary.match(/only reads/g)).toHaveLength(1);
+  const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody);
+  expect(Object.values(sent.may)).toEqual([["read"]]);
+  expect(sent.connections).toContain(Object.keys(sent.may)[0]);
+  expect(sent.scopes).toContain("ops:write");
+  await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
+  await go(page, "/devices");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Half bot" })).toContainText("work-github (only reads)");
+});
+
+test("an agent that may only read gets no right to change things, on all connections too", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/connect");
+  await page.getByLabel("Agent name").fill("Reader bot");
+  await page.getByRole("radio", { name: /^All connections you can use/ }).check();
+  await page.getByRole("radio", { name: "only read" }).check();
+  await page.getByRole("button", { name: "Create login with passkey" }).click();
+  await confirmStepUp(page, "Give an agent a login");
+  await expect(page.getByTestId("agent-login")).toBeVisible();
+  const { log, stepUps } = await mockLog();
+  expect(stepUps.at(-1)?.summary).toContain("It may: only read");
+  const sent = JSON.parse(log.find((x) => x.method === "POST" && x.path.endsWith("/login"))!.requestBody);
+  expect(sent.scopes).not.toContain("ops:write");
+  expect(sent.scopes).toContain("ops:read");
+  expect(sent.may).toBeUndefined();
+  expect(sent.connections).toBeUndefined();
+});
+
 test("the code entry on devices opens the confirm page", async ({ signedIn: page }) => {
   await go(page, "/devices");
   await page.getByLabel("Code").fill("wdjb-mjht");
@@ -139,10 +187,10 @@ test("devices shows when this browser's session ends and what a copied profile c
 
 test("raw calls without the right to change things are named as reading only", async ({ signedIn: page }) => {
   await go(page, "/connect");
-  const note = page.getByText("Reading only: without");
+  const note = page.getByText("Reading only: raw calls");
   await page.getByRole("checkbox", { name: /Raw HTTP calls/ }).check();
   await expect(note).toBeHidden();
-  await page.getByRole("checkbox", { name: /^Change things through connections/ }).uncheck();
+  await page.getByRole("radio", { name: "only read" }).check();
   await expect(note).toBeVisible();
   await page.getByRole("checkbox", { name: /Raw HTTP calls/ }).uncheck();
   await expect(note).toBeHidden();
