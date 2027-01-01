@@ -119,17 +119,13 @@ func (a *Admin) managedConnections(ctx context.Context, wsp core.WorkspaceID, ar
 		if err != nil || len(rows) == 0 {
 			return internal(err)
 		}
-		var one *store.Connection
-		if len(rows) == 1 {
-			one = &rows[0].Connection
+		ids, cons := make([]string, len(rows)), make([]store.Connection, len(rows))
+		for i, r := range rows {
+			ids[i], cons[i] = r.Connection.ID, r.Connection
 		}
-		hs, err := a.healthSources(ctx, q, wsp, true, one)
+		hs, err := a.healthSources(ctx, q, wsp, true, cons...)
 		if err != nil {
 			return err
-		}
-		ids := make([]string, len(rows))
-		for i, r := range rows {
-			ids[i] = r.Connection.ID
 		}
 		left, err := q.ScheduledLeft(ctx, string(wsp), ids, core.MaxScheduledLeft)
 		if err != nil {
@@ -177,11 +173,31 @@ func (a *Admin) managedConnections(ctx context.Context, wsp core.WorkspaceID, ar
 					v.State = core.ManagedDisabled
 				}
 			}
+			v.ServiceAccess = a.serviceAccess(r, v)
 			out = append(out, v)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// serviceAccess says that nothing ended the access at the service, and why, once the app disconnected the account or removed its user.
+// It is nil where the deletion of the workspace ended the connection: the workspace's own answer says what came of those.
+func (a *Admin) serviceAccess(r store.ManagedConnectionsRow, v core.ManagedConnection) *core.ManagedServiceAccess {
+	disconnected := r.Connection.Status == catalog.StatusRemoved
+	if !v.Ordered && !v.Beyond || !disconnected && !r.UserRemoved {
+		return nil
+	}
+	out := &core.ManagedServiceAccess{State: "not_attempted", Reason: "user_removed"}
+	if !v.Ordered {
+		out.Reason = "credential_out_of_reach"
+	} else if disconnected {
+		out.Reason = "individual_disconnect_not_supported"
+	}
+	if m, ok := a.cfg.Registry.Manifest(r.Connection.Connector, int(r.Connection.ConnectorMajor)); ok && m.EndAccess != nil {
+		out.Page, out.Instructions = m.EndAccess.Page, m.EndAccess.Instructions
+	}
+	return out
 }
 
 // managedView is a connection with what its orders say, confirmed by the store at its pool's present connection. What it confirmed at an

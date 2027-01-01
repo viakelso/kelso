@@ -188,6 +188,16 @@ func New(cfg Config) (*Admin, error) {
 		slots: map[string]slotCheck{}, numbers: map[core.PrincipalID][]time.Time{}}, nil
 }
 
+// ReadConnections selects a workspace for read-only handlers; its caller still has to belong to that workspace.
+func (a *Admin) ReadConnections(wsp core.WorkspaceID) (httpapi.ConnectionReader, error) {
+	if wsp == a.cfg.Workspace {
+		return a, nil
+	}
+	cfg := a.cfg
+	cfg.Workspace = wsp
+	return New(cfg)
+}
+
 func (a *Admin) now() time.Time { return a.cfg.Clock.Now().UTC() }
 
 func (a *Admin) tx(ctx context.Context, fn func(q *store.Queries) error) error {

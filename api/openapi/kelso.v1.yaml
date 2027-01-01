@@ -678,7 +678,7 @@ paths:
     get:
       tags: [auth]
       operationId: getMe
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: []
       summary: The calling principal, its workspace, roles, level and scopes.
       x-kelso-stability: beta
@@ -1801,7 +1801,7 @@ paths:
     get:
       tags: [connections]
       operationId: listConnections
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [catalog:read, ops:read, audit:read]
       summary: Visible connections.
       description: >-
@@ -1809,7 +1809,12 @@ paths:
         theirs), for an auditor also every shared one, and for an owner or admin all of them, with no_access on those
         they can't use themselves. An app, and an agent without admin:propose, sees only those its person may use. GET
         /v1/connections/{connection} answers not_found for one the caller can't see. For a registered app's token, only the connections its user left ticked
-        on the app's consent page (none without a consent). Each item carries its state (Connection.state), which tells a client app whether the
+        on the app's consent page (none without a consent). A managed user's token and its derived agents instead see
+        only that user's own accepted personal connections, within their token constraints and the host's connector ceiling;
+        they need no ordinary app consent and learn nothing about another user's accounts. Each item is then reduced, here and
+        on GET /v1/connections/{connection}: which account it is (id, label, connector, scope, owner and the account_ fields but
+        account_admin), whether it works (status, state, health and its code and time), abilities, drafts, origin and created_at.
+        broker_group is empty, and everything about how the operator runs it is absent. Each item carries its state (Connection.state), which tells a client app whether the
         connection works, lost access at the service, needs a new sign-in, has no account connected, is unavailable
         for now, or was removed. Removed connections are listed only with include_removed (or status=removed), so
         an app can tell a removed connection from one it simply hasn't read yet; connection.state.changed
@@ -1839,9 +1844,10 @@ paths:
     get:
       tags: [connections]
       operationId: getConnection
-      x-kelso-workspace: home
+      x-kelso-workspace: any
       x-kelso-scopes: [catalog:read, ops:read, audit:read]
       summary: One visible connection, by id or label; a removed one too (read only, with its local_delete_command).
+      description: A managed user's token and its derived agents get the reduced view of GET /v1/connections, without an ETag.
       x-kelso-stability: beta
       x-kelso-cli: kelso connections show
       parameters:
@@ -7414,7 +7420,7 @@ paths:
         The user's open connect sessions that name this connection, or are signed in to its account already, end cancelled
         with access_ended; a session that isn't signed in yet and names no connection stays open. A repeat orders the
         destruction again, also after it was confirmed, and ends no sessions. kelso doesn't revoke the token at the service
-        (provider_revocation). Counts for the hourly limit of destructions, a repeat doesn't.
+        (service_access). Counts for the hourly limit of destructions, a repeat doesn't.
       parameters:
         - name: wait
           in: query
@@ -8385,7 +8391,7 @@ components:
           format: uri
           description: >-
             Where the person can keep that access, or let it stay until they end it, with access. The holder can only lead
-            them there: it can't keep the access itself.
+            them there: it can't keep the access itself. Absent for a managed user, who has no page on this gateway.
         ending_soon:
           type: array
           description: >-
@@ -8417,7 +8423,8 @@ components:
             How the caller confirms step-ups and approvals here (ADR-0027 §1): the workspace's method, or under
             per_person the caller's default (their passkey when they have one, otherwise at the provider when its
             settings can take confirmations, otherwise a passkey). A page says "confirm with your passkey" or "confirm at your identity provider"
-            before it asks. Absent when the gateway has no confirmation settings, and for an app and its agents.
+            before it asks. Absent when the gateway has no confirmation settings, for an app and its agents, and in another
+            workspace than the gateway's own.
         confirmation_method_changed_at:
           $ref: "#/components/schemas/Time"
           description: |
@@ -9391,7 +9398,7 @@ components:
         connector_version: { type: string }
         scope: { type: string, enum: [shared, personal] }
         owner: { type: string }
-        broker_group: { type: string }
+        broker_group: { type: string, description: Empty for a managed user. }
         broker:
           type: string
           description: >-
@@ -13726,7 +13733,31 @@ components:
         destroyed_at: { $ref: "#/components/schemas/Time", description: "In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it." }
         backup_days: { $ref: "#/components/schemas/BackupDays", description: "In destroyed: the operator's backups may still hold the encrypted credential, or the key it was encrypted with, for this many days after destroyed_at. Whoever has both can read it. Absent when the operator states nothing." }
         scheduled_left: { $ref: "#/components/schemas/ScheduledLeft" }
-        provider_revocation: { type: string, enum: [not_attempted], description: "Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does." }
+        service_access:
+          allOf: [{ $ref: "#/components/schemas/ManagedServiceAccess" }]
+          description: >-
+            Once the account is disconnected or its user removed, what that did at the service, which may still list the
+            access until the person removes it there. Absent for a connection that only the deletion of its workspace ended:
+            the workspace's service_access counts those.
+    ManagedServiceAccess:
+      type: object
+      required: [state, reason]
+      properties:
+        state:
+          type: string
+          enum: [not_attempted, ending, ended, not_ended, not_known]
+          description: >-
+            not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end;
+            not_ended: access was not ended; not_known: no conclusive service answer. Today it is always not_attempted.
+        reason:
+          type: string
+          description: >-
+            A stable reason code; empty when none is needed. With not_attempted: individual_disconnect_not_supported, the
+            account was disconnected, which doesn't end the access at the service yet; user_removed, its user was removed,
+            which doesn't either; credential_out_of_reach, the credential was in a store that the workspace has no more, so
+            nobody can end the access with it.
+        page: { type: string, description: "The connector's manual revocation page, when known." }
+        instructions: { type: string, description: "How the person can end access at the service, when known." }
     ScheduledLeft:
       type: object
       required: [count, items]

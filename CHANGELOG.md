@@ -6,6 +6,15 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Changed contract: `ManagedConnection.service_access` replaces `provider_revocation` with a per-connection state,
+  reason and available manual revocation guidance. It currently says `not_attempted`, with a reason for a disconnected
+  account, a removed user and a credential out of reach: the person may still need to remove access at the service.
+  No compatibility field is retained.
+
+- A managed user's token and its derived agents can read their identity and their own accepted personal accounts
+  in the authenticated workspace, without what concerns only the operator. Reads follow token constraints and the host's
+  connector ceiling; ordinary apps keep their existing consent checks.
+
 - The managed Connect engine now uses the real pool staging protocol and schedules its retries and cleanup. Public OAuth
   callbacks find the pool workspace, and accepted completion publishes the account transactionally. Accepted activation
   retries recover after a lost answer without extending deadlines. Settled unused proposals follow ordinary removal,

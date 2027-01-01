@@ -569,8 +569,8 @@ type Querier interface {
 	// since: traffic that alternates successes and benign failures rewrites the row about twice a minute, not on every
 	// alternation, and a benign failure doesn't replace a recent one that raises an issue.
 	ConnectionActivityError(ctx context.Context, arg ConnectionActivityErrorParams) error
-	// Every connection's row, or one connection's (@connection_id; NULL for all).
-	ConnectionActivityList(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionActivity, error)
+	// Every connection's row, or those of @connection_ids (NULL for all).
+	ConnectionActivityList(ctx context.Context, workspaceID string, connectionIds []string) ([]ConnectionActivity, error)
 	// Connection activity (22 Screens: Connections, Health). Every query runs inside store.WithWorkspace and
 	// also filters by @workspace_id. Writes run in the transaction that appends the audit entry they summarise.
 	// A call completed. last_ok_at moves when it is older than @ok_before (the caller passes now less a minute), so a
@@ -697,11 +697,11 @@ type Querier interface {
 	ConnectionStopNoted(ctx context.Context, workspaceID string, iD string) error
 	// The live membership decision for bounded root/connection pairs, shared by watch enforcement and source lease extensions.
 	ConnectionVisibility(ctx context.Context, workspaceID string, pairs json.RawMessage) ([]ConnectionVisibilityRow, error)
-	// Per connection (every one, or @connection_id's alone): its sources by state, the latest batch any of them
+	// Per connection (every one, or @connection_ids alone): its sources by state, the latest batch any of them
 	// delivered, since when one has failed and why, and its watches, active and paused (paused by policy counted apart:
 	// the fix is a rule), and how many connections share its poll budget (0: a budget of its own) with how many of its
 	// sources that budget slows (poll_budget_shared). Times are Unix seconds, 0 for none (an aggregate over no value).
-	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionID *string) ([]ConnectionWatchSummaryRow, error)
+	ConnectionWatchSummary(ctx context.Context, workspaceID string, connectionIds []string) ([]ConnectionWatchSummaryRow, error)
 	// Removed ones too, whose access at the service nobody ended; pending and abandoned proposals never became accounts.
 	ConnectionsAtBroker(ctx context.Context, workspaceID string, brokerID string) (int64, error)
 	// Notes of the ended connections, or the one that is named, that the store has now confirmed everything that is ordered: the first
@@ -713,6 +713,8 @@ type Querier interface {
 	// The shared connections that list who may use them without this agent; for an agent that is still to be made (''), all that have a list.
 	ConnectionsLeavingOut(ctx context.Context, workspaceID string, agentID string) ([]ConnectionsLeavingOutRow, error)
 	ConnectionsOfBroker(ctx context.Context, workspaceID string, brokerID string) ([]Connection, error)
+	// A user's own connections after one, by id: as ConnectionListWithRemoved, or without removed ones.
+	ConnectionsOfUser(ctx context.Context, arg ConnectionsOfUserParams) ([]Connection, error)
 	// The connections whose brokers are still to be told of the gateway's last stop, one by @before at the latest (whoever made
 	// a newer one is telling the broker): disabled or removed, not confirmed, not deleted at the broker, and not held back
 	// (KeptHoldsStop). In pages by id

@@ -315,6 +315,12 @@ of the design.
 
 ### An app that runs managed workspaces
 
+A managed user's identity and account reads use the token's authenticated workspace and verified acting user. The
+view contains only that person's accepted personal accounts, narrowed by token selection and the live connector
+ceiling. Pending proposals, other users and shared connections are absent. Ordinary registered apps still require
+ordinary app consent. The product's management key alone can disconnect an account; reading it grants no credential
+mutation or destruction authority.
+
 Watches of the managing app in its own workspace rely on the live managed authority rather than ordinary-app
 consent rows. Users and derived helpers keep their narrower rights. The gateway checks source proposals and
 renewals and each batch and delivery; a disconnected broker may continue service reads until its standing lease

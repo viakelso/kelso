@@ -710,7 +710,7 @@ func TestManagedWorkspaceConnections(t *testing.T) {
 		return fix.Count(`SELECT count(*) FROM credential_orders WHERE workspace_id = $1 AND connection_id = $2 AND ordered > 0`, wsp, con)
 	}
 	if a := end(cons[0]); a.code != http.StatusAccepted || !strings.Contains(string(a.body), `"state":"destruction_pending"`) ||
-		!strings.Contains(string(a.body), `"provider_revocation":"not_attempted"`) || orders(cons[0]) == 0 || orders(cons[1]) != 0 {
+		!strings.Contains(string(a.body), `"state":"not_attempted"`) || !strings.Contains(string(a.body), `"reason":"individual_disconnect_not_supported"`) || strings.Contains(string(a.body), `"provider_revocation"`) || !strings.Contains(string(a.body), `"instructions":`) || !strings.Contains(string(a.body), `"page":`) || orders(cons[0]) == 0 || orders(cons[1]) != 0 {
 		t.Errorf("disconnected: %d %s, %d orders", a.code, a.body, orders(cons[0]))
 	}
 	first.State = "destruction_pending"

@@ -301,6 +301,15 @@ type ManagedConnection struct {
 	Ordered         bool       // its destruction is ordered
 	Beyond          bool       // it has ended, and its credential was in a store that the workspace has no more: nobody can order it destroyed
 	Scheduled       ScheduledLeft
+	ServiceAccess   *ManagedServiceAccess
+}
+
+// ManagedServiceAccess is what an individual disconnect did to end access at the service.
+type ManagedServiceAccess struct {
+	State        string
+	Reason       string
+	Page         string
+	Instructions string
 }
 
 // ServiceAccess is the deletion's count of accesses not ended at one service, without account identities.

@@ -560,6 +560,15 @@ const (
 	ManagedOutcomeStatusToolError ManagedOutcomeStatus = "tool_error"
 )
 
+// Defines values for ManagedServiceAccessState.
+const (
+	ManagedServiceAccessStateEnded        ManagedServiceAccessState = "ended"
+	ManagedServiceAccessStateEnding       ManagedServiceAccessState = "ending"
+	ManagedServiceAccessStateNotAttempted ManagedServiceAccessState = "not_attempted"
+	ManagedServiceAccessStateNotEnded     ManagedServiceAccessState = "not_ended"
+	ManagedServiceAccessStateNotKnown     ManagedServiceAccessState = "not_known"
+)
+
 // Valid indicates whether the value is a known member of the ManagedWorkspaceState enum.
 func (e ManagedWorkspaceState) Valid() bool {
 	switch e {
@@ -1219,6 +1228,9 @@ type MCPToolPin string
 // `code`; a request may have been sent. denied, expired, cancelled: its approval ended so, and nothing
 // was sent.
 type ManagedOutcomeStatus string
+
+// ManagedServiceAccessState not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Today it is always not_attempted.
+type ManagedServiceAccessState string
 
 // ManagedWorkspacePage defines model for ManagedWorkspacePage.
 type ManagedWorkspacePage struct {
