@@ -132,6 +132,12 @@
       "description": "The most attendees one event write may name and one event read lists, from 1 up.",
       "name": "max_attendees",
       "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "description": "State this (yes) only if the OAuth app of this connection is marked at Google for use by an AI agent. kelso then uses its one sign-in for Google's API and for Google's MCP servers, and you need no second app. Without it kelso never sends this sign-in to the MCP servers.",
+      "name": "one_app",
+      "optional": true,
+      "pattern": "yes"
     }
   ],
   "contract": 1,
@@ -192,6 +198,7 @@
         "url": "https://developers.google.com/workspace/guides/quota-usage-tiers"
       },
       "id": "drive",
+      "one_client": "one_app",
       "url": "https://drivemcp.googleapis.com/mcp/v1"
     },
     {
@@ -206,6 +213,7 @@
         }
       },
       "id": "gmail",
+      "one_client": "one_app",
       "tools": "filtered",
       "url": "https://gmailmcp.googleapis.com/mcp/v1"
     },
@@ -217,6 +225,7 @@
         "url": "https://developers.google.com/workspace/guides/quota-usage-tiers"
       },
       "id": "calendar",
+      "one_client": "one_app",
       "url": "https://calendarmcp.googleapis.com/mcp/v1"
     }
   ],
@@ -2290,7 +2299,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

@@ -63,6 +63,18 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 			t.Errorf("an app of its own: %#v, want %q", own, want)
 		}
 	}
+	// Where the connection states that its one app is enough, only the connection's own sign-in can be missing.
+	m := &manifest.Manifest{Fence: map[string][]string{"mcp": {"https://mcp.example.com/mcp"}},
+		MCP: manifest.MCPServers{{URL: "https://mcp.example.com/mcp", Client: manifest.MCPClientOwn, OneClient: "one_app"}}}
+	for _, c := range []struct {
+		config map[string]string
+		slot   string
+		own    bool
+	}{{nil, "mcp", true}, {map[string]string{"one_app": "yes"}, "default", false}} {
+		if slot, own := slotToFill(m, &m.MCP[0], c.config), ownApp(&m.MCP[0], c.config); slot != c.slot || own != c.own {
+			t.Errorf("%v: fill %s, an app of its own: %v", c.config, slot, own)
+		}
+	}
 	// A credential entered for another server: the broker's detail names the servers, in every kind of call.
 	const servers = "the credential in slot default was entered for https://a.example.org; the connection would now send it to https://b.example.org; enter it again"
 	moved := &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCredentialMoved, RefusalDetail: servers}

@@ -3056,6 +3056,11 @@
           ],
           "description": "app: the server's sign-in uses the connection's app client instead of registering one (no dynamic client registration); own: it is one of the connector's OAuth variants with a second client, in the slot mcp_app"
         },
+        "one_client": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "only with client own: the optional config field (pattern yes) by which a connection states that its one client is the special one too; the servers then take the connection's own sign-in"
+        },
         "scopes": {
           "type": "array",
           "items": {

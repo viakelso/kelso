@@ -801,6 +801,7 @@ the event description read were lower, and rise to its 200000:
 | `max_body_chars` | 200000 | the longest body `google.message.get` returns (a read asks for 20000 unless it says; `google.draft.get` reads 20000), the longest text `google.drive.file.text.get` returns (on the same terms) and a file's name, an event's description a read returns, and a summary's subject, display names and signal header values (1.13.0: a display name was cut at a fixed 200 before; more is named in `truncated`); the longest text a write sends: a mail body (a fixed 100000 before), an event's title, description and location (fixed 1024, 8192 and 1024 before). Google documents no length for event texts. It saves 8192 characters of a description and 1024 of a title and of a location, and cuts a longer text without saying so (measured in December 2026 with a test account, by the API and by Google's MCP server; counted in UTF-16 units, so most emoji are two). So the typed operations refuse to write a longer one (`invalid_input`), and a read names a text of that length, or one unit less, in `truncated` with `null`: it may be a part. A raw request to Calendar isn't checked for this |
 | `max_recipients` | 100 | the recipients of one message, `to`, `cc` and `bcc` together (send, draft create, update and send), and the addresses a read lists per header (more are named in `truncated`) |
 | `max_attendees` | 200 | the attendees an event write names (create, update, delete) and an event read lists (more are named in `truncated`) |
+| `one_app` (1.25.0) | none | nothing: it states that the connection's one OAuth app is marked for AI agents ([below](#google-reading-by-its-mcp-servers)) |
 
 What 1.10.0 dropped without a setting: the 10 labels of one `google.message.labels.update` and of a list filter
 (Google refuses a label update it won't take, as `invalid_input`; the request size bounds the rest), and the
@@ -846,7 +847,9 @@ of Google's MCP servers for Drive, Gmail and Calendar
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Nothing takes it yet, because no rule of the provider is in the manifest.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
 `mcp`) of their own, one for all. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
-connection's own sign-in never goes to these servers. Input and output are the same both ways. Google's tools give less than its API in
+connection's own sign-in never goes to these servers. **One app is enough if it is marked for AI agents:** Google's API takes its
+sign-in too (tried with a test account in December 2026). Whoever sets the connection up states it with `one_app: yes`, and that one
+sign-in then serves the API and the servers. kelso can't find it out by itself, so it never assumes it. Input and output are the same both ways. Google's tools give less than its API in
 places, and the answer says so.
 
 Drive:

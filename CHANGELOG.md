@@ -64,6 +64,8 @@ This will be the first public release. **There is no upgrade path from an instal
   missing.
 - A service's MCP servers can have an OAuth app and a sign-in of their own beside the connection's, for the same account.
   In the SDKs, `SealApp` and `sealAppCredential` take the slot.
+  If the one app of a connection is marked for AI agents at Google, state that with the setting `one_app`: kelso then uses its one
+  sign-in for Google's API and for Google's MCP servers.
 - A connector can keep a server's own tools closed while a connection holds sign-in codes, links and keys back, where kelso
   can't recognise those as well in what the tools return, as with Gmail's. Letting them through
   (`sensitive: mark`) opens the tools too. Closed tools are refused with `policy_denied`, and the list marks their server

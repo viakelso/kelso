@@ -408,6 +408,11 @@ accepts, a `header` when the credential goes there in another form, and, for a s
   which sign-in is missing and how to add it. If it goes during a session, the next request fails; failing to end the session
   doesn't change a finished action. All servers of the connector share it. Google's servers are such
   ([09](09-connectors.md#google-reading-by-its-mcp-servers)).
+- `one_client` (only with `client: own`): the config field by which whoever sets a connection up states that its one app is of the
+  special kind too. Then the servers get the connection's own sign-in, and `mcp_app` and `mcp` aren't used or asked for. Only
+  the statement does that: an empty slot never does, and the field has no default. It puts the servers in the fence of the slot
+  `default`, each at its exact URL. So a sign-in from before isn't carried over (`connection set --config` is refused until it is deleted):
+  nobody agreed to that one going there.
 - `scopes`: what the sign-in asks for when the owner names none. Without it, it asks for every scope the server lists.
 - `identity`: pointers into the token answer that name who signed in, in the order of `account.id`. The broker refuses
   another account than the connection's (`account_mismatch`), and an answer that names nobody or a connection without

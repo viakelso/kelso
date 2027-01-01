@@ -103,14 +103,22 @@ func presetCeiling(shortcut string, m *manifest.Manifest) brokerlocal.Ceiling {
 	return c
 }
 
-// credentialSlots are the credential slots of a connection's connector (manifest.Slots), nil when the gateway
+// credentialSlots are the credential slots that a connection has a use for (manifest.UsedSlots), nil when the gateway
 // doesn't know the manifest.
 func (a *Admin) credentialSlots(c store.Connection) []string {
 	m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor))
 	if !ok {
 		return nil
 	}
-	return manifest.Slots(*m)
+	return manifest.UsedSlots(*m, configOf(c))
+}
+
+// configOf is c's config, nil without one.
+func configOf(c store.Connection) map[string]string {
+	if config, _ := connectionConfig(c); config != nil {
+		return *config
+	}
+	return nil
 }
 
 // offeredVariants are the auth variants a connection with config can use: all but the OAuth sign-ins of another host
@@ -204,10 +212,10 @@ func (a *Admin) setupGuide(c store.Connection) *gen.ConnectorSetup {
 }
 
 // ownMCPSlot is the slot of the connector's MCP server when it takes a credential of its own, which the server's own
-// sign-in fills; "" otherwise.
+// sign-in fills; "" otherwise, also where the connection states that its one client serves the server too.
 func (a *Admin) ownMCPSlot(c store.Connection) string {
 	if m, ok := a.cfg.Registry.Manifest(c.Connector, int(c.ConnectorMajor)); ok {
-		if s := m.MCPSignInSlot(); s != brokerlocal.SlotDefault {
+		if s := m.MCPSignInSlot(); s != brokerlocal.SlotDefault && slices.Contains(manifest.UsedSlots(*m, configOf(c)), s) {
 			return s
 		}
 	}
