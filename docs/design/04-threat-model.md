@@ -807,7 +807,7 @@ those still check the current host state themselves.
 
 A Slack read-only staged sign-in can retain accumulated wider service scopes only with a read-only connection
 ceiling; broker execution still refuses writes, while account metadata names actual granted rights. Missing scope
-metadata remains unknown. Bot ownership is checked by team and bot user, without disclosing the other owner.
+metadata remains unknown, and what the person chose still bounds the use, also after the ceiling is raised. Bot ownership is checked by team and bot user, without disclosing the other owner.
 Ending one pool store never revokes a shared Slack installation; service-side access may remain.
 
 A pool advertises staging_v1 only with the staged handler and immutable managing-app enrolment. A signed staging hash

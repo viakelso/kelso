@@ -189,6 +189,51 @@ func TestSlackStagingDoesNotInventMissingGrantedScopes(t *testing.T) {
 	}
 }
 
+// Without granted scopes in the answer, the chosen way still bounds what the product may do, whatever the ceiling becomes.
+func TestSlackMissingGrantedScopesKeepTheSelectedUse(t *testing.T) {
+	for _, tc := range []struct {
+		variant string
+		renew   bool
+		writes  bool
+	}{{"oauth_user_read", false, false}, {"oauth_user_read", true, false}, {"oauth_user", false, true}, {"oauth_user", true, true}} {
+		t.Run(tc.variant+"/renewed="+strconv.FormatBool(tc.renew), func(t *testing.T) {
+			client := fakes.SlackUserClient
+			client.NoExpiry, client.HeldUserScopes, client.OmitScopes = false, []string{"chat:write"}, true
+			w := slackStagingWorld(t, client)
+			w.env.OAuth.AccessTTL = time.Hour
+			a := w.slackAction(t, tc.variant, "cse_slack_unknown_use", tc.variant == "oauth_user_read")
+			if staged := w.stage(a); staged.Account == nil || len(staged.Account.Scopes) != 0 || staged.Account.NoScopes {
+				t.Fatal("unknown granted scopes were reported as known")
+			}
+			stagedResult(t, w.stagingCall(nextStageAction(a, grant.OpStagingActivate)), "activated")
+			ceiling := brokerlocal.DefaultCreationCap()
+			ceiling.Access = brokerlocal.AccessReadWrite
+			_, err := w.state.LocalEditConnection(w.ctx, a.Staging.Connection, state.LocalEdit{Ceiling: &ceiling})
+			must(t, err)
+			if tc.renew {
+				cred, err := w.st.Credential(w.ctx, a.Staging.Connection, "default")
+				must(t, err)
+				defer cred.Secret.Clear()
+				renewed, err := w.oauth.Refresh(w.ctx, a.Staging.Connection, "default", cred.Version)
+				must(t, err)
+				renewed.Secret.Clear()
+			}
+			got := w.call(a.Staging.Connection, "slack.channel.list@1", httpReq{method: "POST", url: "https://slack.com/api/conversations.list"}, "read")
+			expect(t, got, brokerv1.ExecResult_OK, "")
+			n := len(w.env.Requests(fakes.HostSlack))
+			got = w.call(a.Staging.Connection, "slack.message.post@1", httpReq{method: "POST", url: "https://slack.com/api/chat.postMessage", body: []byte(`{"channel":"C0KELSOGEN","text":"test"}`)}, "write", grant.EffectOutward)
+			if tc.writes {
+				expect(t, got, brokerv1.ExecResult_OK, "")
+				return
+			}
+			expect(t, got, brokerv1.ExecResult_REFUSED, grant.RefusalUseNotPermitted)
+			if len(w.env.Requests(fakes.HostSlack)) != n {
+				t.Fatal("a read-only selection reached Slack with a write")
+			}
+		})
+	}
+}
+
 func TestSlackStagedOutcomeSurvivesManagerRestartAndDrop(t *testing.T) {
 	for _, activate := range []bool{false, true} {
 		t.Run(strconv.FormatBool(activate), func(t *testing.T) {

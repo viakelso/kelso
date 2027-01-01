@@ -47,6 +47,8 @@ type Client struct {
 	// HeldUserScopes are user scopes an earlier authorization of the same app and user granted: Slack adds them
 	// to every later user token of that app and user, whatever user_scope asks.
 	HeldUserScopes []string
+	// OmitScopes leaves the granted scopes out of a Slack answer.
+	OmitScopes bool
 	// JSONBody: the token endpoint takes a JSON object with client_secret_basic and refuses a form (Notion).
 	JSONBody bool
 	// NoScopes: the service has no scopes. A scope parameter is refused, a token gets everything in Scopes (what the app
@@ -475,6 +477,9 @@ func (s *OAuthServer) respondSlack(w http.ResponseWriter, c Client, ac *authCode
 		ac.issued = append(ac.issued, user)
 		body["authed_user"] = map[string]any{"id": ac.account, "scope": strings.Join(granted, ","),
 			"access_token": user, "token_type": "user"}
+		if c.OmitScopes {
+			delete(body["authed_user"].(map[string]any), "scope")
+		}
 		if refresh != "" {
 			body["authed_user"].(map[string]any)["refresh_token"] = refresh
 			body["authed_user"].(map[string]any)["expires_in"] = int(s.AccessTTL / time.Second)

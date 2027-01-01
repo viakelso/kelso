@@ -535,13 +535,15 @@ func (m *Manager) completeFlow(ctx context.Context, con, slot, st, code, iss str
 		return state.Committed{}, refusal(grant.RefusalUpstreamError, "token answer")
 	}
 	defer clear(secret)
-	granted := is.grantedOr(p.scopes)
+	// What the person agreed to stays bounded by what was asked for, also when the answer doesn't say what it granted.
+	agreed := is.shownScopes(mf.Manifest, false, nil, is.grantedOr(p.scopes))
+	scopes := agreed
 	if staging != nil && mf.Manifest.ID == "slack" {
-		granted = is.scopes
+		// Slack's tokens can hold more than was asked for, so an answer without scopes leaves the granted ones unknown.
+		scopes = is.shownScopes(mf.Manifest, false, nil, is.scopes)
 	}
-	scopes := is.shownScopes(mf.Manifest, false, nil, granted)
 	commit := state.Commit{Connection: con, Slot: slot, Kind: store.KindOAuth2,
-		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, scopes, ownScopes(mf.Manifest, nil)),
+		App: &is.app, Consumer: p.consumer, Consent: p.agreed(is.app, agreed, ownScopes(mf.Manifest, nil)),
 		Secret: secret, ExpiresAt: is.expires, Scopes: scopes, Variant: p.kind, Source: p.source,
 		Destination: m.c.State.Destination(p.rec), Generation: p.generation}
 	var res state.Committed
