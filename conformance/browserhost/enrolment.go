@@ -238,6 +238,15 @@ func (e *enrolment) answered() []byte {
 	return e.bundle
 }
 
+// ReplaceCA gives the workspace a new CA, as after a replacement: a certificate of the old one no longer renews.
+func (g *FakeGateway) ReplaceCA() {
+	e := g.enrolment
+	ca, key := newCA(e.t)
+	e.mu.Lock()
+	e.ca, e.caKey = ca, key
+	e.mu.Unlock()
+}
+
 // Approve lets the worker that waits with the token in, as a person who typed its code.
 func (g *FakeGateway) Approve(token string) {
 	g.enrolment.change(token, func(t *fakeToken) { t.approved = true })
@@ -377,12 +386,12 @@ func (e *enrolment) renew(req *connect.Request[v1.RenewCertificateRequest], peer
 	if err := e.refused(); err != nil {
 		return nil, err
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if peer == nil || peer.CheckSignatureFrom(e.ca) != nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("no certificate of the workspace"))
 	}
 	pub, ok := peer.PublicKey.(ed25519.PublicKey)
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	if !ok || !pub.Equal(e.hostKey) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("not the worker's key"))
 	}

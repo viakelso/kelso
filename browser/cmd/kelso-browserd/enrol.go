@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -80,6 +81,11 @@ func identity(state string, create bool) (ed25519.PrivateKey, error) {
 	if errors.Is(err, os.ErrNotExist) && !create {
 		return nil, errors.New("this worker has no key: it isn't enrolled. Run kelso-browserd -enrol with a join token")
 	}
+	// Here, where a key is made, so that -key before -enrol is stopped too.
+	if errors.Is(err, os.ErrNotExist) && exists(filepath.Join(state, gatewayFile)) {
+		return nil, errors.New("this worker was enrolled before and its key is missing, so it can't prove to be the same worker: it makes no new key. " +
+			"A new key would be another worker with this one's memory; the way back for a lost key isn't built yet")
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		_, key, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
@@ -120,7 +126,8 @@ func keyID(key ed25519.PrivateKey) string { return grant.BrokerID(key.Public().(
 var errRefused = errors.New("the gateway refused the join token: it is unknown, used up or expired, or whoever made it may no longer let this worker in; make a new one")
 
 // errNameTaken ends a join whose name another worker of the workspace has.
-var errNameTaken = errors.New("another worker of the workspace has this name: give this one another name, or withdraw the other at the gateway first")
+var errNameTaken = errors.New("another worker of the workspace has this name: enrol this one under another name, with a new join token for that name. " +
+	"A withdrawn worker keeps its name; only one marked at the gateway as not coming back frees it")
 
 // enrolOptions are what -enrol needs beyond the state folder; the token comes on standard input.
 type enrolOptions struct {
@@ -136,10 +143,6 @@ func enrol(ctx context.Context, state string, o enrolOptions, in io.Reader, out 
 	if exists(filepath.Join(state, gatewayFile)) && !exists(filepath.Join(state, memoryDir)) {
 		return errors.New("this worker was enrolled before and its memory is missing, so it doesn't know which sessions it has run: it starts nothing. " +
 			"Its key and its profiles stay; the way back, which the gateway confirms, isn't built yet")
-	}
-	if exists(filepath.Join(state, gatewayFile)) && !exists(filepath.Join(state, keyFile)) {
-		return errors.New("this worker was enrolled before and its key is missing, so it can't prove to be the same worker: it enrols nothing. " +
-			"A new key would be another worker with this one's memory; the way back for a lost key isn't built yet")
 	}
 	key, err := identity(state, true)
 	if err != nil {
@@ -199,9 +202,9 @@ func enrol(ctx context.Context, state string, o enrolOptions, in io.Reader, out 
 				return fmt.Errorf("the gateway doesn't answer (%w). The join stays in %s: run this again to go on with the same token", err, joinFile)
 			}
 			// Each new error once, while it tries again: a wrong address shouldn't look like patience.
-			if err.Error() != lastError {
+			if kind := errorKind(err); kind != lastError {
 				_, _ = fmt.Fprintf(out, "the gateway doesn't answer yet, trying again: %v\n", err)
-				lastError = err.Error()
+				lastError = kind
 			}
 		case res.GetStatus() == brokerv1.RegisterResult_STATUS_ACTIVE:
 			return accept(state, key, j, gw, bundleHash, res, out)
@@ -395,15 +398,18 @@ func writeNew(path string, b []byte) error {
 	return nil
 }
 
-// terminal reports whether in is a terminal, where a person types.
+// terminal reports whether in is a terminal, where a person types. /dev/null is a character device too, so only asking
+// the terminal tells.
 func terminal(in io.Reader) bool {
 	f, ok := in.(*os.File)
-	if !ok {
-		return false
-	}
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	return ok && isTerminal(f.Fd())
 }
+
+// localAddr is the own end of a connection in an error ("127.0.0.1:41234->"), new with each try.
+var localAddr = regexp.MustCompile(`\S+->`)
+
+// errorKind is an error without what changes from one try to the next, to say each kind once.
+func errorKind(err error) string { return localAddr.ReplaceAllString(err.Error(), "") }
 
 // replace writes a file whole or not at all, only for the worker's user.
 func replace(path string, b []byte) error {
