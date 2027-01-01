@@ -13212,7 +13212,10 @@ export interface operations {
     };
     closeBrowserSession: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Automatic cleanup leaves a session with person control alone, checked under the profile lock. */
+                only_without_person?: boolean;
+            };
             header?: never;
             path: {
                 session: string;

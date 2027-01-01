@@ -363,6 +363,7 @@ type command struct {
 	name     string // words, e.g. "approvals list"
 	summary  string
 	details  string // prose shown only in this command's help
+	usage    string // arguments after the command name when -- carries a command of its own
 	examples []string
 	spec     argv.Spec
 	run      func(context.Context, *invocation) error
@@ -432,7 +433,7 @@ func (inv *invocation) printHelp(cmd *command) error {
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
-	help := commandHelp(cmd.name, cmd.summary, cmd.spec, cmd.examples)
+	help := commandHelp(cmd.name, cmd.summary, cmd.spec, cmd.examples, cmd.usage)
 	if cmd.details != "" {
 		help += "\n" + cmd.details + "\n"
 	}
@@ -457,20 +458,24 @@ func (inv *invocation) printHelp(cmd *command) error {
 	return err
 }
 
-func commandHelp(name, summary string, spec argv.Spec, examples []string) string {
+func commandHelp(name, summary string, spec argv.Spec, examples []string, usage string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\nUsage:\n  kelso %s", summary, name)
-	for _, a := range spec.Args {
-		switch {
-		case a.Variadic:
-			fmt.Fprintf(&b, " <%s>...", a.Name)
-		case a.Required:
-			fmt.Fprintf(&b, " <%s>", a.Name)
-		default:
-			fmt.Fprintf(&b, " [%s]", a.Name)
+	if usage != "" {
+		fmt.Fprintf(&b, " %s\n", usage)
+	} else {
+		for _, a := range spec.Args {
+			switch {
+			case a.Variadic:
+				fmt.Fprintf(&b, " <%s>...", a.Name)
+			case a.Required:
+				fmt.Fprintf(&b, " <%s>", a.Name)
+			default:
+				fmt.Fprintf(&b, " [%s]", a.Name)
+			}
 		}
+		b.WriteString(" [flags]\n")
 	}
-	b.WriteString(" [flags]\n")
 	if len(spec.Flags) > 0 || spec.Input {
 		b.WriteString("\nFlags:\n")
 		for _, f := range spec.Flags {

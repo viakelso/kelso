@@ -62,6 +62,7 @@ type harness struct {
 	browse     func(u string)                                // the browser: called with every URL the CLI opens
 	stdout     io.Writer                                     // when set, replaces the buffer that a result comes from
 	stdin      io.Reader                                     // when set, replaces runIn's stdin (a terminal the test types into while the command runs)
+	environ    func() []string                               // the environment of a command that the CLI runs
 	// client, when set, replaces the fake's CA-trusting client (a CLI that doesn't trust the gateway's CA).
 	client *http.Client
 	// clock, when set by fakeClock, is the CLI's time: its sleeps advance it instead of returning at once, so a poll
@@ -133,6 +134,7 @@ func (h *harness) runIn(stdin string, args ...string) result {
 		Args: args, Stdin: in, Stdout: stdout, Stderr: &errb,
 		StdoutTTY: h.tty, StdinTTY: h.stdinTTY, ReadSecret: h.readSecret,
 		Getenv:     func(k string) string { return env[k] },
+		Environ:    h.environ,
 		HTTPClient: h.httpClient(),
 		Sleep:      sleep,
 		Now:        now,
