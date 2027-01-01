@@ -4106,6 +4106,7 @@ paths:
     post:
       tags: [browser-hosts]
       operationId: createBrowserHostToken
+      x-kelso-cli: kelso browser setup
       x-kelso-workspace: home
       x-kelso-scopes: [admin:brokers, admin:personal_connections]
       summary: >-

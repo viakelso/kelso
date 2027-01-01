@@ -182,6 +182,10 @@ type Gateway struct {
 	PublicURL string
 	// JoinTokenGID, when set, is the gateway identity hash join tokens carry instead of the fake's own.
 	JoinTokenGID []byte
+	// BrowserHostTokens are the bodies of the browser hosts' join tokens made (browsers.go).
+	BrowserHostTokens []gen.BrowserHostTokenRequest
+	// BrowserHosts are the browser hosts the caller may manage, removed ones too (browsers.go).
+	BrowserHosts []gen.BrowserHost
 	id           *identity
 	Puts         []gen.PutConnectionCredentialJSONRequestBody
 	Adopts       []gen.ConnectionAdopt
