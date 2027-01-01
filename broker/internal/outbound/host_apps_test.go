@@ -219,6 +219,76 @@ func TestReplacingAnAppsSecret(t *testing.T) {
 	renew("the one before has ended", 1, brokerv1.ExecResult_REFUSED, grant.RefusalOAuthClientRejected)
 }
 
+// Another product's app with the same client id takes over neither a sign-in that is open nor what was signed in with before.
+func TestAnotherProductsAppWithTheSameClientID(t *testing.T) {
+	w := newHostWorld(t)
+	c := fakes.GitHubClient
+	w.enter(c.ID, "", c.Secret)
+	w.allow(c.ID, true)
+	signedIn := w.connection("github", true)
+	w.signIn(signedIn)
+	open := w.connection("github", true)
+	b, err := w.oauth.Begin(w.ctx, open, "", nil, "", state.SourceTunnel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, st := w.consent(b.AuthorizeURL)
+	if err := w.apps.Remove(w.ctx, "github", c.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.enter(c.ID, "app_bbbbbbbbbbbbbbbbbbbbbbbbbb", c.Secret)
+	n := w.tokenRequests()
+	if _, err := w.oauth.Complete(w.ctx, open, "", st, code, ""); refusal(err) != grant.RefusalChangeRequired {
+		t.Errorf("the open sign-in: %v", err)
+	}
+	expect(t, w.get(signedIn), brokerv1.ExecResult_REFUSED, grant.RefusalOAuthClientRejected)
+	if w.tokenRequests() != n {
+		t.Error("the other product's app was used")
+	}
+}
+
+// Only a service that refuses the client is asked again with the secret before. Any other answer may have spent the refresh token,
+// and says nothing about the secret.
+func TestTheSecretBeforeIsOnlyForARefusedClient(t *testing.T) {
+	w := newHostWorld(t)
+	c := fakes.GitHubClient
+	w.enter(c.ID, "", canary.ClientSecret("old"))
+	w.allow(c.ID, true)
+	w.enter(c.ID, "", c.Secret)
+	for _, f := range []fakes.Fault{
+		{Status: http.StatusServiceUnavailable},
+		{Status: http.StatusTooManyRequests},
+		{Status: http.StatusBadRequest, Body: `{"error":"invalid_grant"}`},
+		{Drop: true},
+	} {
+		con := w.connection("github", true)
+		w.signIn(con)
+		n := w.tokenRequests()
+		w.env.Inject(fakes.HostOAuth, f)
+		r := w.get(con)
+		if got := w.tokenRequests() - n; got != 1 || r.Frame.GetStatus() == brokerv1.ExecResult_OK || r.Frame.GetRefusal() == grant.RefusalOAuthClientRejected {
+			t.Errorf("%+v: %d requests, %s %q", f, got, r.Frame.GetStatus(), r.Frame.GetRefusal())
+		}
+	}
+}
+
+// What was signed in with an older app goes on once that one has the right secret, whatever app is for new sign-ins.
+func TestTheRightSecretForAnOlderApp(t *testing.T) {
+	w := newHostWorld(t)
+	c := fakes.GitHubClient
+	w.enter(c.ID, "", c.Secret)
+	w.allow(c.ID, true)
+	con := w.connection("github", true)
+	w.signIn(con)
+	own := w.registered("kelso-test-own", canary.ClientSecret("own"))
+	w.enter(own.ID, managingApp, own.Secret)
+	changed := canary.ClientSecret("changed")
+	w.registered(c.ID, changed)
+	expect(t, w.get(con), brokerv1.ExecResult_REFUSED, grant.RefusalOAuthClientRejected)
+	w.enter(c.ID, "", changed)
+	expect(t, w.get(con), brokerv1.ExecResult_OK, "")
+}
+
 // What a service repeats of the host's app reaches nobody: neither its present secret nor the one before, also after the host
 // took the app back.
 func TestAnswersShowNoSecretOfTheHostsApp(t *testing.T) {

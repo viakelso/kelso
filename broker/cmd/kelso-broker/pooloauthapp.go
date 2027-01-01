@@ -37,7 +37,18 @@ func (h *poolHost) needOAuthApps() error {
 		}
 	}
 	h.signIn = h.reg.Apps(h.kr)
+	h.signIn.Log = h.log
 	return nil
+}
+
+// unknownApp is a note for a managing app that has no place in this pool, which may be a typing error. An app can be entered before
+// the managing app is allowed, so it is no more than a note.
+func (h *poolHost) unknownApp(app string) (string, error) {
+	set, err := h.reg.Settings()
+	if err != nil || app == "" || slices.Contains(set.Apps, app) {
+		return "", err
+	}
+	return ". Note: this pool doesn't know " + app + " (see pool status). If the name is right, allow it with pool managing-app allow", nil
 }
 
 type oauthAppArgs struct {
@@ -109,6 +120,10 @@ func poolOAuthAppSet(ctx context.Context, h *poolHost, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	note, err := h.unknownApp(in.Owner)
+	if err != nil {
+		return nil, err
+	}
 	created, err := h.signIn.SetSecret(ctx, in.Connector, in.ClientID, in.Owner, servers, in.Secret)
 	if err != nil {
 		return nil, err
@@ -119,7 +134,7 @@ func poolOAuthAppSet(ctx context.Context, h *poolHost, raw json.RawMessage) (any
 		return "the OAuth app has its new secret, in every store at once. The one before is tried too when the service refuses this one, " +
 			"until pool oauth-app forget-previous" + to, nil
 	case in.Owner != "":
-		return "sign-ins at " + in.Connector + " in the workspaces of " + in.Owner + " use this app from now on" + to, nil
+		return "sign-ins at " + in.Connector + " in the workspaces of " + in.Owner + " use this app from now on" + to + note, nil
 	}
 	return "the host has this OAuth app now. No managing app may use it yet: name those that may with pool oauth-app allow" + to, nil
 }
@@ -129,15 +144,19 @@ func poolOAuthAppAllow(_ context.Context, h *poolHost, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	note, err := h.unknownApp(in.ManagingApp)
+	if err != nil {
+		return nil, err
+	}
 	if err := h.signIn.Allow(in.Connector, in.ClientID, in.ManagingApp, in.Allow); err != nil {
 		return nil, oauthAppError(err)
 	}
 	if in.Allow {
 		return "workspaces of " + in.ManagingApp + " may sign in at " + in.Connector + " with this app. If " + in.ManagingApp +
-			" has an app of its own there, that one is used", nil
+			" has an app of its own there, that one is used" + note, nil
 	}
 	return "workspaces of " + in.ManagingApp + " can't sign in with this app any more, and sign-ins made with it aren't renewed. " +
-		"An access token that they hold works until it expires", nil
+		"An access token that they hold works until it expires" + note, nil
 }
 
 func poolOAuthAppForget(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
@@ -170,9 +189,10 @@ type oauthAppJSON struct {
 	For       []string `json:"managing_apps"`        // those that may use it
 	Servers   []string `json:"servers"`              // where its secret may go
 	Previous  bool     `json:"previous_secret_kept"` // the secret before is tried, too
+	Problem   string   `json:"problem,omitempty"`    // why nobody can sign in with it
 }
 
-func poolOAuthAppList(_ context.Context, h *poolHost, raw json.RawMessage) (any, error) {
+func poolOAuthAppList(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
 	if _, err := oauthAppIn(h, raw); err != nil {
 		return nil, err
 	}
@@ -186,7 +206,19 @@ func poolOAuthAppList(_ context.Context, h *poolHost, raw json.RawMessage) (any,
 		if a.Owner != "" {
 			owner, who = a.Owner, []string{a.Owner}
 		}
-		out = append(out, oauthAppJSON{Connector: a.Connector, ClientID: a.ClientID, Owner: owner, For: who, Servers: a.Servers, Previous: a.Previous})
+		x := oauthAppJSON{Connector: a.Connector, ClientID: a.ClientID, Owner: owner, For: who, Servers: a.Servers}
+		secrets, err := h.signIn.Open(ctx, a.Connector, a.ClientID)
+		if errors.Is(err, pool.ErrNoApp) { // removed meanwhile
+			continue
+		}
+		if err != nil {
+			x.Problem = "its secret can't be opened, so nobody can sign in with it: enter it again with pool oauth-app set (" + err.Error() + ")"
+		}
+		x.Previous = len(secrets) > 1
+		for _, c := range secrets {
+			c.Secret.Clear()
+		}
+		out = append(out, x)
 	}
 	return map[string]any{"oauth_apps": out}, nil
 }

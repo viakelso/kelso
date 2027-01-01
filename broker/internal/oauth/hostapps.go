@@ -42,7 +42,8 @@ func (m *Manager) hostApps(ctx context.Context, rec brokerlocal.ConnectionRecord
 		return nil, m.noApp(rec, slot)
 	}
 	if err != nil {
-		return nil, refusal(grant.RefusalStoreUnavailable, "")
+		return nil, refusal(grant.RefusalStoreUnavailable, "the host of this broker pool can't open the secret of its OAuth app for "+rec.Connector+
+			" (kelso-broker pool oauth-app list)")
 	}
 	var out []app
 	for i, c := range creds {

@@ -1480,8 +1480,11 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
   Another client id is another app, and connections move to it by reconnecting.
 - **The secret belongs to the app, not to the connection.** Every exchange and refresh uses the app's current secret, so
   a rotation changes one place. During a rotation the pool keeps the previous secret too, and tries it once when the
-  provider refuses the current one as a client. The operator ends the overlap. If the provider refuses both, the
-  connection reports `oauth_client_rejected` and keeps its credential until the secret is corrected.
+  provider refuses the current one as a client. The operator ends the overlap; entering the current secret again doesn't. If the
+  provider refuses both, the connection reports `oauth_client_rejected` and keeps its credential until the secret is corrected.
+- **A use opens the secrets of exactly the app that it was allowed to use.** An app that is removed and entered again
+  for another owner serves nobody else, also where the client id is the same: neither a sign-in that is open nor an old
+  connection. A previous secret whose key is gone, [after a restore](16-operations.md#backup-and-restore), is left out.
 - **The gateway can't name an app at all.** The pool takes the one it allows for the workspace's managing app, which the store's
   enrolment names.
 - **An app that is taken away ends at the next renewal.** A connection made with it isn't moved to another app. The access

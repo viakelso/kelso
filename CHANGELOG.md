@@ -504,6 +504,8 @@ This will be the first public release. **There is no upgrade path from an instal
   the apps that may run such workspaces, with their keys and what they are allowed. The gateway already checks an app's
   stop and keys at every request of a workspace it runs. With `kelso-gateway admin managed-workspaces` the operator lists,
   suspends, resumes, deletes and restores these workspaces. Such a workspace can't be used yet: it stays `creating`.
+- The host of a broker pool enters OAuth apps with `kelso-broker pool oauth-app`: its own, for the managing apps that it allows, or one
+  that belongs to a single managing app. Workspaces that these manage sign in with them. The secret stays in the pool.
 
 ### Operating it
 

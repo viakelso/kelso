@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +53,13 @@ func TestPoolOAuthApps(t *testing.T) {
 	if out := ok(secret+"\n", with("set")...); !strings.Contains(out, "https://github.com") || !strings.Contains(out, "No managing app may use it yet") {
 		t.Errorf("entered: %s", out)
 	}
+	const unknown = "app_zzzzzzzzzzzzzzzzzzzzzzzzzz"
+	for _, args := range [][]string{with("allow", "--managing-app", unknown), with("refuse", "--managing-app", unknown),
+		{"set", "gitlab", "--client-id", "typo", "--owner", unknown}} {
+		if out := ok(secret, args...); !strings.Contains(out, "doesn't know "+unknown) {
+			t.Errorf("%v: nobody is told that this pool doesn't know the app: %s", args, out)
+		}
+	}
 	h.start(t)
 	workspace := h.want(t, f)
 	managing := h.status().Stores[0].App
@@ -74,7 +83,9 @@ func TestPoolOAuthApps(t *testing.T) {
 		}
 	}
 	signsInWith("")
-	ok("", with("allow", "--managing-app", managing)...)
+	if out := ok("", with("allow", "--managing-app", managing)...); strings.Contains(out, "doesn't know") {
+		t.Errorf("a managing app that this pool knows: %s", out)
+	}
 	signsInWith("client-1")
 	if out := ok(next, with("set")...); !strings.Contains(out, "forget-previous") {
 		t.Errorf("a new secret: %s", out)
@@ -113,6 +124,24 @@ func TestPoolOAuthApps(t *testing.T) {
 		}
 	}
 	h.stop(t)
+
+	// An older register is brought back. The list says which secret is gone, and a new one is enough.
+	path := filepath.Join(h.dir, registerFile)
+	backup, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok("", with("remove")...)
+	if err := os.WriteFile(path, backup, 0o600); err != nil { //nolint:gosec // the test's own folder
+		t.Fatal(err)
+	}
+	if out := ok("", "list"); !strings.Contains(out, `"problem": "its secret can't be opened`) {
+		t.Errorf("the list doesn't say that the secret is gone: %s", out)
+	}
+	ok(secret, with("set")...)
+	if out := ok("", "list"); strings.Contains(out, "problem") || strings.Contains(out, `"previous_secret_kept": true`) {
+		t.Errorf("after a new secret: %s", out)
+	}
 	for _, s := range []string{secret, next} {
 		if strings.Contains(said.String(), s) {
 			t.Error("the log has the secret")

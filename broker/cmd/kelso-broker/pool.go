@@ -409,6 +409,7 @@ func executePool(ctx context.Context, dir string, opts options, cmd string, args
 	if err != nil {
 		return controlResponse{}, err
 	}
+	defer clear(raw)
 	req := controlRequest{Cmd: cmd, Args: raw}
 	for {
 		resp, err := callControl(ctx, dir, req)
