@@ -1229,6 +1229,14 @@ type RemoteSignInTicket struct {
 	Ticket    string    `json:"ticket"`
 }
 
+// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+type ScheduledLeft struct {
+	Count int `json:"count"`
+
+	// Items The first 100, the one that goes out soonest first and those without a time last.
+	Items []ScheduledLeftItem `json:"items"`
+}
+
 // ScreeningField defines model for ScreeningField.
 type ScreeningField struct {
 	Action  *string            `json:"action,omitempty"`
@@ -2121,6 +2129,12 @@ type ServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
+	// (GET /v1/managed-workspaces/{ws}/connections)
+	ListManagedConnections(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params ListManagedConnectionsParams)
+	// DeleteManagedConnection Disconnect an account and destroy its credential.
+	// (DELETE /v1/managed-workspaces/{ws}/connections/{connection})
+	DeleteManagedConnection(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, connection string, params DeleteManagedConnectionParams)
 	// GetManagedOutcome What became of a request the app sent for a user, by its Idempotency-Key.
 	// (GET /v1/managed-workspaces/{ws}/outcome)
 	GetManagedOutcome(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params GetManagedOutcomeParams)

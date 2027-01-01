@@ -733,6 +733,16 @@ func (e OauthRevokeFormdataBodyTokenTypeHint) Valid() bool {
 	}
 }
 
+// Valid indicates whether the value is a known member of the DeleteManagedConnectionParamsWait enum.
+func (e DeleteManagedConnectionParamsWait) Valid() bool {
+	switch e {
+	case DeleteManagedConnectionParamsWaitNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // AccessBundleItem defines model for AccessBundleItem.
 type AccessBundleItem struct {
 	// Connection The id or label of a connection the person can use. The id is kept.

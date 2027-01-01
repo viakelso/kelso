@@ -4763,6 +4763,21 @@ func (e DeleteManagedWorkspaceParamsGrace) Valid() bool {
 	}
 }
 
+// Defines values for DeleteManagedConnectionParamsWait.
+const (
+	DeleteManagedConnectionParamsWaitNone DeleteManagedConnectionParamsWait = "none"
+)
+
+// Valid indicates whether the value is a known member of the DeleteManagedConnectionParamsWait enum.
+func (e DeleteManagedConnectionParamsWait) Valid() bool {
+	switch e {
+	case DeleteManagedConnectionParamsWaitNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StreamSubscriptionParamsAck.
 const (
 	OnResume StreamSubscriptionParamsAck = "on_resume"
@@ -8179,7 +8194,7 @@ type ManagedConnection struct {
 	Connector  string      `json:"connector"`
 	CreatedAt  Time        `json:"created_at"`
 
-	// DestroyedAt In destroyed.
+	// DestroyedAt In destroyed: when the broker confirmed it first. Neither a repeat nor a later confirmation changes it.
 	DestroyedAt *Time `json:"destroyed_at,omitempty"`
 
 	// Health In active: as on GET /v1/connections. Connect the account again on no_access, sign_in_expired and disconnected.
@@ -8190,11 +8205,21 @@ type ManagedConnection struct {
 	// ProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 	ProviderRevocation *ManagedConnectionProviderRevocation `json:"provider_revocation,omitempty"`
 
-	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+	// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+	ScheduledLeft *ScheduledLeft `json:"scheduled_left,omitempty"`
+
+	// State active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+	// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+	// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+	// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 	// destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 	// repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 	// no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-	// of keys the operator made; for backups see backup_days.
+	// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+	// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+	// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+	// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+	// gone away by then.
 	State ManagedConnectionState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -8204,11 +8229,18 @@ type ManagedConnection struct {
 // ManagedConnectionProviderRevocation Once a destruction is ordered: whether kelso revoked the token at the service. The first version never does.
 type ManagedConnectionProviderRevocation string
 
-// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded.
+// ManagedConnectionState active: in place; health says whether it works. disabled: every use is refused and the destruction is recorded,
+// but the credential still has to delete scheduled drafts, or goes with its workspace. It is also
+// disabled, and stays so, when the operator revoked the broker that held the credential before it confirmed and the
+// workspace has another one: nobody can confirm it then, so have the person end the access at the service.
 // destruction_pending: ordered, and the broker hasn't confirmed, for example because it is offline; the order is
 // repeated. destroyed: the credential can no longer be read through the broker's store and its key backend. That is
 // no promise about a call that already runs, the broker's memory, old blocks and snapshots of its disk, or copies
-// of keys the operator made; for backups see backup_days.
+// of keys the operator made; for backups see backup_days. It stays destroyed once the broker has confirmed it, also
+// while the broker is away and when you repeat the order. It goes back to destruction_pending only because its store
+// may have come back from a backup: when the broker is there and hasn't confirmed an order, also a repeated one, ten
+// minutes after it was given; or when it connected again and hadn't confirmed ten minutes later, also if it has
+// gone away by then.
 type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
@@ -9517,6 +9549,21 @@ type RequestPatternMatchGraphqlType string
 
 // RequestPatternMatchHttpMethods defines model for RequestPattern.Match.Http.Methods.
 type RequestPatternMatchHttpMethods string
+
+// ScheduledLeft Scheduled items, such as messages with a date, that kelso couldn't delete at their services before the credential went. Each goes out at its time, or has, unless somebody deletes it at the service. Absent while nothing is left. kelso says nothing of what they are.
+type ScheduledLeft struct {
+	Count int `json:"count"`
+
+	// Items The first 100, the one that goes out soonest first and those without a time last.
+	Items []ScheduledLeftItem `json:"items"`
+}
+
+// ScheduledLeftItem defines model for ScheduledLeftItem.
+type ScheduledLeftItem struct {
+	// ActsAt Absent when kelso doesn't know it.
+	ActsAt     *Time  `json:"acts_at,omitempty"`
+	Connection string `json:"connection"`
+}
 
 // Screening The screening block (10 The screening block; screen.Screening).
 type Screening struct {
@@ -11484,6 +11531,22 @@ type UpdateManagedWorkspaceJSONBody struct {
 	// Policy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
 	Policy ManagedPolicy `json:"policy"`
 }
+
+// ListManagedConnectionsParams defines parameters for ListManagedConnections.
+type ListManagedConnectionsParams struct {
+	User   *ManagedExternalId `form:"user,omitempty" json:"user,omitempty"`
+	Limit  *Limit             `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor            `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// DeleteManagedConnectionParams defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParams struct {
+	// Wait none: destroy the credential now. Drafts that are left post by themselves (scheduled_left).
+	Wait *DeleteManagedConnectionParamsWait `form:"wait,omitempty" json:"wait,omitempty"`
+}
+
+// DeleteManagedConnectionParamsWait defines parameters for DeleteManagedConnection.
+type DeleteManagedConnectionParamsWait string
 
 // GetManagedOutcomeParams defines parameters for GetManagedOutcome.
 type GetManagedOutcomeParams struct {

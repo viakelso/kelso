@@ -796,7 +796,7 @@ An order for a connection or slot the pool's store doesn't know is carried out l
 `connection_unknown`), and the connection's status, ceiling and rate don't apply to it. A broker whose store isn't a
 pool's, or is an ordinary workspace's in a pool, announces `destroy_protocol` 0 and refuses with `local_only`. A store
 with an enrolment record can't be used before it [caught up](37-managed-workspaces.md#after-a-restore). Only a
-[pool](37-managed-workspaces.md#the-pools-host) opens such a store, and no gateway sends the order yet. The account limit is built there too. It changes the [account
+[pool](37-managed-workspaces.md#the-pools-host) opens such a store. The account limit is built there too. It changes the [account
 index](#account-pin-and-the-account-index) in a pool's store only: a connection without a credential doesn't hold its
 account any more, because the limit now does what holding it was for. The rest of the table is planned.
 

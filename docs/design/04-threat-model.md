@@ -324,10 +324,13 @@ and no command opens a pool's store yet.
 Built so far of the app's own access: a token for the management routes, of a type that no other route takes. A stolen one
 is of no use without the key of its DPoP proofs, ends after 5 minutes, and ends at once when the app is stopped or the
 **manage** key it came from is retired. All it opens yet is the list of the app's keys and retiring them, and making the
-app's workspaces, reading them, setting their policy, never looser than the ceiling, and suspending, deleting and restoring
-them. A thief of the key can therefore loosen a workspace as far as the ceiling allows, make workspaces without a limit, and
+app's workspaces, reading them, setting their policy, never looser than the ceiling, suspending, deleting and restoring
+them, adding and removing their users, and listing and disconnecting those users' accounts. A thief of the key can therefore
+loosen a workspace as far as the ceiling allows, make workspaces without a limit, and
 stop the product's customers from working. Deletions are limited by the hour and can be taken back for 7 days, unless the
-operator lets the app skip that time. All of it is in the operator's log, with the app and the key.
+operator lets the app skip that time. Removing a user or disconnecting an account destroys credentials and can't be taken
+back: the people have to sign in again. The same hourly limit holds for it, but it counts workspaces, not accounts. All of it is logged with the app and
+the key: what concerns a workspace as a whole in the operator's log, users and accounts in the workspace's own.
 
 ### Compromised broker
 
@@ -335,7 +338,7 @@ operator lets the app skip that time. All of it is in the operator's log, with t
 
 - **Can:** read every credential of that broker group and use it directly at the services, outside kelso.
 - **Cannot:** affect other groups or workspaces; mint kelso tokens; approve requests; alter the gateway's audit log.
-- **A broker pool** ([37](37-managed-workspaces.md#broker-pool); no gateway puts a store into one yet) serves many workspaces from one process.
+- **A broker pool** ([37](37-managed-workspaces.md#broker-pool)) serves many workspaces from one process.
   Whoever controls it reads the credentials of all of them, whatever their separate stores and keys. Revoking it ends the pool
   and its stores' tunnels, but not an ordinary broker that was paired in another workspace with the same key: that one is
   revoked there. A copy of the pool's folder is as good as the pool, as a broker's is: its expired certificate still renews itself.

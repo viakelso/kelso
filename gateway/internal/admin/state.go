@@ -204,14 +204,14 @@ func (a *Admin) sweepStates(ctx context.Context, wsp core.WorkspaceID, scope sta
 // (Config.CatalogChanged) and the states of the connections it touched are swept.
 func (a *Admin) changed(ctx context.Context, scope stateScope) {
 	a.cfg.CatalogChanged()
-	a.refreshStates(ctx, scope)
+	a.refreshStates(ctx, a.cfg.Workspace, scope)
 }
 
 // refreshStates runs the sweep over scope after an admin action; its errors are logged, never the action's.
-func (a *Admin) refreshStates(ctx context.Context, scope stateScope) {
+func (a *Admin) refreshStates(ctx context.Context, wsp core.WorkspaceID, scope stateScope) {
 	ctx, cancel := audit.Outlive(ctx)
 	defer cancel()
-	if _, err := a.sweepStates(ctx, a.cfg.Workspace, scope); err != nil && a.cfg.Log != nil {
+	if _, err := a.sweepStates(ctx, wsp, scope); err != nil && a.cfg.Log != nil {
 		a.cfg.Log.Warn("connection state sweep", "err", err.Error())
 	}
 }
