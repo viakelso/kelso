@@ -156,19 +156,20 @@ func (prober) Probe(_ context.Context, r state.ProbeRequest) (state.Account, err
 // harness is a broker without a tunnel: the real store, state, outbound, receipt log, scheduler and stream host,
 // against the conformance fakes on loopback, on the fakes' clock.
 type harness struct {
-	t     testing.TB
-	env   *fakes.Env
-	gw    *gateway
-	st    *store.Store
-	state *state.State
-	srcs  *watch.Sources
-	sch   *watch.PollScheduler
-	host  *streams.Host
-	out   *outbound.Outbound
-	guard *streams.Guard
-	keys  *ratekey.Keys
-	rl    *receipts.Log
-	idPub ed25519.PublicKey
+	streamOptions []func(*streams.Config)
+	t             testing.TB
+	env           *fakes.Env
+	gw            *gateway
+	st            *store.Store
+	state         *state.State
+	srcs          *watch.Sources
+	sch           *watch.PollScheduler
+	host          *streams.Host
+	out           *outbound.Outbound
+	guard         *streams.Guard
+	keys          *ratekey.Keys
+	rl            *receipts.Log
+	idPub         ed25519.PublicKey
 	// consumer is whom the next sources are for.
 	consumer     string
 	withoutAgent bool // the use of the sources it proposes
@@ -177,11 +178,11 @@ type harness struct {
 	done         chan struct{}
 }
 
-func newHarness(t testing.TB) *harness {
+func newHarness(t testing.TB, options ...func(*streams.Config)) *harness {
 	t.Helper()
 	env := fakes.Start(t)
 	env.Clock.Advance(10 * time.Minute) // past the fixtures, so scripted changes are the newest
-	h := &harness{t: t, env: env, gw: &gateway{}}
+	h := &harness{t: t, env: env, gw: &gateway{}, streamOptions: options}
 	dir := t.TempDir()
 	kp := filepath.Join(dir, "keyring")
 	if err := localfile.Create(kp); err != nil {
@@ -248,9 +249,13 @@ func (h *harness) start() {
 		t.Fatal(err)
 	}
 	h.guard = streams.NewGuard(h.out)
-	if h.host, err = streams.New(streams.Config{State: h.state, Sources: h.srcs, Scheduler: h.sch, Emitter: h.sch.Emitter(),
+	streamConfig := streams.Config{State: h.state, Sources: h.srcs, Scheduler: h.sch, Emitter: h.sch.Emitter(),
 		Summaries: h.sch.Summaries(), Outbound: h.out, Scanner: leakscan.Scanner{}, Receipts: h.rl, Guard: h.guard,
-		Clock: env.Clock, Rand: func() float64 { return 0.5 }}); err != nil {
+		Clock: env.Clock, Rand: func() float64 { return 0.5 }}
+	for _, option := range h.streamOptions {
+		option(&streamConfig)
+	}
+	if h.host, err = streams.New(streamConfig); err != nil {
 		t.Fatal(err)
 	}
 	rctx, cancel := context.WithCancel(context.Background())

@@ -32,10 +32,12 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/ceiling"
 	"viakelso.com/kelso/broker/internal/oauth"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
@@ -58,6 +60,7 @@ var BaselineResponseHeaders = []string{"Content-Type", "Content-Encoding", "Cont
 
 // Config configures New and Client.
 type Config struct {
+	Groups *ceiling.Groups // optional pool-wide provider cooldowns
 	// Dialer is the SSRF guard every connection goes through. Required.
 	Dialer *netguard.Dialer
 	// RootCAs verifies service certificates; nil uses the system roots.
@@ -458,6 +461,8 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 		return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: sent.Load(), Err: classify(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
+	o.providerWait(c, resp)
+
 	maxb := c.MaxResponseBytes
 	if maxb <= 0 {
 		maxb = tunnelwire.DefaultMaxResponse
@@ -642,4 +647,19 @@ func inject(req *http.Request, v manifest.AuthVariant, token []byte) ([][]byte, 
 		return [][]byte{tok}, nil
 	}
 	return nil, errors.New("unknown auth kind")
+}
+
+// A provider's refusal belongs to the app/workspace budget, not only to the store that received it.
+func (o *Outbound) providerWait(c verify.Call, resp *http.Response) {
+	if resp.StatusCode != http.StatusTooManyRequests || o.c.Groups == nil || !o.c.Groups.Pooled() || c.RateGroup == "" {
+		return
+	}
+	now := o.c.Now()
+	until := now.Add(time.Second) // a 429 without a usable Retry-After still calls for backoff
+	if seconds, err := strconv.ParseUint(resp.Header.Get("Retry-After"), 10, 32); err == nil {
+		until = now.Add(time.Duration(max(seconds, 1)) * time.Second)
+	} else if date, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil && date.After(now) {
+		until = date
+	}
+	o.c.Groups.Cooldown(c.Record.ID, c.RateGroup, until)
 }

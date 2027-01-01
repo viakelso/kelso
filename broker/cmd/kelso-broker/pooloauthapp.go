@@ -89,10 +89,6 @@ func tokenServers(ms *state.Manifests, connector string) ([]string, error) {
 			continue
 		}
 		known = true
-		if s := m.Manifest.RateShare; s != nil && s.By == manifest.RateShareApp {
-			return nil, fmt.Errorf("%s counts its limits per OAuth app, and a pool doesn't keep the workspaces of one app apart there yet: "+
-				"%s can't be offered from a pool", connector, connector)
-		}
 		for _, v := range m.Manifest.Auth.Variants {
 			if v.Kind != manifest.AuthOAuth2 || v.OAuth == nil {
 				continue

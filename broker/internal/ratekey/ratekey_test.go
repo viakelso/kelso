@@ -126,40 +126,40 @@ func TestSlackKeys(t *testing.T) {
 	pasted := b.connect("slack", "T1:U5", "")
 
 	want := k.Of(ctx, bot)
-	if want.Limit == "" || want.Place == "" || k.Of(ctx, person) != want {
-		t.Errorf("one app in one workspace: %q and %q", want, k.Of(ctx, person))
+	if !want.App || want.Limit == "" || want.Place == "" || k.Of(ctx, person) != want {
+		t.Errorf("one app in one workspace: %+v and %+v", want, k.Of(ctx, person))
 	}
 	if got := k.Of(ctx, elsewhere); got.Limit == "" || got.Limit == want.Limit || got.Place == want.Place {
-		t.Errorf("the app in another workspace: %q beside %q", got, want)
+		t.Errorf("the app in another workspace: %+v beside %+v", got, want)
 	}
 	if got := k.Of(ctx, otherApp); got.Limit == "" || got.Limit == want.Limit || got.Place != want.Place {
-		t.Errorf("another app in the workspace: %q beside %q", got, want)
+		t.Errorf("another app in the workspace: %+v beside %+v", got, want)
 	}
 	if got := k.Of(ctx, pasted); got.Limit != "" || got.Place != want.Place {
-		t.Errorf("an app nobody named: %q", got)
+		t.Errorf("an app nobody named: %+v", got)
 	}
 	first := b.stream(pasted)
 	k.StreamApp(pasted, first, "A1")
 	if got := k.Of(ctx, pasted); got != want {
-		t.Errorf("after the stream named the app: %q, want %q", got, want)
+		t.Errorf("after the stream named the app: %+v, want %+v", got, want)
 	}
 	// The app is the stream token's: another token for the calls changes nothing, another one for the stream does. A stream
 	// that connected with the token before says nothing about the new one.
 	b.credential(pasted, "T1:U5", "")
 	if got := k.Of(ctx, pasted); got != want {
-		t.Errorf("after a new token for the calls: %q, want %q", got, want)
+		t.Errorf("after a new token for the calls: %+v, want %+v", got, want)
 	}
 	second := b.stream(pasted)
 	if got := k.Of(ctx, pasted); got.Limit != "" {
-		t.Errorf("a new stream token counts with the old one's app: %q", got)
+		t.Errorf("a new stream token counts with the old one's app: %+v", got)
 	}
 	k.StreamApp(pasted, first, "A1")
 	if got := k.Of(ctx, pasted); got.Limit != "" {
-		t.Errorf("the old stream token's app counts for the new one: %q", got)
+		t.Errorf("the old stream token's app counts for the new one: %+v", got)
 	}
 	k.StreamApp(pasted, second, "A2")
 	if got := k.Of(ctx, pasted); got != k.Of(ctx, otherApp) {
-		t.Errorf("after the new stream named its app: %q", got)
+		t.Errorf("after the new stream named its app: %+v", got)
 	}
 	// The sign-in speaks for the credential that calls carry; the stream has a token of its own.
 	k.StreamApp(otherApp, b.stream(otherApp), "A1")
@@ -169,16 +169,16 @@ func TestSlackKeys(t *testing.T) {
 	// A new sign-in with another app counts at once, and a pasted token names none.
 	b.credential(person, "T1:U2", "A2")
 	if got := k.Of(ctx, person); got != k.Of(ctx, otherApp) {
-		t.Errorf("after signing in with another app: %q", got)
+		t.Errorf("after signing in with another app: %+v", got)
 	}
 	b.credential(person, "T1:U2", "")
 	if got := k.Of(ctx, person); got.Limit != "" {
-		t.Errorf("after a pasted token took its place: %q", got)
+		t.Errorf("after a pasted token took its place: %+v", got)
 	}
 	// Beside a stream, the app it named while the sign-in was there counts at once.
 	b.credential(otherApp, "T1:U4", "")
 	if got := k.Of(ctx, otherApp); got != want {
-		t.Errorf("after a pasted token took the sign-in's place beside a stream: %q, want %q", got, want)
+		t.Errorf("after a pasted token took the sign-in's place beside a stream: %+v, want %+v", got, want)
 	}
 }
 
@@ -188,11 +188,11 @@ func TestGitHubKeys(t *testing.T) {
 	k := ratekey.New(b.state)
 	pasted, app, other := b.connect("github", "1001", ""), b.connect("github", "1001", "A1"), b.connect("github", "1002", "")
 	want := k.Of(ctx, pasted)
-	if want.Limit == "" || want.Place != "" || k.Of(ctx, app) != want {
-		t.Errorf("two tokens of one user: %q and %q", want, k.Of(ctx, app))
+	if want.App || want.Limit == "" || want.Place != "" || k.Of(ctx, app) != want {
+		t.Errorf("two tokens of one user: %+v and %+v", want, k.Of(ctx, app))
 	}
 	if got := k.Of(ctx, other); got.Limit == "" || got.Limit == want.Limit {
-		t.Errorf("another user: %q beside %q", got, want)
+		t.Errorf("another user: %+v beside %+v", got, want)
 	}
 	rec, err := b.state.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1})
 	if err != nil {
@@ -200,7 +200,7 @@ func TestGitHubKeys(t *testing.T) {
 	}
 	for _, con := range []string{rec.ID, "con_unknown", b.connect("notion", "w1:p1", "")} {
 		if got := k.Of(ctx, con); got != (ratekey.Key{}) {
-			t.Errorf("%s shares %q", con, got)
+			t.Errorf("%s shares %+v", con, got)
 		}
 	}
 }

@@ -722,3 +722,15 @@ broker: losing its in-memory state requires a new attempt, never an uncertain se
 metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
 the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
 generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.
+
+### Shared app limits in a broker pool
+
+Stores using one app in one service workspace contend for the provider's method-group budget. The pool counts
+calls, polling and background reads together and gives waiting stores a turn within each class, keeping one pending
+turn per store and class rather than a request queue. A service's 429 wait applies to that shared budget. A store's
+narrower ceiling remains its own. Separate pool processes count independently; restarting resets the in-memory
+count. These limits protect availability within one pool; they don't create a distributed service-wide counter.
+Socket Mode content delivery is disabled in pools until its routing can keep customers apart. Polling remains
+available with its stated coverage. Ending one store's access destroys its credential without uninstalling the
+shared app. Signed lifecycle events and erasure of kept answers after a service-side uninstall remain later work
+([40](40-oauth-app-use.md#the-steps)).

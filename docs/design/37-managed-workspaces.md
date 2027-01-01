@@ -1626,11 +1626,22 @@ connector whose service has a narrower form; GitHub's OAuth apps have none for p
   kept back, as with the connection's own.
 - A connector whose MCP servers want an app of their own (slot `mcp_app`) has no sign-in for them in a managed workspace yet.
 - The provider's own page shows the name of the OAuth app. Only the product's own app makes that page show the product.
-- **Limits a service sets per app** hold for all workspaces that use it. The pool keeps such a budget, per OAuth app and
-  per tenant of the service, for calls and polls of all workspaces. Today a budget is keyed by the app alone, and the
-  gateway counts watches against it within one workspace only
-  ([23](23-events-and-watches.md#cadence-budgets-and-backoff)). A connector with such limits, or with one event stream
-  per app (Slack has both), isn't offered from a pool before its budgets and streams are kept apart by workspace.
+- **Limits a service sets per app** (`rate_share.by=app`) hold for all stores that use the same OAuth app in the same
+  service workspace, separately for each method group. One coordinator in the pool process counts ordinary calls,
+  polls and background reads against that published budget, as well as each connection's own ceiling. A narrower
+  connection ceiling never narrows the provider's bucket for other stores. Waiting stores take turns within each
+  class: one pending turn per store, method group and class, with no request or content queued. An abandoned turn
+  expires; closing a store removes its turns, but keeps shared bucket state. Poll reserves and the background half
+  still hold ([39](39-long-reads.md)). A service's `429` pauses all stores on that budget for its `Retry-After`.
+  Without a usable `Retry-After`, kelso backs off for one second. A spent provider bucket stays through cache
+  eviction and store reopening, so those don't restart its allowance. The counts are in memory, as on a standalone
+  broker: a process restart starts them afresh. **Two pool processes
+  using the same app count independently**; the operator must divide the service's allowance between them.
+- **Socket Mode content events aren't available in a pool yet.** Calls and polling watches work; polling retains
+  the missing edits, deletions, reactions and old-thread replies named in the watch's coverage. Stream-only watches
+  say `socket_mode_unavailable_in_pool`. Connection abilities, the API, page and CLI explain this before a watch is
+  tried; no connection setting enables it. A single broker keeps its Socket Mode behaviour. Sharing app sockets,
+  routing content and signed lifecycle events across stores come later.
 - Providers have rules for apps used by many people, such as reviews and distribution approval. A connector is
   offered on a gateway only when its operator turned it on.
 

@@ -425,6 +425,7 @@ func (e *Executor) check(ctx context.Context, req *brokerv1.ExecRequest, body []
 		if e.c.ShareKey != nil {
 			e.c.ShareKey(ctx, rec.ID)
 		}
+		e.c.Groups.Provider(rec.ID, &ck.m.Manifest)
 		if rm := ck.m.Manifest.ForConnection(rec.Ceiling.Rate); ck.background {
 			if err = e.c.Groups.Background(rec.ID, rm, ck.group, ck.cost, e.c.Now()); err != nil {
 				refund()
@@ -1030,7 +1031,7 @@ func (e *Executor) executeHTTP(ctx context.Context, hr *brokerv1.HttpRequest, bo
 		body = nil
 		header.Del("Content-Type")
 	}
-	resp, err := e.c.Outbound.Do(ctx, Call{Grant: ck.g, Record: ck.rec, Manifest: ck.m, Route: ck.route, Slot: ck.slot,
+	resp, err := e.c.Outbound.Do(ctx, Call{RateGroup: ck.group, Grant: ck.g, Record: ck.rec, Manifest: ck.m, Route: ck.route, Slot: ck.slot,
 		Method: hr.GetMethod(), URL: url, Header: header, Body: body, Write: ck.write,
 		MaxResponseBytes: maxb, Redirects: redir})
 	if err != nil {

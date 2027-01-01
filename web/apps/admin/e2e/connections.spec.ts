@@ -43,6 +43,17 @@ for (const [reason, detail] of [
   });
 }
 
+test("the connection explains Socket Mode availability before a watch is tried", async ({ signedIn: page }) => {
+  const detail = "Socket Mode events are not available in a broker pool yet; polling watches retain their documented gaps. No connection setting enables Socket Mode events here.";
+  await page.route(`**/v1/connections/${github}`, async (route) => {
+    const response = await route.fetch();
+    const connection = await response.json();
+    await route.fulfill({ response, json: { ...connection, abilities: { socket_mode_events: { possible: false, permitted: false, reason: "socket_mode_unavailable_in_pool", detail } } } });
+  });
+  await go(page, `/connections/${github}`);
+  await expect(page.getByTestId("connection-socket-mode-events")).toHaveText(detail);
+});
+
 test("the new-connection form names the reach of a workspace with full access", async ({ signedIn: page }) => {
   await go(page, "/settings/permissions");
   await page.getByRole("radio", { name: /Full access/ }).click();

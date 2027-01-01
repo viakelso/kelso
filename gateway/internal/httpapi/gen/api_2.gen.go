@@ -785,6 +785,9 @@ type Connection struct {
 type ConnectionAbilities struct {
 	// History history: reading everything from a date on in one go. Ordinary reads don't depend on it.
 	History *ConnectionAbility `json:"history,omitempty"`
+
+	// SocketModeEvents Present when Socket Mode content events are unavailable in a managed broker pool. Polling remains available with its documented gaps.
+	SocketModeEvents *ConnectionAbility `json:"socket_mode_events,omitempty"`
 }
 
 // ConnectionCallError The last call that failed after the policy decision, as its audit entry records it.

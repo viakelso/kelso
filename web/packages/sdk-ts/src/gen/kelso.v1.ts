@@ -6284,6 +6284,8 @@ export interface components {
         /** @description On GET and list - what the connection can do for whoever asks, beyond what its policy says. Absent on a connection that isn't active or that the caller can't use. */
         ConnectionAbilities: {
             history?: components["schemas"]["ConnectionAbility"];
+            /** @description Present when Socket Mode content events are unavailable in a managed broker pool. Polling remains available with its documented gaps. */
+            socket_mode_events?: components["schemas"]["ConnectionAbility"];
         };
         /** @description history: reading everything from a date on in one go. Ordinary reads don't depend on it. */
         ConnectionAbility: {

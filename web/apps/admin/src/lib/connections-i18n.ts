@@ -57,6 +57,7 @@ const en = {
     account: "Account",
     health: "Health",
     history: "Whole histories",
+    socketModeEvents: "Socket Mode events",
     historyOpen: "can be read from any date on, as far as its permissions allow",
     id: "Id",
     brokerGroup: "Broker group",
