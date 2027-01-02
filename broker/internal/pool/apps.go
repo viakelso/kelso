@@ -63,6 +63,7 @@ type OAuthApp struct {
 	Owner     string   // the managing app whose own it is, "" for the host's
 	For       []string // the managing apps that may use one of the host's
 	Servers   []string // where the secret may go, as store.Credential.Servers
+	ForAgents bool     // the host states that it is marked for AI agents at the service
 
 	order       uint64
 	fingerprint [32]byte // of its secrets
@@ -80,6 +81,7 @@ type oauthRow struct {
 	Owner     string     `cbor:"owner"`
 	For       []string   `cbor:"for"`
 	Order     uint64     `cbor:"order"` // of several apps the newest one is for new sign-ins
+	ForAgents bool       `cbor:"for_agents,omitempty"`
 	Secret    appSecret  `cbor:"secret"`
 	Previous  *appSecret `cbor:"previous,omitempty"`
 }
@@ -97,7 +99,7 @@ func (r oauthRow) app() OAuthApp {
 	if r.Previous != nil {
 		secrets = append(secrets, r.Previous.CT)
 	}
-	return OAuthApp{Connector: r.Connector, ClientID: r.Client, Owner: r.Owner, For: r.For, Servers: r.Secret.Servers,
+	return OAuthApp{Connector: r.Connector, ClientID: r.Client, Owner: r.Owner, For: r.For, Servers: r.Secret.Servers, ForAgents: r.ForAgents,
 		order: r.Order, fingerprint: sha256.Sum256(bytes.Join(secrets, nil))}
 }
 
@@ -206,6 +208,14 @@ func (s *Apps) Allow(connector, client, managingApp string, allow bool) error {
 			row.For = append(row.For, managingApp)
 			slices.Sort(row.For)
 		}
+		return nil
+	})
+}
+
+// MarkForAgents states that an app is marked for AI agents at the service, or takes that back, for accounts connected from then on.
+func (s *Apps) MarkForAgents(connector, client string, marked bool) error {
+	return s.change(connector, client, func(row *oauthRow, _ *bolt.Bucket) error {
+		row.ForAgents = marked
 		return nil
 	})
 }

@@ -30,7 +30,7 @@ var googleRestricted = []string{fakes.ScopeGmailRead, fakes.ScopeGmailModify, fa
 
 // googleManifest is the first-party Google manifest with only the sign-ins' endpoints moved to the fake authorization
 // server, so the scopes, the identity probe and the fence under test are the ones kelso ships.
-func googleManifest(t *testing.T) *state.Manifests {
+func googleManifest(t *testing.T, replace ...string) *state.Manifests {
 	t.Helper()
 	mf, err := apimanifests.Get("google", 1)
 	if err != nil {
@@ -50,7 +50,7 @@ func googleManifest(t *testing.T) *state.Manifests {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms, err := state.NewManifests([]state.ManifestSource{{JSON: b}})
+	ms, err := state.NewManifests([]state.ManifestSource{{JSON: []byte(strings.NewReplacer(replace...).Replace(string(b)))}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -237,6 +237,23 @@ func (s *MCP) CredentialSlot() string {
 	return s.Slot
 }
 
+// OneClientField is the config field of m that MCP.OneClient names, "" without one. All servers of a connector name the same.
+func OneClientField(m Manifest) string {
+	if len(m.MCP) == 0 || m.MCP[0].Client != MCPClientOwn {
+		return ""
+	}
+	return m.MCP[0].OneClient
+}
+
+// MarkedAppRule is the provider's rule by which agents will need, or need already, an OAuth app that is marked for them, nil
+// without one: the rule leaves them only the MCP servers, and those take a client of their own.
+func MarkedAppRule(m Manifest) *ProviderRule {
+	if OneClientField(m) == "" {
+		return nil
+	}
+	return m.WillForbid("", WayAPI) // a use that nobody stated counts as an agent's
+}
+
 // OneClientFor reports whether a connection with config states that its one client serves server s too (MCP.OneClient).
 func (s *MCP) OneClientFor(config map[string]string) bool {
 	return s.Client == MCPClientOwn && s.OneClient != "" && config[s.OneClient] == OneClientStated

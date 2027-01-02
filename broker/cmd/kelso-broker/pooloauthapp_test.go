@@ -105,9 +105,38 @@ func TestPoolOAuthApps(t *testing.T) {
 		t.Errorf("list: %s", out)
 	}
 	ok(secret, "set", "slack", "--client-id", "slack-client")
+	ok(secret, "set", "google", "--client-id", "google-client")
 	ok(secret, "set", "github", "--client-id", "client-2", "--owner", managing)
 	if out := ok("", "list"); !strings.Contains(out, `"owner": "host"`) || !strings.Contains(out, `"owner": "`+managing+`"`) {
 		t.Errorf("the list doesn't say whose each app is: %s", out)
+	}
+	// Nobody can cure an account that was connected before the statement, so every command on the way there says it.
+	told := func(what, out string, want bool) {
+		t.Helper()
+		for _, s := range []string{"only by its MCP servers from 2027-02-01 on", "pool oauth-app for-agents google --client-id google-client", "before the first customer"} {
+			if strings.Contains(out, s) != want {
+				t.Errorf("%s: %q is there: %v: %s", what, s, !want, out)
+			}
+		}
+	}
+	told("the secret again", ok(secret, "set", "google", "--client-id", "google-client"), true)
+	told("status, for nobody yet", h.ok("pool", "status"), false)
+	told("allowed", ok("", "allow", "google", "--client-id", "google-client", "--managing-app", managing), true)
+	told("status", h.ok("pool", "status"), true)
+	told("list", ok("", "list"), true)
+	ok("", "for-agents", "google", "--client-id", "google-client")
+	told("status, stated", h.ok("pool", "status"), false)
+	told("a secret, stated", ok(secret, "set", "google", "--client-id", "google-client"), false)
+	if out := ok("", "list"); strings.Count(out, `"for_agents": true`) != 1 {
+		t.Errorf("one app is marked for agents: %s", out)
+	}
+	ok(secret, "set", "google", "--client-id", "google-client")
+	if out := ok("", "list"); strings.Count(out, `"for_agents": true`) != 1 {
+		t.Errorf("a new secret took the statement away: %s", out)
+	}
+	ok("", "not-for-agents", "google", "--client-id", "google-client")
+	if out := ok("", "list"); strings.Contains(out, `"for_agents": true`) {
+		t.Errorf("the statement can't be taken back: %s", out)
 	}
 	signsInWith("client-2")
 	ok("", "remove", "github", "--client-id", "client-2")
@@ -124,6 +153,8 @@ func TestPoolOAuthApps(t *testing.T) {
 		{"no client id", []string{"set", "github"}, "--client-id is required"},
 		{"no managing app", with("allow"), "--managing-app is required"},
 		{"another owner", with("set", "--owner", managing), "owner"},
+		{"nothing to mark", with("for-agents"), "nothing to state"},
+		{"no such app to mark", []string{"for-agents", "google", "--client-id", "nobody"}, "no such OAuth app"},
 		{"no such app", []string{"remove", "github", "--client-id", "client-2"}, "no such OAuth app"},
 	} {
 		if out, err := run(secret, tc.args...); err == nil || !strings.Contains(err.Error(), tc.words) {

@@ -160,6 +160,7 @@ func TestGoogleOffersEachSignInWithTheProductsApp(t *testing.T) {
 	if _, err = s.r.SetHostList(brokerlocal.HostList{Products: []brokerlocal.Product{{ID: "first-product", ManagingApp: app1}, {ID: "second-product", ManagingApp: app2}}}, 0); err != nil {
 		t.Fatal(err)
 	}
+	marked := false
 	read := func(managingApp, app, reason string) {
 		t.Helper()
 		offers, err := s.Of(managingApp).SignIns([]manifest.Manifest{m.Manifest})
@@ -169,7 +170,7 @@ func TestGoogleOffersEachSignInWithTheProductsApp(t *testing.T) {
 		var ids []string
 		for _, row := range offers.Offers {
 			ids = append(ids, row.Authorization)
-			if row.App != app || row.Reason != reason {
+			if row.App != app || row.Reason != reason || row.ForAgents != (marked && app != "") {
 				t.Errorf("want %q %q: %s", app, reason, row)
 			}
 		}
@@ -189,6 +190,12 @@ func TestGoogleOffersEachSignInWithTheProductsApp(t *testing.T) {
 	set(tokenServer)
 	read(app1, "", "app_needs_servers")
 	set("https://oauth2.googleapis.com")
+	read(app1, "product", "")
+	read(app2, "", "no_oauth_app")
+	marked = true
+	if err := s.MarkForAgents("google", "google-app", true); err != nil {
+		t.Fatal(err)
+	}
 	read(app1, "product", "")
 	read(app2, "", "no_oauth_app")
 }

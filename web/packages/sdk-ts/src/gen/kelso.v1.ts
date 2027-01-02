@@ -4850,7 +4850,8 @@ export interface paths {
          * @description In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
          *     at once (37 What each side must do).
          *
-         *     A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+         *     A connector that isn't offered is refused with ceiling_denied, detail the connector, and with provider_rule when it
+         *     isn't offered because of app_not_for_agents; a return_url that isn't
          *     registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
          *     `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
          *     in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
@@ -9434,17 +9435,29 @@ export interface components {
             /** @description Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later. */
             offered?: boolean;
             /**
-             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. app_not_for_agents, agent_rule holds already: the host states first that the OAuth app is marked for AI agents. unsupported, kelso can't serve it from a pool yet.
              * @enum {string}
              */
-            not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "needs_operator" | "unsupported";
+            not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "needs_operator" | "app_not_for_agents" | "unsupported";
             /**
              * @description When offered: whose OAuth app the service's page will name.
              * @enum {string}
              */
             oauth_app?: "own" | "host";
+            agent_rule?: components["schemas"]["ManagedAgentRule"];
             /** @description The ways in which the person can sign in, one or more. createConnectSession takes the id of one. While offered is absent, all that the connector has: a workspace may offer fewer. Absent when it isn't offered. */
             sign_ins?: components["schemas"]["ManagedSignIn"][];
+        };
+        /** @description Have it cured before the first customer connects. A rule of the service itself, not of kelso: from `from` on it lets AI agents in only by its MCP servers, with an OAuth app that is marked for them, and kelso's host hasn't stated that this app is (`kelso-broker pool oauth-app for-agents`). Calls of an app that manages workspaces count as an agent's. Until then an account can be connected, but from then on its calls are refused with provider_rule, and it has to be removed and connected again after the statement; no other can be connected (app_not_for_agents). Absent when there is nothing to do. */
+        ManagedAgentRule: {
+            /** @description Whose rule it is, such as Google. */
+            provider: string;
+            /**
+             * Format: uri
+             * @description Where the provider says so.
+             */
+            url: string;
+            from: components["schemas"]["Time"];
         };
         /** @description One way to sign in at a service. The texts are English words for people and may change; the id doesn't. */
         ManagedSignIn: {

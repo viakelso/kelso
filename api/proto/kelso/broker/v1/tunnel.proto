@@ -840,6 +840,9 @@ message SignInOffer {
   string reason = 5; // empty when offered; no_oauth_app, app_needs_servers, staging_unsupported, destination_not_admitted
   string method = 6; // oauth2 or sealed; empty on older brokers means oauth2
   repeated MailProviderDefaults mail_providers = 7; // mail only; editable local hints, never server admission
+  // The host stated that the app is marked for AI agents at the service, so that its sign-ins serve the service's MCP servers too.
+  // Nobody checks it. False also from a broker before this field.
+  bool for_agents = 8;
 }
 
 message MailProviderDefaults {

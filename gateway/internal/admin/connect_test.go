@@ -107,19 +107,23 @@ func newPortWorldFor(t *testing.T, connector string, authorization ...string) *p
 		if err := q.StoreStandingAdd(w.ctx, string(w.wsp), string(w.broker.brk), false); err != nil {
 			return err
 		}
-		if err := p.Prepare(w.ctx, q, w.wsp, &b); err != nil {
-			return err
-		}
-		raw, err := json.Marshal(b)
-		if err != nil {
-			return err
-		}
-		return q.ConnectSessionInsert(w.ctx, store.ConnectSessionInsertParams{WorkspaceID: string(w.wsp), ID: b.Session, AppID: "app_product", UserID: string(w.owner), ExternalUser: "u1", Connector: connector, Binding: raw, Deadline: w.clock.Now().Add(10 * time.Minute), CreatedAt: w.clock.Now(), Epoch: 7, Narrowings: 3, LinkHash: []byte{1}, PrivateEnc: []byte{1}, PrivateWdek: []byte{1}, PrivateKref: "test"})
+		return w.openSession(q, p, &b)
 	})
 	if err = storetest.Exec(t, w.db, `UPDATE users SET external_id = 'u1' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), string(w.owner)); err != nil {
 		t.Fatal(err)
 	}
 	return &portWorld{w, p, broker, sig, b}
+}
+
+func (w *world) openSession(q *store.Queries, p managed.ConnectPort, b *managed.StagingBinding) error {
+	if err := p.Prepare(w.ctx, q, w.wsp, b); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	return q.ConnectSessionInsert(w.ctx, store.ConnectSessionInsertParams{WorkspaceID: string(w.wsp), ID: b.Session, AppID: "app_product", UserID: string(w.owner), ExternalUser: "u1", Connector: b.Connector, Binding: raw, Deadline: w.clock.Now().Add(10 * time.Minute), CreatedAt: w.clock.Now(), Epoch: 7, Narrowings: 3, LinkHash: []byte{1}, PrivateEnc: []byte{1}, PrivateWdek: []byte{1}, PrivateKref: "test"})
 }
 
 // A broker report can arrive before acceptance. Pending proposals remain private, and a failed completion publishes nothing.

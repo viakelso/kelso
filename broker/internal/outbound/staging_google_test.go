@@ -31,7 +31,12 @@ const googleFiles = "https://www.googleapis.com/drive/v3/files?pageSize=10"
 // googleStagingWorld is a managed store whose product has its own Google app.
 func googleStagingWorld(t *testing.T, opts ...option) *hostWorld {
 	t.Helper()
-	w := newHostWorldManifests(t, googleManifest(t), nil, nil, opts...)
+	return googleStagingWorldOf(t, googleManifest(t), opts...)
+}
+
+func googleStagingWorldOf(t *testing.T, ms *state.Manifests, opts ...option) *hostWorld {
+	t.Helper()
+	w := newHostWorldManifests(t, ms, nil, nil, opts...)
 	_, err := w.state.LocalEditSettings(w.ctx, func(settings *brokerlocal.BrokerSettings) bool {
 		settings.CreationCap.Access = brokerlocal.AccessReadWrite
 		return true
@@ -490,6 +495,33 @@ func TestGoogleStagedAccountStaysWithTheAPI(t *testing.T) {
 	}
 	if len(w.env.Requests("")) != n {
 		t.Error("something was sent")
+	}
+	answered(t, "the API", w.googleCall(rec.ID, "files"), http.StatusOK)
+}
+
+// Where the host stated that its app is marked for AI agents, the gateway creates the account with one_app, and the one sign-in reaches
+// Google's servers and the API. A tool of an operation needs no more than the account's ordinary rights.
+func TestGoogleStagedAccountOfAMarkedAppWorksAtTheServers(t *testing.T) {
+	const server = fakes.HostGitHubMCP // a fake server in the place of Drive's: what it gets is what counts here
+	w := googleStagingWorldOf(t, googleManifest(t, "https://drivemcp.googleapis.com/mcp/v1", "https://"+server+fakes.GitHubMCPPath))
+	ceiling := brokerlocal.DefaultCreationCap()
+	rec, err := w.state.LocalAddConnection(w.ctx, state.LocalConnection{Connector: "google", Major: 1, Scope: brokerlocal.ScopePersonal, Owner: usrA,
+		Ceiling: &ceiling, Config: map[string]string{"one_app": manifest.OneClientStated}})
+	must(t, err)
+	a := stageAction(rec.ID, "cse_google_marked")
+	a.StagingBegin.Authorization = "oauth_app"
+	w.stage(a)
+	call := func() verify.Result {
+		return w.mcpExecOp(rec.ID, "google.drive.file.search@1", "google/drive", "search_files", "read", nil, `{"pageSize":10}`)
+	}
+	if r := call(); r.Frame.GetStatus() != brokerv1.ExecResult_REFUSED || len(w.env.Requests(server)) != 0 {
+		t.Errorf("before the activation: %s, %d requests", r.Frame.GetStatus(), len(w.env.Requests(server)))
+	}
+	w.activated(a)
+	want := "Bearer " + w.accessOf(rec.ID, brokerlocal.SlotDefault)
+	r := call()
+	if rs := w.env.Requests(server); len(rs) == 0 || rs[0].Header.Get("Authorization") != want {
+		t.Errorf("%d requests, the first without the account's sign-in: %s %q", len(rs), r.Frame.GetStatus(), r.Frame.GetRefusal())
 	}
 	answered(t, "the API", w.googleCall(rec.ID, "files"), http.StatusOK)
 }

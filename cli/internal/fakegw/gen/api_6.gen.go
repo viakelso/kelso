@@ -909,6 +909,17 @@ type MCPTool struct {
 // MCPToolClassKind defines model for MCPTool.Class.Kind.
 type MCPToolClassKind string
 
+// ManagedAgentRule Have it cured before the first customer connects. A rule of the service itself, not of kelso: from `from` on it lets AI agents in only by its MCP servers, with an OAuth app that is marked for them, and kelso's host hasn't stated that this app is (`kelso-broker pool oauth-app for-agents`). Calls of an app that manages workspaces count as an agent's. Until then an account can be connected, but from then on its calls are refused with provider_rule, and it has to be removed and connected again after the statement; no other can be connected (app_not_for_agents). Absent when there is nothing to do.
+type ManagedAgentRule struct {
+	From Time `json:"from"`
+
+	// Provider Whose rule it is, such as Google.
+	Provider string `json:"provider"`
+
+	// Url Where the provider says so.
+	Url string `json:"url"`
+}
+
 // ManagedWorkspaceDeletedBy In deleting and deleted.
 type ManagedWorkspaceDeletedBy string
 

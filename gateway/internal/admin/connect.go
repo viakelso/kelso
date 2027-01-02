@@ -52,39 +52,64 @@ func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out mana
 		if len(stores) != 1 || stores[0].Ordinary {
 			return nil
 		}
-		rows, e := q.BrokerSignInOffers(ctx, string(wsp), stores[0].BrokerID)
-		if e != nil {
-			return e
-		}
-		if len(rows) != 1 || len(rows[0]) == 0 {
-			return nil
-		}
-		var snap brokerv1.SignInOffers
-		if e = protojson.Unmarshal(rows[0], &snap); e != nil {
-			return errors.New("connect: invalid sign-in availability")
-		}
-		out = managed.SignInOffers{Known: true}
-		if v := snap.GetNewAccounts(); v == managed.NewAccountsReadOnly || v == managed.NewAccountsChanges {
-			out.NewAccounts = v // any other says nothing this gateway knows
-		}
-		for _, o := range snap.Offers {
-			if o.GetMethod() != "" && o.GetMethod() != "oauth2" {
-				continue
-			}
-			m, ok := p.a.cfg.Registry.Manifest(o.GetConnector(), int(o.GetMajor()))
-			if !ok {
-				continue
-			}
-			for _, v := range m.Auth.Variants {
-				if v.Kind == manifest.AuthOAuth2 && v.ID == o.GetAuthorization() {
-					out.List = append(out.List, managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, App: o.App, Reason: o.Reason})
-					break
-				}
-			}
-		}
-		return nil
+		out, e = p.offers(ctx, q, wsp, stores[0].BrokerID)
+		return e
 	})
 	return
+}
+
+func (p connectPort) offers(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, broker string) (out managed.SignInOffers, err error) {
+	rows, e := q.BrokerSignInOffers(ctx, string(wsp), broker)
+	if e != nil {
+		return out, e
+	}
+	if len(rows) != 1 || len(rows[0]) == 0 {
+		return out, nil
+	}
+	var snap brokerv1.SignInOffers
+	if e = protojson.Unmarshal(rows[0], &snap); e != nil {
+		return out, errors.New("connect: invalid sign-in availability")
+	}
+	out = managed.SignInOffers{Known: true}
+	if v := snap.GetNewAccounts(); v == managed.NewAccountsReadOnly || v == managed.NewAccountsChanges {
+		out.NewAccounts = v // any other says nothing this gateway knows
+	}
+	for _, o := range snap.Offers {
+		if o.GetMethod() != "" && o.GetMethod() != "oauth2" {
+			continue
+		}
+		m, ok := p.a.cfg.Registry.Manifest(o.GetConnector(), int(o.GetMajor()))
+		if !ok {
+			continue
+		}
+		for _, v := range m.Auth.Variants {
+			if v.Kind == manifest.AuthOAuth2 && v.ID == o.GetAuthorization() {
+				row := managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, App: o.App, Reason: o.Reason, ForAgents: o.ForAgents}
+				if !o.ForAgents {
+					row.AgentRule = manifest.MarkedAppRule(*m)
+				}
+				out.List = append(out.List, row)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// statedConfig is what the pool's host stated for an account of this sign-in: that its one app is marked for AI agents, so that
+// it serves the service's MCP servers too.
+func (p connectPort) statedConfig(b managed.StagingBinding, offers managed.SignInOffers) map[string]string {
+	m, ok := p.a.cfg.Registry.Manifest(b.Connector, int(b.Major))
+	if !ok {
+		return nil
+	}
+	field := manifest.OneClientField(*m)
+	if field == "" || !slices.ContainsFunc(offers.List, func(o managed.SignInOffer) bool {
+		return o.Connector == b.Connector && o.Major == b.Major && o.Authorization == b.Authorization && o.App != "" && o.ForAgents
+	}) {
+		return nil
+	}
+	return map[string]string{field: manifest.OneClientStated}
 }
 
 // Service leaves out what a title says in brackets, such as Google's parts: a sentence on the page reads better without.
@@ -150,10 +175,14 @@ func connectPrincipal(wsp core.WorkspaceID, b managed.StagingBinding) core.Princ
 	return core.Principal{Workspace: wsp, ID: id, Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{id}}, Scopes: []string{core.ScopeAdminPersonalConnections}}
 }
 
-func (p connectPort) spec(ctx context.Context, wsp core.WorkspaceID, b managed.StagingBinding, group string) (newSpec, error) {
+func (p connectPort) spec(ctx context.Context, wsp core.WorkspaceID, b managed.StagingBinding, group string, config map[string]string) (newSpec, error) {
 	scope := gen.ConnectionCreateScopePersonal
 	major := int(b.Major)
-	s, err := p.a.newSpec(ctx, connectPrincipal(wsp, b), &gen.ConnectionCreate{Label: "account-" + strings.TrimPrefix(b.Session, string(ids.PrefixConnectSession)), Connector: b.Connector, Major: &major, BrokerGroup: group, Scope: &scope}, false)
+	var stated *map[string]string
+	if len(config) > 0 {
+		stated = &config
+	}
+	s, err := p.a.newSpec(ctx, connectPrincipal(wsp, b), &gen.ConnectionCreate{Config: stated, Label: "account-" + strings.TrimPrefix(b.Session, string(ids.PrefixConnectSession)), Connector: b.Connector, Major: &major, BrokerGroup: group, Scope: &scope}, false)
 	if err == nil && readOnlyChoice(b) {
 		// The service may grant more than it was asked for.
 		roots := s.ceiling.RootPrincipals
@@ -183,7 +212,11 @@ func (p connectPort) Prepare(ctx context.Context, q *store.Queries, wsp core.Wor
 		return kelso.New(problem.BrokerUnavailable, "")
 	}
 	brk := brokers[0]
-	s, err := p.spec(ctx, wsp, *b, brk.GroupID)
+	offers, err := p.offers(ctx, q, wsp, brk.ID)
+	if err != nil {
+		return err
+	}
+	s, err := p.spec(ctx, wsp, *b, brk.GroupID, p.statedConfig(*b, offers))
 	if err != nil {
 		return err
 	}
@@ -265,7 +298,11 @@ func (p connectPort) propose(ctx context.Context, wsp core.WorkspaceID, b manage
 	if err != nil {
 		return err
 	}
-	s, err := p.spec(ctx, wsp, b, *c.BrokerGroupID)
+	var config map[string]string // as Prepare set it: the host may have changed its statement since
+	if err = json.Unmarshal(c.Config, &config); err != nil {
+		return errors.New("connect: invalid connection config")
+	}
+	s, err := p.spec(ctx, wsp, b, *c.BrokerGroupID, config)
 	if err != nil {
 		return err
 	}

@@ -105,8 +105,12 @@ func agentRuleText(r catalog.AgentRule) string {
 // agentNextStep is what has to be done so that agents can work on the connection.
 func agentNextStep(r catalog.AgentRule, label string, config map[string]string, managed bool) string {
 	who := r.Rule.Provider
-	if managed {
-		return "Nothing can be done here: an account that is connected through an app has no sign-in for " + who + "'s MCP servers yet."
+	switch {
+	case managed && r.Server.OneClientFor(config):
+		return "The account has to be connected again."
+	case managed:
+		return "The host of kelso has to state that its OAuth app is marked for AI agents at " + who + " (kelso-broker pool oauth-app for-agents). " +
+			"After that, this account has to be removed and connected again. Nobody in this workspace can do the first part."
 	}
 	slot := r.Server.SlotFor(config)
 	signIn := "sign in (kelso connections oauth " + label

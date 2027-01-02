@@ -650,8 +650,8 @@ Nor does it cover what an approver sees of a held call or a withheld value: a pe
 
 Google has such a rule ([below](#google-reading-by-its-mcp-servers)).
 
-**Not built yet:** the service's MCP servers for an account that is connected through an app
-([37](37-managed-workspaces.md)), where agents therefore have nothing from the date on.
+An account that is connected through an app ([37](37-managed-workspaces.md#oauth-apps)) works at these servers if the host stated that its
+OAuth app is marked for AI agents. Without that, agents have nothing there from the date on.
 
 ## A daily limit
 

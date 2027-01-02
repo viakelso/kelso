@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
 )
 
@@ -297,5 +299,41 @@ func TestConnectPortPublishedCanonicalTargetMayUseAnotherMajor(t *testing.T) {
 	}
 	if c := w.connection(string(target.Connection)); c.Status != "active" || c.ConnectorMajor != 2 {
 		t.Fatal("canonical target changed")
+	}
+}
+
+// Only the host's statement about its OAuth app lets an account's sign-in serve the MCP servers too, and the broker gets it as it was
+// when the session began, whatever the host says meanwhile.
+func TestConnectPortPassesOnThatTheAppIsForAgents(t *testing.T) {
+	for name, c := range map[string]struct {
+		offer string
+		want  map[string]string
+	}{
+		"marked":             {`"authorization":"oauth_app","app":"shared","forAgents":true`, map[string]string{"one_app": "yes"}},
+		"not marked":         {`"authorization":"oauth_app","app":"shared"`, nil},
+		"not offered":        {`"authorization":"oauth_app","reason":"no_oauth_app","forAgents":true`, nil},
+		"another way marked": {`"authorization":"oauth_mail_files","app":"shared","forAgents":true`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newPortWorldFor(t, "google", "oauth_app")
+			offers := func(row string) {
+				if err := storetest.Exec(t, w.db, `INSERT INTO broker_consents (workspace_id, broker_id, run, number, sign_ins) SELECT workspace_id, id, runs, 1, $3::jsonb FROM brokers WHERE workspace_id = $1 AND id = $2
+			ON CONFLICT (workspace_id, broker_id) DO UPDATE SET sign_ins = excluded.sign_ins`, string(w.wsp), string(w.broker.brk), `{"offers":[{"connector":"google","major":1,`+row+`}]}`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			offers(c.offer)
+			if got, err := w.port.Offers(w.ctx, w.wsp); err != nil || len(got.List) != 1 || (got.List[0].AgentRule == nil) != got.List[0].ForAgents {
+				t.Errorf("Google's rule goes with an app that isn't marked: %+v, %v", got, err)
+			}
+			w.binding.Session, w.binding.Connection = ids.New(ids.PrefixConnectSession), core.ConnectionID(ids.New(ids.PrefixConnection))
+			w.q(func(q *store.Queries) error { return w.openSession(q, w.port, &w.binding) })
+			offers(`"authorization":"oauth_app","app":"shared"`)
+			beginPortProposal(t, w)
+			rec, err := brokerlocal.DecodeRecord(w.connection(string(w.binding.Connection)).Record)
+			if err != nil || !maps.Equal(rec.Config, c.want) {
+				t.Errorf("the broker got %v, %v; want %v", rec.Config, err, c.want)
+			}
+		})
 	}
 }

@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/api/manifests"
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/pkg/manifest"
 )
@@ -354,4 +356,42 @@ func TestConnectChoiceOverHTTP(t *testing.T) {
 			t.Errorf("a default that isn't offered: %v", v)
 		}
 	}
+}
+
+// An account that no agent could use must not be connected, because nobody can cure it later. The product reads it before the day comes,
+// from the day on nothing is started, and a link from before doesn't help.
+func TestConnectThroughAnAppNobodyMarkedForAgents(t *testing.T) {
+	w := newConnectWorld(t)
+	from := w.clock.Now().Add(5 * time.Minute)
+	w.pool.offers[0].AgentRule = &manifest.ProviderRule{Use: "agent", Way: manifest.WayTool, From: from.Format(time.RFC3339Nano), Provider: "Demo", URL: "https://demo.example/terms"}
+	offer := func() managed.ConnectorOffer {
+		t.Helper()
+		list, _, err := w.engine.Connectors(t.Context(), w.by, w.workspace.ID)
+		i := slices.IndexFunc(list, func(o managed.ConnectorOffer) bool { return o.Connector == "github" })
+		if err != nil || i < 0 {
+			t.Fatalf("%+v %v", list, err)
+		}
+		return list[i]
+	}
+	if o := offer(); o.NotOffered != "" || o.App != "shared" || o.AgentRule == nil {
+		t.Errorf("before: %+v", o)
+	}
+	old := w.create()
+	w.clock.Advance(5 * time.Minute)
+	if o := offer(); o.NotOffered != "app_not_for_agents" || o.App != "" || len(o.Ways) != 0 || o.AgentRule == nil {
+		t.Errorf("after: %+v", o)
+	}
+	_, err := w.engine.Create(t.Context(), w.by, w.workspace.ID, managed.ConnectCreate{User: "u1", Connector: "github", ReturnURL: "https://product.test/connected", State: strings.Repeat("a", 24)})
+	if kelso.CodeOf(err) != problem.ProviderRule || !strings.Contains(err.Error(), "Demo's rule (https://demo.example/terms), not a setting of kelso") ||
+		!strings.Contains(err.Error(), "pool oauth-app for-agents") {
+		t.Errorf("a new session: %v", err)
+	}
+	if err := w.engine.Start(t.Context(), w.workspace.ID, old.ID, old.URL[strings.LastIndex(old.URL, "/")+1:], browserCookie()); err == nil {
+		t.Error("a link from before started a sign-in")
+	}
+	w.pool.offers[0].AgentRule = nil
+	if o := offer(); o.NotOffered != "" {
+		t.Errorf("once it is stated: %+v", o)
+	}
+	w.create()
 }

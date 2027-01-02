@@ -5759,7 +5759,8 @@ type ClientWithResponsesInterface interface {
 	// In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
 	// at once (37 What each side must do).
 	//
-	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+	// A connector that isn't offered is refused with ceiling_denied, detail the connector, and with provider_rule when it
+	// isn't offered because of app_not_for_agents; a return_url that isn't
 	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
 	// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
 	// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
@@ -5783,7 +5784,8 @@ type ClientWithResponsesInterface interface {
 	// In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
 	// at once (37 What each side must do).
 	//
-	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+	// A connector that isn't offered is refused with ceiling_denied, detail the connector, and with provider_rule when it
+	// isn't offered because of app_not_for_agents; a return_url that isn't
 	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
 	// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
 	// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
@@ -9144,7 +9146,8 @@ func (c *ClientWithResponses) GetManagedWorkspaceWithResponse(ctx context.Contex
 // In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
 // at once (37 What each side must do).
 //
-// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+// A connector that isn't offered is refused with ceiling_denied, detail the connector, and with provider_rule when it
+// isn't offered because of app_not_for_agents; a return_url that isn't
 // registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
 // `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
 // in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
@@ -9174,7 +9177,8 @@ func (c *ClientWithResponses) CreateConnectSessionWithBodyWithResponse(ctx conte
 // In creating and active. Create it only for the user signed in to the product, and send that user's browser to `url`
 // at once (37 What each side must do).
 //
-// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
+// A connector that isn't offered is refused with ceiling_denied, detail the connector, and with provider_rule when it
+// isn't offered because of app_not_for_agents; a return_url that isn't
 // registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
 // `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
 // in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made

@@ -34,9 +34,11 @@ func TestConnectionAgents(t *testing.T) {
 	}{
 		"missing":          {r: demoAgentRule(), next: "--slot mcp_app --client-id CLIENT_ID", way: gen.ConnectionAgentsWayApi},
 		"missing, one app": {r: demoAgentRule(), config: map[string]string{"one_app": "yes"}, next: "sign in (kelso connections oauth work).", way: gen.ConnectionAgentsWayApi},
-		"missing, managed": {r: demoAgentRule(), managed: true, next: "Nothing can be done here", way: gen.ConnectionAgentsWayApi},
-		"signed in":        {r: signed, way: gen.ConnectionAgentsWayTool},
-		"not known":        {r: silent, way: gen.ConnectionAgentsWayApi},
+		"missing, managed": {r: demoAgentRule(), managed: true, next: "pool oauth-app for-agents", way: gen.ConnectionAgentsWayApi},
+		"missing, managed, one app": {r: demoAgentRule(), config: map[string]string{"one_app": "yes"}, managed: true, next: "The account has to be connected again.",
+			way: gen.ConnectionAgentsWayApi},
+		"signed in": {r: signed, way: gen.ConnectionAgentsWayTool},
+		"not known": {r: silent, way: gen.ConnectionAgentsWayApi},
 	} {
 		got := connectionAgents(c.r, "work", c.config, c.managed)
 		next := ""
