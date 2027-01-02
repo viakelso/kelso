@@ -23,6 +23,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/httpapi"
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/keeper"
+	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/routing"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tokens"
@@ -955,6 +956,7 @@ func (a *Admin) ListConnectors(ctx context.Context, _ gen.ListConnectorsRequestO
 		Connector   string                      `json:"connector"`
 		Fence       *[]string                   `json:"fence,omitempty"`
 		Ops         []gen.ConnectorOp           `json:"ops"`
+		SignIns     *[]gen.ManagedSignIn        `json:"sign_ins,omitempty"`
 		Versions    []string                    `json:"versions"`
 	}, len(keys))
 	known := a.cfg.Registry.Connectors()
@@ -964,6 +966,9 @@ func (a *Admin) ListConnectors(ctx context.Context, _ gen.ListConnectorsRequestO
 		out.Items[i].BrokerGroup, out.Items[i].Connector, out.Items[i].Versions = k.group, k.connector, vs
 		out.Items[i].Ops = connectorOps(known, k.connector, vs)
 		out.Items[i].Config, out.Items[i].Fence = a.connectorConfig(known, k.connector, vs)
+		if ways := managed.OAuthWays(k.connector); len(ways) > 0 {
+			out.Items[i].SignIns = httpapi.SignIns(ways, ways[0].ID)
+		}
 	}
 	return out, nil
 }

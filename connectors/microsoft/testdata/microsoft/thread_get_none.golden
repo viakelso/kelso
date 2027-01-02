@@ -1,0 +1,23 @@
+{
+  "args": {
+    "thread_id": "cnv_none="
+  },
+  "input": {
+    "thread_id": "cnv_none="
+  },
+  "op": "microsoft.thread.get@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/messages?%24filter=conversationId+eq+%27cnv_none%3D%27&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24top=20"
+    }
+  ],
+  "summary": "List the messages of mail conversation cnv_none= in work"
+}

@@ -1,0 +1,533 @@
+{
+  "account": {
+    "id": "/id",
+    "label": "/userPrincipalName",
+    "probe": {
+      "method": "GET",
+      "url": "https://graph.microsoft.com/v1.0/me"
+    },
+    "steady": "always"
+  },
+  "auth": {
+    "variants": [
+      {
+        "header": {
+          "name": "Authorization",
+          "scheme": "Bearer"
+        },
+        "id": "oauth_read",
+        "kind": "oauth2",
+        "oauth": {
+          "authorize_params": {
+            "prompt": "select_account"
+          },
+          "authorize_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+          "client_auth": "post",
+          "pkce": "S256",
+          "refresh": true,
+          "scope_prefix": "https://graph.microsoft.com/",
+          "scopes": [
+            "Mail.Read",
+            "User.Read",
+            "offline_access"
+          ],
+          "token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+        }
+      }
+    ]
+  },
+  "config": [
+    {
+      "default": "100",
+      "description": "The most messages or folders one page returns, the message ids a message's references lists and the categories it lists, from 1 up. Microsoft serves at most 1000 messages a page.",
+      "name": "max_items",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "200000",
+      "description": "The longest body one read returns, in characters, from 1 up. A read asks for less (20000 by default), never more.",
+      "name": "max_body_chars",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    {
+      "default": "100",
+      "description": "The most addresses a read lists per header, from 1 up.",
+      "name": "max_recipients",
+      "pattern": "^[1-9][0-9]*$"
+    }
+  ],
+  "contract": 1,
+  "defaults": {
+    "locks": [
+      {
+        "never_pass": [
+          "otp",
+          "auth_link",
+          "auth_mail"
+        ],
+        "scope": {
+          "mailbox": "*"
+        }
+      }
+    ]
+  },
+  "end_access": {
+    "instructions": "With a work or school account, open My Apps, choose the app, then Manage your application, and revoke its permissions; an administrator can have to do it. With a private account, open account.live.com/consent/Manage and remove the app there. This ends everything you allowed the app, including in other products using the same one.",
+    "page": "https://myapps.microsoft.com"
+  },
+  "fence": {
+    "default": [
+      "https://graph.microsoft.com/v1.0/me/",
+      "https://graph.microsoft.com/v1.0/me"
+    ],
+    "oauth": [
+      "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+    ]
+  },
+  "files": {
+    "max_bytes": 26214400,
+    "max_hops": 0
+  },
+  "headers": {
+    "fixed": {
+      "Prefer": "IdType=\"ImmutableId\""
+    }
+  },
+  "id": "microsoft",
+  "limits": {
+    "max_request_bytes": 65536,
+    "max_response_bytes": 5242880
+  },
+  "ops": [
+    {
+      "content": {
+        "authors": {
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].snippet": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].snippet",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]",
+          "items[*].categories[*]"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "folder_id"
+          ],
+          "no_headers": "headers_missing",
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        }
+      },
+      "covers": [
+        "microsoft.message.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "microsoft.message.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "microsoft.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "graph",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/mailFolders/{folder}/messages"
+        }
+      ],
+      "scopes": [
+        "Mail.Read"
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].snippet": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].snippet",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]",
+          "items[*].categories[*]"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "folder_id"
+          ],
+          "no_headers": "headers_missing",
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        }
+      },
+      "covers": [
+        "microsoft.message.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "microsoft.message.search",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "microsoft.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "graph",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/messages"
+        },
+        {
+          "method": "GET",
+          "path": "/mailFolders/{folder}/messages"
+        }
+      ],
+      "scopes": [
+        "Mail.Read"
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "authors": {
+          "attachments[*].name": "from.address",
+          "body": "from.address",
+          "cc[*].name": "from.address",
+          "from.name": "from.address",
+          "headers[*].value": "from.address",
+          "hidden_text": "from.address",
+          "in_reply_to": "from.address",
+          "links[*]": "from.address",
+          "message_id": "from.address",
+          "references[*]": "from.address",
+          "reply_to[*].name": "from.address",
+          "snippet": "from.address",
+          "subject": "from.address",
+          "to[*].name": "from.address"
+        },
+        "free_text": [
+          "subject",
+          "snippet",
+          "body",
+          "hidden_text",
+          "links[*]",
+          "from.name",
+          "to[*].name",
+          "cc[*].name",
+          "reply_to[*].name",
+          "headers[*].value",
+          "message_id",
+          "in_reply_to",
+          "references[*]",
+          "categories[*]",
+          "attachments[*].name"
+        ],
+        "item": {
+          "fields": {
+            "body": "body",
+            "from_name": "from.name",
+            "hidden_text": "hidden_text",
+            "links": "links",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "folder_id"
+          ],
+          "no_headers": "headers_missing",
+          "path": "",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "cc[*].address": "email",
+          "from.address": "email",
+          "reply_to[*].address": "email",
+          "to[*].address": "email"
+        }
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "microsoft.message.get",
+      "identity": {
+        "id": "/id",
+        "type": "microsoft.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "graph",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/messages/{id}"
+        },
+        {
+          "method": "GET",
+          "path": "/messages/{id}/attachments"
+        }
+      ],
+      "scopes": [
+        "Mail.Read"
+      ],
+      "version": 1,
+      "wire": "multi"
+    },
+    {
+      "content": {
+        "authors": {
+          "items[*].cc[*].name": "items[*].from.address",
+          "items[*].from.name": "items[*].from.address",
+          "items[*].headers[*].value": "items[*].from.address",
+          "items[*].in_reply_to": "items[*].from.address",
+          "items[*].message_id": "items[*].from.address",
+          "items[*].references[*]": "items[*].from.address",
+          "items[*].reply_to[*].name": "items[*].from.address",
+          "items[*].snippet": "items[*].from.address",
+          "items[*].subject": "items[*].from.address",
+          "items[*].to[*].name": "items[*].from.address"
+        },
+        "free_text": [
+          "items[*].subject",
+          "items[*].snippet",
+          "items[*].from.name",
+          "items[*].to[*].name",
+          "items[*].cc[*].name",
+          "items[*].reply_to[*].name",
+          "items[*].headers[*].value",
+          "items[*].message_id",
+          "items[*].in_reply_to",
+          "items[*].references[*]",
+          "items[*].categories[*]"
+        ],
+        "item": {
+          "fields": {
+            "from_name": "from.name",
+            "snippet": "snippet"
+          },
+          "headers": "headers",
+          "keep": [
+            "from.address",
+            "date",
+            "folder_id"
+          ],
+          "no_headers": "headers_missing",
+          "path": "items[*]",
+          "sender": "from.address",
+          "subject": "subject"
+        },
+        "pii": {
+          "items[*].cc[*].address": "email",
+          "items[*].from.address": "email",
+          "items[*].reply_to[*].address": "email",
+          "items[*].to[*].address": "email"
+        }
+      },
+      "covers": [
+        "microsoft.message.get"
+      ],
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "microsoft.thread.get",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "microsoft.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "graph",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/messages"
+        }
+      ],
+      "scopes": [
+        "Mail.Read"
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "content": {
+        "free_text": [
+          "items[*].name"
+        ]
+      },
+      "effects": [],
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "microsoft.folder.list",
+      "identity": {
+        "id": "/id",
+        "list": "/items",
+        "type": "microsoft.mail.folder"
+      },
+      "kind": "read",
+      "rate_group": "graph",
+      "risk": 1,
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/mailFolders"
+        },
+        {
+          "method": "GET",
+          "path": "/mailFolders/{parent}/childFolders"
+        }
+      ],
+      "scopes": [
+        "Mail.Read"
+      ],
+      "version": 1,
+      "wire": "single"
+    },
+    {
+      "bind": [
+        "message",
+        "attachment_id"
+      ],
+      "content": {
+        "authors": {
+          "content.text": "file.author",
+          "file.name": "file.author"
+        },
+        "free_text": [
+          "file.name",
+          "file.author",
+          "content.text"
+        ],
+        "pii": {
+          "file.author": "email"
+        }
+      },
+      "effects": [],
+      "file": {
+        "binding": "route"
+      },
+      "flow": [
+        "untrusted_content",
+        "private_data"
+      ],
+      "id": "microsoft.mail.attachment.download",
+      "identity": {
+        "id": "/file/item/id",
+        "type": "microsoft.mail.message"
+      },
+      "kind": "read",
+      "rate_group": "graph",
+      "reads": [
+        "microsoft.message.get"
+      ],
+      "risk": 1,
+      "routes": [
+        {
+          "file": true,
+          "method": "GET",
+          "path": "/messages/{message}/attachments/{attachment_id}"
+        }
+      ],
+      "scopes": [
+        "Mail.Read"
+      ],
+      "transfer": {
+        "download": "json_base64",
+        "pointer": "/contentBytes"
+      },
+      "version": 1
+    }
+  ],
+  "rate_groups": {
+    "graph": {
+      "assumption": "Microsoft's limit for Outlook of 10,000 requests in 10 minutes for each app and mailbox (throttling limits, 2026-12), which is 16 a second; kelso assumes less, since other installations can share the app. Microsoft also allows 4 requests at a time; beyond that it answers 429 with Retry-After, which kelso follows",
+      "poll_share": 0.5,
+      "rps": 10
+    }
+  },
+  "title": "Microsoft (Outlook mail)",
+  "version": "1.0.0"
+}

@@ -1,0 +1,31 @@
+{
+  "args": {
+    "parent": "inbox"
+  },
+  "input": {
+    "parent": "inbox"
+  },
+  "op": "microsoft.folder.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "id": "fld_project=",
+          "messages": 1,
+          "name": "Project Ålesund",
+          "parent_id": "fld_inbox=",
+          "unread": 0
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/childFolders?%24select=id%2CdisplayName%2CparentFolderId%2CchildFolderCount%2CtotalItemCount%2CunreadItemCount&%24top=100"
+    }
+  ],
+  "summary": "List mail folders in work"
+}

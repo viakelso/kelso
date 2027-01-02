@@ -133,6 +133,9 @@ type OAuth struct {
 	// RefreshRedirectURI: a renewal names the authorization request's redirect_uri again, which RFC 6749 leaves out
 	// and GitLab documents.
 	RefreshRedirectURI bool `json:"refresh_redirect_uri,omitempty"`
+	// ScopePrefix is the address of the API under which a service names its scopes in a token answer, where Scopes has
+	// the short names (Microsoft: "https://graph.microsoft.com/", answered in lower case). See Granted.
+	ScopePrefix string `json:"scope_prefix,omitempty"`
 }
 
 // OAuth scope parameters and token locations (OAuth.ScopeParam, OAuth.TokenAt).

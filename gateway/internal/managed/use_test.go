@@ -40,7 +40,7 @@ func newUse(t *testing.T) use {
 	}
 	t.Cleanup(idn.Close)
 	u := use{world: w, clock: fakes.NewClock(time.Now().Truncate(time.Second)), log: &bytes.Buffer{}, idn: idn}
-	if u.reg, err = managed.New(managed.Config{Identity: idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), Connectors: []string{"github", "slack", "telegram", "mattermost", "gitlab", "mail"},
+	if u.reg, err = managed.New(managed.Config{Identity: idn, Home: core.WorkspaceID(ids.New(ids.PrefixWorkspace)), Connectors: []string{"github", "slack", "telegram", "mattermost", "gitlab", "mail", "microsoft"},
 		Clock: u.clock, Log: slog.New(slog.NewTextHandler(u.log, nil))}); err != nil {
 		t.Fatal(err)
 	}

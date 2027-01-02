@@ -92,20 +92,32 @@ func (s *Server) ListManagedConnectors(ctx context.Context, req gen.ListManagedC
 				m.OauthApp = &whose
 			}
 		}
-		if len(o.Ways) > 0 {
-			ways := make([]gen.ManagedSignIn, len(o.Ways))
-			for j, way := range o.Ways {
-				as := gen.ManagedSignInSignsInAsPerson
-				if way.Bot {
-					as = gen.ManagedSignInSignsInAsBot
-				}
-				ways[j] = gen.ManagedSignIn{Id: way.ID, Description: way.Description, Method: gen.ManagedSignInMethod(way.Method()), SignsInAs: as, AsksFor: way.AsksFor, AsksToWrite: way.Writes, Default: way.ID == o.Default}
-			}
-			m.SignIns = &ways
-		}
+		m.SignIns = SignIns(o.Ways, o.Default)
 		out.Items[i] = m
 	}
 	return out, nil
+}
+
+// SignIns are the ways to sign in at a connector as the API gives them, nil without any.
+func SignIns(ways []managed.SignInWay, def string) *[]gen.ManagedSignIn {
+	if len(ways) == 0 {
+		return nil
+	}
+	out := make([]gen.ManagedSignIn, len(ways))
+	for i, way := range ways {
+		as := gen.ManagedSignInSignsInAsPerson
+		if way.Bot {
+			as = gen.ManagedSignInSignsInAsBot
+		}
+		out[i] = gen.ManagedSignIn{Id: way.ID, Description: way.Description, Method: gen.ManagedSignInMethod(way.Method()), SignsInAs: as, AsksFor: way.AsksFor, AsksToWrite: way.Writes, Default: way.ID == def}
+		if len(way.Before) > 0 {
+			out[i].Before = &way.Before
+		}
+		if way.AdminApproves {
+			out[i].AdminMayHaveToApprove = &way.AdminApproves
+		}
+	}
+	return &out
 }
 
 // CreateConnectSession makes a session and gives its link, once.

@@ -69,10 +69,11 @@ func (l *linter) opScopes() {
 	}
 }
 
-// identityScopes are OpenID Connect's scopes and the names under which a service grants one that was asked for by the short
-// name (Google).
+// identityScopes are OpenID Connect's scopes (offline_access asks for a refresh token) and the names under which a service
+// grants one that was asked for by the short name (Google).
 var identityScopes = map[string]string{
 	"openid": "openid", "email": "https://www.googleapis.com/auth/userinfo.email", "profile": "https://www.googleapis.com/auth/userinfo.profile",
+	"offline_access": "offline_access",
 }
 
 // IdentityScope reports whether scope is one of OpenID Connect's, which a service may grant under another name: its absence
@@ -151,6 +152,28 @@ func ScopesWithin(granted []string, show func(string) bool) []string {
 	out := slices.DeleteFunc(slices.Clone(granted), func(s string) bool { return s == OtherScopes || !show(s) })
 	if len(out) < len(granted) {
 		out = append(out, OtherScopes)
+	}
+	return out
+}
+
+// Granted gives the scopes of a token answer the names that Scopes has, where the service answers them under ScopePrefix or
+// in other case. Any other scope keeps the name the service gave it: it may be of another API.
+func (o OAuth) Granted(answered []string) []string {
+	if o.ScopePrefix == "" || answered == nil {
+		return answered
+	}
+	out := make([]string, 0, len(answered))
+	for _, a := range answered {
+		name := a
+		if n := len(o.ScopePrefix); len(a) > n && strings.EqualFold(a[:n], o.ScopePrefix) {
+			name = a[n:]
+		}
+		if i := slices.IndexFunc(o.Scopes, func(s string) bool { return strings.EqualFold(s, name) }); i >= 0 {
+			a = o.Scopes[i]
+		}
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
 	}
 	return out
 }

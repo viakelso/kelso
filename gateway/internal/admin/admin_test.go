@@ -926,6 +926,36 @@ func TestListConnectorsCarriesOps(t *testing.T) {
 	}
 }
 
+// An agent that reads the list can tell its user before the sign-in that a company's administrator may have to approve, and
+// what the service will ask for.
+func TestListConnectorsSaysHowToSignIn(t *testing.T) {
+	w := newWorld(t)
+	w.q(func(q *store.Queries) error {
+		return q.BrokerHello(w.ctx, store.BrokerHelloParams{Version: "v1.2.3", StateDigest: []byte{1},
+			Manifests: json.RawMessage(`[{"id":"microsoft","version":"1.0.0","digest":"AA=="},{"id":"linear","version":"1.0.0","digest":"AA=="},{"id":"telegram","version":"1.0.0","digest":"AA=="}]`), StoreMode: "local",
+			Now: time.Now(), WorkspaceID: string(w.wsp), ID: string(w.broker.brk)})
+	})
+	res, err := w.admin.ListConnectors(w.as(), gen.ListConnectorsRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := map[string]int{}
+	for _, it := range res.(gen.ListConnectors200JSONResponse).Items {
+		if it.SignIns == nil {
+			continue
+		}
+		said[it.Connector] = len(*it.SignIns)
+		for _, s := range *it.SignIns {
+			if admin := s.AdminMayHaveToApprove != nil && *s.AdminMayHaveToApprove; admin != (it.Connector == "microsoft") || len(s.AsksFor) == 0 || (s.Before != nil) != admin {
+				t.Errorf("%s: %+v", it.Connector, s)
+			}
+		}
+	}
+	if said["microsoft"] != 1 || said["linear"] != 2 || len(said) != 2 { // a Telegram bot has a token, no sign-in
+		t.Errorf("ways to sign in: %v", said)
+	}
+}
+
 // The list names the broker groups, those without a connector too, and whether a group takes only confirmed creates:
 // what the new-connection form needs, read by a member who may not list brokers.
 func TestListConnectorsNamesTheGroups(t *testing.T) {

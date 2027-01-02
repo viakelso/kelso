@@ -191,8 +191,9 @@ What works today:
 
 - the gateway and the broker, a CLI (`kelso`, with an MCP server `kelso mcp`), and the web admin embedded in the
   gateway;
-- connectors for Atlassian, GitHub, GitLab, Google, Linear, mail over IMAP and SMTP, Mattermost, Notion, Slack and
-  Telegram: typed operations, files, and raw HTTP and GraphQL requests; a service's own MCP tools where it has them;
+- connectors for Atlassian, GitHub, GitLab, Google, Linear, mail over IMAP and SMTP, Mattermost, Microsoft (reading
+  Outlook mail), Notion, Slack and Telegram: typed operations, files, and raw HTTP and GraphQL requests; a service's own
+  MCP tools where it has them;
 - passkeys, sign-in through an OpenID Connect provider, step-up, DPoP-bound tokens; agents with their own key and a
   narrowed login of their own from `kelso agent token` (run the agent as another OS user or in a sandbox if it must not
   read your own login);

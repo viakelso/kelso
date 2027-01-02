@@ -37,6 +37,7 @@ import (
 	"viakelso.com/kelso/connectors/linear"
 	"viakelso.com/kelso/connectors/mail"
 	"viakelso.com/kelso/connectors/mattermost"
+	"viakelso.com/kelso/connectors/microsoft"
 	"viakelso.com/kelso/connectors/notion"
 	"viakelso.com/kelso/connectors/slack"
 	"viakelso.com/kelso/connectors/telegram"
@@ -414,6 +415,7 @@ func registry() (*catalog.Registry, *policy.TargetCanon, []catalog.Source, error
 	conns = append(conns, notion.Connector())
 	conns = append(conns, mattermost.Connector())
 	conns = append(conns, telegram.Connector())
+	conns = append(conns, microsoft.Connector())
 	conns = append(conns, mail.Connector()) // 32 Mail, ADR-0060
 	var srcs []catalog.Source
 	for _, c := range conns {

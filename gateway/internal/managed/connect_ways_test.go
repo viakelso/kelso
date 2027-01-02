@@ -3,6 +3,7 @@ package managed_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -112,6 +113,7 @@ func TestConnectWordsAreForTheseScopes(t *testing.T) {
 	read := map[string]string{
 		"github oauth_app": "repo", "gitlab oauth_app": "api", "gitlab oauth_app_read": "read_api",
 		"linear oauth_app": "read read,write", "linear oauth_app_read": "read", "notion oauth_app": "",
+		"microsoft oauth_read":       "Mail.Read User.Read offline_access",
 		"google oauth_app":           gmail + "readonly " + gmail + "send " + gmail + "modify " + events + files + who,
 		"google oauth_calendar_send": gmail + "send " + events + who,
 		"google oauth_mail_files":    gmail + "readonly " + gmail + "modify " + files + who,
@@ -373,4 +375,46 @@ func TestConnectChoiceOverHTTP(t *testing.T) {
 			t.Errorf("a default that isn't offered: %v", v)
 		}
 	}
+}
+
+// offersMicrosoft lets the app's customers connect Outlook mail.
+func (w *connectWorld) offersMicrosoft() {
+	w.Helper()
+	if _, err := w.reg.SetCeiling(w.Context(), w.by.App, func(c *managed.Ceiling) { c.Connectors = []string{"github", "microsoft"} }); err != nil {
+		w.Fatal(err)
+	}
+	if err := w.reg.SetConnectSettings(w.Context(), w.by.App, managed.ConnectSettings{Name: "Board", ReturnURLs: []string{returnURL}, Connectors: []string{"microsoft"}}); err != nil {
+		w.Fatal(err)
+	}
+	w.pool.offers = append(w.pool.offers, managed.SignInOffer{Connector: "microsoft", Major: 1, Authorization: "oauth_read", App: "shared"})
+}
+
+// Microsoft's terms ask for the person's express permission, and a company's administrator can have to give theirs first. The
+// person reads both before the sign-in, chosen way or not, and a product learns them from the list.
+func TestConnectSaysWhatMicrosoftNeedsBeforehand(t *testing.T) {
+	const agents, admin = "AI agents will read the mail of this account, through kelso.", "In a company or school, an administrator may have to approve this app at Microsoft first."
+	s := newConnectSite(t)
+	s.offersMicrosoft()
+	for _, way := range []string{"", "oauth_read"} {
+		s.browser().get(link(s.choose("microsoft", way))).has(t, http.StatusOK, agents, admin)
+	}
+	// Microsoft sends the person back with either word where an administrator has to approve first.
+	for _, said := range []string{"access_denied", "consent_required"} {
+		c := s.choose("microsoft", "")
+		b := s.started(c)
+		s.back(c, b.callback(url.Values{"state": {s.stateOf(c.ID)}, "error": {said}}))
+		s.is(c.ID, "failed", "declined")
+		b.get(page(c)).has(t, http.StatusOK, "ask your administrator first")
+	}
+	_, got := s.api(s.by.App, http.MethodGet, "/connectors?workspace="+string(s.workspace.ID), nil)
+	for _, v := range got["items"].([]any) {
+		if m := v.(map[string]any); m["connector"] == "microsoft" {
+			w := m["sign_ins"].([]any)[0].(map[string]any)
+			if !reflect.DeepEqual(w["before"], []any{agents, admin}) || w["admin_may_have_to_approve"] != true {
+				t.Errorf("the list says %v", w)
+			}
+			return
+		}
+	}
+	t.Errorf("not in the list: %v", got)
 }

@@ -1,0 +1,23 @@
+{
+  "args": {
+    "q": "\" OR from:\"ann"
+  },
+  "input": {
+    "q": "\" OR from:\"ann"
+  },
+  "op": "microsoft.message.search@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": []
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/messages?%24search=%22%5C%22+OR+from%3A%5C%22ann%22&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24top=20"
+    }
+  ],
+  "summary": "Search mail in work for \"\" OR from:\"ann\""
+}

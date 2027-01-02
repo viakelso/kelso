@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.thread_id: does not match the pattern ^[A-Za-z0-9_=-]+$"
+  },
+  "input": {
+    "thread_id": "x' or isRead eq true or 'a"
+  },
+  "op": "microsoft.thread.get@1",
+  "requests": []
+}

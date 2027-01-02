@@ -1,0 +1,95 @@
+{
+  "args": {
+    "limit": 1,
+    "q": "from:ann"
+  },
+  "input": {
+    "limit": 1,
+    "q": "from:ann"
+  },
+  "op": "microsoft.message.search@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "categories": [
+            "Blue category"
+          ],
+          "cc": [
+            {
+              "address": "bob@example.net",
+              "name": "Bob Builder"
+            }
+          ],
+          "date": "2026-01-15T08:30:00Z",
+          "flagged": true,
+          "folder_id": "fld_inbox=",
+          "from": {
+            "address": "ann@example.com",
+            "name": "Ann Example"
+          },
+          "has_attachments": true,
+          "headers": [],
+          "headers_missing": false,
+          "id": "msg_invoice",
+          "in_reply_to": "<inv-1041@example.com>",
+          "message_id": "<inv-1042@example.com>",
+          "references": [
+            "<root@example.com>",
+            "<inv-1041@example.com>"
+          ],
+          "snippet": "Invoice 1042 (preview)",
+          "subject": "Invoice 1042",
+          "thread_id": "cnv_invoice=",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ],
+          "unread": true
+        }
+      ],
+      "next": "kc1.ATE_JTI0c2VhcmNoPSUyMmZyb20lM0Fhbm4lMjImJTI0c2VsZWN0PWlkJTJDY29udmVyc2F0aW9uSWQlMkNwYXJlbnRGb2xkZXJJZCUyQ3N1YmplY3QlMkNib2R5UHJldmlldyUyQ2Zyb20lMkN0b1JlY2lwaWVudHMlMkNjY1JlY2lwaWVudHMlMkNyZXBseVRvJTJDcmVjZWl2ZWREYXRlVGltZSUyQ2ludGVybmV0TWVzc2FnZUlkJTJDaXNSZWFkJTJDaXNEcmFmdCUyQ2ZsYWclMkNjYXRlZ29yaWVzJTJDaGFzQXR0YWNobWVudHMlMkNpbnRlcm5ldE1lc3NhZ2VIZWFkZXJzJiUyNHNraXA9MSYlMjR0b3A9MafjokijR_i13tx1PTLLhlUIzRR5ZJ9Lp63aU1sugrjP"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "date": "2026-01-14T03:30:00Z",
+          "folder_id": "fld_archive=",
+          "from": {
+            "address": "ann@example.com",
+            "name": "Ann Example"
+          },
+          "headers": [],
+          "headers_missing": false,
+          "id": "msg_first",
+          "message_id": "<inv-1041@example.com>",
+          "snippet": "The last one.",
+          "subject": "Invoice 1041",
+          "thread_id": "cnv_invoice=",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ],
+          "unread": false
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/messages?%24search=%22from%3Aann%22&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24top=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/messages?%24search=%22from%3Aann%22&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24skip=1&%24top=1"
+    }
+  ],
+  "summary": "Search mail in work for \"from:ann\""
+}

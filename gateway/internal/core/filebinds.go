@@ -17,6 +17,7 @@ var fileBinds = map[string]map[string]bool{
 	"linear.upload.download":                   {"org": false, "file": false, "name": false},
 	"mail.attachment.download":                 {"id": false, "part": false},
 	"mattermost.file.download":                 {"file_id": false},
+	"microsoft.mail.attachment.download":       {"message": false, "attachment_id": false},
 	"notion.file.download":                     {"space": false, "file": false, "name": false},
 	"slack.file.download":                      {"file_ref": false, "name": false},
 	"telegram.file.download":                   {"file_path": false},

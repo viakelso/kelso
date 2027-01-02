@@ -1,18 +1,18 @@
 package mail
 
 // MIME text helpers, shared in substance with the Google connector (connectors may not import each other): header
-// decoding, charsets and HTML to text. Everything here is pure and never panics on any input.
+// decoding and charsets. Everything here is pure and never panics on any input.
 
 import (
 	"errors"
-	"html"
 	"io"
 	"mime"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"viakelso.com/kelso/connectors/kit"
 )
 
 // oneLine makes a header value safe to show and to reuse: invalid UTF-8 is replaced, line breaks and other control
@@ -135,17 +135,10 @@ type body struct {
 	Text   string     // visible text, "\n" line ends
 	From   bodySource // where Text came from
 	Hidden string     // text of hidden or tiny HTML elements, kept apart from Text (HTML bodies only)
-	Links  []string   // link targets of an HTML body, in order, without duplicates, at most maxLinks
-	// LinksTotal counts the HTML body's distinct link targets, those past maxLinks too.
+	Links  []string   // link targets of an HTML body, in order, without duplicates, at most kit.MailLinks
+	// LinksTotal counts the HTML body's distinct link targets, those past kit.MailLinks too.
 	LinksTotal int
 }
-
-// Caps on what an HTML body yields besides its text.
-const (
-	maxLinks   = 100
-	maxLinkLen = 2048
-	maxOpen    = 512 // open elements tracked
-)
 
 // cleanText normalises line ends, replaces control characters other than new line and tab with spaces and trims.
 func cleanText(s string) string {
@@ -163,145 +156,10 @@ func normalizeNewlines(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 }
 
-var (
-	reHTMLDrop = []*regexp.Regexp{
-		regexp.MustCompile(`(?s)<!--.*?-->`),
-		regexp.MustCompile(`(?is)<script\b.*?</script\s*>`),
-		regexp.MustCompile(`(?is)<style\b.*?</style\s*>`),
-		regexp.MustCompile(`(?is)<head\b.*?</head\s*>`),
-		regexp.MustCompile(`(?is)<title\b.*?</title\s*>`),
-		regexp.MustCompile(`(?is)<template\b.*?</template\s*>`),
-	}
-	reSpaceBeforeNL = regexp.MustCompile(`[ \t\x{a0}]+\n`)
-	reManyNL        = regexp.MustCompile(`\n{3,}`)
-	reTagName       = regexp.MustCompile(`^/?([A-Za-z][A-Za-z0-9-]*)`)
-	reHref          = regexp.MustCompile(`(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
-	reHiddenAttr    = regexp.MustCompile(`(?i)(?:^|\s)(?:hidden(?:\s|=|$)|aria-hidden\s*=\s*["']?true)`)
-	reStyle         = regexp.MustCompile(`(?is)\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	reHiddenStyle   = regexp.MustCompile(`(?i)display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$|!)|font-size\s*:\s*(?:0|0?\.\d+|1)(?:px|pt|em|rem|%)?\s*(?:;|$|!)|(?:max-)?(?:height|width)\s*:\s*0(?:px)?\s*(?:;|$|!)`)
-)
-
-// voidElements have no end tag.
-var voidElements = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true,
-	"img": true, "input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true}
-
-// blockEnds end a line.
-var blockEnds = map[string]bool{"p": true, "div": true, "li": true, "tr": true, "h1": true, "h2": true, "h3": true,
-	"h4": true, "h5": true, "h6": true, "blockquote": true, "table": true, "ul": true, "ol": true, "pre": true,
-	"section": true, "article": true}
-
-// htmlText turns an HTML body into text. It is a reading aid, not a sanitiser, and keeps two signals the content
-// pipeline uses (10 Item classes, injection screening): text in hidden or tiny elements (display:none,
-// visibility:hidden, opacity:0, font-size up to 1px, zero height or width, the hidden attribute) goes to Hidden
-// instead of the text, and link targets go to Links (the text keeps the link's words only). Comments, scripts,
-// styles and the head go; line breaks and block ends become new lines; entities are decoded.
+// htmlText is the reading of an HTML body (kit.MailHTML).
 func htmlText(s string) body {
-	s = normalizeNewlines(strings.ToValidUTF8(s, "\uFFFD"))
-	for _, re := range reHTMLDrop {
-		s = re.ReplaceAllString(s, "")
-	}
-	type open struct {
-		name   string
-		hidden bool
-	}
-	var stack []open
-	var text, hidden strings.Builder
-	links := []string{}
-	seen := map[string]bool{}
-	total := 0
-	isHidden := func() bool { return len(stack) > 0 && stack[len(stack)-1].hidden }
-	emit := func(t string) {
-		if t == "" {
-			return
-		}
-		if isHidden() {
-			hidden.WriteString(t)
-		} else {
-			text.WriteString(t)
-		}
-	}
-	// One pass. A tag ends at the next ">" (quotes are not tracked, so a hostile body can't make the scan
-	// quadratic); a "<" with no ">" after it is text.
-	for pos := 0; pos < len(s); {
-		i := strings.IndexByte(s[pos:], '<')
-		if i < 0 {
-			emit(html.UnescapeString(s[pos:]))
-			break
-		}
-		emit(html.UnescapeString(s[pos : pos+i]))
-		pos += i
-		m := reTagName.FindStringSubmatch(s[pos+1 : min(len(s), pos+1+64)])
-		end := -1
-		if m != nil {
-			end = strings.IndexByte(s[pos:], '>')
-		}
-		if end < 0 {
-			emit("<")
-			pos++
-			continue
-		}
-		tag := s[pos+1 : pos+end]
-		attrs := tag[len(m[0]):]
-		pos += end + 1
-		name := strings.ToLower(m[1])
-		if strings.HasPrefix(tag, "/") {
-			if blockEnds[name] {
-				emit("\n")
-			}
-			for j := len(stack) - 1; j >= 0; j-- {
-				if stack[j].name == name {
-					stack = stack[:j]
-					break
-				}
-			}
-			continue
-		}
-		switch name {
-		case "br":
-			emit("\n")
-		case "li":
-			emit("• ")
-		case "a":
-			if h := reHref.FindStringSubmatch(attrs); h != nil {
-				u := strings.TrimSpace(html.UnescapeString(h[1] + h[2] + h[3]))
-				if len(u) <= maxLinkLen && !seen[u] && linkScheme(u) {
-					seen[u] = true
-					total++
-					if len(links) < maxLinks {
-						links = append(links, u)
-					}
-				}
-			}
-		}
-		if voidElements[name] || strings.HasSuffix(tag, "/") {
-			continue
-		}
-		h := isHidden() || reHiddenAttr.MatchString(attrs)
-		if st := reStyle.FindStringSubmatch(attrs); st != nil && reHiddenStyle.MatchString(html.UnescapeString(st[1]+st[2])) {
-			h = true
-		}
-		if len(stack) < maxOpen {
-			stack = append(stack, open{name: name, hidden: h})
-		} else if h {
-			stack[len(stack)-1].hidden = true // too deep to track: err on the side of hidden
-		}
-	}
-	tidy := func(t string) string {
-		t = strings.ReplaceAll(t, "\u00a0", " ")
-		t = reSpaceBeforeNL.ReplaceAllString(t, "\n")
-		return strings.TrimSpace(reManyNL.ReplaceAllString(t, "\n\n"))
-	}
-	out := body{Text: tidy(text.String()), From: bodyHTML, Hidden: tidy(hidden.String()), LinksTotal: total}
-	if len(links) > 0 {
-		out.Links = links
-	}
-	return out
-}
-
-// linkScheme reports whether a link target is one a reader would follow (http, https or mailto).
-func linkScheme(u string) bool {
-	l := strings.ToLower(u)
-	return strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "mailto:")
+	h := kit.MailHTML(s)
+	return body{Text: h.Text, From: bodyHTML, Hidden: h.Hidden, Links: h.Links, LinksTotal: h.LinksTotal}
 }
 
 // truncateRunes cuts s to at most n runes and reports whether it cut.

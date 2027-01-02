@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -115,5 +116,21 @@ func FuzzTokenAnswer(f *testing.F) {
 func TestLockedAccountIsLocalOnly(t *testing.T) {
 	if got := grantCode(&state.ChangeError{Code: brokerlocal.CodeCeilingLocked}); got != grant.RefusalLocalOnly {
 		t.Fatalf("%s, want %s", got, grant.RefusalLocalOnly)
+	}
+}
+
+// Microsoft names the granted scopes by their full address, in lower case. Kept so, the gateway would find that the sign-in
+// allows none of the connector's operations.
+func TestGrantedScopesHaveTheManifestsNames(t *testing.T) {
+	m, rec, tokenURL := tokenEndpoint(t, func(url.Values) string {
+		return `{"token_type":"Bearer","access_token":"` + canary.New("microsoft") + `","scope":"https://graph.microsoft.com/mail.read https://graph.microsoft.com/user.read https://outlook.office.com/mail.read"}`
+	})
+	o := &manifest.OAuth{TokenURL: tokenURL, ClientAuth: "post", PKCE: "S256", Scopes: []string{"Mail.Read", "User.Read"}, ScopePrefix: "https://graph.microsoft.com/"}
+	got, err := m.tokenRequest(t.Context(), rec, o, nil, testApp("app", []byte("secret")), exchange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Mail.Read", "User.Read", "https://outlook.office.com/mail.read"}; !slices.Equal(got.scopes, want) {
+		t.Errorf("%q, want %q", got.scopes, want)
 	}
 }

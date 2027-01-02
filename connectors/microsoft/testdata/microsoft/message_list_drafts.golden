@@ -1,0 +1,45 @@
+{
+  "args": {
+    "folder": "drafts"
+  },
+  "input": {
+    "folder": "drafts"
+  },
+  "op": "microsoft.message.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "date": "2026-01-15T09:30:00Z",
+          "draft": true,
+          "folder_id": "fld_drafts=",
+          "from": {
+            "address": "alice.tester@example.com"
+          },
+          "headers": [],
+          "headers_missing": true,
+          "id": "msg_draft",
+          "snippet": "Gladly.",
+          "subject": "Re: Lunch?",
+          "thread_id": "cnv_lunch=",
+          "to": [
+            {
+              "address": "bob@example.net",
+              "name": "Bob Builder"
+            }
+          ],
+          "unread": false
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders/drafts/messages?%24orderby=receivedDateTime+desc&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24top=20"
+    }
+  ],
+  "summary": "List mail in work, folder drafts"
+}

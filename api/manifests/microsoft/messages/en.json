@@ -1,0 +1,26 @@
+{
+  "microsoft.folder.list": {
+    "label": "Read mail folders",
+    "description": "List the mailbox's folders."
+  },
+  "microsoft.mail.attachment.download": {
+    "label": "Download attachments",
+    "description": "Download the files attached to mail."
+  },
+  "microsoft.message.get": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its conversations."
+  },
+  "microsoft.message.list": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its conversations."
+  },
+  "microsoft.message.search": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its conversations."
+  },
+  "microsoft.thread.get": {
+    "label": "Read mail",
+    "description": "List, search and read mail and its conversations."
+  }
+}

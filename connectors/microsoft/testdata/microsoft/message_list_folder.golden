@@ -1,0 +1,51 @@
+{
+  "args": {
+    "folder": "fld_project="
+  },
+  "input": {
+    "folder": "fld_project="
+  },
+  "op": "microsoft.message.list@1",
+  "outputs": [
+    {
+      "complete": true,
+      "items": [
+        {
+          "date": "2026-01-15T05:30:00Z",
+          "folder_id": "fld_project=",
+          "from": {
+            "address": "bob@example.net",
+            "name": "ceo@example.com",
+            "name_shows_other_address": true
+          },
+          "headers": [
+            {
+              "name": "List-Id",
+              "value": "Project <project.example.net>"
+            }
+          ],
+          "headers_missing": false,
+          "id": "msg_photo",
+          "message_id": "<photo@example.net>",
+          "snippet": "The site today (preview)",
+          "subject": "The site today",
+          "thread_id": "cnv_photo=",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ],
+          "unread": false
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders/fld_project=/messages?%24orderby=receivedDateTime+desc&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24top=20"
+    }
+  ],
+  "summary": "List mail in work, folder fld_project="
+}

@@ -1,0 +1,139 @@
+{
+  "args": {
+    "limit": 1
+  },
+  "input": {
+    "limit": 1
+  },
+  "op": "microsoft.message.list@1",
+  "outputs": [
+    {
+      "complete": false,
+      "items": [
+        {
+          "categories": [
+            "Blue category"
+          ],
+          "cc": [
+            {
+              "address": "bob@example.net",
+              "name": "Bob Builder"
+            }
+          ],
+          "date": "2026-01-15T08:30:00Z",
+          "flagged": true,
+          "folder_id": "fld_inbox=",
+          "from": {
+            "address": "ann@example.com",
+            "name": "Ann Example"
+          },
+          "has_attachments": true,
+          "headers": [],
+          "headers_missing": false,
+          "id": "msg_invoice",
+          "in_reply_to": "<inv-1041@example.com>",
+          "message_id": "<inv-1042@example.com>",
+          "references": [
+            "<root@example.com>",
+            "<inv-1041@example.com>"
+          ],
+          "snippet": "Invoice 1042 (preview)",
+          "subject": "Invoice 1042",
+          "thread_id": "cnv_invoice=",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ],
+          "unread": true
+        }
+      ],
+      "next": "kc1.ATE_JTI0b3JkZXJieT1yZWNlaXZlZERhdGVUaW1lK2Rlc2MmJTI0c2VsZWN0PWlkJTJDY29udmVyc2F0aW9uSWQlMkNwYXJlbnRGb2xkZXJJZCUyQ3N1YmplY3QlMkNib2R5UHJldmlldyUyQ2Zyb20lMkN0b1JlY2lwaWVudHMlMkNjY1JlY2lwaWVudHMlMkNyZXBseVRvJTJDcmVjZWl2ZWREYXRlVGltZSUyQ2ludGVybmV0TWVzc2FnZUlkJTJDaXNSZWFkJTJDaXNEcmFmdCUyQ2ZsYWclMkNjYXRlZ29yaWVzJTJDaGFzQXR0YWNobWVudHMlMkNpbnRlcm5ldE1lc3NhZ2VIZWFkZXJzJiUyNHNraXA9MSYlMjR0b3A9MX1DnaEKAjJcqBpZL_0Rkz5lrC7K_Q-XsD8dJYG-qU4X"
+    },
+    {
+      "complete": false,
+      "items": [
+        {
+          "date": "2026-01-15T07:30:00Z",
+          "folder_id": "fld_inbox=",
+          "from": {
+            "address": "no-reply@accounts.example.com",
+            "name": "Example"
+          },
+          "headers": [
+            {
+              "name": "Auto-Submitted",
+              "value": "auto-generated"
+            }
+          ],
+          "headers_missing": false,
+          "id": "msg_code",
+          "message_id": "<code@accounts.example.com>",
+          "snippet": "Your code is 123456. It is valid for ten minutes.",
+          "subject": "Your sign-in code",
+          "thread_id": "cnv_code=",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            }
+          ],
+          "unread": true
+        }
+      ],
+      "next": "kc1.ATI_JTI0b3JkZXJieT1yZWNlaXZlZERhdGVUaW1lK2Rlc2MmJTI0c2VsZWN0PWlkJTJDY29udmVyc2F0aW9uSWQlMkNwYXJlbnRGb2xkZXJJZCUyQ3N1YmplY3QlMkNib2R5UHJldmlldyUyQ2Zyb20lMkN0b1JlY2lwaWVudHMlMkNjY1JlY2lwaWVudHMlMkNyZXBseVRvJTJDcmVjZWl2ZWREYXRlVGltZSUyQ2ludGVybmV0TWVzc2FnZUlkJTJDaXNSZWFkJTJDaXNEcmFmdCUyQ2ZsYWclMkNjYXRlZ29yaWVzJTJDaGFzQXR0YWNobWVudHMlMkNpbnRlcm5ldE1lc3NhZ2VIZWFkZXJzJiUyNHNraXA9MiYlMjR0b3A9MbUM8OcWO0_FpBICKXKM013frJzR_c1gRvF6EUKW0kGc"
+    },
+    {
+      "complete": true,
+      "items": [
+        {
+          "date": "2026-01-15T06:30:00Z",
+          "folder_id": "fld_inbox=",
+          "from": {
+            "address": "bob@example.net",
+            "name": "Bob Builder"
+          },
+          "headers": [],
+          "headers_missing": false,
+          "id": "msg_lunch",
+          "message_id": "<lunch@example.net>",
+          "reply_to": [
+            {
+              "address": "bob.private@example.org"
+            }
+          ],
+          "snippet": "Noon at the usual place? Bob",
+          "subject": "Lunch?",
+          "thread_id": "cnv_lunch=",
+          "to": [
+            {
+              "address": "alice.tester@example.com"
+            },
+            {
+              "address": "",
+              "name": "/O=EXCHANGELABS/OU=GROUP/CN=RECIPIENTS/CN=TEAM"
+            }
+          ],
+          "unread": false
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?%24orderby=receivedDateTime+desc&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24top=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?%24orderby=receivedDateTime+desc&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24skip=1&%24top=1"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?%24orderby=receivedDateTime+desc&%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders&%24skip=2&%24top=1"
+    }
+  ],
+  "summary": "List mail in work, folder –"
+}

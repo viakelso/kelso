@@ -154,6 +154,11 @@
                       "none"
                     ]
                   },
+                  "scope_prefix": {
+                    "type": "string",
+                    "description": "the address of the API under which a token answer names the scopes, where scopes has the short names (Microsoft)",
+                    "pattern": "^https://.+/$"
+                  },
                   "token_at": {
                     "type": "string",
                     "description": "where the code exchange's answer holds the kept token",

@@ -1,0 +1,12 @@
+{
+  "error": {
+    "class": "invalid_input",
+    "kind": "kit",
+    "message": "input.folder: does not match the pattern ^[A-Za-z0-9_=-]+$"
+  },
+  "input": {
+    "folder": "../users"
+  },
+  "op": "microsoft.message.list@1",
+  "requests": []
+}

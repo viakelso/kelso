@@ -83,7 +83,7 @@ func troubleFixPhase(when string) string {
 }
 
 var serviceNames = map[string]string{
-	"github": "GitHub", "google": "Google", "slack": "Slack", "linear": "Linear", "notion": "Notion", "gitlab": "GitLab",
+	"github": "GitHub", "google": "Google", "microsoft": "Microsoft", "slack": "Slack", "linear": "Linear", "notion": "Notion", "gitlab": "GitLab",
 	"atlassian": "Atlassian", "mattermost": "Mattermost", "telegram": "Telegram",
 }
 

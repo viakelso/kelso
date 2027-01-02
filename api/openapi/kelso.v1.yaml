@@ -9313,6 +9313,12 @@ components:
                 description: >-
                   The manifest's fence templates (https URLs with {config.<name>} placeholders): filled with the
                   config, they are where the credential is sent.
+              sign_ins:
+                type: array
+                items: { $ref: "#/components/schemas/ManagedSignIn" }
+                description: >-
+                  The ways to sign in with the service's OAuth app, with what each asks for and what to know beforehand.
+                  Absent for a connector without one.
     ConnectorConfigField:
       type: object
       required: [name]
@@ -13556,6 +13562,17 @@ components:
             connected so stays read only in its workspace, also when it signs in again in another way, until the pool's
             host opens it.
         default: { type: boolean, description: The way a session without a choice takes. }
+        before:
+          type: array
+          items: { type: string }
+          description: >-
+            What the person has to know before they sign in, in sentences. kelso's own page shows them; a product that
+            leads there itself should too. Absent where there is nothing beyond asks_for.
+        admin_may_have_to_approve:
+          type: boolean
+          description: >-
+            In a company the service can let nobody sign in to this app before an administrator approved it (Microsoft). Tell
+            the person beforehand, so that they can ask. Absent when false.
     ManagedNewAccounts:
       type: string
       enum: [read_only, changes_allowed]

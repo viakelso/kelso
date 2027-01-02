@@ -872,6 +872,7 @@ server. kelso neither refuses nor loosens anything because of it, and a missing 
 | mattermost | `GET <server>/api/v4/users/me` | `/id`; label `/username`, a bot when `/is_bot` is true |
 | notion | `GET https://api.notion.com/v1/users/me`, success only when `/type` is `bot` | `/bot/workspace_id` + `/bot/owner/user/id` (`stable_id`); `/id`, the bot, for an internal integration, which has no person |
 | google | the OIDC userinfo endpoint, which needs the `openid email` scopes; success only when `/email_verified` is `true` | `/sub` (`stable_id`); `/email`, lower-cased, is the address that rules and `primary` name (`acts_as`) |
+| microsoft | `GET https://graph.microsoft.com/v1.0/me` | `/id`; label `/userPrincipalName`, the sign-in name, which can change |
 
 - **When.** The broker runs the probe with the new secret before it commits a put, rotate or `oauth.complete`, and on
   `check`. Nothing is stored until the probe answers.

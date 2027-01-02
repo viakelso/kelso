@@ -6,8 +6,17 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Agents can read mail of Outlook.com and Microsoft 365: list, search, read, conversations, folders and attachments. The
+  sign-in only reads. You register an app at Microsoft first, and in a company an administrator may have to approve it
+  ([setup](docs/setup/microsoft.md)). Not yet tried with a real account. Brokers need this version for it too.
+
+- The list of connectors (`GET /v1/catalog/connectors`) has each connector's ways to sign in (`sign_ins`), which an agent
+  can read before anybody signs in. There and in a product's list, `before` says what the person has to know first and
+  `admin_may_have_to_approve` that a company's administrator can have to approve the app.
+
 - A customer of a product who connects an account again but chooses another one at the service now ends that connect session with
   `failed` and `other_account`, as documented. It was `cancelled` and `access_ended`.
+
 - Customers of a product can connect Telegram, Mattermost and GitLab by pasting a token on kelso's page, also for their own
   Mattermost or GitLab server. The browser encrypts the token for the broker, so the gateway passes on what it can't
   read, and the page shows whose token it was before the person goes back to the product. A wrong server or token is corrected in place.

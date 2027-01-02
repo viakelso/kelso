@@ -1,0 +1,36 @@
+{
+  "args": {
+    "attachment_id": "att_link=",
+    "deliver": "handle",
+    "id": "msg_invoice"
+  },
+  "error": {
+    "class": "not_found",
+    "kind": "kit",
+    "message": "this attachment is a message, an event or a link, not a file; only files can be downloaded"
+  },
+  "input": {
+    "attachment_id": "att_link=",
+    "deliver": "handle",
+    "id": "msg_invoice"
+  },
+  "op": "microsoft.mail.attachment.download@1",
+  "requests": [
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/messages/msg_invoice?%24select=id%2CconversationId%2CparentFolderId%2Csubject%2CbodyPreview%2Cfrom%2CtoRecipients%2CccRecipients%2CreplyTo%2CreceivedDateTime%2CinternetMessageId%2CisRead%2CisDraft%2Cflag%2Ccategories%2ChasAttachments%2CinternetMessageHeaders%2Cbody"
+    },
+    {
+      "method": "GET",
+      "status": 200,
+      "url": "https://graph.microsoft.com/v1.0/me/messages/msg_invoice/attachments?%24select=id%2Cname%2CcontentType%2Csize%2CisInline"
+    }
+  ],
+  "summary": "Download attachment att_link= of mail message msg_invoice in work",
+  "targets": {
+    "attachment_id": [
+      "att_link="
+    ]
+  }
+}

@@ -12,6 +12,9 @@ import (
 // OAuth.TokenAt, OAuth.TokenBody). All are fixed sets, and a user_scope request takes its token from /authed_user and
 // the other way round, so a variant can't keep a token other than the one its scopes asked for.
 func (l *linter) oauthToken(p string, o *OAuth) {
+	if o.ScopePrefix != "" && (!strings.HasPrefix(o.ScopePrefix, "https://") || !strings.HasSuffix(o.ScopePrefix, "/")) {
+		l.add(p+".scope_prefix", "oauth_scope_prefix", "scope_prefix is the https address of the service's API, with a slash at the end")
+	}
 	switch o.ScopeParam {
 	case "", ScopeParamScope, ScopeParamUser, ScopeParamNone:
 	default:

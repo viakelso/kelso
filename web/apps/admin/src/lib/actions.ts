@@ -6,7 +6,7 @@
 import type { Schemas } from "@kelso/sdk-ts";
 
 // Service names for headings, by connector id; another connector shows its id.
-const serviceNames: Record<string, string> = { github: "GitHub", google: "Google", slack: "Slack", linear: "Linear", notion: "Notion", gitlab: "GitLab", atlassian: "Atlassian", mattermost: "Mattermost", telegram: "Telegram" };
+const serviceNames: Record<string, string> = { github: "GitHub", google: "Google", microsoft: "Microsoft", slack: "Slack", linear: "Linear", notion: "Notion", gitlab: "GitLab", atlassian: "Atlassian", mattermost: "Mattermost", telegram: "Telegram" };
 export const serviceName = (connector: string) => serviceNames[connector] ?? connector;
 
 /** serviceOf is the connector an op belongs to: its first segment. */
