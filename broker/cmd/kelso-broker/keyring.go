@@ -26,8 +26,16 @@ const (
 	runPatience     = 2 * time.Minute
 )
 
-const kmsKeyUsage = "the ARN of a symmetric AWS KMS key (arn:aws:kms:REGION:ACCOUNT:key/ID) that seals the keyring file; " +
-	"the credentials are this machine's own role"
+const kmsKeyUsage = "the ARN of a symmetric AWS KMS key (arn:aws:kms:REGION:ACCOUNT:key/ID) that seals the keyring file. " +
+	"It protects copies of the disk and backups, not a machine that somebody else controls"
+
+// sealProtects and noCopy are said wherever somebody seals: nobody may take it for more, or learn the price when the key is gone.
+const (
+	sealProtects = "What it protects: copies of this folder, on a lost disk, in a snapshot or a backup.\n" +
+		"What it doesn't: this machine while it runs. Whoever controls it has the credentials, sealed or not."
+	noCopy = "Recovery copy: THERE IS NONE, and a broker can't make one. If the KMS key is lost, every account on it has to be\n" +
+		"connected again. Before you give up the KMS key, run keys unseal, or keys seal with another key."
+)
 
 func sealer(patience time.Duration, log *slog.Logger) localfile.FindSealer {
 	return func(backend, keyID string) (localfile.Sealer, error) {
@@ -55,7 +63,7 @@ func openKeyring(ctx context.Context, dir string, opts options) (*localfile.Keyr
 
 // sealedFromTheStart makes the keyring that a join with --kms-key asks for, before the join token is used: what is wrong with
 // the key shows then. A join that is repeated finds its own keyring.
-func sealedFromTheStart(ctx context.Context, dir, kmsKey string) error {
+func sealedFromTheStart(ctx context.Context, dir, kmsKey string, stdout io.Writer) error {
 	path := filepath.Join(dir, keyringFile)
 	by, err := sealer(0, nil)(awskms.Backend, kmsKey)
 	if err != nil {
@@ -65,7 +73,11 @@ func sealedFromTheStart(ctx context.Context, dir, kmsKey string) error {
 		if exists(filepath.Join(dir, storeFile)) || exists(filepath.Join(dir, registerFile)) {
 			return errors.New("this folder has stored credentials but no keyring: bring the keyring back from the same backup")
 		}
-		return localfile.CreateFrom(ctx, path, nil, keyringRole, by)
+		if err := localfile.CreateFrom(ctx, path, nil, keyringRole, by); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(stdout, "The keyring is sealed by %s.\n%s\n%s\n\n", kmsKey, sealProtects, noCopy)
+		return err
 	}
 	if _, key, err := localfile.Inspect(path); err != nil {
 		return err
@@ -126,15 +138,17 @@ func sealKeyring(ctx context.Context, dir, kmsKey string, opts options, stdout i
 	if err != nil {
 		return err
 	}
-	if err := kr.Seal(ctx, keyringRole, by); err != nil {
+	if _, err := fmt.Fprintf(stdout, "%s\n\n", noCopy); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stdout, "The keyring is sealed by %s: from now on this folder works only while that key answers.\n", kmsKey)
+	if err := kr.Seal(ctx, keyringRole, by); err != nil {
+		return fmt.Errorf("nothing was sealed, and the keyring is as it was: %w", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "The keyring is sealed by %s: from now on this folder works only while that key answers.\n%s\n", kmsKey, sealProtects)
 	if !sealed {
 		_, _ = fmt.Fprintln(stdout, "Older copies of the plain file, in backups or freed disk blocks, still open the credentials stored until now:\n"+
 			"delete them. If somebody else may have one, end those credentials at their services and connect the accounts again.")
 	}
-	_, err = fmt.Fprintln(stdout, "There is no copy of these keys elsewhere. If the KMS key is lost, every account has to be connected again.\n"+
-		"The broker's identity isn't sealed: after a disk or a backup is lost, still revoke the broker.")
+	_, err = fmt.Fprintln(stdout, "The broker's identity isn't sealed: after a disk or a backup is lost, still revoke the broker.")
 	return err
 }

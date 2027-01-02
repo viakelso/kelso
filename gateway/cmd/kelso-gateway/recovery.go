@@ -422,6 +422,14 @@ func exportKeyring(ctx context.Context, st state, f *os.File, out string, stdout
 		return err
 	}
 	fmt.Fprintf(stdout, "wrote the keyring sealed to the recovery key to %s; keep it apart from the database backup\n", out)
+	// The export is good without the record, which only keys seal reads.
+	keys, err := currentKeys(ctx, kr)
+	if err == nil {
+		err = st.saveRecoveryCopy(recoveryCopy{At: time.Now().UTC(), RecoveryKey: recoveryFingerprint(pub), Keys: keys})
+	}
+	if err != nil {
+		fmt.Fprintf(stdout, "this gateway could not note that it was made (%v), so keys seal will say that there is none\n", err)
+	}
 	return nil
 }
 
@@ -476,6 +484,9 @@ func restoreKeyring(ctx context.Context, st state, b []byte, key, kmsKey string,
 	if _, err := st.keyring(ctx, false, ""); err != nil {
 		_ = os.Remove(st.path("keyring.json"))
 		return fmt.Errorf("the restored keyring doesn't open: %w", err)
+	}
+	if by != nil {
+		fmt.Fprintf(stdout, "the keyring is sealed by %s.\n%s\n", kmsKey, sealProtects)
 	}
 	// The restored gateway keeps the recovery key that opened its export: its public half, from the private one.
 	if err := writeRecoveryPub(st, sk.PublicKey().Bytes(), false); err != nil && !errors.Is(err, errRecoverySet) {

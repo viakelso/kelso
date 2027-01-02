@@ -22,6 +22,7 @@ import (
 //	identity-chain.json the identity rotation statements
 //	tls-keys.json       the TLS keys `tls bind` recorded
 //	gateway.json        the workspace and origin `init` bootstrapped
+//	keyring-exported.json when the last keyring export was made, and of which keys
 //	root-rewrapped.json when keys rotate-root last saw every stored key under the current root version
 //	audit-pins/         the audit log's pins (audit.FilePins)
 type state struct {

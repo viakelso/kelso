@@ -15,6 +15,10 @@ import (
 	"time"
 )
 
+// CredentialVariables are Amazon's usual variables for an access key: its id, its secret, and the token of a temporary one.
+// They come before the machine's role, as in Amazon's own tools.
+var CredentialVariables = [3]string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
+
 // Variables with which Amazon's container services and tools say where the machine's credentials are.
 const (
 	MetadataEndpoint    = "AWS_EC2_METADATA_SERVICE_ENDPOINT"
@@ -27,7 +31,7 @@ const (
 	maxCredentials      = 64 << 10
 )
 
-// Credentials are temporary ones of the machine's role.
+// Credentials sign a request. Those of a machine's role are temporary and have a Token.
 type Credentials struct {
 	ID     string `json:"AccessKeyId"`
 	Secret string `json:"SecretAccessKey"`
@@ -36,15 +40,23 @@ type Credentials struct {
 
 // source gets the machine's credentials. Nothing is kept: a program needs them once at its start.
 type source struct {
+	given     bool // by CredentialVariables; before the others
 	hc        *http.Client
 	base      string // of the instance metadata service
 	container string // the address a container service named; before base
 }
 
-// machine finds out where the credentials are. They travel over plain HTTP, so only over addresses of the machine itself.
+// machine finds out where the credentials are. A role's travel over plain HTTP, so only over addresses of the machine itself.
 func machine() (source, error) {
 	s := source{base: "http://169.254.169.254", hc: &http.Client{Timeout: metadataTimeout, CheckRedirect: noRedirect,
 		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}}
+	if id, secret := os.Getenv(CredentialVariables[0]), os.Getenv(CredentialVariables[1]); id != "" || secret != "" {
+		if id == "" || secret == "" {
+			return source{}, errors.New("awskms: " + CredentialVariables[0] + " and " + CredentialVariables[1] + " go together: set both or none")
+		}
+		s.given = true
+		return s, nil
+	}
 	if v := os.Getenv(MetadataEndpoint); v != "" {
 		if !local(v, "169.254.169.254", "fd00:ec2::254") {
 			return source{}, errors.New("awskms: " + MetadataEndpoint + " must be an address of this machine")
@@ -84,6 +96,10 @@ func local(v string, amazon ...string) bool {
 }
 
 func (s source) get(ctx context.Context) (Credentials, error) {
+	if s.given {
+		v := CredentialVariables
+		return Credentials{ID: os.Getenv(v[0]), Secret: os.Getenv(v[1]), Token: os.Getenv(v[2])}, nil
+	}
 	if s.container != "" {
 		return s.fromContainer(ctx)
 	}

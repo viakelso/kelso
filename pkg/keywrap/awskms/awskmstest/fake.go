@@ -64,6 +64,9 @@ func Start(t testing.TB) *Fake {
 	}
 	s := httptest.NewServer(f)
 	t.Cleanup(s.Close)
+	for _, n := range awskms.CredentialVariables { // those of whoever runs the tests
+		t.Setenv(n, "")
+	}
 	t.Setenv(awskms.Endpoint, s.URL)
 	t.Setenv(awskms.MetadataEndpoint, s.URL)
 	return f
@@ -207,7 +210,7 @@ func aad(c map[string]string) []byte {
 }
 
 // signed checks the request's signature by making it again. That the signature is what Amazon expects, a test of awskms
-// checks with values from Amazon's SDK.
+// checks with the values that Amazon publishes.
 func (f *Fake) signed(r *http.Request, body []byte) bool {
 	at, err := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date"))
 	if err != nil || time.Since(at).Abs() > 5*time.Minute {
@@ -219,6 +222,6 @@ func (f *Fake) signed(r *http.Request, body []byte) bool {
 	}
 	again.Header.Set("Content-Type", r.Header.Get("Content-Type"))
 	again.Header.Set("X-Amz-Target", r.Header.Get("X-Amz-Target"))
-	awskms.Sign(again, body, f.creds, "eu-central-1", at)
+	awskms.Sign(again, body, f.creds, "eu-central-1", "kms", at)
 	return r.Header.Get("X-Amz-Security-Token") == f.creds.Token && r.Header.Get("Authorization") == again.Header.Get("Authorization")
 }

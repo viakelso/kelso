@@ -2,8 +2,8 @@
 // this takes, Encrypt and Decrypt, itself: the broker uses it, and Amazon's SDK would add seven modules to what the broker
 // depends on (ADR-0069).
 //
-// The credentials are the machine's: the role of an EC2 instance or of a container (credentials.go). There is no setting
-// for an access key, which would be a second secret beside the one it protects.
+// The credentials are the machine's: the role of an EC2 instance or of a container, or what Amazon's usual variables give
+// (credentials.go).
 package awskms
 
 import (
@@ -16,11 +16,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -54,7 +56,7 @@ func (e *Error) Error() string {
 	s := fmt.Sprintf("awskms: KMS answered %s (HTTP %d)", e.Type, e.Status)
 	switch e.Type {
 	case "AccessDeniedException":
-		s += ": this machine's role may not use the key for this; it needs kms:Encrypt and kms:Decrypt on it"
+		s += ": this machine's role or access key may not use the KMS key for this; it needs kms:Encrypt and kms:Decrypt on it"
 	case "DisabledException", "KMSInvalidStateException":
 		s += ": the key is disabled or about to be deleted"
 	case "NotFoundException":
@@ -212,7 +214,7 @@ func (c *Client) attempt(ctx context.Context, op string, body []byte) (answer, e
 	}
 	req.Header.Set("Content-Type", "application/x-amz-json-1.1")
 	req.Header.Set("X-Amz-Target", "TrentService."+op)
-	Sign(req, body, cr, c.region, time.Now())
+	Sign(req, body, cr, c.region, "kms", time.Now())
 	res, err := c.hc.Do(req)
 	if err != nil {
 		return answer{}, fmt.Errorf("awskms: KMS can't be reached: %w", err)
@@ -251,34 +253,32 @@ func errorType(b []byte) string {
 	return name
 }
 
-// Sign adds the headers of AWS Signature Version 4 for KMS: all headers that the request has are signed.
-func Sign(r *http.Request, body []byte, cr Credentials, region string, now time.Time) {
+// Sign adds the headers of AWS Signature Version 4 to a request for the path "/" without a query, as all of KMS's are. Every
+// header that the request has is signed.
+func Sign(r *http.Request, body []byte, cr Credentials, region, service string, now time.Time) {
 	stamp := now.UTC().Format("20060102T150405Z")
 	day := stamp[:8]
+	r.Header.Del("Authorization")
 	r.Header.Set("X-Amz-Date", stamp)
 	if cr.Token != "" {
 		r.Header.Set("X-Amz-Security-Token", cr.Token)
 	}
-	names := []string{"content-type", "host", "x-amz-date"} // in the order of the alphabet
-	if cr.Token != "" {
-		names = append(names, "x-amz-security-token")
+	values := map[string]string{"host": r.URL.Host}
+	for n := range r.Header {
+		values[strings.ToLower(n)] = strings.TrimSpace(r.Header.Get(n))
 	}
-	names = append(names, "x-amz-target")
+	names := slices.Sorted(maps.Keys(values))
 	var canonical strings.Builder
 	canonical.WriteString(r.Method + "\n/\n\n")
 	for _, n := range names {
-		v := r.Header.Get(n)
-		if n == "host" {
-			v = r.URL.Host
-		}
-		canonical.WriteString(n + ":" + strings.TrimSpace(v) + "\n")
+		canonical.WriteString(n + ":" + values[n] + "\n")
 	}
 	signed := strings.Join(names, ";")
 	canonical.WriteString("\n" + signed + "\n" + hexSum(body))
-	scope := day + "/" + region + "/kms/aws4_request"
+	scope := day + "/" + region + "/" + service + "/aws4_request"
 	text := "AWS4-HMAC-SHA256\n" + stamp + "\n" + scope + "\n" + hexSum([]byte(canonical.String()))
 	key := []byte("AWS4" + cr.Secret)
-	for _, part := range []string{day, region, "kms", "aws4_request", text} {
+	for _, part := range []string{day, region, service, "aws4_request", text} {
 		m := hmac.New(sha256.New, key)
 		m.Write([]byte(part))
 		key = m.Sum(nil)

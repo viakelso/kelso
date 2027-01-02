@@ -18,9 +18,51 @@ import (
 
 var _ localfile.Sealer = (*awskms.Client)(nil)
 
-// The signatures come from Amazon's SDK (aws-sdk-go-v2, aws/signer/v4) for the same requests: with a wrong one KMS refuses
-// every request, which no fake of ours would notice.
-func TestSignatureIsAmazons(t *testing.T) {
+// Amazon's published examples for Signature Version 4 (the aws-signing-test-suite of github.com/awslabs/aws-c-auth): with a
+// wrong signature KMS refuses every request, which no fake of ours would notice.
+func TestSignatureVectors(t *testing.T) {
+	const token = "AQoDYXdzEPT//////////wEXAMPLEtc764bNrC9SAPBSM22wDOk4x4HIZ8j4FZTwdQWLWsKWHGBuFqwAeMicRXmxfpSPfIeoIYRqTflfKD8YUuwthAx7mSEI/" +
+		"qkPpKPi/kMcGdQrmGdeehM4IC1NtBmUpp2wUE8phUZampKsburEDy0KPkyQDYwT7WZ0wq5VSXDvp75YU9HFvlRd8Tx6q6fE8YQcHNVXAkiY9q6d+xo0rKwT38xVqr7ZD0u0i" +
+		"PPkUL64lIZbqBAz+scqKmlzm8FDrypNC9Yjc8fPOLn9FX9KSYvKTr4rvx3iSIlTJabIQwj2ICCR/oLxBA=="
+	for _, c := range []struct {
+		name, method, body, token string
+		headers                   map[string]string
+		signed, signature         string
+	}{
+		{name: "get-vanilla", method: "GET", signed: "host;x-amz-date",
+			signature: "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"},
+		{name: "post-vanilla", method: "POST", signed: "host;x-amz-date",
+			signature: "5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b"},
+		{name: "post-header-key-sort", method: "POST", headers: map[string]string{"My-Header1": "value1"}, signed: "host;my-header1;x-amz-date",
+			signature: "c5410059b04c1ee005303aed430f6e6645f61f4dc9e1461ec8f8916fdf18852c"},
+		{name: "post-header-value-case", method: "POST", headers: map[string]string{"My-Header1": "VALUE1"}, signed: "host;my-header1;x-amz-date",
+			signature: "cdbc9802e29d2942e5e10b5bccfdd67c5f22c7c4e8ae67b53629efa58b974b7d"},
+		{name: "post-sts-header-before", method: "POST", token: token, signed: "host;x-amz-date;x-amz-security-token",
+			signature: "85d96828115b5dc0cfc3bd16ad9e210dd772bbebba041836c64533a82be05ead"},
+		{name: "post-x-www-form-urlencoded", method: "POST", body: "Param1=value1", headers: map[string]string{
+			"Content-Type": "application/x-www-form-urlencoded", "Content-Length": "13",
+			"X-Amz-Content-Sha256": "9095672bbd1f56dfc5b65f3e153adc8731a4a654192329106275f4c7b24d0b6e"},
+			signed:    "content-length;content-type;host;x-amz-content-sha256;x-amz-date",
+			signature: "d3875051da38690788ef43de4db0d8f280229d82040bfac253562e56c3f20e0b"},
+	} {
+		r, err := http.NewRequest(c.method, "https://example.amazonaws.com/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, v := range c.headers {
+			r.Header.Set(n, v)
+		}
+		awskms.Sign(r, []byte(c.body), awskms.Credentials{ID: "AKIDEXAMPLE", Secret: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", Token: c.token},
+			"us-east-1", "service", time.Date(2015, 8, 30, 12, 36, 0, 0, time.UTC))
+		want := "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=" + c.signed + ", Signature=" + c.signature
+		if got := r.Header.Get("Authorization"); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, want)
+		}
+	}
+}
+
+// The same for the two requests kelso sends, with values that Amazon's SDK (aws-sdk-go-v2, aws/signer/v4) made.
+func TestSignatureOfKMSRequests(t *testing.T) {
 	for _, c := range []struct{ host, token, want string }{
 		{"kms.eu-central-1.amazonaws.com", "session/token+example==", "SignedHeaders=content-type;host;x-amz-date;x-amz-security-token;x-amz-target, " +
 			"Signature=264c9467ba1c8b3fc10fe4c162c91d1d7aaeeeb6e96301b3c65ad32854ebaec9"},
@@ -34,7 +76,7 @@ func TestSignatureIsAmazons(t *testing.T) {
 		r.Header.Set("Content-Type", "application/x-amz-json-1.1")
 		r.Header.Set("X-Amz-Target", "TrentService.Decrypt")
 		awskms.Sign(r, []byte(`{"KeyId":"k"}`), awskms.Credentials{ID: "AKIDEXAMPLE", Secret: "example-not-a-key", Token: c.token},
-			"eu-central-1", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+			"eu-central-1", "kms", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 		want := "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260102/eu-central-1/kms/aws4_request, " + c.want
 		if got := r.Header.Get("Authorization"); got != want {
 			t.Errorf("%s:\n got %s\nwant %s", c.host, got, want)
@@ -151,6 +193,28 @@ func TestContainerCredentials(t *testing.T) {
 	}
 	if _, err := c.Encrypt(context.Background(), []byte("x"), nil); err != nil {
 		t.Fatalf("after the token changed: %v", err)
+	}
+}
+
+// Amazon's usual variables come before the role, with the token of a temporary key. One without the other is refused: going
+// on with the role would use another identity than the one somebody meant to give.
+func TestAccessKeyVariables(t *testing.T) {
+	f := awskmstest.Start(t)
+	f.NoRole() // or the instance's would do
+	s := f.Secrets()
+	v := awskms.CredentialVariables
+	t.Setenv(v[0], "AKIDEXAMPLE")
+	if _, err := awskms.New(awskmstest.GatewayKey, awskms.Options{}); err == nil || !strings.Contains(err.Error(), v[1]) {
+		t.Fatalf("an id without a secret: %v", err)
+	}
+	t.Setenv(v[1], s[0])
+	t.Setenv(v[2], s[1])
+	if _, err := client(t, awskmstest.GatewayKey, awskms.Options{}).Encrypt(context.Background(), []byte("x"), nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(v[0], "")
+	if _, err := awskms.New(awskmstest.GatewayKey, awskms.Options{}); err == nil || strings.Contains(err.Error(), s[0]) {
+		t.Fatalf("a secret without an id: %v", err)
 	}
 }
 

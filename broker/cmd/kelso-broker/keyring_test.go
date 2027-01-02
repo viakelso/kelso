@@ -55,7 +55,11 @@ func TestBrokerKeysSeal(t *testing.T) {
 	if _, errs, code := h.cmd("", "keys", "seal", "--kms-key", awskmstest.EncryptOnlyKey); code == 0 || !strings.Contains(errs, "AccessDeniedException") || sealedIn(t, h.dir) {
 		t.Fatalf("a key that this machine may not open with: %d %s", code, errs)
 	}
-	h.ok("", "keys", "seal", "--kms-key", awskmstest.BrokerKey)
+	out := h.ok("", "keys", "seal", "--kms-key", awskmstest.BrokerKey)
+	none, sealed := strings.Index(out, "THERE IS NONE"), strings.Index(out, "is sealed by")
+	if none < 0 || sealed < none || !strings.Contains(out, "Whoever controls it has the credentials") {
+		t.Fatalf("keys seal doesn't say that there is no copy, then what it protects:\n%s", out)
+	}
 	if !sealedIn(t, h.dir) {
 		t.Fatal("keys seal left a plain file")
 	}

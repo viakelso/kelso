@@ -22,8 +22,12 @@ const (
 	servePatience   = 2 * time.Minute
 )
 
-const kmsKeyUsage = "the ARN of a symmetric AWS KMS key (arn:aws:kms:REGION:ACCOUNT:key/ID) that seals the keyring file; " +
-	"the credentials are this machine's own role"
+const kmsKeyUsage = "the ARN of a symmetric AWS KMS key (arn:aws:kms:REGION:ACCOUNT:key/ID) that seals the keyring file. " +
+	"It protects copies of the disk and backups, not a machine that somebody else controls"
+
+// sealProtects is said wherever somebody seals: nobody may take it for more.
+const sealProtects = "What it protects: copies of the state directory, on a lost disk, in a snapshot or a backup.\n" +
+	"What it doesn't: this machine while it runs. Whoever controls it has the keys, sealed or not."
 
 // sealer finds the key that a sealed keyring names (localfile.FindSealer).
 func (s state) sealer(backend, keyID string) (localfile.Sealer, error) {
@@ -84,16 +88,19 @@ func cmdKeysSeal(ctx context.Context, sub string, args []string, stdout, stderr 
 			"Whoever can copy the state directory now has its keys.\n", was)
 		return nil
 	}
-	if err := kr.Seal(ctx, keyringRole, by); err != nil {
+	if err := sayRecoveryCopy(ctx, st, kr, stdout); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "the keyring is sealed by %s: from now on the gateway and its host commands start only while that key answers.\n", kmsKey)
+	fmt.Fprintln(stdout)
+	if err := kr.Seal(ctx, keyringRole, by); err != nil {
+		return fmt.Errorf("nothing was sealed, and the keyring is as it was: %w", err)
+	}
+	fmt.Fprintf(stdout, "the keyring is sealed by %s: from now on the gateway and its host commands start only while that key answers.\n%s\n", kmsKey, sealProtects)
 	if !sealed {
 		fmt.Fprintln(stdout, "Older copies of the plain file, in backups or freed disk blocks, still hold the same keys. So that they don't open\n"+
 			"later copies of the database: stop the gateway, run keys rotate-root and identity rotate --yes, and start it again.\n"+
 			"With a database copy from before they open what was in it, and the workspaces' keys: delete such backups, or rotate\n"+
 			"those keys too (docs/security/host-compromise.md) if somebody else may have both.")
 	}
-	fmt.Fprintln(stdout, "Keep a keyring export (keys export --to-recovery-key): it opens without the KMS key, and is the only way back if that is lost.")
 	return nil
 }

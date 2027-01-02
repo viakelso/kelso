@@ -81,6 +81,13 @@ Copyright The Moby Authors. Licensed under the Apache License 2.0, whose full te
 Copyright (C) 2020 Nurdism, 2020-2024 m1k1o & Demodesk GmbH, 2024- m1k1o. Licensed under the Apache License 2.0, whose
 full text is in [LICENSE](LICENSE).
 
+## AWS Signature Version 4 test vectors
+
+- Source: the `aws-signing-test-suite` of <https://github.com/awslabs/aws-c-auth>
+- Used in: `pkg/keywrap/awskms/awskms_test.go`, the requests and signatures of six of its cases (tests only)
+
+Copyright Amazon.com, Inc. or its affiliates. Licensed under the Apache License 2.0, whose full text is in [LICENSE](LICENSE).
+
 ## RFC 9180 test vectors
 
 - Source: [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180) and the test vectors of its draft
