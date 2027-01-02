@@ -311,6 +311,9 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), which has the stores 
 - **An older `pool.db` also brings back each managing app's creation cap.** Look at `kelso-broker pool status`, and close again what
   was closed since the backup: `pool managing-app allow APP --allow-changes=false`
   ([37](37-managed-workspaces.md#the-creation-cap-of-an-app)).
+- **An older store brings back the creation cap that the host had set for it alone,** also a wide one that was closed since, whatever the
+  app's is now. `pool managing-app allow APP` with the flag that holds already (`--allow-changes` or `--allow-changes=false`) names the
+  stores that have their own. Look at each with `settings show` in its folder, and apply the right one, or `settings apply --follow-app`.
 - **Never run a copy of the whole pool.** It has the same identity. The gateway then admits only the one that connected
   last, ends the tunnels of the other within minutes, and counts nothing that the other says it destroyed. But the copy has the credentials too and can use them at the services. Revoke
   the pool then (`kelso-gateway admin broker-pools revoke`), and have the accounts connected again.

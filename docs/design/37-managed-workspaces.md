@@ -1429,7 +1429,8 @@ So the limit belongs to the account, not to the credential:
 7. **Save the limits file together with the stores.** A store restored from a backup has the limits of that time: what
    was narrowed since is wide again. The same holds for the limits file, and nothing notices it: host limits set since
    the backup are lost and must be set again. An app's [creation cap](#the-creation-cap-of-an-app) is in the register and comes
-   back with that: look at `pool status` after a restore.
+   back with that: look at `pool status` after a restore. A store's own cap is in the store and comes back with that one: run
+   `settings show` in the folder of each store that was given one, and apply it again or `--follow-app`.
 8. **A personal connection's binding to its owner isn't part of the limit** or its lock, or whoever signs in once to a
    shared mailbox would keep everybody else out of it. People the host chose for the account are. If they leave out
    the person who signs in, that is refused with `ceiling_locked`, not as an account that somebody else has connected.
@@ -1784,21 +1785,31 @@ flag new accounts are read only, and the command says so and names the flag.
 | What else applies | what the person granted at the service, the app's [ceiling](#the-ceiling-and-the-stop) at the gateway, the workspace's policy and the [account's limit](#the-account-keeps-its-limit) |
 
 - **One setting holds for all stores of the app,** present and new ones. It is in the pool's register, and each store reads it there
-  whenever it needs it. So a store that was closed, or comes from a backup, can't have an older one. Each store only writes into its
-  change log that it changed.
+  whenever it needs it. So a store that was closed, or comes from a backup, can't have an older one of the app's. Each store only writes
+  into its change log that it changed.
 - **Only a flag changes it.** `allow` again without one leaves it as it is, `refuse` too. `--allow-changes=false` makes new accounts read
   only again. `pool status` shows each app with its cap.
-- **A store whose cap the host set for it alone** (`settings apply` in its folder) **keeps that one, wider or narrower, until it is
-  given the app's again.** The command names these stores. What the gateway narrows in a store's settings counts beside the app's cap,
-  so it can't keep open what the host closes.
+- **The host can give one store a cap of its own,** wider or narrower, which then counts whatever the app's becomes. `settings apply` in the
+  store's folder does that when it changes the cap. It takes the settings as a whole, so a cap that is the same as before may only have
+  been passed on: then it stays as it was whose cap counts, and `settings apply --own-cap` keeps the present one for this store.
+  `settings apply --follow-app` goes back to the app's. Each of them says which one counts now. The store keeps its own cap in its own
+  file, so an [older store brings back an older one](#after-a-restore).
+- **What the gateway narrows in a store's settings counts beside the app's cap,** so it can't keep open what the host closes. It can hold
+  more back than was meant: narrowed while the app was read only, the store stays read only. `--follow-app` ends that too.
+- **The command names the stores that don't go by the app's cap alone,** with what to do: those with their own, and those where the
+  gateway's narrowing allows less. `pool status` shows a `problem` for an app whose cap can't be read. New accounts are read only there
+  until the host sets it again, and refusing the app works all the same.
 - **Accounts connected before keep their ceiling,** in both directions, and the command says so. Nobody who connected an account to be read
   finds it writable because of a setting made later. Opening the cap doesn't help such an account when it is disconnected and connected
   again either: its [limit](#the-account-keeps-its-limit) stays. The host opens one with `ceiling apply --connection … --allow-changes` in
-  the store's folder.
-- **Closing it counts at once for new accounts,** also for a sign-in that is under way: it ends with a connection within the present cap.
+  the store's folder, while it is connected. A connection whose credential expired or was refused is still connected, and keeps its
+  ceiling when the person signs in again. One whose credential was destroyed is not: what is connected there next is within the present
+  cap, unless the host named the account itself (`connection set --account`).
+- **Closing it counts at once for new accounts,** also for a connection that waits for its sign-in and for a sign-in that is under way: it
+  goes through and ends with a connection within the present cap.
   An account that is connected goes on as it is until it is disconnected, or until the host narrows it.
 - **The product sees it.** What a product can ask for isn't refused but cut, and the connection says `limited: true`, when it is connected and
-  in the list. Before anybody connects, the list of connectors doesn't say it yet.
+  in the list. A size of files that the connector wouldn't exceed anyway is no such cut. Before anybody connects, the list of connectors doesn't say it yet.
 - A pool from before this setting has none, so its apps are read only, as they were. A store whose cap was changed there keeps it.
 
 ### After a restore
