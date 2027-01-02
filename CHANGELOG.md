@@ -75,11 +75,18 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   immediately; broker retries run concurrently after local deadlines, and an explicit same-browser retry can replace
   an unaccepted return code without extending its deadline. Unchanged polls do not rewrite stored data.
 
+- A person can also answer, in approvals, a confirmation that an MCP server of protocol 2025-06-18 or 2025-11-25 asks in
+  the middle of a tool call. The call stays open at the service meanwhile and is never sent again; if the service stops
+  waiting, or the broker restarts, the approval closes and the call's outcome is unknown. At most 16 such calls wait per
+  connection and 256 per broker store. A yes or no, an optional choice and one with a default can be answered too. A
+  request for anything else gets a protocol error, and the tool goes on. Between broker and gateway, `McpCall.can_ask`,
+  `Health.service_question_end` and `ServiceQuestionDrop` are new.
+
 - A person's response to a stateless MCP service confirmation can be given in approvals. The page shows the service's
   exact ordered choices as plain text; lasting choices also require connection-settings permission. Interrupted calls
   and requester-only results are sealed and retained for 24 hours by default, configurable with
   `--service-question-retention`. Late or duplicate answers send nothing again; uncertain outcomes remain unknown.
-  Live-session questions and data-entry or URL forms remain unsupported. Google manifest 1.27.0 declares its documented
+  Data-entry or URL forms remain unsupported. Google manifest 1.27.0 declares its documented
   confirmation lifetimes and choice coverage. Upgrading requires stopping every gateway sharing the database before
   migrations, then starting only the new version.
 

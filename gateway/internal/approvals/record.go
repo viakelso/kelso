@@ -17,15 +17,16 @@ import (
 // recordContext is the approvals.context column: what the approver sees about the request's situation and what
 // eligibility needs about the connection. No values of the request.
 type recordContext struct {
-	ActingUser      *core.ActingUser `json:"acting_user,omitempty"`
-	ServiceChild    core.ApprovalID  `json:"service_child,omitempty"`
-	ServiceQuestion bool             `json:"service_question,omitempty"`
-	Taint           core.Taint       `json:"taint"`
-	ConfMax         string           `json:"conf_max,omitempty"`
-	Floor           bool             `json:"floor,omitempty"`
-	ConnectionLabel string           `json:"connection_label,omitempty"`
-	ConnectionOwner core.UserID      `json:"connection_owner,omitempty"`
-	Wire            string           `json:"wire,omitempty"`
+	ActingUser       *core.ActingUser `json:"acting_user,omitempty"`
+	ServiceChild     core.ApprovalID  `json:"service_child,omitempty"`
+	ServiceQuestion  bool             `json:"service_question,omitempty"`
+	ServiceBrokerRun int64            `json:"service_broker_run,omitempty"`
+	Taint            core.Taint       `json:"taint"`
+	ConfMax          string           `json:"conf_max,omitempty"`
+	Floor            bool             `json:"floor,omitempty"`
+	ConnectionLabel  string           `json:"connection_label,omitempty"`
+	ConnectionOwner  core.UserID      `json:"connection_owner,omitempty"`
+	Wire             string           `json:"wire,omitempty"`
 	// WebSession is the web session of a requester without a token family (a user in the web UI): the re-decision
 	// at claim checks it is still live, as CheckLineage does for a family.
 	WebSession string `json:"web_session,omitempty"`

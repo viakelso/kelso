@@ -55,7 +55,7 @@ type storedMCPResult struct {
 }
 
 // SetServiceQuestions enables the broker's answering capability only after a gateway confirms that the complete
-// person-answering path is available. Legacy initialization never advertises elicitation.
+// person-answering path is available. Live questions additionally require the original bounded response stream.
 func (e *Executor) SetServiceQuestions(version uint32, retention time.Duration) {
 	if retention <= 0 {
 		retention = defaultQuestionRetention
@@ -124,6 +124,10 @@ func (e *Executor) prepareQuestion(ctx context.Context, c *brokerv1.McpCall, ck 
 		decoded, _ := hex.DecodeString(reply.AnswerDigest)
 		copy(answer[:], decoded)
 	}
+	if record.Stage == store.MCPPending && b.Protocol != mcpclient.StatelessVersion && b.Run != e.c.State.Run() || record.Stage == store.MCPEnded && record.Answer == ([32]byte{}) {
+		good = true
+		return q, &storedMCPResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionClosed, Detail: "service_question_no_response"}, nil
+	}
 	if record.Stage != store.MCPPending {
 		if answer != record.Answer {
 			return nil, nil, questionRefusal(grant.RefusalRequestMismatch)
@@ -150,6 +154,10 @@ func (e *Executor) prepareQuestion(ctx context.Context, c *brokerv1.McpCall, ck 
 		return nil, nil, questionRefusal(grant.RefusalServiceQuestionClosed)
 	}
 	if !e.c.Now().Before(time.UnixMilli(record.Deadline)) {
+		if b.Protocol != mcpclient.StatelessVersion {
+			good = true
+			return q, &storedMCPResult{Status: brokerv1.ExecResult_UNKNOWN_OUTCOME, Refusal: grant.RefusalServiceQuestionClosed, Detail: "service_question_no_response"}, nil
+		}
 		return nil, nil, questionRefusal(grant.RefusalServiceQuestionExpired)
 	}
 	material := record.Material()
@@ -170,6 +178,17 @@ func (e *Executor) prepareQuestion(ctx context.Context, c *brokerv1.McpCall, ck 
 	if err := e.c.State.Store().ClaimMCPContinuation(ctx, q.record, answer); err != nil {
 		if errors.Is(err, store.ErrMCPExpired) {
 			return nil, nil, questionRefusal(grant.RefusalServiceQuestionExpired)
+		}
+		if errors.Is(err, store.ErrMCPClaimed) {
+			later, readErr := e.c.State.Store().MCPContinuation(ctx, ck.g.Con, reply.Continuation)
+			if readErr == nil {
+				stage := later.Stage
+				later.Clear()
+				// These stages never return to pending: rereading can retrieve an outcome but cannot dispatch.
+				if stage != store.MCPPending {
+					return e.prepareQuestion(ctx, c, ck, srv)
+				}
+			}
 		}
 		return nil, nil, questionRefusal(grant.RefusalServiceQuestionClosed)
 	}
@@ -204,7 +223,7 @@ func questionView(round *mcpclient.ConfirmationRound, id string, deadline time.T
 
 // holdQuestion seals opaque state before exporting the service's words. It refuses a question containing a held
 // credential, rather than redacting words that a person would then sign without seeing their original meaning.
-func (e *Executor) holdQuestion(ctx context.Context, round *mcpclient.ConfirmationRound, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot string, definition []byte, clean func([]byte) bool, number uint32, lineage [32]byte, generation uint64, started time.Time) ([]byte, error) {
+func (e *Executor) holdQuestion(ctx context.Context, round *mcpclient.ConfirmationRound, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot string, definition []byte, clean func([]byte) bool, number uint32, lineage [32]byte, generation uint64, started time.Time, protocol string) ([]byte, error) {
 	defer round.ClearState()
 	if number > 8 {
 		return nil, &OutboundError{Code: grant.RefusalServiceQuestionLimit, Detail: "mcp_question_max_rounds"}
@@ -219,6 +238,7 @@ func (e *Executor) holdQuestion(ctx context.Context, round *mcpclient.Confirmati
 	// The temporary id has the same encoded length as the store's eventual random id, so the public bound can be
 	// checked without leaving an orphan round when service text is too large or contains a credential.
 	view := questionView(round, "00000000000000000000000000000000", deadline, local, srv)
+	view.Live = protocol != mcpclient.StatelessVersion
 	exported, err := view.Encode()
 	if err != nil {
 		return nil, &OutboundError{Code: grant.RefusalServiceQuestionLimit, Detail: "mcp_question_max_bytes"}
@@ -236,7 +256,10 @@ func (e *Executor) holdQuestion(ctx context.Context, round *mcpclient.Confirmati
 	if lineage == ([32]byte{}) {
 		return nil, questionRefusal(grant.RefusalCredentialMissing)
 	}
-	b := store.MCPBinding{Account: sha256.Sum256([]byte(ck.rec.Account)), Round: number, Connection: ck.g.Con, Slot: slot, Server: c.GetServer(), Endpoint: srv.URL, Protocol: mcpclient.StatelessVersion, Tool: c.GetTool(), Requester: ck.g.Chain.Leaf, Consumer: ck.g.Act.Consumer, Use: ck.g.Act.Use, Operation: ck.g.Act.Op, Chain: hashOrZero(ck.g.Chain.H), Descriptor: hashOrZero(ck.g.Act.DH), Definition: hashOrZero(definition), Arguments: hashOrZero(ck.g.Act.AH), Question: hashOrZero(round.Digest), Lineage: lineage, Generation: generation}
+	b := store.MCPBinding{Account: sha256.Sum256([]byte(ck.rec.Account)), Round: number, Connection: ck.g.Con, Slot: slot, Server: c.GetServer(), Endpoint: srv.URL, Protocol: protocol, Tool: c.GetTool(), Requester: ck.g.Chain.Leaf, Consumer: ck.g.Act.Consumer, Use: ck.g.Act.Use, Operation: ck.g.Act.Op, Chain: hashOrZero(ck.g.Chain.H), Descriptor: hashOrZero(ck.g.Act.DH), Definition: hashOrZero(definition), Arguments: hashOrZero(ck.g.Act.AH), Question: hashOrZero(round.Digest), Lineage: lineage, Generation: generation}
+	if protocol != mcpclient.StatelessVersion {
+		b.Run = e.c.State.Run()
+	}
 	id, err := e.c.State.Store().PutMCPContinuation(ctx, b, sealed, deadline, mcpContinuationMaxBytes, mcpContinuationsPerConnection, e.questionKeep())
 	if err != nil {
 		detail := "mcp_continuation_max_bytes"
@@ -288,7 +311,7 @@ func (e *Executor) callWithQuestion(ctx context.Context, sess *mcpclient.Session
 			number = q.record.Binding.Round + 1
 		}
 		lineage, generation := identity()
-		return e.holdQuestion(ctx, result.Question, c, ck, srv, slot, definition, clean, number, lineage, generation, started)
+		return e.holdQuestion(ctx, result.Question, c, ck, srv, slot, definition, clean, number, lineage, generation, started, sess.Protocol())
 	}
 	return result.Result, nil
 }

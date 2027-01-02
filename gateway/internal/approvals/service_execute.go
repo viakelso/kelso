@@ -27,7 +27,7 @@ func (s *Service) ClaimService(ctx context.Context, wsp core.WorkspaceID, id cor
 	}
 	var claimed core.Claimed
 	declined := rec.status() == core.ApprovalDenied
-	out := core.ServiceClaim{Declined: declined}
+	out := core.ServiceClaim{Declined: declined, Live: rec.ctx.ServiceBrokerRun > 0}
 	if declined {
 		var held sealedServiceQuestion
 		var live *store.ApprovalStatement
@@ -136,7 +136,7 @@ func (s *Service) claimServiceIn(ctx context.Context, q *store.Queries, rec reco
 	if err != nil || len(answers) != 1 {
 		return internal("service response binding", errBadRecord)
 	}
-	out.Broker = core.BrokerID(questions[0].BrokerID)
+	out.Broker, out.Run, out.Continuation = core.BrokerID(questions[0].BrokerID), rec.ctx.ServiceBrokerRun, questions[0].Continuation
 	answer := answers[0]
 	reply, err := s.openService(ctx, wsp, serviceAnswerAAD(answer), answer.AnswerEnc, keys.Wrapped{DEK: answer.AnswerWdek, KeyRef: answer.AnswerKref}, mcpwire.MaxReplyBytes)
 	if err != nil {

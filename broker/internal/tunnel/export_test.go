@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"context"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -40,4 +41,17 @@ func SetStreamLimits(creditIdle, window time.Duration, minRate uint64, tick time
 	old := limits
 	limits = streamLimits{creditIdle: creditIdle, window: window, minRate: minRate, tick: tick}
 	return func() { limits = old }
+}
+
+// TakeQuestionEnd has the client take a notice in a session that is over already, as its loop may. Call it from
+// Config.Permit, where no session runs. It reports whether the notice counts as sent.
+func TakeQuestionEnd(cl *Client, end *brokerv1.ServiceQuestionEnd) bool {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cl.questionEnd = end
+	sent := false
+	for range 20 { // a send that has room and an ended session to choose from picks either
+		sent = (&session{cl: cl, out: make(chan unit, 1), done: ctx.Done()}).sendQuestionEnd(ctx) || sent
+	}
+	return sent
 }

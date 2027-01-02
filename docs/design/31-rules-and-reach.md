@@ -514,10 +514,11 @@ out which once for each connection's server endpoint and remembers the answer:
 - **A lost or unreadable answer** to a call that may write is `unknown_outcome`, and the call isn't sent again. The new
   version has no way to pick up a broken stream.
 
-**A question from the server.** A stateless `input_required` confirmation becomes a separate service approval
+**A question from the server.** A stateless `input_required` confirmation or a live `elicitation/create` request becomes
+a separate service approval
 ([08](08-approvals.md#the-services-own-question), [ADR-0068](../adr/0068-service-confirmations.md)). Only a person can
-answer; the agent receives an approval id and wait link. The service's ordered words are plain text. Data-entry forms,
-URL interactions and live-session `elicitation/create` remain explicitly unsupported. A question during a file transfer,
+answer; the agent receives an approval id and wait link. The service's ordered words are plain text. Data-entry forms
+and URL interactions remain explicitly unsupported. A question during a file transfer,
 keeper callback or pre-decision lookup is also refused: those phases cannot yet hold a bound operation journal.
 
 The broker keeps opaque state and original request material sealed locally. The gateway seals the displayed question,
@@ -526,6 +527,10 @@ kelso policy permission: an allowed call needs only this service decision; an as
 Each response has a fresh signed grant, current authorization and actual-sign-in consent checks, and an atomic dispatch
 claim at both sides. A duplicate or expired answer sends nothing again. Uncertain delivery stays unknown, for reads too.
 A restarted executor may retrieve a broker-retained result; it never resends an uncertain response or original call.
+
+With MCP 2025-06-18 or 2025-11-25 the question comes while the call is open. The broker keeps the response open while a
+person decides, and answers once, on the same session. If that session is lost, the call is unknown and isn't sent again
+([08](08-approvals.md#a-question-on-a-live-session)).
 
 Declared MCP endpoints use the MCP route, including redirects to those endpoints. Ordinary HTTP API routes remain
 available under their existing rules. A server that asks no question needs no additional call or durable journal write.

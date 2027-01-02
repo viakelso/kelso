@@ -636,6 +636,7 @@ type runCtx struct {
 	op      manifest.Op
 	broker  core.BrokerID
 	mcpSlot string
+	mcpRun  int64
 	signer  grant.Signer
 	chain   grant.Chain
 

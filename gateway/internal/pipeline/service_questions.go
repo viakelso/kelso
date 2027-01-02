@@ -120,6 +120,9 @@ func serviceHeld(resp CallResponse) bool {
 func serviceRunError(err error) error {
 	switch {
 	case errors.Is(err, core.ErrJournalUnknown), errors.Is(err, core.ErrJournalPersistence):
+		if ke, ok := errors.AsType[*kelso.Error](err); ok && errors.Is(err, core.ErrOutcomeExplained) {
+			return &kelso.Error{Code: problem.UnknownOutcome, Sent: true, Reached: kelso.ReachedUnknown, Detail: ke.Detail, Refusal: ke.Refusal}
+		}
 		return &kelso.Error{Code: problem.UnknownOutcome, Sent: true, Reached: kelso.ReachedUnknown, Detail: "the interrupted call's outcome is unknown; do not repeat it"}
 	case errors.Is(err, core.ErrJournalChanged), errors.Is(err, core.ErrJournalLimit), errors.Is(err, core.ErrJournalParallel):
 		return kelso.New(problem.Conflict, err.Error())

@@ -2,13 +2,16 @@ package tunnel_test
 
 import (
 	"bytes"
+	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/tunnel"
 	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
+	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/tunnelwire"
 )
@@ -314,5 +317,147 @@ func TestBrokerRequestCeiling(t *testing.T) {
 			r.GetRefusal() != grant.RefusalRequestMismatch {
 			t.Fatalf("over the size: %v", r)
 		}
+	}
+}
+
+// questionExec answers each execution with a result whose delivery is reported.
+type questionExec struct {
+	hold map[string]chan struct{} // the executions that end when told
+	sent chan string
+	ends chan *brokerv1.ServiceQuestionEnd // gets a notice for each result whose way is unknown
+	body []byte
+}
+
+func (e *questionExec) Exec(_ context.Context, req *brokerv1.ExecRequest, _ []byte) verify.Result {
+	id := req.GetExecId()
+	if gate := e.hold[id]; gate != nil {
+		<-gate
+	}
+	r := verify.Result{Frame: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK}}
+	if id == "large" || strings.HasPrefix(id, "slow") {
+		r.Body = e.body
+	}
+	r.Sent = func(d verify.Delivery) {
+		if e.ends != nil && d == verify.SentUnknown {
+			e.ends <- &brokerv1.ServiceQuestionEnd{Continuation: id, Reason: brokerv1.ServiceQuestionEnd_SESSION_GONE}
+		}
+		e.sent <- id + map[verify.Delivery]string{verify.NotSent: " not sent", verify.Sent: " sent", verify.SentUnknown: " unknown"}[d]
+	}
+	return r
+}
+
+// A live question is over when nobody was sent it: cancelled, replaced by an error, or without a session.
+func TestAnExecutorLearnsWhetherItsResultWasSent(t *testing.T) {
+	const maxr = 1 << 20
+	gw := tunneltest.Start(t)
+	gw.MaxResponseBody = maxr
+	ex := &questionExec{hold: map[string]chan struct{}{"cancelled": make(chan struct{}), "late": make(chan struct{})}, sent: make(chan string, 1), body: make([]byte, maxr+1)}
+	newBroker(t, gw, func(c *tunnel.Config) { c.Exec = ex })
+	s := gw.Session(t)
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case got := <-ex.sent:
+			if got != want {
+				t.Fatalf("%q, want %q", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no report, want %q", want)
+		}
+	}
+	get(t, s, "plain")
+	expect("plain sent")
+	get(t, s, "large")
+	expect("large not sent")
+	get(t, s, "cancelled")
+	cancel(t, s, "cancelled")
+	get(t, s, "after") // the broker reads its frames in order: it has seen the Cancel
+	expect("after sent")
+	close(ex.hold["cancelled"])
+	expect("cancelled not sent")
+	get(t, s, "late")
+	get(t, s, "last")
+	expect("last sent")
+	s.Drop()
+	gw.Session(t) // the broker is on its next session
+	close(ex.hold["late"])
+	expect("late unknown")
+}
+
+// A question cancelled while its result is on its way or waits for room was not sent, and one a session's end caught
+// halfway may have been: its notice waits for the next session.
+func TestAResultCutOffOnItsWayIsNotCalledSent(t *testing.T) {
+	const maxr = 4 << 20
+	gw := tunneltest.Start(t)
+	gw.MaxResponseBody = maxr
+	ex := &questionExec{sent: make(chan string, 4), ends: make(chan *brokerv1.ServiceQuestionEnd, 4), body: make([]byte, maxr)}
+	b := newBroker(t, gw, func(c *tunnel.Config) { c.Exec, c.ServiceQuestionEnds = ex, ex.ends })
+	next := func() string {
+		t.Helper()
+		select {
+		case got := <-ex.sent:
+			return got
+		case <-time.After(10 * time.Second):
+			t.Fatal("no report")
+			return ""
+		}
+	}
+	s := gw.Session(t)
+	s.Pause() // no large result can end
+	for i, id := range []string{"slow 1", "slow 2", "slow 3"} {
+		get(t, s, id)
+		waitQueued(t, b, i+1)
+	}
+	for _, id := range []string{"slow 3", "slow 1"} { // waiting, and in transit
+		cancel(t, s, id)
+		if got := next(); got != id+" not sent" {
+			t.Fatal("a cancelled result was called sent: ", got)
+		}
+	}
+	s.Drop()
+	if got := next(); got != "slow 2 unknown" {
+		t.Fatal("a result cut off was called known: ", got)
+	}
+	s = gw.Session(t)
+	end := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetHealth().GetServiceQuestionEnd() != nil }).GetHealth().GetServiceQuestionEnd()
+	if end.GetContinuation() != "slow 2" {
+		t.Fatal("wrong notice", end)
+	}
+}
+
+// A session may take a notice just as it ends. It is not lost with it: the next session sends it, once.
+func TestANoticeTakenByAnEndedSessionGoesOutOnTheNext(t *testing.T) {
+	gw := tunneltest.Start(t)
+	clients := make(chan *tunnel.Client, 1)
+	b := newBroker(t, gw, func(c *tunnel.Config) {
+		c.Permit = func(context.Context) ([]byte, error) {
+			select {
+			case cl := <-clients:
+				if tunnel.TakeQuestionEnd(cl, &brokerv1.ServiceQuestionEnd{Continuation: "late", Reason: brokerv1.ServiceQuestionEnd_SESSION_GONE}) {
+					t.Error("an ended session sent a notice")
+				}
+			default: // the first session
+			}
+			return nil, nil
+		}
+	})
+	s := gw.Session(t)
+	clients <- b.client
+	s.Drop()
+	s = gw.Session(t)
+	isNotice := func(f *brokerv1.BrokerFrame) bool { return f.GetHealth().GetServiceQuestionEnd() != nil }
+	if end := s.Next(t, isNotice).GetHealth().GetServiceQuestionEnd(); end.GetContinuation() != "late" {
+		t.Fatal("wrong notice", end)
+	}
+	get(t, s, "after")
+	s.Result(t, "after")
+	n := 0
+	for _, f := range s.Frames() {
+		if isNotice(f) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatal("the notice went out more than once", n)
 	}
 }

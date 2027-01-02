@@ -366,3 +366,73 @@ func TestOldRunsAreForgotten(t *testing.T) {
 		})
 	}
 }
+
+func TestALiveEndReportCarriesItsAuthenticatedTunnelRun(t *testing.T) {
+	type ended struct {
+		run int64
+		id  string
+	}
+	seen := make(chan ended, 1)
+	runs := make(chan int64, 4)
+	w := newWorld(t, func(c *tunnelhub.Config) {
+		c.QuestionRun = func(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, run int64) error { runs <- run; return nil }
+		c.QuestionEnd = func(_ context.Context, _ core.WorkspaceID, _ core.BrokerID, run int64, end *brokerv1.ServiceQuestionEnd) error {
+			seen <- ended{run, end.GetContinuation()}
+			return nil
+		}
+	})
+	b := newBroker(t)
+	w.join(b)
+	for i, run := range []string{"first", "second", "first"} {
+		b.run = run
+		session := w.session(b)
+		want := int64(1)
+		if i == 1 {
+			want = 2
+		}
+		select {
+		case got := <-runs:
+			if got != want {
+				t.Fatal("hello changed the broker run", got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("hello did not check earlier live questions")
+		}
+		if err := session.Send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Health{Health: &brokerv1.Health{ServiceQuestionEnd: &brokerv1.ServiceQuestionEnd{Continuation: "12345678901234567890123456789012", Reason: brokerv1.ServiceQuestionEnd_STREAM_LOST}}}}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-seen:
+			if got.run != want || got.id != "12345678901234567890123456789012" {
+				t.Fatal("notice lost its authenticated run")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("end notice was not delivered")
+		}
+	}
+}
+
+// The broker run that asked is told that nobody will answer. Another run, broker or workspace has no such question.
+func TestADroppedQuestionGoesOnlyToTheRunThatAsked(t *testing.T) {
+	w := newWorld(t)
+	b := newBroker(t)
+	w.join(b)
+	b.run = "first"
+	session := w.session(b)
+	w.hub.DropServiceQuestion(w.wsp, b.id, 2, "another run's")
+	w.hub.DropServiceQuestion(w.wsp, "brk_other", 1, "another broker's")
+	w.hub.DropServiceQuestion("wsp_other", b.id, 1, "another workspace's")
+	w.hub.DropServiceQuestion(w.wsp, b.id, 1, "asked")
+	for {
+		f, err := receive(t, session, "the drop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if drop := f.GetServiceQuestionDrop(); drop != nil {
+			if drop.GetContinuation() != "asked" {
+				t.Fatal("the broker was told to drop", drop.GetContinuation())
+			}
+			return
+		}
+	}
+}

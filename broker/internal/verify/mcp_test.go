@@ -29,6 +29,9 @@ type mcpWorld struct {
 	*harness
 	env  *fakes.Env
 	cons map[string]string // "deny", "read", "allow" (read_write): connection ids
+	// cannotAsk: the gateway can't hold the calls exec sends.
+	cannotAsk   bool
+	undelivered bool // the test itself says when a question was sent (Result.Sent)
 }
 
 func newMCPWorld(t *testing.T, edit func(*manifest.Manifest)) *mcpWorld {
@@ -122,9 +125,9 @@ func (w *mcpWorld) execOn(server, con, tool, kind string, tdh []byte, args strin
 	g := w.baseGrant(con, "x", issueGet())
 	g.Act = grant.Action{K: grant.ActionMCP, Srv: server, Tool: tool, Egress: kind, TDH: tdh, AH: ah}
 	g.Cls = grant.Class{Kind: kind, Eff: []grant.Effect{}}
-	c := &brokerv1.McpCall{Server: server, Tool: tool, Egress: kind, ToolDefinitionHash: tdh, Arguments: []byte(args)}
-	return w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "m-" + tool, Grant: w.sign(w.gk, g),
-		Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil)
+	c := &brokerv1.McpCall{Server: server, Tool: tool, Egress: kind, ToolDefinitionHash: tdh, Arguments: []byte(args), CanAsk: !w.cannotAsk}
+	return w.deliver(w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "m-" + tool, Grant: w.sign(w.gk, g),
+		Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil))
 }
 
 // TestRemoteMCP (tier 2r): the broker lists the remote server's tools and calls one itself, over MCP's Streamable

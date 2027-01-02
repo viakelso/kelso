@@ -102,7 +102,7 @@ func journalSend[T any](c *runCtx, kind string, identity any, send func(core.Jou
 		invoked = true
 		value, notSent, err := send(request)
 		if kelso.CodeOf(err) == problem.UnknownOutcome {
-			return core.JournalOutput{}, core.ErrJournalUnknown
+			return core.JournalOutput{}, errors.Join(core.ErrJournalUnknown, err)
 		}
 		response := journalResponse[T]{Value: value, NotSent: notSent}
 		var continued *serviceResponseError
@@ -154,6 +154,9 @@ func journalFailure(err error) error {
 	code := problem.Conflict
 	if errors.Is(err, core.ErrJournalUnknown) || errors.Is(err, core.ErrJournalPersistence) {
 		code = problem.UnknownOutcome
+		if ke, ok := errors.AsType[*kelso.Error](err); ok && errors.Is(err, core.ErrOutcomeExplained) {
+			return &kelso.Error{Code: code, Detail: ke.Detail, Refusal: ke.Refusal, Err: err}
+		}
 	}
 	return kelso.Wrap(code, err, err.Error())
 }

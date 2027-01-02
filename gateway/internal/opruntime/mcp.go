@@ -183,7 +183,8 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 		TDH, AH                  []byte
 	}{a.Server, a.Tool, op, a.Egress, a.ToolDefinitionHash, ah}
 	out, notSent, err = journalSend(c, "mcp", identity, func(request core.JournalRequest) ([]byte, bool, error) {
-		next := brokerv1.McpCall{Server: a.Server, Tool: a.Tool, Arguments: a.Arguments, ToolDefinitionHash: a.ToolDefinitionHash, Egress: a.Egress}
+		next := brokerv1.McpCall{Server: a.Server, Tool: a.Tool, Arguments: a.Arguments, ToolDefinitionHash: a.ToolDefinitionHash, Egress: a.Egress,
+			CanAsk: core.CanHoldQuestion(c)}
 		if request.Phase != core.JournalFresh {
 			reply, err := c.questionReply(request)
 			if err != nil {
@@ -193,7 +194,9 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 		}
 		value, notSent, err := c.sendMCPAction(&next, ah, op, id)
 		if err != nil && request.Phase != core.JournalFresh {
-			err = &serviceResponseError{err}
+			var held journalResponse[[]byte]
+			_ = json.Unmarshal(request.Held.Data, &held) // questionReply read it already
+			err = &serviceResponseError{liveReplyError(request.Phase, held.Value, err)}
 		}
 		return value, notSent, err
 	}, func(raw []byte) bool { _, err := mcpwire.ReadPending(raw); return err == nil })
@@ -203,12 +206,18 @@ func (c *runCtx) sendMCP(a *brokerv1.McpCall, ah []byte, op, id string) (out []b
 	if pending, parseErr := mcpwire.ReadPending(out); parseErr == nil {
 		flow := core.ServiceCallFrom(c)
 		c.mu.Lock()
-		slot := c.mcpSlot
+		slot, run := c.mcpSlot, c.mcpRun
 		c.mu.Unlock()
 		if flow == nil || slot == "" || !slices.Contains(manifest.Slots(*c.m), slot) {
 			return nil, false, kelso.New(problem.BrokerRefused, "service_question_unsupported: this call cannot be held")
 		}
-		flow.Hold(core.ServiceQuestion{Broker: c.broker, Slot: slot, Pending: *pending})
+		if pending.Live && run <= 0 {
+			return nil, false, kelso.New(problem.UnknownOutcome, "the live service question has no broker run; no response was sent")
+		}
+		if !pending.Live {
+			run = 0
+		}
+		flow.Hold(core.ServiceQuestion{Broker: c.broker, Run: run, Slot: slot, Pending: *pending})
 		return nil, false, core.ErrJournalWaiting
 	}
 	return out, notSent, nil
@@ -227,6 +236,18 @@ func (c *runCtx) questionReply(request core.JournalRequest) ([]byte, error) {
 		return nil, err
 	}
 	return serviceReply(c, request.Phase, held.Value)
+}
+
+// liveReplyError is err of the answer to the question in raw. See core.UnansweredLive for a live one.
+func liveReplyError(phase core.JournalPhase, raw []byte, err error) error {
+	pending, readErr := mcpwire.ReadPending(raw)
+	switch {
+	case err == nil || readErr != nil || !pending.Live:
+		return err
+	case phase == core.JournalRecover: // an earlier run may have sent the answer
+		return &kelso.Error{Code: problem.UnknownOutcome, Err: err}
+	}
+	return core.UnansweredLive(ErrorFor(err))
 }
 
 func serviceReply(ctx context.Context, phase core.JournalPhase, raw []byte) ([]byte, error) {
@@ -312,7 +333,7 @@ func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (o
 	r := res.Result
 	if r != nil {
 		c.mu.Lock()
-		c.mcpSlot = r.GetCredentialSlot()
+		c.mcpSlot, c.mcpRun = r.GetCredentialSlot(), res.Run
 		c.mu.Unlock()
 	}
 	if r == nil {
@@ -328,20 +349,47 @@ func (c *runCtx) sendMCPAction(a *brokerv1.McpCall, ah []byte, op, id string) (o
 	case brokerv1.ExecResult_FAILED:
 		return nil, false, requestFailed(r)
 	default:
-		detail := "broker"
-		if r.GetRefusal() == grant.RefusalServiceQuestionResultUnavailable {
-			detail = "mcp_continuation_max_bytes: the broker could not retain the response; the interrupted call's outcome is unknown, so do not repeat it"
-			if r.GetRefusalDetail() == "mcp_response_max_bytes" {
-				detail = "mcp_response_max_bytes: the service already answered, but its retained result cannot be delivered under the current response limit; do not repeat the action"
-			}
-		}
-		return nil, false, &kelso.Error{Code: problem.UnknownOutcome, Detail: detail, Refusal: r.GetRefusal()}
+		return nil, false, unknownMCP(r)
 	}
 	m := r.GetMcp()
 	if m == nil || len(m.GetResult()) == 0 {
 		return nil, false, kelso.New(problem.UnknownOutcome, "no mcp result")
 	}
 	return m.GetResult(), false, nil
+}
+
+// unknownMCP is the error of an MCP action whose outcome the broker doesn't know. Only its fixed codes become text.
+func unknownMCP(r *brokerv1.ExecResult) error {
+	detail := ""
+	switch r.GetRefusal() {
+	case grant.RefusalServiceQuestionClosed:
+		detail = "the original MCP session is no longer available; the action's outcome is unknown, so do not repeat it"
+		if r.GetRefusalDetail() == "service_question_no_response" {
+			detail = "The service no longer waits for this answer. No response to this question was sent. The call's outcome is unknown; do not repeat it."
+		}
+	case grant.RefusalServiceQuestionUnsupported:
+		detail = "the service asked a question that could not be shown to a person; the call's outcome is unknown, so do not repeat it"
+		switch r.GetRefusalDetail() { // the broker's reader: a form with more than one choice, or a page to open
+		case "confirmation schema is not supported", "elicitation kind is not supported":
+			detail = "the service asked for more than a choice between given answers, which is not supported; the call's outcome is unknown, so do not repeat it"
+		}
+	case grant.RefusalServiceQuestionLimit:
+		switch r.GetRefusalDetail() {
+		case "mcp_live_sessions", "mcp_continuations_per_connection", "mcp_continuation_max_bytes", "mcp_question_max_bytes", "mcp_question_max_questions", "mcp_question_max_choices", "mcp_question_max_rounds":
+			detail = r.GetRefusalDetail() + ": the broker could not keep the service question; the original call's outcome is unknown, so do not repeat it"
+		}
+	case grant.RefusalResponseTooLarge:
+		detail = "mcp_response_max_bytes: the service response exceeded its bound; the call's outcome is unknown, so do not repeat it"
+	case grant.RefusalServiceQuestionResultUnavailable:
+		detail = "mcp_continuation_max_bytes: the broker could not retain the response; the interrupted call's outcome is unknown, so do not repeat it"
+		if r.GetRefusalDetail() == "mcp_response_max_bytes" {
+			detail = "mcp_response_max_bytes: the service already answered, but its retained result cannot be delivered under the current response limit; do not repeat the action"
+		}
+	}
+	if detail == "" {
+		return &kelso.Error{Code: problem.UnknownOutcome, Detail: "broker", Refusal: r.GetRefusal()}
+	}
+	return &kelso.Error{Code: problem.UnknownOutcome, Detail: detail, Refusal: r.GetRefusal(), Err: core.ErrOutcomeExplained}
 }
 
 // requestFailed is the error of a request that failed at the service: its limit when the broker says how long to wait, which

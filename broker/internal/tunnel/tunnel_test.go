@@ -799,3 +799,35 @@ type lines struct {
 
 func (l *lines) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
 func (l *lines) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+func TestALiveQuestionEndingUsesOneHealthReport(t *testing.T) {
+	gw := tunneltest.Start(t)
+	endings := make(chan *brokerv1.ServiceQuestionEnd, 1)
+	b := newBroker(t, gw, func(c *tunnel.Config) { c.ServiceQuestionEnds = endings })
+	session := gw.Session(t)
+	session.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetState() != nil })
+	notice := &brokerv1.ServiceQuestionEnd{Continuation: strings.Repeat("12", 16), Reason: brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED}
+	endings <- notice
+	got := session.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetHealth().GetServiceQuestionEnd() != nil }).GetHealth().GetServiceQuestionEnd()
+	if got.GetContinuation() != notice.GetContinuation() || got.GetReason() != notice.GetReason() || session.Hello.GetRun() != b.state.Run() {
+		t.Fatal("live question ending lost its run or exact identifier")
+	}
+}
+
+func TestAGivenUpLiveQuestionReachesTheExecutor(t *testing.T) {
+	gw := tunneltest.Start(t)
+	dropped := make(chan string, 1)
+	newBroker(t, gw, func(c *tunnel.Config) { c.DropServiceQuestion = func(id string) { dropped <- id } })
+	session := gw.Session(t)
+	if err := session.Send(&brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_ServiceQuestionDrop{ServiceQuestionDrop: &brokerv1.ServiceQuestionDrop{Continuation: "question"}}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-dropped:
+		if id != "question" {
+			t.Fatal("another question was dropped", id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the drop was not handed on")
+	}
+}
