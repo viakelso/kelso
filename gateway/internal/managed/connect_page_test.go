@@ -161,10 +161,11 @@ func (b *connectBrowser) do(method, to string, form url.Values, header ...string
 		}
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
-	for i := 0; i < len(header); i += 2 {
-		r.Header.Del(header[i])
-		if header[i+1] != "" {
-			r.Header.Set(header[i], header[i+1])
+	for h := range slices.Chunk(header, 2) {
+		name, value := h[0], h[1]
+		r.Header.Del(name)
+		if value != "" {
+			r.Header.Set(name, value)
 		}
 	}
 	if b.cookie != nil {
@@ -177,7 +178,7 @@ func (b *connectBrowser) do(method, to string, form url.Values, header ...string
 		if c.Name != httpapi.ConnectCookie || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" || c.MaxAge != 0 || !c.Expires.IsZero() {
 			b.s.Errorf("%s %s set the cookie %v", method, to, c)
 		}
-		b.cookie = &http.Cookie{Name: c.Name, Value: c.Value}
+		b.cookie = c
 	}
 	b.policy = res.Header.Get("Referrer-Policy")
 	raw, _ := io.ReadAll(res.Body)
@@ -475,7 +476,7 @@ func TestConnectPageWithoutCookie(t *testing.T) {
 		}
 	}
 	bad := s.browser()
-	bad.cookie = &http.Cookie{Name: httpapi.ConnectCookie, Value: "short"}
+	bad.cookie = &http.Cookie{Name: httpapi.ConnectCookie, Value: "short"} //nolint:gosec // G124: what a browser sends has no attributes
 	bad.press(link(c), "start").has(t, http.StatusOK, "didn't keep this page's cookie")
 	s.is(c.ID, "created", "")
 	if r := bad.press(link(c), "start"); !strings.HasPrefix(r.to, "https://service.test/") {
