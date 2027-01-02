@@ -6,6 +6,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A browser worker's image built from a checkout with a strict umask (such as 077) keeps Chromium's password and card
+  prompts off. Before, Chromium could not read its policy and said nothing. Run `kelso browser setup` again to rebuild.
+
 - `kelso browser setup` signs a new machine in by itself: it asks for the machine's sign-in first and the admin sign-in
   after it, and over SSH takes a pasted code. Before, it ended in a refusal after the browser step. While it builds the
   worker's images it names each one and the time passed, and a failed build says at which step, why, and how to see

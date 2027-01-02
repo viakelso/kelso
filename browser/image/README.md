@@ -67,6 +67,9 @@ cannot change this machine policy inside a session. The isolated `TestBrowserSav
 checks cookies and local storage, and reads only the effective managed preferences from Chromium's settings. The
 pinned Chromium enforces these three policies without experimental feature flags.
 
+The image sets the mode of every file it takes from the checkout, so a checkout made with a strict umask works: Chromium
+runs as its own user and ignores a policy it can't read without saying so.
+
 The settings follow Chromium's [password policy](https://chromeenterprise.google/policies/#PasswordManagerEnabled)
 and its [address](https://chromeenterprise.google/policies/#AutofillAddressEnabled) and
 [card](https://chromeenterprise.google/policies/#AutofillCreditCardEnabled) policies.
