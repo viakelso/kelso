@@ -476,14 +476,15 @@ These are tested and release-blocking:
   registration commands with the imported agent's own `KELSO_CONFIG_DIR`. The CLI gives the same commands after
   `kelso agent token`, with its actual saved directory quoted for the shell. API-only logins get no MCP commands.
 - **Step-up dialog:** permission-setting reasons use plain English instead of configuration paths. Connection, action,
-  pattern and tool identifiers stay quoted; every reason stays present, and an unknown reason stays whole. The admin
-  shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary
+  pattern and tool identifiers stay quoted; every reason stays present, and an unknown reason stays whole. A connection that
+  loosens as the whole workspace does is named in the workspace's line instead of in one of its own. The admin shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary
   with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
   so the dialog is what tells the user which action they are confirming. For a loosening of what agents may do (the
   permission settings, activating a policy version) the gateway's step-up options also carry every reason it
   loosens, in the page's language; the dialog lists them in full under its own account of the change, as what the
   passkey signs. The page loads them before enabling one confirmation: its own full account and every gateway line
-  form one review list, without cutting action names or leaving any line out. That confirmation starts the passkey prompt.
+  form one review list, without cutting action names or leaving any line out. Each change is shown once: where both name
+  the same one, the page's "from → to" stands behind the gateway's line. That confirmation starts the passkey prompt.
   A challenge too close to expiry is refreshed on the click; unchanged
   gateway details proceed to the prompt, while changed details are shown and need confirmation again. The gateway
   heading applies only to its own lines, after the page's account. Adopting or creating a connection

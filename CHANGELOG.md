@@ -6,6 +6,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- The confirmation of looser permissions shows each change once: the accounts it holds for are named with the change, not in a
+  line each, and the change "from → to" stands beside it. It says that new connections can only read where that is so on the
+  brokers, and no longer where it isn't.
+
 - A new connection asks less: you choose the service yourself, the label is suggested, and what has a default is folded under
   "Advanced settings". Where a service takes a token, its page starts with that; an OAuth app of your own is the other way,
   folded below.

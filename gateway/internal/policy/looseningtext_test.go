@@ -91,8 +91,8 @@ permissions:
 		}
 	}
 	for _, loc := range manifest.Locales {
-		got := LocaliseLoosening(loc, lines)
-		for i, l := range got {
+		for i := range lines {
+			l := LocaliseLoosening(loc, lines[i:i+1])[0]
 			if strings.HasPrefix(strings.TrimPrefix(lines[i], "- "), "permissions") && l == lines[i] {
 				t.Errorf("%s: not translated: %q", loc, lines[i])
 			}
@@ -111,6 +111,9 @@ permissions:
 // Display words must keep every reason, quoted identifier and unknown line intact.
 func TestPermissionDetailsInPlainEnglish(t *testing.T) {
 	tests := []struct{ reason, want string }{
+		{"permissions.read is looser", "Agents may read and search more."},
+		{"permissions.write is looser", "Agents may make more changes inside a service."},
+		{"permissions.outward is looser", "Agents may send and publish more."},
 		{"permissions.high_risk is looser", "Agents may take more risky actions."},
 		{"permissions.unknown is looser", "Agents may make more requests kelso cannot classify."},
 		{"permissions.send_as_you is looser", "Agents may send more messages as you."},
@@ -148,5 +151,34 @@ func TestPermissionDetailsInPlainEnglish(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A full-access change names each connection once per thing that loosens for it, in the workspace's line, and drops none.
+func TestLoosensEachThingOnce(t *testing.T) {
+	lines := []string{
+		LooseningHeading,
+		"- permissions.write is looser",
+		"- permissions.unknown is looser",
+		"- permissions.tool_definitions lets tools run on any definition, reviewed or not",
+		"- permissions for con_a: unknown requests are looser",
+		"- permissions for con_a: write is looser",
+		"- permissions for con_a: high_risk is looser",
+		"- permissions for con_a: github.pull.merge is allowed",
+		"- permissions for con_b: tools run on any definition, reviewed or not",
+		"- permissions for con_b: write is looser",
+		"it holds for another member's connection too: permissions for con_c: write is looser",
+	}
+	want := []string{
+		LooseningHeading,
+		`- Agents may make more changes inside a service. Connections this changes: "con_a", "con_b".`,
+		`- Agents may make more requests kelso cannot classify. Connections this changes: "con_a".`,
+		`- Tools may run on any definition, reviewed or not. Connections this changes: "con_b".`,
+		`- Connection "con_a": agents may take more risky actions.`,
+		`- Connection "con_a": action "github.pull.merge" is allowed without asking.`,
+		"it holds for another member's connection too: permissions for con_c: write is looser",
+	}
+	if got := LocaliseLoosening("en", lines); !slices.Equal(got, want) {
+		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

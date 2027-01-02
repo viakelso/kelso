@@ -1,4 +1,5 @@
 import type { Schemas } from "@kelso/sdk-ts";
+import type { Change } from "@kelso/ui";
 
 // The settings page's model (30 Permission settings, 22 Agent permissions): the draft is the permissions section as
 // the gateway writes it out (no shortcut keys), edited in place by the controls and sent whole to the preview and the
@@ -347,29 +348,32 @@ const reviewerOn = (cb: Settings["confirm_by"]) => !!cb && (!!cb.write?.includes
 
 const rankOf = (f: ReachField, v: string) => (reachValues[f] as readonly string[]).indexOf(v);
 
+/** of names a setting of the whole workspace, as signedAs does. */
+type SettingChange = { label: string; value: string; loosens: boolean; of?: keyof typeof signedAs };
+
 /** settingChanges lists the changes a draft makes besides the four permissions and the actions: the protection against
  * steering, how far allow reaches and who confirms, for the workspace and each service, and whether risky requests may be approved in a
  * group. Each line says whether it loosens, so neither the page nor the step-up hides one. */
-export function settingChanges(t: Text, before: Settings, after: Settings, names: Record<string, string> = {}): { label: string; value: string; loosens: boolean }[] {
-  const out: { label: string; value: string; loosens: boolean }[] = [];
-  const steer = (label: string, b: "off" | "ask", a: "off" | "ask") => {
-    if (b !== a) out.push({ label, value: `${b === "ask" ? t.ask : t.off} → ${a === "ask" ? t.ask : t.off}`, loosens: a === "off" });
+export function settingChanges(t: Text, before: Settings, after: Settings, names: Record<string, string> = {}): SettingChange[] {
+  const out: SettingChange[] = [];
+  const steer = (label: string, b: "off" | "ask", a: "off" | "ask", of?: "steering") => {
+    if (b !== a) out.push({ label, value: `${b === "ask" ? t.ask : t.off} → ${a === "ask" ? t.ask : t.off}`, loosens: a === "off", ...(of ? { of } : {}) });
   };
   const confirm = (label: string, b: boolean, a: boolean) => {
     if (b !== a) out.push({ label, value: `${b ? t.meOrReviewer : t.onlyMe} → ${a ? t.meOrReviewer : t.onlyMe}`, loosens: a });
   };
-  const asYou = (label: string, b: Perm, a: Perm) => {
+  const asYou = (label: string, b: Perm, a: Perm, of?: "send_as_you") => {
     const rank = { allow: 0, ask: 1, deny: 2 } as const;
-    if (b !== a) out.push({ label, value: `${t.perm[b]} → ${t.perm[a]}`, loosens: rank[a] < rank[b] });
+    if (b !== a) out.push({ label, value: `${t.perm[b]} → ${t.perm[a]}`, loosens: rank[a] < rank[b], ...(of ? { of } : {}) });
   };
-  steer(t.steeringService, steeringOf(before), steeringOf(after));
-  asYou(t.sendAsYou, sendAsYouOf(before), sendAsYouOf(after));
+  steer(t.steeringService, steeringOf(before), steeringOf(after), "steering");
+  asYou(t.sendAsYou, sendAsYouOf(before), sendAsYouOf(after), "send_as_you");
   const reach = (l?: string) => {
     const b = reachOf(before, l);
     const a = reachOf(after, l);
     for (const f of reachFields) {
       const [from, to] = [b[f], a[f]];
-      if (from !== to) out.push({ label: l ? `${names[l] ?? l} · ${t.reach[f].name}` : t.reach[f].name, value: `${t.reachValue[from]} → ${t.reachValue[to]}`, loosens: rankOf(f, to) > rankOf(f, from) });
+      if (from !== to) out.push({ label: l ? `${names[l] ?? l} · ${t.reach[f].name}` : t.reach[f].name, value: `${t.reachValue[from]} → ${t.reachValue[to]}`, loosens: rankOf(f, to) > rankOf(f, from), ...(l ? {} : { of: f }) });
     }
   };
   reach();
@@ -411,9 +415,11 @@ export const text = {
     } as Record<Shortcut, string>,
     fullAccess:
       "Agents can do anything your connected accounts can, including deleting and sending, without asking. kelso still keeps your credentials away from them, screens content and logs every call, but it can't undo what an agent did.",
-    // What full access leaves in place (30 Shortcuts). The page doesn't know what the broker allows already, so it is a
-    // condition: true either way.
+    // What full access leaves in place (30 Shortcuts), by what the brokers allow new connections (stillStopped).
     fullAccessStill: "A new connection can still only read unless changes were allowed on its broker.",
+    fullAccessStillAll: "A new connection can still only read until changes are allowed on its broker (see Brokers).",
+    fullAccessStillOn: (brokers: readonly string[]) => `A new connection on ${brokers.join(", ")} can still only read until changes are allowed there (see Brokers).`,
+    fullAccessStillLimits: "A broker's own limits still hold.",
     fullAccessStillLabel: "Still stopped",
     heldBack: (fs: readonly ReachField[]) => `Still held back: ${reachWords(fs)}.`,
     heldBackHere: (fs: readonly ReachField[]) => `Your settings allow these, and an admin's setting for this connection or what it keeps still holds them back: ${reachWords(fs)}.`,
@@ -535,18 +541,50 @@ export const text = {
 
 export type Text = (typeof text)["en"];
 
+/** signedAs is how the gateway's step-up details begin to name what loosens for the workspace (the gateway's display
+ * words, looseningtext.go): a line of the page that says the same change goes with that detail. */
+export const signedAs = {
+  read: "Agents may read and search more.",
+  write: "Agents may make more changes inside a service.",
+  outward: "Agents may send and publish more.",
+  high_risk: "Agents may take more risky actions.",
+  send_as_you: "Agents may send more messages as you.",
+  unknown: "Agents may make more requests kelso cannot classify.",
+  marked: "Actions that reach further than usual,",
+  tool_definitions: "Tools may run on any definition, reviewed or not.",
+  sensitive: "Sensitive text: ",
+  steering: "Protection against instructions found in service content is turned off.",
+} as const;
+
+/** stillStopped is what full access leaves in place for connections made from now on. brokers is undefined where the reader
+ * can't see them: then it is a condition, true either way. A broker in confirmed mode has no cap of its own for them: the
+ * owner confirms what each may do. */
+export function stillStopped(t: Text, brokers: readonly Pick<Schemas["Broker"], "id" | "name" | "status" | "settings" | "management_mode">[] | undefined): string {
+  const active = brokers?.filter((b) => b.status === "active");
+  if (!active?.length || active.some((b) => !b.settings && b.management_mode !== "confirmed")) return t.fullAccessStill;
+  const reads = active.filter((b) => b.management_mode !== "confirmed" && b.settings?.creation_cap.access === "read");
+  if (reads.length === active.length) return t.fullAccessStillAll;
+  return reads.length ? t.fullAccessStillOn(reads.map((b) => b.name || b.id)) : t.fullAccessStillLimits;
+}
+
 /** stepUpLines are the step-up dialog's lines: the changes category by category, then action by action, the full-access
- * warning when the draft is full access, and the summary after the change. */
-export function stepUpLines(t: Text, names: Record<string, string>, before: Settings, after: Settings, changes: ActionChange[], summary: string, services: Record<string, string> = {}): { label: string; value: string }[] {
-  const lines: { label: string; value: string }[] = [];
-  for (const c of categoryChanges(before, after, services)) lines.push({ label: c.service ? `${c.service} · ${names[c.category] ?? c.category}` : (names[c.category] ?? c.category), value: `${t.perm[c.from]} → ${t.perm[c.to]}` });
+ * warning when the draft is full access, and the summary after the change unless that warning says it all. */
+export function stepUpLines(t: Text, names: Record<string, string>, before: Settings, after: Settings, changes: ActionChange[], summary: string, services: Record<string, string> = {}, still: string = t.fullAccessStill): Change["lines"] {
+  const lines: Change["lines"] = [];
+  const signs = (loosens: boolean, text: string | undefined) => (loosens && text ? { signs: text } : {});
+  const rank = { allow: 0, ask: 1, deny: 2 } as const;
+  for (const c of categoryChanges(before, after, services))
+    lines.push({ label: c.service ? `${c.service} · ${names[c.category] ?? c.category}` : (names[c.category] ?? c.category), value: `${t.perm[c.from]} → ${t.perm[c.to]}`, ...signs(!c.service && rank[c.to] < rank[c.from], signedAs[c.category]) });
   for (const p of perms) {
     const xs = changes.filter((c) => c.to === p);
     if (xs.length) lines.push({ label: t.becomes[p], value: xs.map((x) => `${x.label} (${x.service})`).join(", ") });
   }
-  for (const x of settingChanges(t, before, after, services)) lines.push({ label: x.label, value: x.value });
-  if (shortcutOf(fourOf(after), after.confirm_by) === "full-access" && shortcutOf(fourOf(before), before.confirm_by) !== "full-access")
-    lines.push({ label: t.shortcut["full-access"], value: t.fullAccess }, { label: t.fullAccessStillLabel, value: t.fullAccessStill });
+  for (const x of settingChanges(t, before, after, services)) lines.push({ label: x.label, value: x.value, ...signs(x.loosens, x.of && signedAs[x.of]) });
+  const full = shortcutOf(fourOf(after), after.confirm_by) === "full-access";
+  if (full && shortcutOf(fourOf(before), before.confirm_by) !== "full-access") {
+    lines.push({ label: t.shortcut["full-access"], value: t.fullAccess }, { label: t.fullAccessStillLabel, value: still });
+    if (!Object.keys(after.services ?? {}).length) return lines;
+  }
   if (summary) lines.push({ label: t.summaryLabel, value: summary });
   return lines;
 }

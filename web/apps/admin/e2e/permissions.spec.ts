@@ -70,7 +70,8 @@ test("full access is explained, lists what will run without asking, and saves wi
   await open(page);
   await page.getByRole("radio", { name: /Full access/ }).click();
   await expect(page.getByTestId("full-access-warning")).toContainText("it can't undo what an agent did");
-  await expect(page.getByTestId("full-access-warning")).toContainText("A new connection can still only read unless changes were allowed on its broker.");
+  // So it is on the one broker here.
+  await expect(page.getByTestId("full-access-warning")).toContainText("A new connection can still only read until changes are allowed on its broker");
   // Full access lets them through now; the page may not promise a refusal.
   await expect(page.getByTestId("full-access-warning")).not.toContainText("are refused");
   await expect(row(page, "Risky actions").getByRole("radio", { name: "Allowed" })).toHaveAttribute("aria-checked", "true");
@@ -90,7 +91,11 @@ test("full access is explained, lists what will run without asking, and saves wi
   await expect(dialog).toContainText("triage");
   await expect(dialog).toContainText("Ask me → Allowed");
   await expect(dialog).toContainText("Agents can do anything your connected accounts can");
-  await expect(dialog).toContainText("A new connection can still only read unless changes were allowed on its broker.");
+  await expect(dialog).toContainText("A new connection can still only read until changes are allowed on its broker");
+  // Each change once: the page's own "from → to" stands behind the gateway's line.
+  const signed = dialog.getByTestId("step-up-details");
+  await expect(signed).toContainText("(Risky actions: Ask me → Allowed)");
+  expect((await dialog.getByTestId("step-up-review").innerText()).split("Risky actions: Ask me → Allowed")).toHaveLength(2);
   // What the passkey signs: the gateway's every reason, under the page's own account.
   await confirmStepUp(page, "Change what agents may do", ["This loosens what agents may do:", "- Agents may take more risky actions.", '- Connection "work-github": action "github.repo.delete" has a less restrictive permission.' ]);
   await expect(page.getByText("Saved as policy version 5.")).toBeVisible();

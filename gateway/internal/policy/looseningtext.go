@@ -111,7 +111,8 @@ func permissionSubject(category string) string {
 }
 
 // LocaliseLoosening returns the step-up's loosening lines in locale: each line a template matches gets display words,
-// keeping its "- " bullet; any other line, and every line in a locale without templates, is returned as it is.
+// keeping its "- " bullet; any other line, and every line in a locale without templates, is returned as it is. A
+// connection that loosens as the whole workspace does is named in the workspace's line instead of in one of its own.
 func LocaliseLoosening(locale string, lines []string) []string {
 	loc := Locale(locale)
 	templates := looseningTemplates[loc]
@@ -119,19 +120,70 @@ func LocaliseLoosening(locale string, lines []string) []string {
 		return lines
 	}
 	cat := func(c string) string { return CategoryName(loc, c) }
-	out := make([]string, len(lines))
-	for i, l := range lines {
-		out[i] = l
+	workspace := map[string]bool{} // what loosens for the whole workspace
+	named := map[string][]string{} // and the connections it holds for
+	for _, l := range lines {
+		if what, conn := loosened(l); what != "" && conn == "" {
+			workspace[what] = true
+		}
+	}
+	for _, l := range lines {
+		if what, conn := loosened(l); conn != "" && workspace[what] {
+			named[what] = append(named[what], fmt.Sprintf("%q", conn))
+		}
+	}
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		what, conn := loosened(l)
+		if conn != "" && workspace[what] {
+			continue
+		}
+		shown := l
 		body, bullet := strings.CutPrefix(l, "- ")
 		for _, t := range templates {
 			if m := t.re.FindStringSubmatch(body); m != nil {
-				out[i] = t.text(m, cat)
+				shown = t.text(m, cat)
 				if bullet {
-					out[i] = "- " + out[i]
+					shown = "- " + shown
 				}
 				break
 			}
 		}
+		if conns := named[what]; what != "" && len(conns) > 0 {
+			shown += " Connections this changes: " + strings.Join(conns, ", ") + "."
+			delete(named, what)
+		}
+		out = append(out, shown)
 	}
 	return out
+}
+
+// sameLoosening are the reasons that come in two forms, one for the workspace and one for a connection: the last
+// submatch of each pair is what both must agree on, when there is one.
+var sameLoosening = []struct {
+	what                  string
+	workspace, connection *regexp.Regexp
+}{
+	{"category", regexp.MustCompile(`^permissions\.(read|write|outward|high_risk|send_as_you) is looser$`), regexp.MustCompile(`^permissions for (.+): (read|write|outward|high_risk|send_as_you) is looser$`)},
+	{"unknown", regexp.MustCompile(`^permissions\.unknown is looser$`), regexp.MustCompile(`^permissions for (.+): unknown requests are looser$`)},
+	{"reviewers", regexp.MustCompile(`^permissions\.confirm_by\.(read|write|outward|high_risk) adds reviewers$`), regexp.MustCompile(`^permissions for (.+): reviewers may confirm (read|write|outward|high_risk)$`)},
+	{"steering", regexp.MustCompile(`^permissions\.steering turns the protection against steering off$`), regexp.MustCompile(`^permissions for (.+): the protection against steering is off$`)},
+	{"marked", regexp.MustCompile(`^permissions\.marked lets actions (that reach further than usual, .+)$`), regexp.MustCompile(`^permissions for (.+): actions (that reach further than usual, .+)$`)},
+	{"tools", regexp.MustCompile(`^permissions\.tool_definitions lets tools (.+)$`), regexp.MustCompile(`^permissions for (.+): tools (run on any definition, reviewed or not)$`)},
+	{"sensitive", regexp.MustCompile(`^permissions\.sensitive (.+)$`), regexp.MustCompile(`^permissions for (.+): the setting for sensitive text (.+)$`)},
+}
+
+// loosened reads what a line loosens, and for which connection ("" for the whole workspace); what is empty for a line
+// that has no such pair.
+func loosened(line string) (what, conn string) {
+	body := strings.TrimPrefix(line, "- ")
+	for _, s := range sameLoosening {
+		if m := s.workspace.FindStringSubmatch(body); m != nil {
+			return s.what + " " + strings.Join(m[1:], ""), ""
+		}
+		if m := s.connection.FindStringSubmatch(body); m != nil {
+			return s.what + " " + strings.Join(m[2:], ""), m[1]
+		}
+	}
+	return "", ""
 }

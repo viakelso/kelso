@@ -418,7 +418,17 @@ export function permissionDetails(pw: PermWorld, cons: PermConnection[], body: u
   if (ifMatch !== pw.etag()) throw new MockError(409, "conflict", "the settings changed since you read them");
   const reasons = loosens(pw.settings, written(body, cons), cons);
   if (!reasons.length) return [];
-  return [loosensHeading[lang], ...reasons.map((r) => "- " + permissionReason(r))];
+  // As the gateway: a connection that loosens as the workspace does is named in the workspace's line.
+  const whole = new Map<string, string[]>();
+  for (const r of reasons) if (/^permissions\.[a-z_]+ is looser$/.test(r)) whole.set(r.slice("permissions.".length), []);
+  const own = reasons.filter((r) => {
+    const m = /^permissions for (.+): (.+ is looser)$/.exec(r);
+    return !m || !whole.get(m[2]!)?.push(JSON.stringify(m[1]));
+  });
+  return [loosensHeading[lang], ...own.map((r) => {
+    const held = whole.get(r.replace(/^permissions\./, ""));
+    return `- ${permissionReason(r)}${held?.length ? ` Connections this changes: ${held.join(", ")}.` : ""}`;
+  })];
 }
 
 /** stepUpCheck verifies a step-up bound to this PUT: its query parameters (the locale) are in the hash, as the gateway's. */
