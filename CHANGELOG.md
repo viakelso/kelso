@@ -6,6 +6,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- When nobody confirmed the new worker within two minutes after the build, `kelso browser setup` asks whether to ask again
+  instead of ending.
+
 - The name an owner types with the first enrol code is kept and shown to others. Before, only the passkey had it.
 
 - The audit log shows browser workers by name, and the pages where you confirm a command's sign-in or request name

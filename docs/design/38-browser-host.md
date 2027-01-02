@@ -108,7 +108,9 @@ first) and never pulls an image by that name. It names each image and the time p
 rewritten and elsewhere only at the start and the end of each image. A failed build is `image_build_failed` with the step and a
 reason in setup's own words and the command that shows Docker's messages, which are never repeated: they can hold paths and
 secrets. The step-up of the local token comes when the token is due, after the build,
-with a new top-level sign-in if the first one ended meanwhile. It then enrols the worker, showing what the worker says, and
+with a new top-level sign-in if the first one ended meanwhile. It can't come before: it is bound to the worker's key, which
+exists only once the worker's image does. When nobody confirms it in time, setup asks on a terminal whether to ask again,
+with a new one each time; a denied one ends setup. It then enrols the worker, showing what the worker says, and
 starts it, and waits at most three minutes for the gateway to report an accepted connection from this start, saying
 whether Chromium's sandbox works. A process that runs without the gateway's acceptance is a failure, with its last messages
 and recovery advice. `--enrol-again` enrols an owned active worker with its existing key, memory and profiles, after the

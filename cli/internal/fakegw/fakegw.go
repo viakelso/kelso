@@ -151,6 +151,8 @@ type Gateway struct {
 	OnGetApproval func(a *gen.Approval)
 	// StepUpAfter is how many polls of the step-up hand-off answer pending before the assertion is ready.
 	StepUpAfter int
+	// StepUpsExpire is how many confirmations expire before the first that can be completed.
+	StepUpsExpire int
 	// StepUpOutcome, when set, is the final status instead of completed ("expired" or "consumed"); "denied" answers
 	// step_up_denied, as the gateway does once the user denied the hand-off in the browser.
 	StepUpOutcome string
@@ -271,6 +273,7 @@ type stepUp struct {
 	summary   string
 	polls     int
 	used      bool
+	expired   bool
 	completed bool
 }
 
@@ -1143,6 +1146,11 @@ func (g *Gateway) stepUpHandoff(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case s.used:
 			status = "consumed"
+		case s.expired:
+			status = "expired"
+		case s.polls > g.StepUpAfter && g.StepUpsExpire > 0:
+			g.StepUpsExpire--
+			s.expired, status = true, "expired"
 		case s.polls > g.StepUpAfter && g.StepUpOutcome != "":
 			status = g.StepUpOutcome
 		case s.polls > g.StepUpAfter:

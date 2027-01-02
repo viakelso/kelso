@@ -15,18 +15,21 @@ Worker images are not published yet. Setup currently builds from a checkout of k
    worker. On a machine that isn't signed in to kelso yet, the browser asks for two confirmations: one for the machine,
    then one for the admin sign-in that making a worker needs. Over SSH the second one shows a code to paste into the
    terminal. While the images are built, setup names each one and the time passed; if a build fails, it says at which
-   step and how to see Docker's own messages. Docker access gives the worker control of that machine; choose a machine you trust with your sign-ins.
-   When accepted, the command opens the account page with that worker selected. With `--no-browser`, it prints the page.
-3. Give the account a name and choose **Connect website**. The page shows the name it makes from yours: `my-shop` for "my shop". A single worker is selected automatically; a worker carried
-   by setup stays selected among several. All public sites is the default. The profile page can narrow sites later.
-   An owner or admin can choose a shared profile when a shared worker exists. A shared machine's recorded operator is
-   shown before you sign in.
+   step and how to see Docker's own messages. Your passkey is asked for once more when the images are built; each
+   request waits two minutes, and on a terminal setup then asks whether to ask again. Docker access gives the worker
+   control of that machine; choose a machine you trust with your sign-ins. When accepted, the command opens the account
+   page with that worker selected. With `--no-browser`, it prints the page.
+3. Give the account a name and choose **Connect website**. The page shows the name it makes from yours: `my-shop` for
+   "my shop". A single worker is selected automatically; a worker carried by setup stays selected among several. All
+   public sites is the default. The profile page can narrow sites later. An owner or admin can choose a shared profile
+   when a shared worker exists. A shared machine's recorded operator is shown before you sign in.
 4. Choose **Start sign-in**, review keeping or clearing existing sign-ins and the session length, then open the live
    browser. Use **Address** to go to the website and sign in. Paste directly on the picture with Ctrl+V or Cmd+V;
-   **Keyboard** also supports typing and pasting, including on a phone. Choose **Finish it** on the profile page and wait
-   for the worker to confirm that the sign-ins are saved. That includes sites that forget you when an ordinary browser is
-   closed. A site can still end a sign-in itself; then sign in again. Closing or losing the live view keeps the session running
-   until the time shown; **Go on with it** opens it again. Agents cannot enter while you are signing in.
+   **Keyboard** also supports typing and pasting, including on a phone. Choose **Finish it** on the profile page and
+   wait for the worker to confirm that the sign-ins are saved. That includes sites that forget you when an ordinary
+   browser is closed. A site can still end a sign-in itself; then sign in again. Closing or losing the live view keeps
+   the session running until the time shown; **Go on with it** opens it again. Agents cannot enter while you are signing
+   in.
 5. Give your agent access through the existing connection permissions and ask it to open this profile. For a Playwright
    MCP client, for example:
 
@@ -73,9 +76,8 @@ logged at the gateway or worker; the browser's saved profile remains on the work
 
 **Pause** on a profile's page stops that profile only. **Pause worker** on **Browser profiles** stops every profile on
 that worker, on a shared one also other people's, until somebody resumes it there. Both keep the profiles and their
-sign-ins. An agent that asks for a profile
-hears which of the two is paused. Pausing a worker asks for your passkey; an owner or admin can do it for every worker they see, a member for
-their own.
+sign-ins. An agent that asks for a profile hears which of the two is paused. Pausing a worker asks for your passkey; an
+owner or admin can do it for every worker they see, a member for their own.
 
 ## Recover an existing worker
 
@@ -113,8 +115,9 @@ word that can't be typed is left out, and the notice goes on naming it until you
 
 Keys pressed on the picture write the character that your own keyboard gives, with Caps Lock and other layouts too.
 Letters without a key on a US keyboard, such as ü or Ж, are sent as well, but the worker's screen has room for about 20
-different ones in a session and can lose one. The page names those that may be missing. Direct CDP text insertion cannot type into Chromium’s address bar and would require a distinct
-worker input path with the same person-control checks, so it is not used as a fallback.
+different ones in a session and can lose one. The page names those that may be missing. Direct CDP text insertion cannot
+type into Chromium’s address bar and would require a distinct worker input path with the same person-control checks, so
+it is not used as a fallback.
 
 The rendered input regression is opt-in because it builds and runs the shipped Chromium and Neko containers plus
 an outer Chromium viewer. After `make web-install` and `cd web/apps/admin && pnpm exec playwright install chromium`,
@@ -125,7 +128,8 @@ go test -tags kelso_container,kelso_viewer_text -count=1 -timeout 8m \
   -run '^TestViewerPrintableTextWithChromiumAndNeko$' ./browser/internal/containers
 ```
 
-It serves an isolated local echo page, sends all printable ASCII through paste and Keyboard both immediately and
-with 100 ms between characters, compares the actual field and visible echo, sends keys as Caps Lock, German and AltGr layouts give them, and checks that Shift is released after
-typing and closing a view with Shift down. Typed values are excluded from diagnostics. The ordinary web check also
-tests explicit Cyrillic, umlaut and emoji refusal without partial input; it does not replace the rendered regression.
+It serves an isolated local echo page, sends all printable ASCII through paste and Keyboard both immediately and with
+100 ms between characters, compares the actual field and visible echo, sends keys as Caps Lock, German and AltGr layouts
+give them, and checks that Shift is released after typing and closing a view with Shift down. Typed values are excluded
+from diagnostics. The ordinary web check also tests explicit Cyrillic, umlaut and emoji refusal without partial input;
+it does not replace the rendered regression.

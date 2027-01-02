@@ -535,11 +535,11 @@ func runBrowserSetup(ctx context.Context, inv *invocation) error {
 			return err
 		}
 		if o.anew == anewWithdraw || o.anew == anewLostKey {
-			if err := inv.giveUp(ctx, s, o); err != nil {
+			if err := inv.giveUp(ctx, s, o, ask); err != nil {
 				return err
 			}
 		}
-		if res.Host, err = inv.enrolWorker(ctx, s, m, o, key); err != nil {
+		if res.Host, err = inv.enrolWorker(ctx, s, m, o, key, ask); err != nil {
 			return err
 		}
 		if o.enrolAgain && res.Host != o.record.Id {
@@ -1079,10 +1079,30 @@ func (o *setupOptions) step(suffix string, before []string, args ...string) []st
 	return append(append(a, o.images.worker), args...)
 }
 
+// stepUpPatiently is stepUp for a POST that comes after a build of minutes, when the person may be away: once a
+// confirmation ran out it asks them whether to go on, and then for a new one. A denied one ends setup.
+func (inv *invocation) stepUpPatiently(ctx context.Context, s *session, ask prompter, route string, body any, summary string) (string, error) {
+	for {
+		hdr, err := inv.stepUp(ctx, s, http.MethodPost, route, nil, body, summary)
+		var late confirmationRanOut
+		if !errors.As(err, &late) || ask == nil {
+			return hdr, err
+		}
+		if again, aerr := ask.yes("Nobody confirmed in time. Ask for the confirmation again", true); aerr != nil {
+			return "", aerr
+		} else if !again {
+			return "", err
+		}
+		if err := inv.topLevel(ctx, s, "to enrol the worker"); err != nil { // it may have ended while the question stood
+			return "", err
+		}
+	}
+}
+
 // giveUp says in kelso that the worker's old record doesn't come back, so that its name is free again.
-func (inv *invocation) giveUp(ctx context.Context, s *session, o setupOptions) error {
+func (inv *invocation) giveUp(ctx context.Context, s *session, o setupOptions, ask prompter) error {
 	route := "/v1/admin/browser-hosts/" + o.record.Id + "/give-up"
-	hdr, err := inv.stepUp(ctx, s, http.MethodPost, route, nil, nil,
+	hdr, err := inv.stepUpPatiently(ctx, s, ask, route, nil,
 		fmt.Sprintf("Browser worker %s doesn't come back: it is enrolled anew on %s", o.record.Id, o.machine))
 	if err != nil {
 		return err
@@ -1102,7 +1122,7 @@ var unknownCA = regexp.MustCompile(`x509: certificate signed by unknown authorit
 
 // enrolWorker makes a local join token for the worker's key and hands it to the worker without showing it. What the worker
 // says meanwhile is shown as it comes.
-func (inv *invocation) enrolWorker(ctx context.Context, s *session, m machine, o setupOptions, key string) (string, error) {
+func (inv *invocation) enrolWorker(ctx context.Context, s *session, m machine, o setupOptions, key string, ask prompter) (string, error) {
 	if err := requireVolume(ctx, m, o.names.state, o.names.name); err != nil {
 		return "", err
 	}
@@ -1111,7 +1131,7 @@ func (inv *invocation) enrolWorker(ctx context.Context, s *session, m machine, o
 		scope = "shared"
 	}
 	body := api.CreateBrowserHostTokenJSONRequestBody{Name: o.names.name, Scope: scope, Machine: &o.machine, Key: &key}
-	hdr, err := inv.stepUp(ctx, s, http.MethodPost, "/v1/admin/browser-hosts/join-tokens", nil, body,
+	hdr, err := inv.stepUpPatiently(ctx, s, ask, "/v1/admin/browser-hosts/join-tokens", body,
 		fmt.Sprintf("Create a join token for the browser worker %s on %s", o.names.name, o.machine))
 	if err != nil {
 		return "", err
