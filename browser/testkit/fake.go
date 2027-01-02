@@ -22,12 +22,21 @@ import (
 
 // FakeBrowser runs the real worker, replacing only the browser's CDP and Neko endpoints.
 // Its isolated fake sign-in page accepts Enter and writes that sign-in only when the browser stops cleanly.
-func FakeBrowser(t *testing.T, c clock.Clock, url string, client *http.Client) *Fake {
+func FakeBrowser(t *testing.T, c clock.Clock, url string, client *http.Client, options ...Option) *Fake {
 	t.Helper()
-	b := &fakeBackend{t: t, saved: map[string]bool{}}
+	b := &fakeBackend{t: t, saved: map[string]bool{}, anyCharacter: true}
+	for _, o := range options {
+		o(b)
+	}
 	connect(t, c, url, client, b)
 	return &Fake{b: b}
 }
+
+// Option changes what FakeBrowser's worker is like.
+type Option func(*fakeBackend)
+
+// AnyCharacter sets whether the worker says that it takes keys for any character, as one of today does.
+func AnyCharacter(says bool) Option { return func(b *fakeBackend) { b.anyCharacter = says } }
 
 // Fake observes only the fake page's form submission, never a real site's contents.
 type Fake struct{ b *fakeBackend }
@@ -56,6 +65,8 @@ type fakeBackend struct {
 	mu    sync.Mutex
 	saved map[string]bool
 	runs  []*fakeBrowser
+
+	anyCharacter bool
 }
 
 func (b *fakeBackend) Start(_ context.Context, spec backend.Spec) (backend.Browser, error) {
@@ -83,7 +94,8 @@ func (b *fakeBackend) Start(_ context.Context, spec backend.Spec) (backend.Brows
 	}()
 	return f, nil
 }
-func (b *fakeBackend) Sandbox() bool { return true }
+func (b *fakeBackend) Sandbox() bool      { return true }
+func (b *fakeBackend) AnyCharacter() bool { return b.anyCharacter }
 func (b *fakeBackend) DeleteProfile(_ context.Context, profile string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

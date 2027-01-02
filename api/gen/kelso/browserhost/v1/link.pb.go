@@ -2271,8 +2271,11 @@ type Hello struct {
 	// How many more browsers may run.
 	FreeSlots uint32 `protobuf:"varint,2,opt,name=free_slots,json=freeSlots,proto3" json:"free_slots,omitempty"`
 	// Every profile the host has a number for.
-	Profiles      []*ProfileState `protobuf:"bytes,3,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	Limits        *Limits         `protobuf:"bytes,4,opt,name=limits,proto3" json:"limits,omitempty"`
+	Profiles []*ProfileState `protobuf:"bytes,3,rep,name=profiles,proto3" json:"profiles,omitempty"`
+	Limits   *Limits         `protobuf:"bytes,4,opt,name=limits,proto3" json:"limits,omitempty"`
+	// Its browsers' screens take the keysym of any character, and as many different ones as come. From a worker that doesn't
+	// say: only characters of a US keyboard arrive for certain, and others can be lost without an error.
+	AnyCharacter  bool `protobuf:"varint,5,opt,name=any_character,json=anyCharacter,proto3" json:"any_character,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2333,6 +2336,13 @@ func (x *Hello) GetLimits() *Limits {
 		return x.Limits
 	}
 	return nil
+}
+
+func (x *Hello) GetAnyCharacter() bool {
+	if x != nil {
+		return x.AnyCharacter
+	}
+	return false
 }
 
 type ProfileState struct {
@@ -3601,13 +3611,14 @@ const file_kelso_browserhost_v1_link_proto_rawDesc = "" +
 	"\x12DIRECTION_DOWNLOAD\x10\x02\")\n" +
 	"\n" +
 	"ViewerGone\x12\x1b\n" +
-	"\tviewer_id\x18\x01 \x01(\tR\bviewerId\"\xb6\x01\n" +
+	"\tviewer_id\x18\x01 \x01(\tR\bviewerId\"\xdb\x01\n" +
 	"\x05Hello\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x1d\n" +
 	"\n" +
 	"free_slots\x18\x02 \x01(\rR\tfreeSlots\x12>\n" +
 	"\bprofiles\x18\x03 \x03(\v2\".kelso.browserhost.v1.ProfileStateR\bprofiles\x124\n" +
-	"\x06limits\x18\x04 \x01(\v2\x1c.kelso.browserhost.v1.LimitsR\x06limits\"\xa0\x01\n" +
+	"\x06limits\x18\x04 \x01(\v2\x1c.kelso.browserhost.v1.LimitsR\x06limits\x12#\n" +
+	"\rany_character\x18\x05 \x01(\bR\fanyCharacter\"\xa0\x01\n" +
 	"\fProfileState\x12\x1d\n" +
 	"\n" +
 	"profile_id\x18\x01 \x01(\tR\tprofileId\x12\x16\n" +
