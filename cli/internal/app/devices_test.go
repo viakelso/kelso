@@ -403,19 +403,26 @@ func TestAgentImport(t *testing.T) {
 	}
 }
 
+// withoutASignIn gives the commands an empty home directory, where nobody has signed in, and makes it the working directory.
+func (h *harness) withoutASignIn() (string, profile.Paths) {
+	h.t.Helper()
+	home := h.t.TempDir()
+	h.envs = map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, ".config"), "KELSO_CONFIG_DIR": ""}
+	if err := os.Chmod(home, 0o700); err != nil { //nolint:gosec // G302: a directory, private to its user
+		h.t.Fatal(err)
+	}
+	h.t.Chdir(home)
+	paths, err := profile.PathsFor(func(k string) string { return h.envs[k] })
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return home, paths
+}
+
 // The machine where an agent runs often has no kelso sign-in, and the page says to import the login there.
 func TestAgentImportWithoutASignIn(t *testing.T) {
 	h := newHarness(t)
-	home := t.TempDir()
-	h.envs = map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, ".config"), "KELSO_CONFIG_DIR": ""}
-	if err := os.Chmod(home, 0o700); err != nil { //nolint:gosec // G302: a directory, private to its user
-		t.Fatal(err)
-	}
-	t.Chdir(home)
-	paths, err := profile.PathsFor(func(k string) string { return h.envs[k] })
-	if err != nil {
-		t.Fatal(err)
-	}
+	home, paths := h.withoutASignIn()
 	refresh := map[string]string{"/v1": "kelso_rt_api", "/mcp": "kelso_rt_mcp"}
 	file := loginFileFor(t, h, h.g.Fingerprint(), refresh)
 	// The working directory is no sign-in's own directory either.

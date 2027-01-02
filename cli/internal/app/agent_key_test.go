@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,6 +43,25 @@ func TestAgentKey(t *testing.T) {
 				t.Fatalf("whoami: %d %s", r.code, r.err)
 			}
 		})
+	}
+}
+
+// The agent's machine often has no kelso sign-in of its own.
+func TestAgentKeyWithoutASignIn(t *testing.T) {
+	h := newHarness(t)
+	h.g.Policy.Agents = []gen.Agent{{Id: resetAgent, Name: "triage"}}
+	h.g.Policy.KeyCode, h.g.Policy.KeyLogins = "BCDF-GHJK", 1
+	home, paths := h.withoutASignIn()
+	dir := filepath.Join(home, "agent")
+	r := h.runIn("BCDF-GHJK\n", "agent", "key", resetAgent, "--out", dir, "--gateway", h.g.URL(), "--gateway-identity", h.g.Fingerprint())
+	if r.code != 0 {
+		t.Fatalf("key: %d %s", r.code, r.err)
+	}
+	if r := h.runAgent(agentRun{env: map[string]string{"KELSO_CONFIG_DIR": dir}}, "whoami"); r.code != 0 {
+		t.Fatalf("whoami: %d %s", r.code, r.err)
+	}
+	if _, err := os.Stat(paths.Config); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the command made a profile: %v", err)
 	}
 }
 

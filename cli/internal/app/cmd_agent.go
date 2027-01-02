@@ -18,7 +18,6 @@ import (
 	"viakelso.com/kelso/cli/internal/clierr"
 	"viakelso.com/kelso/cli/internal/config"
 	"viakelso.com/kelso/cli/internal/output"
-	"viakelso.com/kelso/cli/internal/profile"
 	"viakelso.com/kelso/pkg/gatewayid"
 	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/api"
@@ -942,17 +941,9 @@ func runAgentImport(ctx context.Context, inv *invocation) error {
 	if v := inv.str("gateway_identity"); v != "" {
 		ids = append(ids, v)
 	}
-	// An agent's machine often has no sign-in of its own, and the login file is enough without one.
-	own, ownDir := &config.Config{}, ""
-	if _, err := inv.resolverFor(false).Resolve(ctx, inv.resolveInputs()); !errors.Is(err, profile.ErrNoProfile) {
-		st, err := inv.configStore()
-		if err != nil {
-			return err
-		}
-		if own, err = st.Load(); err != nil {
-			return configError(err)
-		}
-		ownDir = st.Dir
+	own, ownDir, err := inv.ownConfig(ctx)
+	if err != nil {
+		return err
 	}
 	same := own.Gateway != "" && canonicalGateway(own.Gateway) == gw
 	if same && own.GatewayIdentity != "" {

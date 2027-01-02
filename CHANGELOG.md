@@ -23,6 +23,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - `kelso agent import` works on a machine without a kelso sign-in. For a gateway with a local or self-signed certificate it
   has `--tls-binding-only`, as `kelso login` does, and the page puts it into the command.
 
+- `kelso agent pair` and `kelso agent key` work on a machine without a kelso sign-in too. Before, the command that the page
+  gives for such a machine ended with "no profile yet".
+
 - When a browser worker is paused or withdrawn, `kelso browser open`, the sign-in page, the profile list and the
   profile's own page say so and what helps: resume a paused worker; a profile whose worker was withdrawn can't be opened
   any more and needs a new one. Before, an agent was told to resume the profile, which changed nothing.

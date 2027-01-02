@@ -36,11 +36,11 @@ func runAgentPair(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return clierr.Usage("--out: " + err.Error())
 	}
-	st, err := inv.configStore()
+	own, ownDir, err := inv.ownConfig(ctx)
 	if err != nil {
 		return err
 	}
-	if own, _ := filepath.Abs(st.Dir); own == dir {
+	if abs, _ := filepath.Abs(ownDir); ownDir != "" && abs == dir {
 		return clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
 	}
 	if err := inv.outsideUserConfig(dir); err != nil {
@@ -64,7 +64,7 @@ func runAgentPair(ctx context.Context, inv *invocation) error {
 	if collected && pending == nil {
 		return clierr.New("conflict", clierr.ExitOther, "the output directory already holds a login", "choose another --out; no key or login was replaced")
 	}
-	cfg, err := inv.agentGateway(st, out)
+	cfg, err := inv.agentGateway(own, out)
 	if err != nil {
 		return err
 	}

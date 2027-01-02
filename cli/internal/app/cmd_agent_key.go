@@ -42,18 +42,18 @@ func runAgentKey(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return clierr.Usage("--out: " + err.Error())
 	}
-	st, err := inv.configStore()
+	own, ownDir, err := inv.ownConfig(ctx)
 	if err != nil {
 		return err
 	}
-	if own, _ := filepath.Abs(st.Dir); own == dir {
+	if abs, _ := filepath.Abs(ownDir); ownDir != "" && abs == dir {
 		return clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
 	}
 	if err := inv.outsideUserConfig(dir); err != nil {
 		return err
 	}
 	out := config.Store{Dir: dir}
-	cfg, err := inv.agentGateway(st, out)
+	cfg, err := inv.agentGateway(own, out)
 	if err != nil {
 		return err
 	}
@@ -114,14 +114,10 @@ func runAgentKey(ctx context.Context, inv *invocation) error {
 	return inv.print(res, nil)
 }
 
-// agentGateway is the configuration of the agent's directory out: what it has, else the flags, with what this CLI (st) knows of the
+// agentGateway is the configuration of the agent's directory out: what it has, else the flags, with what this CLI (own) knows of the
 // same gateway. A code is only ever sent to a gateway whose identity somebody named.
-func (inv *invocation) agentGateway(st, out config.Store) (*config.Config, error) {
+func (inv *invocation) agentGateway(own *config.Config, out config.Store) (*config.Config, error) {
 	cfg, err := out.Load()
-	if err != nil {
-		return nil, configError(err)
-	}
-	own, err := st.Load()
 	if err != nil {
 		return nil, configError(err)
 	}
