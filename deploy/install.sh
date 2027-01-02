@@ -729,6 +729,7 @@ local_ca() {
 		openssl x509 -checkend 31536000 -noout -in "$_ca/kelso-ca.pem" </dev/null >/dev/null 2>&1; then
 		return 0
 	fi
+	# The subject has a few random digits: browsers and certutil can't tell two authorities of one name apart.
 	# Only HOST: a DNS host also excludes every IP address, an IP host permits no DNS name but the reserved .invalid.
 	case $_san in
 	DNS:*) _nc="permitted;DNS:$_h,excluded;IP:0.0.0.0/0.0.0.0,excluded;IP:::/::" ;;
@@ -736,7 +737,7 @@ local_ca() {
 	*) _nc="permitted;IP:$_h/255.255.255.255,permitted;DNS:invalid" ;;
 	esac
 	(umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days "$LOCAL_CA_DAYS" \
-		-subj "/CN=kelso local CA for $_h" -addext "basicConstraints=critical,CA:true,pathlen:0" \
+		-subj "/CN=kelso local CA for $_h ($(od -An -N4 -tx1 /dev/urandom | tr -d ' \n'))" -addext "basicConstraints=critical,CA:true,pathlen:0" \
 		-addext "keyUsage=critical,keyCertSign,cRLSign" -addext "extendedKeyUsage=serverAuth" \
 		-addext "nameConstraints=critical,$_nc" \
 		-keyout "$_ca/kelso-ca.key" -out "$_ca/kelso-ca.pem" </dev/null 2>/dev/null) || die "openssl could not make a local CA"
@@ -846,6 +847,13 @@ check_folder() {
 	die "$DIR is a repository, not a folder for an installation; nothing was written. Name another folder, for example --dir $(quoted "$DIR-install"), or move the repository"
 }
 
+# ignore_folder keeps the install folder, which holds keys and passwords, out of a repository around it (a home folder may
+# be one). Removing the folder harms no such repository, so it is no reason to refuse.
+ignore_folder() {
+	if [ -e "$DIR/.git" ] || [ -e "$DIR/deploy/install.sh" ] || [ -e "$DIR/.gitignore" ]; then return 0; fi
+	printf '# Written by kelso: this folder holds secrets.\n*\n' >"$DIR/.gitignore"
+}
+
 # choose_origin: --origin when given, else the installed one (a re-run must not move the gateway: passkeys, brokers and
 # CLIs are bound to its address), else what the person answers, else the default.
 # INSTALLED_ORIGIN is the installed one; origin_changed refuses another before any files are written.
@@ -925,7 +933,10 @@ origin_changed() {
 	[ -n "$INSTALLED_ORIGIN" ] || return 0
 	_was=$(printf '%s\n' "${INSTALLED_ORIGIN%/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed 's/:443$//')
 	_want=$(printf '%s\n' "${ORIGIN%/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed 's/:443$//')
-	[ "$_was" = "$_want" ] || die "this install keeps its address $INSTALLED_ORIGIN; --origin cannot change it. Today another address needs a fresh installation; nothing was written"
+	if [ "$_was" != "$_want" ]; then
+		start_over
+		die "this install keeps its address $INSTALLED_ORIGIN; --origin cannot change it. Passkeys, brokers and CLIs are bound to it, so another address needs a fresh installation; nothing was written. For a second one beside it, name another folder with --dir"
+	fi
 	# Equivalent spellings must keep the stored address and its derived host and port together.
 	ORIGIN=$INSTALLED_ORIGIN
 	split_origin || die "$ORIGIN_PROBLEM"
@@ -950,6 +961,69 @@ default_listen() {
 	fi
 	LISTEN=":$PORT"
 	case $HOST in localhost | 127.*) LISTEN="127.0.0.1:$PORT" ;; \[::1\]) LISTEN="[::1]:$PORT" ;; esac
+}
+
+# port_taken ADDR: a program accepts connections where the gateway would listen. Without a connection it isn't known to be
+# taken: the gateway's own start then says so.
+port_taken() {
+	_h=${1%:*}
+	case $_h in '' | 0.0.0.0) _h=127.0.0.1 ;; \[::\]) _h='[::1]' ;; esac
+	_n=$(curl -s -o /dev/null --noproxy '*' --connect-timeout 2 --max-time 3 -w '%{num_connects}' "http://$_h:${1##*:}/" </dev/null 2>/dev/null) || true
+	matches '^[1-9]' "${_n:-0}"
+}
+
+# other_origin: this host's address with a port that nothing listens on, for a hint.
+other_origin() {
+	_p=$PORT
+	[ "$_p" -ge 1024 ] || _p=8442
+	_last=$((_p + 50))
+	while [ "$_p" -lt "$_last" ] && [ "$_p" -lt 65535 ]; do
+		_p=$((_p + 1))
+		port_taken "${LISTEN%:*}:$_p" || break
+	done
+	printf 'https://%s:%s' "$HOST" "$_p"
+}
+
+# check_port: another program on the gateway's port would stop the install after its containers and data are there. An
+# installation that runs holds its port itself.
+check_port() {
+	[ -n "$LISTEN" ] || default_listen
+	port_taken "$LISTEN" || return 0
+	_p=${LISTEN##*:}
+	if [ -n "$INSTALLED_ORIGIN" ]; then
+		if [ "$MODE" = compose ]; then
+			[ -z "$(dc ps -q --status running gateway </dev/null 2>/dev/null)" ] || return 0
+		elif gateway_up >/dev/null 2>&1; then
+			return 0
+		fi
+		start_over
+		die "another program uses port $_p, and this installation keeps its address $INSTALLED_ORIGIN; nothing was changed. Stop that program, then run the installer again"
+	fi
+	[ "$_p" = "$PORT" ] || die "another program uses port $_p of this computer; nothing was written. Name another one with --listen and run the installer again"
+	die "another program, maybe another kelso, uses port $_p of this computer; nothing was written. Run the installer again with an address on another port, for example --origin $(other_origin)"
+}
+
+# start_over: how to take another address after all, while the installation holds nothing yet: its broker never joined, so
+# it has no connection. Only for a Compose project whose containers are all from this folder: down -v removes the data of
+# everybody who shares the name.
+start_over() {
+	if [ "$MODE" != compose ] || [ -n "$(awk '$1 == "broker" { print $2 }' "$DIR/installed" 2>/dev/null)" ]; then return 0; fi
+	_name=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$DIR/.env" 2>/dev/null | head -n1)
+	if [ -z "$_name" ] || [ -e "$DIR/.git" ] || [ -e "$DIR/deploy/install.sh" ]; then return 0; fi
+	_all=$(project_folders "com.docker.compose.project=$_name" 2>/dev/null) || return 0
+	[ -n "$_all" ] || return 0
+	printf '%s\n' "$_all" | while IFS='	' read -r _p _f; do
+		[ -n "$_f" ] && same_folder "$_f" || exit 1
+	done || return 0
+	_d=$(quoted "$DIR")
+	say "This installation in $DIR was never finished: no broker joined it, so it holds no connection. To take another"
+	say "address, remove it with these commands, one after the other, then run the installer with the new --origin. A passkey"
+	say "somebody enrolled there is void then."
+	for _f in "$DIR"/ca/trusted/*/cert.pem; do
+		[ ! -f "$_f" ] || { copy_block "Take back the trust in its certificate, in the folder with the installer:" "sh deploy/install.sh --untrust-ca --mode compose --dir $_d"; break; }
+	done
+	copy_block "Remove its containers and data:" "env -u COMPOSE_PROJECT_NAME docker compose --project-directory $_d -f $(quoted "$DIR/compose.yaml") down -v"
+	copy_block "Remove its folder:" "rm -r $_d"
 }
 
 # valid_listen ADDR: [host]:port with an IPv4 address, a bracketed IPv6 address, a host name or nothing as host.
@@ -1232,12 +1306,14 @@ install_binary() {
 	done
 	chmod 0755 "$TMP/kelso-broker"
 	origin_resolves "$TMP/kelso-broker"
+	check_port
 
 	if [ "$ROOT" = 1 ]; then
 		system_user "$GW_USER" "$DIR/gateway"
 		system_user "$BR_USER" "$DIR/broker"
 	fi
 	mkdir -p "$DIR/gateway" "$DIR/broker" "$GW_ETC" "$BR_ETC" "$PREFIX"
+	ignore_folder
 	chmod 0755 "$DIR" "$DIR/etc"
 	own "$GW_USER:$GW_USER" 0700 "$DIR/gateway"
 	own "$BR_USER:$BR_USER" 0700 "$DIR/broker"
@@ -1281,7 +1357,7 @@ install_binary() {
 	# paths, no secrets, so the service's group may read its own (a host command run as that user finds its state).
 	# The installer writes its own settings; every other line an operator added (KELSO_ADMIN_SESSION_MAX,
 	# KELSO_BROKER_LOG_LEVEL, comments) survives a re-run, before them (write_env).
-	write_env "$GW_ETC/gateway.env" 'STATE_DIR|ORIGIN|LISTEN|TLS_CERT|TLS_KEY|DATABASE_URL|DATABASE_URL_FILE|IDENTITY_DATABASE_URL|IDENTITY_DATABASE_URL_FILE|DATABASE_ALLOW_UNVERIFIED_TLS|CLI_DOWNLOADS|UPSTREAM_CA_FILE|UPSTREAM_CLIENT_SECRET|UPSTREAM_CLIENT_SECRET_FILE' <<EOF
+	write_env "$GW_ETC/gateway.env" 'STATE_DIR|ORIGIN|LISTEN|TLS_CERT|TLS_KEY|DATABASE_URL|DATABASE_URL_FILE|IDENTITY_DATABASE_URL|IDENTITY_DATABASE_URL_FILE|DATABASE_ALLOW_UNVERIFIED_TLS|CLI_DOWNLOADS|CLI|UPSTREAM_CA_FILE|UPSTREAM_CLIENT_SECRET|UPSTREAM_CLIENT_SECRET_FILE' <<EOF
 KELSO_STATE_DIR='$DIR/gateway'
 KELSO_ORIGIN='$ORIGIN'
 KELSO_LISTEN='$LISTEN'
@@ -1290,7 +1366,8 @@ KELSO_TLS_KEY='$GW_ETC/tls_key.pem'
 KELSO_DATABASE_URL_FILE='$GW_ETC/database_url'
 KELSO_IDENTITY_DATABASE_URL_FILE='$GW_ETC/identity_database_url'
 KELSO_DATABASE_ALLOW_UNVERIFIED_TLS='$DATABASE_UNVERIFIED'
-KELSO_CLI_DOWNLOADS='$DIR/downloads'${_upca:+
+KELSO_CLI_DOWNLOADS='$DIR/downloads'
+KELSO_CLI='$(pages_cli)'${_upca:+
 $_upca}
 EOF
 	write_env "$BR_ETC/broker.env" 'BROKER_HOME' <<EOF
@@ -1499,7 +1576,10 @@ folder_gone() {
 # so for a new installation any is another one's. An installation whose folder was moved still has containers that name
 # the folder from before, where nothing is now.
 check_project() {
-	_own="choose a name of its own for this installation, for example COMPOSE_PROJECT_NAME=$PROJECT-2, and run the installer again"
+	[ -n "$LISTEN" ] || default_listen
+	_address=
+	if [ -z "$_installed" ] && port_taken "$LISTEN"; then _address=" and a port of its own, --origin $(other_origin),"; fi
+	_own="choose a name of its own for this installation, for example COMPOSE_PROJECT_NAME=$PROJECT-2,$_address and run the installer again"
 	_folders=$(project_folders "com.docker.compose.project=$PROJECT") || exit 1
 	if [ -z "$_installed" ]; then
 		[ -z "$_folders" ] ||
@@ -1524,8 +1604,10 @@ install_compose() {
 	docker compose version </dev/null >/dev/null 2>&1 || die "--mode compose needs the Docker compose plugin (docker compose)"
 	STATE=$DIR/installed
 	choose_project
+	check_port
 	mkdir -p "$DIR/secrets" "$DIR/initdb"
 	chmod 0700 "$DIR" "$DIR/secrets"
+	ignore_folder
 	check_downgrade
 	artefact compose.yaml "$TMP/compose.yaml"
 	artefact 10-kelso-roles.sh "$TMP/10-kelso-roles.sh"
@@ -1574,10 +1656,6 @@ install_compose() {
 	\[*\]) ;;
 	*[!0-9.]*) die "--mode compose needs an IP address in --listen, not a host name" ;;
 	esac
-	# The broker is on the edge network alone, away from the database's. Only where the gateway is reachable on this
-	# host's loopback alone does it share the gateway's network namespace: nothing else reaches loopback.
-	case $HOST in localhost | *.localhost | 127.* | \[::1\]) _net=service:gateway ;; *) _net=${PROJECT}_edge ;; esac
-	case $PUBLISH in 127.* | \[::1\]) _net=service:gateway ;; esac
 	cat >"$DIR/.env" <<EOF
 COMPOSE_PROJECT_NAME=$PROJECT
 KELSO_VERSION=$VERSION
@@ -1586,7 +1664,6 @@ KELSO_BROKER_IMAGE=$BROKER_IMAGE
 KELSO_ORIGIN=$ORIGIN
 KELSO_PORT=$PORT
 KELSO_BIND=$PUBLISH
-KELSO_BROKER_NETWORK=$_net
 KELSO_UPSTREAM_CA_FILE=$_upca
 EOF
 	chmod 0600 "$DIR/.env"
@@ -1602,6 +1679,7 @@ EOF
 	chmod 0755 "$DIR/downloads"
 	cli_downloads "$DIR/downloads/cli"
 	install_cli
+	printf "KELSO_CLI='%s'\n" "$(pages_cli)" >>"$DIR/.env"
 	say "Wrote $DIR/compose.yaml; images pinned by digest:"
 	say "  $GATEWAY_IMAGE"
 	say "  $BROKER_IMAGE"
@@ -1640,6 +1718,16 @@ cli_command() {
 	case $_c in *[!a-zA-Z0-9._,/-]*) quoted "$_c" ;; *) printf '%s' "$_c" ;; esac
 }
 
+# pages_cli: the CLI's path for the commands on the web pages, where a bare kelso would be another program or none. Empty
+# when kelso alone is right, when the pages are opened on other computers too, which have a CLI of their own, and for a
+# path that isn't one plain word in a shell.
+pages_cli() {
+	case $HOST in localhost | *.localhost | 127.* | \[::1\]) ;; *) return 0 ;; esac
+	[ "$(cli_command)" != kelso ] || return 0
+	_c=$(cd "$(dirname "$(cli_file)")" && pwd)/kelso
+	! matches '^(/[A-Za-z0-9._-]+)+$' "$_c" || printf '%s' "$_c"
+}
+
 # cli_file is where this installation keeps the CLI.
 cli_file() { if [ "$MODE" = compose ]; then printf '%s' "$DIR/kelso"; else printf '%s' "$PREFIX/kelso"; fi; }
 
@@ -1658,7 +1746,7 @@ host_script() {
 		printf 'DIR=%s\n' "$(quoted "$(cd "$DIR" && pwd)")"
 		cat <<'EOF'
 unset KELSO_VERSION KELSO_GATEWAY_IMAGE KELSO_BROKER_IMAGE KELSO_ORIGIN KELSO_PORT KELSO_BIND KELSO_DATABASE_URL \
-	KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_BROKER_NETWORK COMPOSE_PROJECT_NAME
+	KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_CLI COMPOSE_PROJECT_NAME
 dc() { docker compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"; }
 if [ -t 0 ] && [ -t 1 ]; then T=; else T=-T; fi
 EOF
@@ -1698,7 +1786,7 @@ br_host_command() { gw_host_command | sed 's/gateway$/broker/'; }
 # mode must not replace the compose stack's.
 dc() {
 	(unset KELSO_VERSION KELSO_GATEWAY_IMAGE KELSO_BROKER_IMAGE KELSO_ORIGIN KELSO_PORT KELSO_BIND KELSO_DATABASE_URL \
-		KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_BROKER_NETWORK COMPOSE_PROJECT_NAME &&
+		KELSO_IDENTITY_DATABASE_URL KELSO_UPSTREAM_CA_FILE KELSO_CLI COMPOSE_PROJECT_NAME &&
 		docker compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@")
 }
 # The owner's URL reaches init as a file mounted for that run only, never a command line (ps shows those) or the
@@ -2107,6 +2195,26 @@ ca_public_clear() {
 	if [ -n "${CA_PUBLIC_TEMP:-}" ]; then rm -f "$CA_PUBLIC_TEMP"; CA_PUBLIC_TEMP=; fi
 }
 
+# ca_pem_contains: 0 when this certificate is among those on standard input, 1 when it isn't, 2 when one is unreadable.
+# Asked for one nickname, certutil prints every certificate with the same subject, the newest first, and the local CAs
+# of two installations may share a subject.
+ca_pem_contains() {
+	ct_pem_one='' ct_pem_found=1
+	while IFS= read -r ct_pem_line; do
+		case $ct_pem_line in
+		*-----BEGIN*) ct_pem_one=$ct_pem_line ;;
+		*-----END*)
+			ct_pem_hash=$(printf '%s\n%s\n' "$ct_pem_one" "$ct_pem_line" | ca_hash 2>/dev/null) || return 2
+			matches '^[A-F0-9]{64}$' "$ct_pem_hash" || return 2
+			[ "$ct_pem_hash" != "$ct_fp" ] || ct_pem_found=0
+			ct_pem_one=
+			;;
+		*) [ -z "$ct_pem_one" ] || ct_pem_one=$(printf '%s\n%s' "$ct_pem_one" "$ct_pem_line") ;;
+		esac
+	done
+	return "$ct_pem_found"
+}
+
 # Return 0 for this certificate, 1 for its absence, 2 when the database cannot safely be inspected. A nickname with
 # whitespace or quotes is still an argument, never shell text; an unparseable listing leaves the database alone.
 ca_nss_contains() {
@@ -2118,9 +2226,9 @@ ca_nss_contains() {
 	while IFS= read -r ct_nss_name; do
 		[ -n "$ct_nss_name" ] || continue
 		ct_nss_pem=$(ca_nss_read -d "sql:$ct_nss_db" -L -n "$ct_nss_name" -a 2>/dev/null) || return 2
-		ct_nss_hash=$(printf '%s\n' "$ct_nss_pem" | ca_hash 2>/dev/null) || return 2
-		matches '^[A-F0-9]{64}$' "$ct_nss_hash" || return 2
-		[ "$ct_nss_hash" != "$ct_fp" ] || return 0
+		ct_nss_found=0
+		printf '%s\n' "$ct_nss_pem" | ca_pem_contains || ct_nss_found=$?
+		[ "$ct_nss_found" = 1 ] || return "$ct_nss_found"
 	done <<EOF_NSS_NAMES
 $ct_nss_names
 EOF_NSS_NAMES
@@ -2206,12 +2314,17 @@ ca_nss() {
 			warn "The recorded NSS entry cannot be identified; it is kept for manual removal."
 			return 1
 		}
-		[ "$(printf '%s\n' "$ct_nss_pem" | ca_hash)" = "$ct_fp" ] || {
+		printf '%s\n' "$ct_nss_pem" | ca_pem_contains || {
 			warn "The recorded NSS nickname now holds another certificate; it is kept."
 			return 1
 		}
 		ca_allow nss-remove || return 1
 		ca_nss_cmd certutil -d "sql:$ct_nss_db" -D -n "$ct_nss_nickname" || return 1
+		if [ "$CT_EXEC" = 1 ]; then
+			ct_nss_result=0
+			ca_nss_contains || ct_nss_result=$?
+			[ "$ct_nss_result" = 1 ] || { warn "NSS still holds this CA; remove it by hand."; return 1; }
+		fi
 		ca_clear nss
 	fi
 }
@@ -2679,7 +2792,7 @@ main() {
 	state_set gateway "$GID"
 	state_set tls "$TLS"
 
-	start kelso-gateway
+	start kelso-gateway || die "the gateway did not start; the lines above say why. Set that right, then run the installer again: it goes on from here"
 	say "Waiting for the gateway at $ORIGIN…"
 	wait_until 300 "the gateway at $ORIGIN" gateway_up
 	GW_STOPPED=
@@ -2709,8 +2822,10 @@ main() {
 		start kelso-broker
 		say "Waiting for the broker…"
 		wait_until 300 "the broker to run kelso $VERSION" broker_running
+		_to="Upgraded to"
+		[ "$(state_get version)" != "$VERSION" ] || _to="Already on"
 		state_set version "$VERSION"
-		section "Upgraded to kelso $VERSION"
+		section "$_to kelso $VERSION"
 		say "Gateway identity: $GID"
 		finish
 		return 0
@@ -2744,7 +2859,7 @@ main() {
 	print_invites
 }
 
-# finish ends every run: the address, the CLI's sign-in line, the next step and, with compose, the host's commands.
+# finish ends every run: what is for later, and last the address and the next step, which stay in view.
 finish() {
 	# A certificate from the local CA or a private one (--ca-file) isn't in the system roots the CLI checks: the CLI
 	# then trusts the gateway's TLS key through its identity's binding, as the broker here does. A re-run may not name
@@ -2757,26 +2872,21 @@ finish() {
 	_roots=$DIR/secrets/ca.pem
 	[ "$MODE" = compose ] || _roots=$BR_ETC/ca.pem
 	if [ "$TLS" = self-signed ] || [ -s "$_roots" ]; then _login="$_login --tls-binding-only"; fi
-	section "Done"
-	copy_block "Open kelso:" "$ORIGIN"
-	if [ "$UPGRADE" != 1 ]; then
-		copy_block "Next, on Home: Connect an account for my agent. The page then shows how to pair the agent. Directly:" "$ORIGIN/connections/new?for_agent=1"
-		note "The rest is optional; an agent doesn't need your own CLI sign-in."
+	section "For later"
+	if [ "$_cli" != kelso ] && [ -z "$(pages_cli)" ]; then
+		copy_block "The pages' commands call the CLI kelso. To use that name in this terminal:" "export PATH=$(quoted "${_cli_file%/*}"):\"\$PATH\""
 	fi
-	# The web pages' commands name it kelso.
-	[ "$_cli" = kelso ] || copy_block "The pages' commands call the CLI kelso. To use that name in this terminal:" "export PATH=$(quoted "${_cli_file%/*}"):\"\$PATH\""
 	copy_block "Sign in with the CLI:" "$_cli login $_login"
 	copy_block "Website accounts (optional, on Linux with Docker):" "$_cli browser setup $_login"
+	[ "$(state_get new_connections)" != confirmed ] || note "Choose each connection's access on its first page; this broker checks your passkey confirmation of its exact record."
+	case $HOST in localhost | *.localhost | 127.* | \[::1\]) note "Only this computer can open this address. Others need kelso at an address of its own, chosen when it is installed." ;; esac
+	[ "$MODE" != compose ] || note "Where a page or a message names kelso-gateway or kelso-broker, run $DIR/kelso-gateway or $DIR/kelso-broker."
+	note "Settings of this host, backup and removal: https://github.com/viakelso/kelso/blob/main/deploy/README.md"
 	half_made
-	if [ "$(state_get new_connections)" = confirmed ]; then
-		note "Choose each connection's access on its first page; this broker checks your passkey confirmation of its exact record."
-		note "Read only and Ask for changes are choices there. For host-only connection setup, the operator can run: $(br_host_command) manage set local."
-		note "The operator can inspect the mode with $(br_host_command) manage show, and change new-connection limits with $(br_host_command) settings apply."
-	fi
-	note "For configuration questions on a new install, use --interactive. Account always offers the recovery key."
-	[ "$TLS" != self-signed ] || note "Before removing this install, rerun the installer with --untrust-ca --mode $MODE --dir $(quoted "$DIR") to review CA trust removal."
-	case $HOST in localhost | *.localhost | 127.* | \[::1\]) note "Only this computer can open this address. Others need kelso at an address of its own, chosen when it is installed. Today that needs a fresh installation." ;; esac
-	[ "$MODE" != compose ] || note "Commands for this host: $DIR/kelso-gateway and $DIR/kelso-broker. Where a page or a message names kelso-gateway or kelso-broker, run these."
+	section "Done"
+	copy_block "Open kelso:" "$ORIGIN"
+	[ "$UPGRADE" = 1 ] ||
+		copy_block "Next, on Home: Connect an account for my agent. The page then shows how to pair the agent. Directly:" "$ORIGIN/connections/new?for_agent=1"
 }
 
 # half_made names the connections on this host without an account, which an installer that stopped halfway leaves

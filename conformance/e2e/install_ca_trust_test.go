@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-var caFunctions = []string{"quoted", "matches", "ca_hash", "ca_plan_reset", "ca_allow", "ca_heading", "ca_headed", "ca_print", "ca_cmd", "ca_priv", "ca_mark", "ca_clear", "ca_nss_context", "ca_nss_read", "ca_nss_cmd", "ca_public_clear", "ca_nss_contains", "ca_nss", "ca_store_dir", "ca_linux_store", "ca_mac", "ca_apply", "ca_prepare", "ca_consent", "ca_operation", "untrust_ca"}
+var caFunctions = []string{"quoted", "matches", "ca_hash", "ca_plan_reset", "ca_allow", "ca_heading", "ca_headed", "ca_print", "ca_cmd", "ca_priv", "ca_mark", "ca_clear", "ca_nss_context", "ca_nss_read", "ca_nss_cmd", "ca_public_clear", "ca_pem_contains", "ca_nss_contains", "ca_nss", "ca_store_dir", "ca_linux_store", "ca_mac", "ca_apply", "ca_prepare", "ca_consent", "ca_operation", "untrust_ca"}
 
 type caFixture struct {
 	home, dir, cert, fp, store, calls, bins string
@@ -48,12 +48,19 @@ case $mode in
 -L)
  if [ -n "$name" ]; then
   if [ -f "$db/preexisting.pem" ] && [ "$name" = "old nickname" ]; then cat "$db/preexisting.pem"
-  elif [ -f "$db/added.name" ] && [ "$name" = "$(cat "$db/added.name")" ]; then cat "$db/added.pem"
+  elif [ -f "$db/added.name" ] && [ "$name" = "$(cat "$db/added.name")" ]; then
+   # As certutil does: every certificate with this one's subject, the newest first.
+   if [ -f "$db/newer.pem" ]; then cat "$db/newer.pem"; fi
+   cat "$db/added.pem"
+  elif [ -f "$db/newer.pem" ]; then
+   cat "$db/newer.pem"
+   if [ -f "$db/added.pem" ]; then cat "$db/added.pem"; fi
   else exit 1; fi
  else
   printf '\nCertificate Nickname                                         Trust Attributes\n                                                             SSL,S/MIME,JAR/XPI\n\n'
   if [ -f "$db/preexisting.pem" ]; then printf 'old nickname                                               C,,\n'; fi
   if [ -f "$db/added.name" ]; then printf '%s    C,,\n' "$(cat "$db/added.name")"; fi
+  if [ -f "$db/newer.pem" ]; then printf 'kelso local CA of another installation    C,,\n'; fi
  fi ;;
 -D) printf 'NSS remove\n' >> "$CA_CALLS"; rm -f "$db/added.pem" "$db/added.name" ;;
 *) exit 95 ;;
@@ -348,6 +355,32 @@ func TestInstallerCANicknameCollisionKeepsTheCertificate(t *testing.T) {
 	after, _ := os.ReadFile(filepath.Join(db, "added.pem"))
 	if err != nil || !strings.Contains(out, "nickname already holds another certificate") || string(before) != string(after) || f.log() != "" {
 		t.Fatalf("existing NSS nickname replaced: %v\n%s\n%s", err, out, f.log())
+	}
+}
+
+// TestInstallerCASharedSubject: two installations may have CAs of one subject, and certutil then prints both for either
+// nickname, the newer first. The older one is still found by its fingerprint, neither added twice nor kept at its removal.
+func TestInstallerCASharedSubject(t *testing.T) {
+	f := newCAFixture(t)
+	db := filepath.Join(f.home, ".pki", "nssdb")
+	if out, err := f.run(t, "TRUST_CA=1", `ca_operation add "$CA_CERT"`); err != nil {
+		t.Fatalf("add: %v\n%s", err, out)
+	}
+	newer := filepath.Join(db, "newer.pem")
+	writeExpiringCert(t, newer, 2*time.Hour)
+	out, err := f.run(t, "TRUST_CA=1", `ca_operation add "$CA_CERT"`)
+	if err != nil || !strings.Contains(out, "This CA is already in NSS") || strings.Count(f.log(), "NSS add") != 1 {
+		t.Fatalf("trusted again: %v\n%s\n%s", err, out, f.log())
+	}
+	out, err = f.run(t, "CA_HAS_TTY=1 CA_ANSWER=yes", "untrust_ca")
+	if err != nil || !strings.Contains(out, "Certificate trust removed.") || strings.Count(f.log(), "NSS remove") != 1 {
+		t.Fatalf("removal beside a newer CA of the same subject: %v\n%s\n%s", err, out, f.log())
+	}
+	if _, err := os.Stat(filepath.Join(db, "added.pem")); !os.IsNotExist(err) {
+		t.Fatalf("the certificate stayed: %v", err)
+	}
+	if _, err := os.Stat(newer); err != nil {
+		t.Fatalf("the other installation's certificate: %v", err)
 	}
 }
 
