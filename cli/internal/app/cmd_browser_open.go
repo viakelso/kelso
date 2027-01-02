@@ -199,9 +199,10 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 // browserOff is the remedy for each text with which the gateway refuses a profile that is off (offText in
 // gateway/internal/browsers). Resuming the profile doesn't help when its worker is paused.
 var browserOff = map[string]string{
-	"the browser profile is off":                 "this browser profile is paused; ask its manager to resume it with kelso browser profiles resume NAME",
-	"the browser profile's worker is paused":     "the profile itself is ready, but the worker it runs on is paused; ask the worker's owner or a workspace owner or admin to choose Resume on the Browser profiles page in kelso",
-	"the browser profile's worker was withdrawn": "the worker that this profile runs on was withdrawn in kelso; ask its owner to run kelso browser setup on its machine again",
+	"the browser profile is off":                      "this browser profile is paused; ask its manager to resume it with kelso browser profiles resume NAME",
+	"the browser profile's worker is paused":          "the profile itself is ready, but the worker it runs on is paused; ask the worker's owner or a workspace owner or admin to choose Resume on the Browser profiles page in kelso",
+	"the browser profile's worker waits for approval": "the worker that this profile runs on waits until a person approves it in kelso; ask the worker's owner or a workspace owner or admin",
+	"the browser profile's worker was withdrawn":      "this profile can't be opened any more, because its worker was withdrawn in kelso; ask your user to make a new profile on an active worker with kelso browser profiles create NAME, and to sign in there",
 }
 
 // awaitBrowser waits until the agent can connect, and returns the address. It says on stderr what it waits for.

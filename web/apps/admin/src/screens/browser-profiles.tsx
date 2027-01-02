@@ -150,7 +150,7 @@ function WorkerRecovery({ workers, usable, chosen, reload }: { workers: Schemas[
       </div>;
     })}
     {withdrawn.length ? <div className="flex flex-col gap-2">
-      <p>Withdrawn workers: {withdrawn.map((w, i) => <span key={w.id}>{i ? ", " : ""}<PlainText text={w.name} /></span>)}. Set up a worker again on its machine.</p>
+      <p>Withdrawn workers: {withdrawn.map((w, i) => <span key={w.id}>{i ? ", " : ""}<PlainText text={w.name} /></span>)}. Profiles on them can&apos;t be opened any more. For new profiles, set up a worker.</p>
       <BrowserSetup compact workerName={withdrawn.length === 1 ? withdrawn[0]!.name : undefined} />
     </div> : null}
   </div>;
@@ -257,6 +257,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
       <ErrorAlert error={action.error ?? remove.error ?? release.error} />
       <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
       {v.status === "active" && v.worker_status === "paused" ? <p>Nobody can open it or sign in until the worker is resumed on <Link to="/browser-profiles" className="underline underline-offset-2">Browser profiles</Link>. Its saved sign-ins stay.</p> : null}
+      {v.status === "active" && ["removed", "gone", "leaving"].includes(v.worker_status ?? "") ? <p>This profile can&apos;t be opened any more. Make a new one on an active worker and sign in there.</p> : null}
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
       {v.can_manage && v.status === "active" && v.worker ? <SignInProfile v={v} /> : null}
       {v.status !== "removed" ? <Command label="Open a browser for a Playwright MCP client:" command={`kelso browser open ${v.label} --purpose browse -- npx @playwright/mcp`} /> : null}
@@ -320,7 +321,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
 /** profileState is what a person can do with a profile, which also depends on the worker it is on. */
 function profileState({ status, worker_status: worker }: Profile) {
   if (status === "active" && worker === "paused") return "Its worker is paused";
-  if (status === "active" && worker === "pending") return "Its worker waits for enrolment";
+  if (status === "active" && worker === "pending") return "Its worker waits for approval";
   if (status === "active" && worker && worker !== "active") return "Its worker was withdrawn";
   if (status === "active") return "Ready to use";
   if (status === "disabled") return "Paused";

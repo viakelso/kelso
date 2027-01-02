@@ -256,7 +256,8 @@ func TestBrowserOpenExplainsUnavailableProfiles(t *testing.T) {
 		{"not_found", "not_found", 404, "browser profile", "kelso browser profiles create"},
 		{"conflict", "conflict", 409, "the browser profile is off", "kelso browser profiles resume"},
 		{"worker-paused", "conflict", 409, "the browser profile's worker is paused", "choose Resume on the Browser profiles page"},
-		{"worker-withdrawn", "conflict", 409, "the browser profile's worker was withdrawn", "run kelso browser setup on its machine again"},
+		{"worker-withdrawn", "conflict", 409, "the browser profile's worker was withdrawn", "make a new profile on an active worker"},
+		{"worker-pending", "conflict", 409, "the browser profile's worker waits for approval", "until a person approves it"},
 		{"invalid_input", "invalid_input", 400, "name one of the browser profiles: bank, shop", "bank, shop"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

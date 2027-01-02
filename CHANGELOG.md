@@ -9,7 +9,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - Signing in again to a browser profile no longer clears its other sign-ins unasked. Once a browser has run on the profile,
   the page asks whether to start empty or to keep what is there, says what each does, and waits for the answer. So does
   `kelso browser profiles sign-in`, which takes `--start-empty` or `--keep-sign-ins` and needs one of them in scripts.
-  In the API, `clean` may be left out only for an unused profile; `used` tells which one is.
+  In the API, `clean` may be left out only for an unused profile or to join your running session; `used` tells
+  whether a browser has run on the profile.
 
 - When nobody confirmed the new worker within two minutes after the build, `kelso browser setup` asks whether to ask again
   instead of ending.
@@ -23,7 +24,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   has `--tls-binding-only`, as `kelso login` does, and the page puts it into the command.
 
 - When a browser worker is paused or withdrawn, `kelso browser open`, the sign-in page, the profile list and the
-  profile's own page say so and what helps. Before, an agent was told to resume the profile, which changed nothing.
+  profile's own page say so and what helps: resume a paused worker; a profile whose worker was withdrawn can't be opened
+  any more and needs a new one. Before, an agent was told to resume the profile, which changed nothing.
 
 - A website account or browser profile can be given any name: the page makes a usable one from it ("my shop" becomes
   `my-shop`) and shows it, with the rule, before your passkey.

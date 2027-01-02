@@ -277,6 +277,8 @@ func offText(con store.Connection, holder string) string {
 		return "the browser profile's provider is off"
 	case holder == "paused":
 		return "the browser profile's worker is paused"
+	case holder == "pending":
+		return "the browser profile's worker waits for approval"
 	}
 	return "the browser profile's worker was withdrawn"
 }

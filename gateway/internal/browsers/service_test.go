@@ -1625,6 +1625,8 @@ func TestOpeningSaysWhetherTheProfileOrItsWorkerIsOff(t *testing.T) {
 	for _, c := range []struct{ sql, want, worker string }{
 		{"UPDATE browser_hosts SET status = 'paused'", "the browser profile's worker is paused", "paused"},
 		{"UPDATE browser_hosts SET status = 'removed'", "the browser profile's worker was withdrawn", "removed"},
+		{"UPDATE browser_hosts SET status = 'gone'", "the browser profile's worker was withdrawn", "gone"},
+		{"UPDATE browser_hosts SET status = 'pending'", "the browser profile's worker waits for approval", "pending"},
 		{"UPDATE connections SET status = 'disabled' WHERE connector = 'browser'", "the browser profile is off", "active"},
 		{"UPDATE connections SET status = 'disabled' WHERE connector = 'browser'; UPDATE browser_hosts SET status = 'paused'", "the browser profile is off", "paused"},
 	} {

@@ -82,6 +82,19 @@ test("the list and the profile's page say when its worker is paused", async ({ s
   await expect(page.getByText(/Ready to use/)).toBeVisible();
 });
 
+test("a profile whose worker was withdrawn needs a new one, and one whose worker waits says so", async ({ signedIn: page }) => {
+  const id = "con_shopshopshopshopshopshopsh", host = { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "shared", last_connection: 3, created_at: "2027-01-01T00:00:00Z" };
+  for (const [status, state] of [["removed", "Its worker was withdrawn"], ["gone", "Its worker was withdrawn"], ["pending", "Its worker waits for approval"]] as const) {
+    await page.request.post("/__mock/browser-profiles", { data: { items: [{ id, label: "shop", scope: "personal", worker: host.id, worker_name: "home", status: "active", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, uncertain: [] }], hosts: [{ ...host, status }] } });
+    await go(page, "/");
+    await go(page, `/browser-profiles/${id}`);
+    await expect(page.getByText(/Runs on home/)).toContainText(state);
+    await expect(page.getByText(/Make a new one on an active worker/)).toHaveCount(status === "pending" ? 0 : 1);
+    await expect(page.getByText(/browser setup/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Start sign-in", exact: true })).toBeDisabled();
+  }
+});
+
 test("an absent worker names the setup that exists and makes nothing", async ({ signedIn: page, mockLog }) => {
   await page.request.post("/__mock/browser-profiles", { data: { workers: [] } });
   await go(page, "/browser-profiles");
