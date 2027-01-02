@@ -26,6 +26,7 @@ type profile struct {
 	con store.Connection
 	// holderOK: its browser host or provider is on. providerOwner is whose the provider is, "" for a shared one.
 	holderOK bool
+	off      string // what keeps it from being opened (offText), or ""
 	// hostGone: somebody said that its browser host doesn't come back. That is final.
 	hostGone      bool
 	providerOwner string
@@ -60,7 +61,8 @@ func (s *Service) changeIn(ctx context.Context, q *store.Queries, con string, fn
 	if len(cons) != 1 || cons[0].Connection.ID != con {
 		return notFound("browser profile")
 	}
-	p.con, p.holderOK = cons[0].Connection, cons[0].HolderStatus == "active"
+	p.con, p.off = cons[0].Connection, offText(cons[0].Connection, cons[0].HolderStatus)
+	p.holderOK = cons[0].HolderStatus == "active"
 	p.hostGone = p.con.BrowserHostID != nil && cons[0].HolderStatus == "gone"
 	p.hostConnection, p.providerOwner, p.closed = cons[0].HostConnection, deref(cons[0].ProviderOwner), cons[0].Closed
 	if id := deref(p.row.SessionID); id != "" {

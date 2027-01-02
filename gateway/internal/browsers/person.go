@@ -59,8 +59,11 @@ func (s *Service) BeginSignIn(ctx context.Context, by core.Principal, ref string
 		if err := p.signInLogin(by); err != nil {
 			return err
 		}
-		if p.closed || p.con.Status != "active" || !p.holderOK {
-			return kelso.New(problem.Conflict, "the profile or its worker is not ready")
+		if p.closed {
+			return kelso.New(problem.Conflict, "the workspace is closed")
+		}
+		if p.off != "" {
+			return kelso.New(problem.Conflict, p.off)
 		}
 		if p.atProvider() {
 			return kelso.New(problem.InvalidInput, "sign-in through a provider is not available")

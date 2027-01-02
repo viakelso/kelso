@@ -6,6 +6,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- When a browser worker is paused or withdrawn, `kelso browser open`, the sign-in page and the profile list say so and what
+  helps. Before, an agent was told to resume the profile, which changed nothing.
+
 - A website account or browser profile can be given any name: the page makes a usable one from it ("my shop" becomes
   `my-shop`) and shows it, with the rule, before your passkey.
 

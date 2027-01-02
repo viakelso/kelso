@@ -59,6 +59,20 @@ test("an ordinary name becomes a usable one that shows before the passkey, when 
   expect((await mockLog()).log.filter((r) => r.path.startsWith("/v1/browser-profiles") && r.status >= 400)).toHaveLength(0);
 });
 
+test("the list says when a profile's worker is paused", async ({ signedIn: page }) => {
+  const profile = { scope: "personal", worker_name: "home", status: "active", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, uncertain: [] };
+  await page.request.post("/__mock/browser-profiles", { data: { items: [
+    { ...profile, id: "con_shopshopshopshopshopshopsh", label: "shop", worker: "brh_homehomehomehomehomehomeho" },
+    { ...profile, id: "con_bankbankbankbankbankbankba", label: "bank", worker: "brh_officeofficeofficeofficeof" },
+  ], hosts: [
+    { id: "brh_homehomehomehomehomehomeho", name: "home", scope: "shared", status: "paused", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+    { id: "brh_officeofficeofficeofficeof", name: "office", scope: "shared", status: "active", last_connection: 3, created_at: "2027-01-01T00:00:00Z" },
+  ] } });
+  await go(page, "/browser-profiles");
+  await expect(page.getByRole("listitem").filter({ hasText: "shop" })).toHaveText("shop · Its worker is paused");
+  await expect(page.getByRole("listitem").filter({ hasText: "bank" })).toHaveText("bank · Ready to use");
+});
+
 test("an absent worker names the setup that exists and makes nothing", async ({ signedIn: page, mockLog }) => {
   await page.request.post("/__mock/browser-profiles", { data: { workers: [] } });
   await go(page, "/browser-profiles");

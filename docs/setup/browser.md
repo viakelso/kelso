@@ -73,7 +73,8 @@ logged at the gateway or worker; the browser's saved profile remains on the work
 
 **Pause** on a profile's page stops that profile only. **Pause worker** on **Browser profiles** stops every profile on
 that worker, on a shared one also other people's, until somebody resumes it there. Both keep the profiles and their
-sign-ins. Pausing a worker asks for your passkey; an owner or admin can do it for every worker they see, a member for
+sign-ins. An agent that asks for a profile
+hears which of the two is paused. Pausing a worker asks for your passkey; an owner or admin can do it for every worker they see, a member for
 their own.
 
 ## Recover an existing worker

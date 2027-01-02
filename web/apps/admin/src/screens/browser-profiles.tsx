@@ -54,7 +54,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
       <ul className="flex flex-col gap-3">
         {profiles.data?.items.map((v) => (
           <li key={v.id}>
-            <Link to={p`/browser-profiles/${v.id}` + (website ? "?website=1" : "")}>{v.label}</Link> · {profileState(v.status)}
+            <Link to={p`/browser-profiles/${v.id}` + (website ? "?website=1" : "")}>{v.label}</Link> · {profileState(v.status, knownWorkers.find((w) => w.id === v.worker)?.status)}
             {v.deletion_requested_at && !v.deleted_at ? " · data deletion unconfirmed" : ""}
           </li>
         ))}
@@ -316,7 +316,9 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   );
 }
 
-function profileState(status: string) {
+/** profileState is what a person can do with a profile; worker is the state of the machine it is on, where they may see that. */
+function profileState(status: string, worker?: string) {
+  if (status === "active" && worker === "paused") return "Its worker is paused";
   if (status === "active") return "Ready to use";
   if (status === "disabled") return "Paused";
   if (status === "removed") return "Removed";
