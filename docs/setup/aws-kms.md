@@ -2,7 +2,7 @@
 
 kelso keeps its most important keys in one file, the keyring. By default that is a plain file that only the service's user can
 read. If you run kelso on AWS, a KMS key can seal it: then a copy of the file opens only for a machine that may use that key.
-You don't need this to run kelso, and you can go back at any time. The steps below are for the gateway; a
+You don't need this to run kelso, and you can go back to the plain file at any time. The steps below are for the gateway; a
 [broker or a broker pool](#a-broker-or-a-broker-pool) has a keyring of its own.
 
 **It doesn't protect a running machine.** Whoever controls the machine while kelso runs has the keys, sealed or not.
@@ -99,14 +99,18 @@ gateway's, with these differences:
 What is different from the gateway:
 
 - **There is no recovery copy.** A broker can't export its keys, so `keys seal` wants `--without-recovery-copy`. A copy of the
-  folder works only together with the KMS key. If that key is lost, every account on the broker has to be connected again.
-- **The broker's identity isn't sealed.** Whoever has a copy of the folder can't open its credentials, but can still [connect as
-  that broker](../design/04-threat-model.md#tb2--tb3-gateway-to-broker). Revoke the broker when a disk or a backup is lost.
-- **Older copies of the plain file** still open the credentials stored until then. Delete them. If somebody else may have one, end
-  those credentials at their services and connect the accounts again.
-- **A destroyed credential** is destroyed at once, also while KMS is away. An older copy of a pool's folder still opens what it
-  held, for whoever may use the KMS key. So [keep a pool's keyring out of its stores'
-  backup](../design/37-managed-workspaces.md#after-a-restore), sealed or not.
+  folder works only together with the KMS key. If that key is lost, the host needs a new broker, and every account has to be
+  connected again.
+- **The identity file is sealed with it,** and those of a pool's stores. So whoever has a copy of the folder can't [connect as
+  that broker](../design/04-threat-model.md#tb2--tb3-gateway-to-broker) either. `status` still says who the broker is, without
+  asking KMS. If `keys seal` stops after the keyring, by a full disk or a power cut, the broker still starts: run the command
+  again to seal the rest.
+- **Make a new backup of the keyring after sealing.** Sealed identity files open only with the keyring of that time or a later one.
+  With an older keyring beside them, the broker or the pool doesn't start and says so: bring the newer keyring back. Without one,
+  the broker, or every store of the pool, has lost its identity for good.
+- **Older copies of the plain files** still open the credentials stored until then, and connect as the broker. Delete them once the
+  new backup is made. If somebody else may have one, revoke the broker, end those credentials at their services and connect the
+  accounts again.
 
 ## Which credentials kelso takes
 
@@ -164,13 +168,16 @@ again: that also removes a half-written file, which after an unseal can hold the
 - **Another KMS key:** `kelso-gateway keys seal --kms-key` with the new ARN. Backups of the file from before still need the old
   key.
 - **Rotation in KMS** needs nothing from kelso. It doesn't change the keys in the keyring; `keys rotate-root` does.
-- **Back to a plain file:** `kelso-gateway keys unseal`, while the KMS key still works.
+- **Back to a plain file:** `kelso-gateway keys unseal`, while the KMS key still works. On a broker or a pool it makes the identity
+  files plain too. The keyring keeps the key that sealed them, so that a store brought back from a backup of the sealed time still
+  opens.
 - **The KMS key is lost:** stop the gateway, move `keyring.json` in the state directory aside, and restore the export in its place
   (`kelso-gateway keys restore --from FILE`, with `--kms-key` to seal it with another key). On a new machine the [rest of the
   state directory](../design/16-operations.md#backups-in-r2) is needed too. Without an export the gateway's keys are gone, and
   with them every secret in its database.
-
-- **An older release** can't read a sealed file: run `keys unseal` before you go back to one.
+- **An older release** can't read a sealed file: run `keys unseal` before you go back to one. A broker or a pool that was sealed
+  can't go back to a release that doesn't know sealed identity files, not even unsealed: its keyring has a key that such a release
+  refuses.
 
 Before you delete a KMS key, unseal the keyring or seal it with another one, and keep the old key until no backup of the file
 that it sealed is left. AWS waits 7 to 30 days before it deletes a key; until

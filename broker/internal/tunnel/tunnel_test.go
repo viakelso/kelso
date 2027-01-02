@@ -5,9 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +26,8 @@ import (
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/hpke"
+	"viakelso.com/kelso/pkg/keywrap"
+	"viakelso.com/kelso/pkg/keywrap/localfile"
 	"viakelso.com/kelso/pkg/sas"
 )
 
@@ -604,10 +609,10 @@ func TestIdentityFile(t *testing.T) {
 	dir := t.TempDir()
 	p := dir + "/identity.json"
 	id, _ := tunnel.NewIdentity()
-	if err := id.Save(p); err != nil {
+	if err := id.Save(context.Background(), p, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := id.Save(p); err == nil {
+	if err := id.Save(context.Background(), p, nil); err == nil {
 		t.Fatal("overwrote an identity")
 	}
 	got, err := tunnel.LoadIdentity(p)
@@ -616,6 +621,106 @@ func TestIdentityFile(t *testing.T) {
 	}
 	if !sas.VerifySealingKey(id.Public(), id.SealingPublic(), id.SealingSignature()) {
 		t.Fatal("sealing signature")
+	}
+}
+
+// Wrapped keys open only for the broker that they are of and with the keyring that wrapped them. Who it is can be read without.
+func TestSealedIdentityFile(t *testing.T) {
+	ring := func() *localfile.Keyring {
+		p := filepath.Join(t.TempDir(), "keyring")
+		if err := localfile.Create(p); err != nil {
+			t.Fatal(err)
+		}
+		k, err := localfile.New(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	kr, dir := ring(), t.TempDir()
+	file := func(name string) (string, *tunnel.Identity) {
+		id, _ := tunnel.NewIdentity()
+		p := filepath.Join(dir, name)
+		if err := id.Save(t.Context(), p, nil); err != nil {
+			t.Fatal(err)
+		}
+		if changed, err := tunnel.SealIdentityFile(t.Context(), p, kr); err != nil || !changed {
+			t.Fatalf("sealing: %v %v", changed, err)
+		}
+		// What a cut short unseal leaves holds the keys in the clear: sealing again has to remove it.
+		if err := id.Save(t.Context(), p+".new", nil); err != nil {
+			t.Fatal(err)
+		}
+		if changed, err := tunnel.SealIdentityFile(t.Context(), p, kr); err != nil || changed {
+			t.Fatalf("sealing again: %v %v", changed, err)
+		}
+		if _, err := os.Lstat(p + ".new"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a plain copy is left: %v", err)
+		}
+		return p, id
+	}
+	p, id := file("a")
+	got, err := tunnel.OpenIdentity(t.Context(), p, kr)
+	if err != nil || !got.Signing.Equal(id.Signing) || !got.Sealing.Equal(id.Sealing) {
+		t.Fatalf("round trip: %v", err)
+	}
+	if who, err := tunnel.LoadPublicIdentity(p); err != nil || who.BrokerID() != id.BrokerID() {
+		t.Fatalf("who it is: %v", err)
+	}
+	if _, err := tunnel.LoadIdentity(p); err == nil {
+		t.Fatal("opened without the keyring")
+	}
+	if _, err := tunnel.OpenIdentity(t.Context(), p, ring()); err == nil {
+		t.Fatal("opened with another keyring")
+	}
+	// Another broker's public keys in front of this one's wrapped ones.
+	q, _ := file("b")
+	var a, b map[string]any
+	for path, v := range map[string]*map[string]any{p: &a, q: &b} {
+		raw, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(raw, v) != nil {
+			t.Fatal(err)
+		}
+	}
+	b["wrapped"] = a["wrapped"]
+	raw, _ := json.Marshal(b)
+	if err := os.WriteFile(q, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tunnel.OpenIdentity(t.Context(), q, kr); err == nil {
+		t.Fatal("opened one broker's keys as another's")
+	}
+}
+
+// forgetful wraps with a key that it doesn't keep.
+type forgetful struct{ keywrap.KeyWrapper }
+
+func (forgetful) Unwrap(context.Context, keywrap.WrappedKey, []byte) ([]byte, error) {
+	return nil, keywrap.ErrNotFound
+}
+
+// The identity file is the only copy: one that doesn't open again may not replace it.
+func TestSealIdentityReadsBack(t *testing.T) {
+	ring, p := filepath.Join(t.TempDir(), "keyring"), filepath.Join(t.TempDir(), "identity")
+	if err := localfile.Create(ring); err != nil {
+		t.Fatal(err)
+	}
+	kr, err := localfile.New(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := tunnel.NewIdentity()
+	if err := id.Save(t.Context(), p, nil); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := tunnel.SealIdentityFile(t.Context(), p, forgetful{kr}); err == nil || changed {
+		t.Fatalf("replaced by a file that doesn't open: %v %v", changed, err)
+	}
+	if got, err := tunnel.LoadIdentity(p); err != nil || !got.Signing.Equal(id.Signing) {
+		t.Fatalf("the identity is gone: %v", err)
+	}
+	if _, err := os.Lstat(p + ".new"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a copy is left: %v", err)
 	}
 }
 

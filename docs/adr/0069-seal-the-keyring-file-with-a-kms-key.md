@@ -54,8 +54,12 @@
 - A start depends on KMS, and so does every host command that opens the keyring.
 - A pool deletes a key version from the file at once, also while KMS is away. As with a plain file, an older copy of the file
   still has that version, for whoever may use the KMS key.
-- A broker's identity keys lie in a file of their own and aren't sealed: a copy of its folder opens no credential, but still
-  connects as that broker until it is revoked.
+- A broker's identity keys, and those of each store of a pool, lie in files of their own. While the keyring is sealed, a key in it
+  (`broker-identity`) wraps them, so a copy of the folder can't connect as that broker. The public keys lie beside them in the
+  clear: `status` needs no KMS. So a keyring from before the sealing doesn't open these files, and `keys seal` asks for a new backup.
+- `keys unseal` makes the identity files plain again, but leaves `broker-identity` in the keyring: without it, a store brought back
+  from a backup of the sealed time would have lost its identity for good. The price is that a release that doesn't know this key
+  refuses the keyring.
 - Losing the KMS key without a keyring export loses the gateway's keys, and with them everything sealed in its database.
 
 ## Alternatives considered

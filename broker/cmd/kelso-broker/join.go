@@ -19,6 +19,7 @@ import (
 	"viakelso.com/kelso/broker/internal/tunnel"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/gatewayid"
+	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 	"viakelso.com/kelso/pkg/netguard"
 )
@@ -118,7 +119,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 			return err
 		}
 	}
-	id, err := loadOrCreateIdentity(filepath.Join(dir, identityFile))
+	id, err := loadOrCreateIdentity(ctx, dir, opts)
 	if err != nil {
 		return err
 	}
@@ -186,7 +187,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		if err != nil {
 			_, _ = fmt.Fprintf(stdout, "The gateway refused the earlier join (%v); joining with the new token.\n\n", err)
 			if tunnel.Revoked(err) {
-				if id, err = replaceIdentity(dir, joined, in.Pool, stdout); err != nil {
+				if id, err = replaceIdentity(ctx, dir, joined, in.Pool, opts, stdout); err != nil {
 					return err
 				}
 			}
@@ -198,7 +199,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		}
 		res, err = attempt(id, fresh)
 		if err != nil && tunnel.Revoked(err) {
-			if id, err = replaceIdentity(dir, joined, in.Pool, stdout); err != nil {
+			if id, err = replaceIdentity(ctx, dir, joined, in.Pool, opts, stdout); err != nil {
 				return err
 			}
 			res, err = attempt(id, fresh)
@@ -306,7 +307,7 @@ func pendingStatus(dir string, out io.Writer) error {
 	if !ok {
 		return nil
 	}
-	id, err := tunnel.LoadIdentity(filepath.Join(dir, identityFile))
+	id, err := tunnel.LoadPublicIdentity(filepath.Join(dir, identityFile))
 	if err != nil {
 		return nil //nolint:nilerr // no identity: nothing pending that status can describe
 	}
@@ -344,7 +345,7 @@ func savePendingJoin(dir string, p pendingJoin) error {
 // replaceIdentity sets aside an identity the gateway revoked before it ever joined, so the join can start again with
 // a new one; the admin then approves a new broker with a new SAS. A broker that has joined keeps its identity: an
 // admin revoked it on purpose.
-func replaceIdentity(dir string, joined, pool bool, stdout io.Writer) (*tunnel.Identity, error) {
+func replaceIdentity(ctx context.Context, dir string, joined, pool bool, opts options, stdout io.Writer) (*tunnel.Identity, error) {
 	if joined && pool {
 		return nil, tunnel.ErrPoolRevoked
 	}
@@ -359,11 +360,23 @@ func replaceIdentity(dir string, joined, pool bool, stdout io.Writer) (*tunnel.I
 	}
 	_, _ = fmt.Fprintf(stdout, "An admin revoked this broker before it joined; creating a new broker identity (the old key is kept as %s).\n", kept)
 	_ = os.Remove(filepath.Join(dir, pendingJoinFile))
-	return loadOrCreateIdentity(path)
+	return loadOrCreateIdentity(ctx, dir, opts)
 }
 
-func loadOrCreateIdentity(path string) (*tunnel.Identity, error) {
-	id, err := tunnel.LoadIdentity(path)
+// loadOrCreateIdentity makes an identity whose keys are wrapped where a key service seals the keyring.
+func loadOrCreateIdentity(ctx context.Context, dir string, opts options) (*tunnel.Identity, error) {
+	path, kp := filepath.Join(dir, identityFile), filepath.Join(dir, keyringFile)
+	var kr, seal keywrap.KeyWrapper // nil interfaces: a join makes the plain keyring only when it is approved
+	if exists(kp) {
+		k, err := openKeyring(ctx, dir, opts)
+		if err != nil {
+			return nil, err
+		}
+		if kr = k; sealedRing(k) {
+			seal = k
+		}
+	}
+	id, err := tunnel.OpenIdentity(ctx, path, kr)
 	if err == nil {
 		return id, nil
 	}
@@ -373,7 +386,7 @@ func loadOrCreateIdentity(path string) (*tunnel.Identity, error) {
 	if id, err = tunnel.NewIdentity(); err != nil {
 		return nil, err
 	}
-	return id, id.Save(path)
+	return id, id.Save(ctx, path, seal)
 }
 
 // initStore creates the keyring and the store, pins the trust bundle and, with changes, raises the creation cap. save

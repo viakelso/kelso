@@ -124,7 +124,7 @@ func TestAPendingPoolSaysHowItGoesOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(id.Save(filepath.Join(h.dir, identityFile)), savePendingJoin(h.dir, pendingJoin{V: 1, Gateway: "https://gateway.invalid",
+	if err := errors.Join(id.Save(t.Context(), filepath.Join(h.dir, identityFile), nil), savePendingJoin(h.dir, pendingJoin{V: 1, Gateway: "https://gateway.invalid",
 		GatewayIdentity: gatewayid.Fingerprint(make([]byte, 32)), Token: tunneltest.JoinToken, TokenID: tunneltest.JoinTokenID, Pool: true})); err != nil {
 		t.Fatal(err)
 	}

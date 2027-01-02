@@ -35,6 +35,7 @@ import (
 	"viakelso.com/kelso/pkg/clock"
 	"viakelso.com/kelso/pkg/gatewayid"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
@@ -124,23 +125,36 @@ type app struct {
 	sch    *watch.PollScheduler // set while `run` serves
 }
 
-// loadBroker reads who a joined broker is: its config and identity. It takes no lock.
-func loadBroker(dir string) (*config, *tunnel.Identity, error) {
+// loadBroker reads who a joined broker is: its config and the public half of its identity. It takes no lock and needs no key.
+func loadBroker(dir string) (*config, tunnel.PublicIdentity, error) {
+	none := tunnel.PublicIdentity{}
 	cfg, err := loadConfig(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, none, err
 	}
 	if err := checkDir(dir); err != nil {
-		return nil, nil, err
+		return nil, none, err
 	}
-	id, err := tunnel.LoadIdentity(filepath.Join(dir, identityFile))
+	id, err := tunnel.LoadPublicIdentity(filepath.Join(dir, identityFile))
 	if err != nil {
-		return nil, nil, fmt.Errorf("identity: %w", err)
+		return nil, none, fmt.Errorf("identity: %w", err)
 	}
 	if id.BrokerID() != cfg.BrokerID {
-		return nil, nil, errors.New("the identity file is not this broker's")
+		return nil, none, errors.New("the identity file is not this broker's")
 	}
 	return cfg, id, nil
+}
+
+// openIdentity opens the keys of the broker that loadBroker named.
+func openIdentity(ctx context.Context, dir string, is tunnel.PublicIdentity, kw keywrap.KeyWrapper) (*tunnel.Identity, error) {
+	id, err := tunnel.OpenIdentity(ctx, filepath.Join(dir, identityFile), kw)
+	if err != nil {
+		return nil, fmt.Errorf("identity: %w", err)
+	}
+	if id.BrokerID() != is.BrokerID() {
+		return nil, errors.New("the identity file is not this broker's")
+	}
+	return id, nil
 }
 
 // storeRetry is how often openStore tries a state file another process has open (bbolt's own retry interval).
@@ -199,7 +213,12 @@ func openApp(ctx context.Context, dir string, opts options) (*app, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
-	cfg, id, err := loadBroker(dir) // as it is now: a join may have ended while this waited for the store
+	cfg, who, err := loadBroker(dir) // as it is now: a join may have ended while this waited for the store
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	id, err := openIdentity(ctx, dir, who, kr)
 	if err != nil {
 		_ = st.Close()
 		return nil, err

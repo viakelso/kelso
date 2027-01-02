@@ -17,8 +17,8 @@ import (
 // store KEK. AADs and key lookups bind it.
 type WorkspaceID string
 
-// WorkspaceDeployment is the reserved workspace id for keys that belong to the gateway deployment rather than to a
-// workspace: the gateway identity key (PurposeGatewayIdentity, ADR-0025). No real workspace id can take this value
+// WorkspaceDeployment is the reserved workspace id for keys that belong to the deployment rather than to a
+// workspace: the gateway identity key (PurposeGatewayIdentity, ADR-0025), the root key, and PurposeBrokerIdentity. No real workspace id can take this value
 // (ids are "wsp_" plus 26 base32 characters).
 const WorkspaceDeployment WorkspaceID = "wsp_deployment"
 
@@ -33,6 +33,9 @@ const (
 	PurposeLogSign    Purpose = "log-sign"   // audit checkpoint signing (Ed25519)
 	PurposeMAC        Purpose = "mac"        // HMAC-SHA-256: pseudonym lookup, cursor sealing, step-up challenges
 	PurposeCredential Purpose = "credential" // broker store KEK (broker-side KeyWrapper only)
+	// PurposeBrokerIdentity is the KEK that wraps the private keys of a broker, and of each store of a pool, while a key
+	// service seals the keyring (ADR-0069). It is held under WorkspaceDeployment, by the broker-side KeyWrapper only.
+	PurposeBrokerIdentity Purpose = "broker-identity"
 	// 23 The queue: PurposeEventQueue is the KEK wrapping each subscription's data key (event_queue.body_enc);
 	// PurposeEventCursor is the HMAC-SHA-256 key that binds subscription cursors (cur_…) to their subscription.
 	PurposeEventQueue  Purpose = "event-queue"

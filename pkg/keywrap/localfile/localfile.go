@@ -263,7 +263,8 @@ func decode(b []byte) (file, error) {
 
 func algFor(p keywrap.Purpose) (string, bool) {
 	switch p {
-	case keywrap.PurposeData, keywrap.PurposeCredential, keywrap.PurposeEventQueue, keywrap.PurposeFileHandle, keywrap.PurposeRoot:
+	case keywrap.PurposeData, keywrap.PurposeCredential, keywrap.PurposeEventQueue, keywrap.PurposeFileHandle, keywrap.PurposeRoot,
+		keywrap.PurposeBrokerIdentity:
 		return algAES256, true
 	case keywrap.PurposeTokenSign, keywrap.PurposeGrantSign, keywrap.PurposeLogSign, keywrap.PurposeGatewayIdentity:
 		return algEd25519, true

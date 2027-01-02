@@ -211,7 +211,7 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _ := loadOrCreateIdentity(filepath.Join(h.dir, identityFile))
+	id, _ := loadOrCreateIdentity(context.Background(), h.dir, h.opts)
 	code, _ := sas.Derive(id.Public(), id.SealingPublic(), h.gw.GID, tunneltest.JoinTokenID)
 	if !strings.Contains(out, cfg.BrokerID) || !strings.Contains(out, code) || !strings.Contains(out, "Waiting for an admin") {
 		t.Fatalf("join output:\n%s", out)
@@ -570,7 +570,7 @@ func TestInterruptedJoinResumes(t *testing.T) {
 	}
 
 	// Status while it waits says so, with the SAS the admin compares (not "no broker").
-	id0, _ := loadOrCreateIdentity(filepath.Join(h.dir, identityFile))
+	id0, _ := loadOrCreateIdentity(context.Background(), h.dir, h.opts)
 	sas0, _ := sas.Derive(id0.Public(), id0.SealingPublic(), h.gw.GID, tunneltest.JoinTokenID)
 	if so, errs, code := h.cmd("", "status"); code == 0 || !strings.Contains(errs, "pending") || !strings.Contains(so, sas0) ||
 		!strings.Contains(so, id0.BrokerID()) {
@@ -579,7 +579,7 @@ func TestInterruptedJoinResumes(t *testing.T) {
 
 	h.gw.SetPending(1)
 	out := h.ok("", args(tunneltest.JoinToken2)[2:]...)
-	id, _ := loadOrCreateIdentity(filepath.Join(h.dir, identityFile))
+	id, _ := loadOrCreateIdentity(context.Background(), h.dir, h.opts)
 	code, _ := sas.Derive(id.Public(), id.SealingPublic(), h.gw.GID, tunneltest.JoinTokenID)
 	if !strings.Contains(out, "Resuming") || !strings.Contains(out, code) {
 		t.Fatalf("resumed join output:\n%s", out)
@@ -612,7 +612,7 @@ func TestRegisterOnly(t *testing.T) {
 		return r
 	}
 	r := register()
-	id, _ := loadOrCreateIdentity(filepath.Join(h.dir, identityFile))
+	id, _ := loadOrCreateIdentity(context.Background(), h.dir, h.opts)
 	code, _ := sas.Derive(id.Public(), id.SealingPublic(), h.gw.GID, tunneltest.JoinTokenID)
 	if want := (registration{Broker: id.BrokerID(), SAS: code, Status: "pending"}); r != want {
 		t.Fatalf("registered %+v, want %+v", r, want)
@@ -672,7 +672,7 @@ func TestRevokedBeforeJoiningStartsANewIdentity(t *testing.T) {
 	if err := os.MkdirAll(h.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	old, err := loadOrCreateIdentity(filepath.Join(h.dir, identityFile))
+	old, err := loadOrCreateIdentity(context.Background(), h.dir, h.opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -805,7 +805,7 @@ func TestStuckJoinSaysHowOut(t *testing.T) {
 	if err := os.Remove(filepath.Join(h.dir, pendingJoinFile)); err != nil {
 		t.Fatal(err)
 	}
-	id, _ := loadOrCreateIdentity(filepath.Join(h.dir, identityFile))
+	id, _ := loadOrCreateIdentity(context.Background(), h.dir, h.opts)
 	_, errs, code := h.cmd("", args(tunneltest.JoinToken2)[2:]...)
 	if code == 0 || !strings.Contains(errs, "revoke it in the admin (Brokers)") || !strings.Contains(errs, id.BrokerID()) {
 		t.Fatalf("exit %d:\n%s", code, errs)

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"viakelso.com/kelso/broker/internal/tunnel"
+	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/keywrap/awskms"
 	"viakelso.com/kelso/pkg/keywrap/localfile"
 )
@@ -33,8 +35,8 @@ const kmsKeyUsage = "the ARN of a symmetric AWS KMS key (arn:aws:kms:REGION:ACCO
 const (
 	sealProtects = "What it protects: copies of this folder, on a lost disk, in a snapshot or a backup.\n" +
 		"What it doesn't: this machine while it runs. Whoever controls it has the credentials, sealed or not."
-	noCopy = "Recovery copy: THERE IS NONE, and a broker can't make one. If the KMS key is lost, every account on it has to be\n" +
-		"connected again. Before you give up the KMS key, run keys unseal, or keys seal with another key."
+	noCopy = "Recovery copy: THERE IS NONE, and a broker can't make one. If the KMS key is lost, the broker has to join anew and\n" +
+		"every account on it has to be connected again. Before you give up the KMS key, run keys unseal, or keys seal with another key."
 )
 
 func sealer(patience time.Duration, log *slog.Logger) localfile.FindSealer {
@@ -59,6 +61,30 @@ func openKeyring(ctx context.Context, dir string, opts options) (*localfile.Keyr
 		return nil, fmt.Errorf("keyring: %w", err)
 	}
 	return kr, nil
+}
+
+func sealedRing(kr *localfile.Keyring) bool {
+	_, _, sealed := kr.SealedBy()
+	return sealed
+}
+
+// eachIdentity runs rewrite on the identity file of a broker, or on those of a pool and its stores, and says whether any changed.
+func eachIdentity(ctx context.Context, dir string, kr *localfile.Keyring,
+	rewrite func(context.Context, string, keywrap.KeyWrapper) (bool, error)) (bool, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, storesDir, "*", identityFile))
+	if err != nil {
+		return false, err
+	}
+	var any bool
+	var errs error
+	for _, p := range append([]string{filepath.Join(dir, identityFile)}, paths...) {
+		changed, err := rewrite(ctx, p, kr)
+		any = any || changed
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("%s: %w", p, err))
+		}
+	}
+	return any, errs
 }
 
 // sealedFromTheStart makes the keyring that a join with --kms-key asks for, before the join token is used: what is wrong with
@@ -123,15 +149,24 @@ func sealKeyring(ctx context.Context, dir, kmsKey string, withoutCopy bool, opts
 	}
 	_, was, sealed := kr.SealedBy()
 	if kmsKey == "" {
+		// Before the keyring, so that the key that wraps them never lies in a plain file beside a file that still needs it.
+		opened, err := eachIdentity(ctx, dir, kr, tunnel.UnsealIdentityFile)
+		if err != nil {
+			return fmt.Errorf("not every identity file is plain, and the keyring is as it was: run this command again: %w", err)
+		}
 		if !sealed {
-			_, err := fmt.Fprintln(stdout, "The keyring is a plain file already.")
+			say := "The keyring is a plain file already."
+			if opened {
+				say = "The keyring is a plain file already, and now the identity files are too."
+			}
+			_, err := fmt.Fprintln(stdout, say)
 			return err
 		}
 		if err := kr.Unseal(); err != nil {
-			return err
+			return fmt.Errorf("the identity files are plain, but the keyring is still sealed: run this command again: %w", err)
 		}
-		_, err := fmt.Fprintf(stdout, "The keyring is a plain file again, and %s is no longer needed to start.\n"+
-			"Whoever can copy this folder can now open the stored credentials.\n", was)
+		_, err = fmt.Fprintf(stdout, "The keyring is a plain file again, and %s is no longer needed to start.\n"+
+			"Whoever can copy this folder can now open the stored credentials and connect as this broker.\n", was)
 		return err
 	}
 	by, err := sealer(0, nil)(awskms.Backend, kmsKey)
@@ -147,14 +182,23 @@ func sealKeyring(ctx context.Context, dir, kmsKey string, withoutCopy bool, opts
 	if err := kr.Seal(ctx, keyringRole, by); err != nil {
 		return fmt.Errorf("nothing was sealed, and the keyring is as it was: %w", err)
 	}
+	// After the keyring, so that the key that wraps them never lies in a plain file beside them.
+	wrapped, err := eachIdentity(ctx, dir, kr, tunnel.SealIdentityFile)
+	if err != nil {
+		return fmt.Errorf("the keyring is sealed, but not every identity file: run this command again: %w", err)
+	}
 	_, _ = fmt.Fprintf(stdout, "The keyring is sealed by %s: from now on this folder works only while that key answers.\n%s\n", kmsKey, sealProtects)
 	if sealed && was != kmsKey {
 		_, _ = fmt.Fprintf(stdout, "Backups of this folder from before still need %s: keep that key until none is left.\n", was)
 	}
-	if !sealed {
-		_, _ = fmt.Fprintln(stdout, "Older copies of the plain file, in backups or freed disk blocks, still open the credentials stored until now:\n"+
-			"delete them. If somebody else may have one, end those credentials at their services and connect the accounts again.")
+	_, _ = fmt.Fprintf(stdout, "Make a new backup of %s now: one from before doesn't open the sealed identity files.\n", filepath.Join(dir, keyringFile))
+	if cfg.Pool {
+		_, _ = fmt.Fprintln(stdout, "Keep it apart from the backup of the stores.")
 	}
-	_, err = fmt.Fprintln(stdout, "The broker's identity isn't sealed: after a disk or a backup is lost, still revoke the broker.")
-	return err
+	if !sealed || wrapped {
+		_, _ = fmt.Fprintln(stdout, "Older copies of the plain files, in backups or freed disk blocks, still open the credentials stored until now,\n"+
+			"and connect as this broker: delete them once the new backup is made. If somebody else may have one, revoke the broker,\n"+
+			"end those credentials at their services and connect the accounts again.")
+	}
+	return nil
 }
