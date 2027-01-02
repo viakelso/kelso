@@ -1,13 +1,61 @@
 kelso's change to Neko v3.2.0 (github.com/m1k1o/neko, Apache-2.0, as is this change): any number of different
 characters can be typed. Neko gives each character without a key of its own a spare key and never takes it back, so that
-after about 20 the next ones were lost without an error, and one typed right after its key was made could be too.
+after about 20 the next ones were lost without an error, and one typed right after its key was made could be too. What a
+spare key writes stays hidden from web pages, and a character that can't be typed for certain is left out and reported.
 browser/image/Dockerfile applies it; drop it once Neko does this itself.
 
+diff --git a/server/internal/websocket/handler/control.go b/server/internal/websocket/handler/control.go
+index 1c72167..5013fc9 100644
+--- a/server/internal/websocket/handler/control.go
++++ b/server/internal/websocket/handler/control.go
+@@ -152,7 +152,13 @@ func (h *MessageHandlerCtx) controlKeyDown(session types.Session, payload *messa
+ 		return err
+ 	}
+ 
+-	return h.desktop.KeyDown(payload.Keysym)
++	// Changed by kelso: whoever typed it hears of it. It isn't an error, which would be logged.
++	err := h.desktop.KeyDown(payload.Keysym)
++	if errors.Is(err, xorg.ErrLeftOut) {
++		session.Send("kelso/left_out", message.ControlKey{Keysym: payload.Keysym})
++		return nil
++	}
++	return err
+ }
+ 
+ func (h *MessageHandlerCtx) controlKeyUp(session types.Session, payload *message.ControlKey) error {
 diff --git a/server/pkg/xorg/xorg.c b/server/pkg/xorg/xorg.c
-index a796e37..679df22 100644
+index a796e37..b258f21 100644
 --- a/server/pkg/xorg/xorg.c
 +++ b/server/pkg/xorg/xorg.c
-@@ -193,14 +193,89 @@ KeyCode XkbKeysymToKeycode(Display* dpy, KeySym keysym) {
+@@ -48,6 +48,12 @@ int XDisplayOpen(char *name) {
+   // success — XKey falls back to core XTest, which at least preserves the old
+   // behaviour (broken, but not a crash).
+   XTEST_KEYBOARD = openXTestKeyboardDevice(DISPLAY);
++
++  // Changed by kelso: with the first key from this device the X server says that the keyboard is another one. Chromium
++  // reads the characters of all keys then, and never again, and its pages get them as KeyboardEvent.key. So it has to
++  // happen while the spare keys have none: otherwise the letter that was typed first would be told to every later page.
++  XKey(XK_Shift_L, 1);
++  XKey(XK_Shift_L, 0);
+   return 0;
+ }
+ 
+@@ -104,10 +110,14 @@ void XScroll(int deltaX, int deltaY) {
+   XSync(display, 0);
+ }
+ 
++static int XForget = 0; // changed by kelso: see XForgetKeys
++
+ void XButton(unsigned int button, int down) {
+   if (button == 0)
+     return;
+ 
++  XForget = 1;
++
+   Display *display = getXDisplay();
+   XTestFakeButtonEvent(display, button, down, CurrentTime);
+   XSync(display, 0);
+@@ -193,14 +203,136 @@ KeyCode XkbKeysymToKeycode(Display* dpy, KeySym keysym) {
    return keycode;
  }
  
@@ -15,14 +63,22 @@ index a796e37..679df22 100644
 +// whose use is the longest ago when none is spare. Before, a spare key was never given back, so that after about 20
 +// characters every other one was lost. XSettle makes that safe: a program looks a key's character up only when it gets to
 +// the key press, so a key may change only after the presses before it were read, and be pressed only after the change was.
++// Without the window's answer the character isn't typed: another one could come out.
 +static struct {
 +  KeySym keysym; // 0: not a key of ours
 +  unsigned long used;
 +  int down;
++  int known; // the active window has seen that the key has this character
 +} XOwnKeys[256];
-+static unsigned long XUses = 0;    // counts presses of own keys
-+static unsigned long XSettled = 0; // XUses when the active window last answered
-+static int XSilent = 0;            // the active window didn't answer the last time
++static unsigned long XUses = 1;    // counts presses of own keys
++static unsigned long XSettled = 0; // XUses when the active window last answered; 0: it never has
++static struct timespec XSilent;    // when the active window last didn't answer; 0: it did
++static struct timespec XLastUse;   // of an own key
++
++// Chromium tells every page what these two keys write (navigator.keyboard.getLayoutMap), also one in the background.
++static int XPublicKey(unsigned int key) {
++  return key == 97 || key == 132; // IntlRo, IntlYen
++}
 +
 +// Asks the active window (_NET_WM_PING) and waits for its answer. It answers in the order of its events, so it has read
 +// every key press before. Returns 0 if it doesn't answer.
@@ -40,7 +96,10 @@ index a796e37..679df22 100644
 +      window = *(Window *) data;
 +    XFree(data);
 +  }
-+  if (window == None)
++  // After a silence it is asked once a second, so that a long text doesn't hold up everything else.
++  struct timespec start;
++  clock_gettime(CLOCK_MONOTONIC, &start);
++  if (window == None || (XSilent.tv_sec != 0 && start.tv_sec - XSilent.tv_sec < 1))
 +    return 0;
 +
 +  XEvent event;
@@ -57,9 +116,7 @@ index a796e37..679df22 100644
 +  XFlush(display);
 +
 +  int answered = 0;
-+  struct timespec now, start;
-+  clock_gettime(CLOCK_MONOTONIC, &start);
-+  long wait = XSilent ? 50 : 2000; // milliseconds
++  struct timespec now;
 +  while (!answered) {
 +    while (!answered && XPending(display) > 0) {
 +      XNextEvent(display, &event);
@@ -67,7 +124,7 @@ index a796e37..679df22 100644
 +                 (Atom) event.xclient.data.l[0] == ping && (unsigned long) event.xclient.data.l[1] == asked;
 +    }
 +    clock_gettime(CLOCK_MONOTONIC, &now);
-+    long rest = wait - (now.tv_sec - start.tv_sec) * 1000 - (now.tv_nsec - start.tv_nsec) / 1000000;
++    long rest = (XSilent.tv_sec == 0 ? 2000 : 50) - (now.tv_sec - start.tv_sec) * 1000 - (now.tv_nsec - start.tv_nsec) / 1000000;
 +    if (answered || rest <= 0)
 +      break;
 +    struct pollfd fd = {ConnectionNumber(display), POLLIN, 0};
@@ -75,17 +132,51 @@ index a796e37..679df22 100644
 +  }
 +  XSelectInput(display, root, NoEventMask);
 +  XSync(display, True); // nobody else reads events of this connection
-+  XSilent = !answered;
++  XSilent = now;
++  if (answered)
++    XSilent.tv_sec = 0;
 +  return answered;
 +}
 +
-+// Waits until the active window has read what was sent before. Without an answer some time has passed, which is the best
-+// there is. Chromium learns of a changed key on a second connection, GTK's, of the same loop: an answer to a question that
-+// was asked after another answer comes from a later turn of that loop, in which both connections were read.
-+static void XSettle(Display *display, int turns) {
++// Waits until the active window has read what was sent before, and returns 0 if it doesn't say so. Chromium learns of a
++// changed key on a second connection, GTK's, of the same loop: an answer to a question that was asked after another answer
++// comes from a later turn of that loop, in which both connections were read.
++static int XSettle(Display *display, int turns) {
 +  XSync(display, False);
-+  while (turns-- > 0 && XPingActive(display)) {}
-+  XSettled = XUses;
++  while (turns-- > 0) {
++    if (!XPingActive(display))
++      return 0;
++    XSettled = XUses;
++  }
++  return 1;
++}
++
++// Takes the characters from all own keys, so that the next ones get keys in the same order as ever. A page is told which
++// key was pressed (KeyboardEvent.code): a letter that still had its key would tell it that somebody typed the letter a short
++// while ago, maybe on another site. So this comes after a click, a key that isn't a character, and a second without typing.
++// Returns 0 if the active window doesn't answer.
++static int XForgetKeys(Display *display) {
++  if (XUses > XSettled && !XSettle(display, 1))
++    return 0;
++  XkbDescPtr xkb = XkbGetMap(display, XkbAllComponentsMask, XkbUseCoreKbd);
++  if (!xkb)
++    return 0;
++  int none = XkbOneLevelIndex; // asked for, though there are no groups left that would use it
++  for (unsigned int k = xkb->min_key_code; k <= xkb->max_key_code; k++) {
++    if (XOwnKeys[k].keysym != 0 && !XOwnKeys[k].down) {
++      XkbChangeTypesOfKey(xkb, k, 0, XkbGroup1Mask, &none, NULL);
++      memset(&XOwnKeys[k], 0, sizeof(XOwnKeys[k]));
++    }
++  }
++  XkbMapChangesRec changes;
++  memset(&changes, 0, sizeof(changes));
++  changes.changed = XkbKeySymsMask;
++  changes.first_key_sym = xkb->min_key_code;
++  changes.num_key_syms = xkb->max_key_code - xkb->min_key_code + 1;
++  XkbChangeMap(display, xkb, &changes);
++  XkbFreeKeyboard(xkb, XkbAllComponentsMask, True);
++  XForget = 0;
++  return 1;
 +}
 +
  // From https://github.com/TigerVNC/tigervnc/blob/a434ef3377943e89165ac13c537cd0f28be97f84/unix/x0vncserver/XDesktop.cxx#L401-L453
@@ -97,10 +188,20 @@ index a796e37..679df22 100644
    XkbMapChangesRec changes;
 -  KeySym *syms;
 -  KeySym upper, lower;
++
++  // Before the first change the window has to have read what XDisplayOpen did.
++  if (XSettled == 0 && !XSettle(dpy, 1))
++    return 0;
  
    xkb = XkbGetMap(dpy, XkbAllComponentsMask, XkbUseCoreKbd);
  
-@@ -213,39 +288,35 @@ KeyCode XkbAddKeyKeysym(Display* dpy, KeySym keysym) {
+@@ -208,49 +340,44 @@ KeyCode XkbAddKeyKeysym(Display* dpy, KeySym keysym) {
+     return 0;
+ 
+   for (key = xkb->max_key_code; key >= xkb->min_key_code; key--) {
+-    if (XkbKeyNumGroups(xkb, key) == 0)
++    if (XkbKeyNumGroups(xkb, key) == 0 && !XPublicKey(key))
+       break;
    }
  
    // no free keycodes
@@ -123,12 +224,10 @@ index a796e37..679df22 100644
 +      if (XOwnKeys[k].keysym != 0 && !XOwnKeys[k].down && (key == 0 || XOwnKeys[k].used < XOwnKeys[key].used))
 +        key = k;
 +    }
-+    if (key == 0) {
++    if (key == 0 || (XOwnKeys[key].used > XSettled && !XSettle(dpy, 1))) {
 +      XkbFreeKeyboard(xkb, XkbAllComponentsMask, True);
 +      return 0;
 +    }
-+    if (XOwnKeys[key].used > XSettled)
-+      XSettle(dpy, 1);
 +  }
  
 +  memset(&changes, 0, sizeof(changes));
@@ -157,40 +256,106 @@ index a796e37..679df22 100644
 +  if (!changed)
 +    return 0;
 +  XOwnKeys[key].keysym = keysym;
-+  XSettle(dpy, 3);
++  XOwnKeys[key].known = 0;
 +  return key;
  }
  
- void XKey(KeySym keysym, int down) {
-@@ -263,12 +334,20 @@ void XKey(KeySym keysym, int down) {
+-void XKey(KeySym keysym, int down) {
++// Changed by kelso: returns 0 if the key wasn't pressed.
++int XKey(KeySym keysym, int down) {
+   if (keysym == 0)
+-    return;
++    return 0;
+ 
+   Display *display = getXDisplay();
+   KeyCode keycode = 0;
+@@ -262,10 +389,35 @@ void XKey(KeySym keysym, int down) {
+   if (keycode == 0)
      keycode = XkbKeysymToKeycode(display, keysym);
  
++  if (keysym >= 0xff00 && keysym <= 0xffff && keysym != XK_Shift_L && keysym != XK_Shift_R)
++    XForget = 1;
++  if (down && (keycode == 0 || XOwnKeys[keycode].keysym != 0)) {
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    if (XForget || (now.tv_sec - XLastUse.tv_sec) * 1000 + (now.tv_nsec - XLastUse.tv_nsec) / 1000000 > 1000) {
++      if (!XForgetKeys(display))
++        return 0;
++      keycode = XkbKeysymToKeycode(display, keysym);
++    }
++    XLastUse = now;
++  }
++
    // Map non-existing keysyms to new keycodes
 -  if (keycode == 0)
 +  if (keycode == 0 && down)
      keycode = XkbAddKeyKeysym(display, keysym);
  
 +  if (keycode == 0)
-+    return;
++    return 0;
 +
-   if (down)
-     XKeyEntryAdd(keysym, keycode);
- 
 +  if (XOwnKeys[keycode].keysym != 0) {
++    if (!down && !XOwnKeys[keycode].down)
++      return 0;
++    if (down && !XOwnKeys[keycode].known && !(XOwnKeys[keycode].known = XSettle(display, 3)))
++      return 0;
 +    XOwnKeys[keycode].down = down;
 +    XOwnKeys[keycode].used = ++XUses;
 +  }
 +
-   // Prefer XTestFakeDeviceKeyEvent: it dispatches via the XTEST XInput device,
-   // so XI2 listeners (GDK3 inside Firefox) actually receive the event. The core
-   // XTestFakeKeyEvent path produces core-protocol events that GDK3's XI2 keyboard
+   if (down)
+     XKeyEntryAdd(keysym, keycode);
+ 
+@@ -279,6 +431,7 @@ void XKey(KeySym keysym, int down) {
+     XTestFakeKeyEvent(display, keycode, down, CurrentTime);
+   }
+   XSync(display, 0);
++  return 1;
+ }
+ 
+ Status XSetScreenConfiguration(int width, int height, short rate) {
+diff --git a/server/pkg/xorg/xorg.go b/server/pkg/xorg/xorg.go
+index 3344739..a3ef23c 100644
+--- a/server/pkg/xorg/xorg.go
++++ b/server/pkg/xorg/xorg.go
+@@ -8,6 +8,7 @@ package xorg
+ import "C"
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"image"
+ 	"image/color"
+@@ -115,6 +116,9 @@ func ButtonDown(code uint32) error {
+ 	return nil
+ }
+ 
++// Changed by kelso: ErrLeftOut says that a character wasn't typed, because the browser didn't answer.
++var ErrLeftOut = errors.New("the character was left out")
++
+ func KeyDown(code uint32) error {
+ 	mu.Lock()
+ 	defer mu.Unlock()
+@@ -125,7 +129,9 @@ func KeyDown(code uint32) error {
+ 
+ 	debounce_key[code] = time.Now()
+ 
+-	C.XKey(C.KeySym(code), C.int(1))
++	if C.XKey(C.KeySym(code), C.int(1)) == 0 {
++		return ErrLeftOut
++	}
+ 	return nil
+ }
+ 
 diff --git a/server/pkg/xorg/xorg.h b/server/pkg/xorg/xorg.h
-index 833bdda..eda9c5b 100644
+index 833bdda..4611cec 100644
 --- a/server/pkg/xorg/xorg.h
 +++ b/server/pkg/xorg/xorg.h
-@@ -1,15 +1,18 @@
+@@ -1,15 +1,20 @@
  #pragma once
  
++// Changed by kelso: XKey says whether the key was pressed, and what xorg.c now needs is included.
++
  #include <X11/Xlib.h>
 +#include <X11/Xatom.h>
  #include <X11/XKBlib.h>
@@ -207,3 +372,12 @@ index 833bdda..eda9c5b 100644
  
  // for computing xrandr modelines at runtime
  #include <libxcvt/libxcvt.h>
+@@ -35,7 +40,7 @@ typedef struct xkeyentry_t {
+ static void XKeyEntryAdd(KeySym keysym, KeyCode keycode);
+ static KeyCode XKeyEntryGet(KeySym keysym);
+ static KeyCode XkbKeysymToKeycode(Display *dpy, KeySym keysym);
+-void XKey(KeySym keysym, int down);
++int XKey(KeySym keysym, int down);
+ 
+ Status XSetScreenConfiguration(int width, int height, short rate);
+ void XGetScreenConfiguration(int *width, int *height, short *rate);
