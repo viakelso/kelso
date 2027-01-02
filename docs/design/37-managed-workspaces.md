@@ -1733,7 +1733,8 @@ stops between a commit and its wake. No gateway activates a workspace before che
 Without a pool every workspace stays `creating`. Approving one lets those that wait go on at once.
 
 **Pairing.** A pool will hold the accounts of many workspaces, so no workspace's admin lets one in. The gateway's operator does,
-on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind, and `approve` takes the pool's id and the
+on its host: `kelso-gateway admin broker-pools token` prints a token of its own kind with the command for the pool's host
+(with `--binding-only` where no public authority signed the gateway's certificate), and `approve` takes the pool's id and the
 code that its host shows. The broker CA of the operator's workspace signs the pool's certificate. `revoke` ends a pool for good, and
 the tunnels of all its stores with it. It also takes back a token that no pool has used, by the id that `list` shows.
 
@@ -1847,7 +1848,8 @@ theirs before the gateway enrols, orders or removes anything.
 ### The pool's host
 
 `kelso-broker pool` sets a pool up, runs it and shows it. A pool has a folder of its own, which a broker's can't become, and
-the other way round:
+the other way round. With Docker Compose `KELSO_COMPOSE=true` in the pool's container has its messages name what runs in the install
+folder ([Build a product on kelso](../setup/product.md#5-put-a-broker-pool-beside-the-gateway)):
 
 | In the pool's folder | What it is |
 |---|---|
@@ -1858,7 +1860,8 @@ the other way round:
 | `stores/<workspace>/` | a store with its own identity, certificate and settings |
 
 - **A new pool takes nobody.** The host names each managing app (`pool managing-app allow`), or allows ordinary workspaces
-  (`pool ordinary allow`). Refusing one later ends no store. Whether the app's customers' accounts may be changed is
+  (`pool ordinary allow`). A running pool then takes up the workspaces that it refused before in the same connection: the gateway
+  asks again for those only when the pool connects. Refusing one later ends no store. Whether the app's customers' accounts may be changed is
   [a flag of the same command](#the-creation-cap-of-an-app).
 - **A place in the register comes before anything else of a store:** before its folder, its identity and its keys. A crash at any
   step goes on there and makes nothing twice. A store that is bound is never made anew. A removed one keeps its row, so an

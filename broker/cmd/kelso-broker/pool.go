@@ -188,6 +188,9 @@ type poolHost struct {
 
 // openPool opens the register alone. It is errDaemonRunning when the pool runs.
 func openPool(ctx context.Context, dir string, opts options) (*poolHost, error) {
+	if !exists(filepath.Join(dir, configFile)) && !exists(filepath.Join(dir, storeEnrolment)) {
+		return nil, fmt.Errorf("%s: %w", dir, errNoPool)
+	}
 	cfg, id, err := loadBroker(dir)
 	if err != nil {
 		return nil, err
@@ -513,7 +516,11 @@ func poolOrdinary(_ context.Context, h *poolHost, raw json.RawMessage) (any, err
 		return nil, err
 	}
 	if in.Allow {
-		return "ordinary workspaces get a store in this pool from now on", nil
+		out := "ordinary workspaces get a store in this pool from now on"
+		if h.pool != nil && h.pool.Allowed("") {
+			out += "\n" + waitedText
+		}
+		return out, nil
 	}
 	return "ordinary workspaces get no new store in this pool; the stores they have stay", nil
 }
@@ -681,7 +688,8 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
   repin --grant-keys                         have every store trust the grant keys that the gateway has now, when
                                              they refuse every call because a key was revoked while the pool was off
 
-A store's folder, stores/WORKSPACE, takes the commands of a broker while the pool runs: kelso-broker --state-dir … connection list
+A store's folder, stores/WORKSPACE, takes the commands of a broker while the pool runs:
+kelso-broker --state-dir <pool folder>/stores/WORKSPACE connection list
 `
 
 // poolCommand runs `kelso-broker pool …`.

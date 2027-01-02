@@ -20,6 +20,7 @@ func TestAnUnsentAnswerSaysWhyInWords(t *testing.T) {
 		{kelso.New(problem.Unauthenticated, "revoked"), "The access of the one who made the call was removed or has ended."},
 		{kelso.New(problem.Unauthenticated, "expired"), "The access of the one who made the call has expired."},
 		{kelso.New(problem.UserDisabled, ""), "The user the call was made for is disabled."},
+		{&kelso.Error{Code: problem.UserUnknown, History: "h"}, "The user the call was made for was removed."},
 		{kelso.New(problem.InsufficientScope, "ops:write"), "The one who made the call no longer has the permission ops:write."},
 		{&kelso.Error{Code: problem.PolicyDenied, Rule: "team.forbid", Detail: "team.forbid"}, "Kelso's rules no longer allow this call."},
 		{kelso.New(problem.PolicyDenied, ""), "Kelso's rules no longer allow this call."},
