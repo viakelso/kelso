@@ -108,6 +108,7 @@ test("an API-only agent login does not offer MCP client commands", async ({ sign
 test("an agent login for picked connections asks, says and lists them by name", async ({ signedIn: page, mockLog }) => {
   await go(page, "/connect");
   await page.getByLabel("Agent name").fill("Picky bot");
+  await expect(page.getByText("The agent will be called Picky-bot.")).toBeVisible();
   await page.getByRole("checkbox", { name: "work-github", exact: true }).check();
   await page.getByRole("button", { name: "Create login with passkey" }).click();
   await confirmStepUp(page, "Give an agent a login");
@@ -123,7 +124,7 @@ test("an agent login for picked connections asks, says and lists them by name", 
   expect(stepUps.at(-1)?.summary).toContain("Connections: work-github");
   await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
   await go(page, "/devices");
-  await expect(page.getByTestId("signed-in").filter({ hasText: "Picky bot" })).toContainText("Connectionswork-github");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Picky-bot" })).toContainText("Connectionswork-github");
 });
 
 // What the person chose beside a connection has to be what is sent, asked and listed; the connection without a choice has no limit.
@@ -167,7 +168,7 @@ test("an agent login is limited on one connection, and the confirmation and the 
   // The next agent starts from nothing: a connection that stays ticked without its limit would be wider than what was chosen.
   await expect(page.getByRole("checkbox", { name: "work-github", exact: true })).not.toBeChecked();
   await go(page, "/devices");
-  await expect(page.getByTestId("signed-in").filter({ hasText: "Half bot" })).toContainText("work-github (only reads)");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Half-bot" })).toContainText("work-github (only reads)");
 });
 
 // An older gateway ignores a limit it doesn't know, and makes a login that may do everything.
@@ -201,9 +202,9 @@ for (const removable of [true, false]) {
     expect(login).not.toBe("");
     expect(new Set(removed)).toEqual(new Set([`/v1/agents/${login}`]));
     if (removable) await expect(error).not.toContainText("couldn't be removed");
-    else await expect(error).toContainText("The agent “Dropped bot” couldn't be removed again and has that login: remove it on Devices.");
+    else await expect(error).toContainText("The agent “Dropped-bot” couldn't be removed again and has that login: remove it on Devices.");
     await go(page, "/devices");
-    await expect(page.getByTestId("signed-in").filter({ hasText: "Dropped bot" })).toHaveCount(removable ? 0 : 1);
+    await expect(page.getByTestId("signed-in").filter({ hasText: "Dropped-bot" })).toHaveCount(removable ? 0 : 1);
     // The refused removal, which Chromium logs for each try.
     if (!removable) expect(new Set(violations.splice(0))).toEqual(new Set(["console: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"]));
   });
@@ -368,7 +369,7 @@ test("an agent login is made with a passkey and shown once, as a file to import"
   expect(stepUps.at(-1)?.summary).toContain("Connections: all you can use");
   await issued.getByRole("button", { name: "Done" }).click();
   await go(page, "/devices");
-  await expect(page.getByTestId("signed-in").filter({ hasText: "Review bot" })).toBeVisible();
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Review-bot" })).toBeVisible();
 });
 
 test("a login that is shown once doesn't wait for its end to be known", async ({ signedIn: page }) => {
@@ -400,13 +401,13 @@ test("a chosen end is taken off an agent's login with a confirmation that names 
   await confirmStepUp(page, "Give an agent a login");
   await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
   await go(page, "/devices");
-  const ends = page.getByTestId("signed-in").filter({ hasText: "One day" }).getByTestId("access-end");
-  await ends.getByRole("button", { name: "Take this end off: One day" }).click();
+  const ends = page.getByTestId("signed-in").filter({ hasText: "One-day" }).getByTestId("access-end");
+  await ends.getByRole("button", { name: "Take this end off: One-day" }).click();
   await confirmStepUp(page, "Take the chosen end off a login");
   await expect(ends).toContainText("unless it is used before");
-  await expect(ends.getByRole("button", { name: "Take this end off: One day" })).toHaveCount(0);
+  await expect(ends.getByRole("button", { name: "Take this end off: One-day" })).toHaveCount(0);
   const { stepUps } = await mockLog();
-  expect(stepUps.at(-1)?.summary).toContain("One day");
+  expect(stepUps.at(-1)?.summary).toContain("One-day");
   // No other access has an end that its person chose.
   await expect(page.getByRole("button", { name: /^Take this end off/ })).toHaveCount(0);
   await axe(page, "devices without a chosen end");
@@ -541,16 +542,16 @@ test("a bundle is saved on Devices, and an agent's login gets its connections as
   expect(sent.connections[0]).toMatch(/^con_/);
 
   await go(page, "/devices");
-  await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle bot" })).toContainText("work-github (made from work, as it was then)");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle-bot" })).toContainText("work-github (made from work, as it was then)");
   const bundle = page.getByTestId("bundle");
-  await expect(bundle).toContainText("Agents made from it: Bundle bot");
+  await expect(bundle).toContainText("Agents made from it: Bundle-bot");
   await bundle.getByRole("button", { name: "Edit work" }).click();
   await expect(edit).toContainText("Agents that got a copy keep what they have");
   await edit.getByRole("button", { name: "Cancel" }).click();
   await bundle.getByRole("button", { name: "Delete work" }).click();
   await edit.getByRole("button", { name: "Delete bundle" }).click();
   await expect(bundle).toHaveCount(0);
-  await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle bot" })).toContainText("work-github");
+  await expect(page.getByTestId("signed-in").filter({ hasText: "Bundle-bot" })).toContainText("work-github");
 });
 
 test("a login that follows its bundle gets what is added after a passkey, loses what is taken out, and is named before a deletion", async ({ signedIn: page, mockLog }) => {
@@ -644,11 +645,11 @@ test("an agent's limits change on Devices: less at once, more with the passkey",
   await confirmStepUp(page, "Give an agent a login");
   await page.getByTestId("agent-login").getByRole("button", { name: "Done" }).click();
   await go(page, "/devices");
-  const card = page.getByTestId("signed-in").filter({ hasText: "Changed bot" });
+  const card = page.getByTestId("signed-in").filter({ hasText: "Changed-bot" });
   const form = card.getByTestId("agent-limits");
   const puts = async () => (await mockLog()).log.filter((x) => x.method === "PUT" && x.path.endsWith("/limits")).map((x) => JSON.parse(x.requestBody));
 
-  await card.getByRole("button", { name: "Change what Changed bot may do" }).click();
+  await card.getByRole("button", { name: "Change what Changed-bot may do" }).click();
   await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
   await form.getByRole("combobox", { name: "What it may do on work-github" }).selectOption("read");
   await axe(page, "the limits of an agent");
@@ -662,7 +663,7 @@ test("an agent's limits change on Devices: less at once, more with the passkey",
   expect(Object.values(less.may)).toEqual([["read"]]);
   expect(less.read_only).toBe(false);
 
-  await card.getByRole("button", { name: "Change what Changed bot may do" }).click();
+  await card.getByRole("button", { name: "Change what Changed-bot may do" }).click();
   await form.getByRole("radio", { name: /^All connections you can use/ }).check();
   await form.getByRole("radio", { name: "only read" }).check();
   await form.getByRole("button", { name: "Save" }).click();
@@ -691,9 +692,9 @@ test("connections can be taken from an agent that follows a bundle, and none is 
     await r.fulfill({ response, json: { ...now, following: true, follows: [{ id: "bdl_workworkworkworkworkworkwo", name: "work" }] } });
   });
   await go(page, "/devices");
-  const card = page.getByTestId("signed-in").filter({ hasText: "Following bot" });
+  const card = page.getByTestId("signed-in").filter({ hasText: "Following-bot" });
   const form = card.getByTestId("agent-limits");
-  await card.getByRole("button", { name: "Change what Following bot may do" }).click();
+  await card.getByRole("button", { name: "Change what Following-bot may do" }).click();
   await expect(form.getByTestId("agent-limits-follows")).toContainText("It follows work and reaches the connections below. Here you can take connections from this agent");
   await expect(form.getByRole("checkbox")).toHaveCount(2);
   await expect(form.getByRole("radio", { name: "All connections you can use" })).toHaveCount(0);

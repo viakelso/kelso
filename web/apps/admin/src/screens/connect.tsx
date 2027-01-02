@@ -2,14 +2,14 @@
 // the exact `kelso login` line for this gateway, with its identity so the CLI pins it; the CLI builds this gateway
 // serves, with their checksums; and a login for an agent, made here and shown once.
 
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Field, Input, Select, useStepUp } from "@kelso/ui";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Code, Field, Select, useStepUp } from "@kelso/ui";
 import type { Schemas } from "@kelso/sdk-ts";
 import { useEffect, useRef, useState } from "react";
 
 import { accessEndText, endText, spanText } from "../lib/access-end-i18n";
 import { inEffect } from "../lib/access-limits";
 import { type Choice, keeps, limitOf, limitText, withLimit } from "../lib/agent-limits";
-import { agentKey, loginFile, slug } from "../lib/agent-login";
+import { agentKey, agentName, loginFile, slug } from "../lib/agent-login";
 import { allConnections } from "../lib/connection-names";
 import { describe } from "../lib/errors";
 import { identityOf, loginCommand } from "../lib/install";
@@ -19,6 +19,7 @@ import { useInstall, useSession } from "../lib/session";
 import { Command, ErrorAlert, Loading, Page, newKey } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { ConnectionLimit } from "./agent-limits";
+import { AgentNameField } from "./agent-name";
 import { usableIds } from "./bundles";
 import { isManager } from "./users";
 
@@ -250,7 +251,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
   const own = follows ? beside : sum;
   const reached = all ? {} : { ...(follows ? { follow: chosen.map((b) => ({ bundle: b.id, version: b.version })) } : {}), ...(own.length ? { connections: own.map((c) => c.id) } : {}), ...(limited.length ? { may } : {}) };
   const create = useAction(async () => {
-    const n = name.trim();
+    const n = agentName(name);
     const key = await agentKey();
     const agent = await api.createAgent(n, key.jkt, newKey(), all || follows ? [] : from);
     let made = false;
@@ -293,7 +294,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
       throw e;
     }
   });
-  const valid = name.trim() !== "" && (all || sum.length > 0) && limited.every((c) => c.limit.length > 0) && scopes.length > 0;
+  const valid = agentName(name) !== "" && (all || sum.length > 0) && limited.every((c) => c.limit.length > 0) && scopes.length > 0;
   return (
     <Card>
       <form
@@ -322,9 +323,7 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
           ) : null}
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
-          <Field label="Agent name" htmlFor="agent-name" hint="Shown on Devices and in the audit log.">
-            <Input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="triage-bot" required />
-          </Field>
+          <AgentNameField id="agent-name" value={name} onChange={setName} hint="Shown on Devices and in the audit log." placeholder="triage-bot" />
           <fieldset className="flex flex-col gap-2">
             <legend className="text-sm font-medium">Connections it may use</legend>
             <label className="flex items-center gap-2 text-sm">

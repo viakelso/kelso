@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"math/big"
 	"net"
 	"net/http"
@@ -139,6 +140,24 @@ func (g *Gateway) RotateTLSKey(bind bool) {
 	if bind {
 		g.id.signLocked(g.publicURL(), g.now(), 24*time.Hour, g.id.leafSPKI[:])
 	}
+}
+
+// SelfSign gives the gateway a certificate signed with its own key and returns it as PEM. With ca it may sign others
+// (CA:TRUE), as openssl makes them by default.
+func (g *Gateway) SelfSign(ca bool) []byte {
+	g.id.mu.Lock()
+	defer g.id.mu.Unlock()
+	tmpl := *g.id.leaf.Leaf
+	tmpl.Issuer = tmpl.Subject
+	tmpl.BasicConstraintsValid, tmpl.IsCA = true, ca
+	k, _ := g.id.leaf.PrivateKey.(*ecdsa.PrivateKey)
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &k.PublicKey, k)
+	if err != nil {
+		panic(err) //nolint:forbidigo // test support
+	}
+	leaf, _ := x509.ParseCertificate(der)
+	g.id.leaf = tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
 // ExpireBinding re-signs the binding so that it expired a minute ago.

@@ -1,13 +1,14 @@
-import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Code, Field, Input } from "@kelso/ui";
+import { Alert, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Code } from "@kelso/ui";
 import type { Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
-import { slug } from "../lib/agent-login";
+import { agentName, slug } from "../lib/agent-login";
 import { identityOf, shellArgument } from "../lib/install";
 import { Link, p } from "../lib/router";
 import { useInstall, useSession } from "../lib/session";
 import { ErrorAlert, Loading } from "../lib/ui";
 import { useLoad, usePoll } from "../lib/use-async";
+import { AgentNameField } from "./agent-name";
 import { AgentMCPClients } from "./connect";
 
 export function FirstAgent({ connection, requested = false }: { connection: Schemas["Connection"]; requested?: boolean }) {
@@ -19,9 +20,10 @@ export function FirstAgent({ connection, requested = false }: { connection: Sche
     const discovery = await api.getDiscovery();
     return { origin: discovery.issuer || window.location.origin, identity: await identityOf(discovery) };
   }, [api]);
-  const [name, setName] = useState("my-agent");
+  const [typed, setTyped] = useState("my-agent");
   const [copied, setCopied] = useState(false);
-  const valid = /^[A-Za-z0-9._-]{1,64}$/.test(name);
+  const name = agentName(typed);
+  const valid = name !== "";
   const directory = `"$HOME/.config/kelso-agent-${slug(name)}"`;
   const command = gateway.data?.identity && valid ? `kelso agent pair --out ${directory} --gateway ${shellArgument(gateway.data.origin)} --gateway-identity ${shellArgument(gateway.data.identity)}${install?.private_ca ? " --tls-binding-only" : ""} --connection ${shellArgument(connection.id)} -- ${shellArgument(name)}` : undefined;
   if (!requested && (!clients.data || clients.data.items.some((x) => x.kind === "agent"))) return (
@@ -34,9 +36,7 @@ export function FirstAgent({ connection, requested = false }: { connection: Sche
         <CardDescription>The account is connected. Run this on the machine where the agent works; it makes its own key there. Your personal CLI does not need to sign in.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <Field label="Agent name" htmlFor="first-agent-name" hint="Change it if this name is already in use. Letters, digits, dot, underscore and hyphen; at most 64 characters.">
-          <Input id="first-agent-name" value={name} onChange={(e) => { setName(e.target.value); setCopied(false); }} pattern="[A-Za-z0-9._\-]{1,64}" maxLength={64} aria-invalid={!valid} />
-        </Field>
+        <AgentNameField id="first-agent-name" value={typed} onChange={(v) => { setTyped(v); setCopied(false); }} hint="Change it if this name is already in use." />
         {gateway.loading && !gateway.data ? <Loading what="the gateway identity" /> : null}
         <ErrorAlert error={gateway.error} />
         {gateway.data && !gateway.data.identity ? <Alert>The gateway identity is unavailable. Reload this page, or ask whoever runs kelso before pairing.</Alert> : null}

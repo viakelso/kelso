@@ -122,6 +122,8 @@ type invocation struct {
 	// ownCall is set while the command waits on the approval of a call it made itself (op, raw or vendor tool):
 	// the result is then printed as the unheld call's would be.
 	ownCall bool
+	// loginNote is said before a device sign-in asks for its confirmation, once nothing refuses the login any more.
+	loginNote string
 	// reading is the read of all pages the command makes (--all, kelso continue).
 	reading *allRead
 	// ctx is the run's context; local is the profile resolution without the view (resolved is the one with it),

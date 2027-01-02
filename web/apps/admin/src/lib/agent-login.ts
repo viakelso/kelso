@@ -63,3 +63,21 @@ export function slug(name: string): string {
     .slice(0, 40);
   return s || "agent";
 }
+
+/** agentNameRule is what the gateway takes as an agent's name, for the hint beside the field. */
+export const agentNameRule = "Letters, digits, dots, hyphens and underscores, at most 64, for example my-agent.";
+
+const agentNameRE = /^[A-Za-z0-9._-]{1,64}$/;
+
+/** agentName is what was typed as a name that the gateway takes, or "" when nothing of it can stay. A valid one stays as it is. */
+export function agentName(typed: string): string {
+  const t = typed.trim();
+  if (agentNameRE.test(t)) return t;
+  return t
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "") // the accents that NFKD split off: é is e
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+}

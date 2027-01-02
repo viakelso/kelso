@@ -2,20 +2,21 @@
 // checkpoint must open under the pinned audit log keys and extend the checkpoint verified before, by the gateway's
 // consistency proof (lib/audit, the CLI's checks). A rollback or fork is an alarm; the anchors stay as they were.
 
-import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Code, Field, Input, PlainText, Select, WithheldNote } from "@kelso/ui";
+import { Alert, Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Code, Field, Input, PlainText, Select, WithheldNote, escapedOf } from "@kelso/ui";
 import { type Schemas, tlog } from "@kelso/sdk-ts";
 import { useMemo, useState } from "react";
 
 import { serviceName } from "../lib/actions";
 import { type AuditCheck, checkAudit, forgetAnchors } from "../lib/audit";
 import { auditText, type AuditText } from "../lib/audit-i18n";
-import { allConnections } from "../lib/connection-names";
+import { type AuditNames, namedValue, principalNames } from "../lib/audit-names";
+import { allConnections, namesOf } from "../lib/connection-names";
 import { decided } from "../lib/decided";
 import { type AuditFilter, auditFilterOf, auditKinds, auditListQuery, auditQueryOf, auditRangeError, noAuditFilter } from "../lib/audit-filter";
 import { pageLang } from "../lib/connstate";
 import { mayRead, wholeEntry } from "../lib/home";
 import type { Lang } from "../lib/permissions";
-import { Link, useRouter } from "../lib/router";
+import { Link, p, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { ErrorAlert, Loading, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
@@ -69,11 +70,13 @@ export function Audit() {
 
 /** Entries lists the latest entries, or with filters every matching entry in sequence order, a page at a time. */
 function Entries({ filter, size, t, lang }: { filter: AuditFilter; size: number; t: AuditText; lang: Lang }) {
-  const { api } = useSession();
+  const { api, me } = useSession();
   const { navigate } = useRouter();
   const active = JSON.stringify(filter) !== JSON.stringify(noAuditFilter);
   const [draft, setDraft] = useState<AuditFilter>(filter);
   const conns = useLoad(() => allConnections(api).catch(() => [] as Schemas["Connection"][]), [api]);
+  const people = useLoad(() => principalNames(api, me), [api, me?.principal]);
+  const names = useMemo<AuditNames>(() => new Map([...(people.data ?? []), ...[...namesOf(conns.data ?? [])].map(([id, name]) => [id, escapedOf({ text: name })] as const)]), [people.data, conns.data]);
   const connOptions = [...(conns.data ?? [])].sort((a, b) => serviceName(a.connector).localeCompare(serviceName(b.connector)) || a.label.localeCompare(b.label));
   const [more, setMore] = useState<Schemas["AuditEntry"][]>([]);
   const [next, setNext] = useState<number | undefined>(undefined);
@@ -164,7 +167,7 @@ function Entries({ filter, size, t, lang }: { filter: AuditFilter; size: number;
               </span>
               {e.seq > size ? <Badge variant="warning">{t.afterCheckpoint}</Badge> : null}
             </div>
-            <div className="min-w-0 flex-1">{e.entry ? <EntryBody entry={wholeEntry(e) ?? e.entry} withheld={e.withheld} t={t} lang={lang} /> : <span className="text-muted-foreground">{t.state[e.state ?? "present"] ?? e.state}</span>}</div>
+            <div className="min-w-0 flex-1">{e.entry ? <EntryBody entry={wholeEntry(e) ?? e.entry} withheld={e.withheld} names={names} t={t} lang={lang} /> : <span className="text-muted-foreground">{t.state[e.state ?? "present"] ?? e.state}</span>}</div>
           </li>
         ))}
       </ol>
@@ -208,7 +211,7 @@ export function decidedOf(entry: Record<string, unknown>, me: { principal: strin
   return decided({ layer: r.layer, rule: "rule" in r ? r.rule : undefined, connection, app, own, caller: own, policy: mayRead(me?.scopes, "policy") }, lang);
 }
 
-function EntryBody({ entry, withheld, t, lang }: { entry: Record<string, unknown>; withheld?: Schemas["Withheld"]; t: AuditText; lang: Lang }) {
+export function EntryBody({ entry, withheld, names, t, lang }: { entry: Record<string, unknown>; withheld?: Schemas["Withheld"]; names: AuditNames; t: AuditText; lang: Lang }) {
   const by = decidedOf(entry, useSession().me, lang);
   const event = typeof entry.event === "string" ? entry.event : undefined;
   return (
@@ -244,7 +247,13 @@ function EntryBody({ entry, withheld, t, lang }: { entry: Record<string, unknown
               <PlainText text={k} />
             </dt>
             <dd className="min-w-0 font-mono break-all">
-              <PlainText text={v} max={160} />
+              {names.has(v) && v.startsWith("con_") ? (
+                <Link to={p`/connections/${v}`} className="underline underline-offset-2">
+                  <PlainText escaped={names.get(v)!} max={160} />
+                </Link>
+              ) : (
+                <PlainText escaped={namedValue(names, entry[k])} max={160} />
+              )}
             </dd>
           </div>
         ))}

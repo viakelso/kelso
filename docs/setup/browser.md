@@ -12,7 +12,10 @@ Worker images are not published yet. Setup currently builds from a checkout of k
 1. Install the gateway and CLI and complete the ordinary owner onboarding. Sign in to the admin page.
 2. Open **Connections → Website**. If no worker is available, copy its one setup command onto the Linux machine with
    Docker. It carries the gateway address and public identity, signs you in, shows what it will make and enrols the
-   worker. Docker access gives the worker control of that machine; choose a machine you trust with your sign-ins.
+   worker. On a machine that isn't signed in to kelso yet, the browser asks for two confirmations: one for the machine,
+   then one for the admin sign-in that making a worker needs. Over SSH the second one shows a code to paste into the
+   terminal. While the images are built, setup names each one and the time passed; if a build fails, it says at which
+   step and how to see Docker's own messages. Docker access gives the worker control of that machine; choose a machine you trust with your sign-ins.
    When accepted, the command opens the account page with that worker selected. With `--no-browser`, it prints the page.
 3. Give the account a name and choose **Connect website**. A single worker is selected automatically; a worker carried
    by setup stays selected among several. All public sites is the default. The profile page can narrow sites later.
@@ -34,8 +37,43 @@ Worker images are not published yet. Setup currently builds from a checkout of k
    and closes the session when the client ends. Other browser clients can run behind `--` and use `KELSO_BROWSER_URL`.
    Existing connection permissions apply, including approval where those settings require it.
 
+### A gateway with a local certificate
+
+The CLI checks the gateway's certificate itself, but the client behind `--` makes its own connection and checks it
+again. Node clients such as the Playwright MCP server read extra certificates from `NODE_EXTRA_CA_CERTS`.
+
+- **The gateway's certificate is self-signed and says `CA:FALSE`:** `kelso browser open` sets the variable for the client
+  it starts, with the certificate that the CLI has accepted for this gateway. It does so only for that command.
+- **The certificate is self-signed and may sign others** (`CA:TRUE`, or it doesn't say). `openssl req -x509` makes them so
+  unless told otherwise. kelso doesn't hand it over: the client would take the holder of the gateway's key as an authority
+  for every site it visits. The command says so and still runs. Better make the certificate anew with
+  `-addext basicConstraints=critical,CA:FALSE`, and check with `openssl x509 -noout -text -in FILE` that it says
+  `CA:FALSE` once; or accept this and set the variable yourself to a copy of the gateway's certificate file.
+- **The certificate is signed by a local authority,** as the installer makes it: the CLI accepts the gateway by its
+  identity and never sees the authority, so it can't hand it on; it says so. Copy `ca/kelso-ca.pem` from the installer's
+  folder to the machine where the client runs and name it yourself:
+
+  ```sh
+  NODE_EXTRA_CA_CERTS=/path/to/kelso-ca.pem kelso browser open shop --purpose "use the website" -- npx @playwright/mcp
+  ```
+
+  For a certificate from an authority of your own, name that authority's certificate instead.
+
+A variable that is already set stays as it is. kelso turns no certificate check off and changes no system store. Node
+knows no way to trust a certificate for one address only: while the command runs, it and the programs it starts (with
+`npx` also the download) accept what the named file vouches for, for any address. Whoever holds the key of an authority
+that you name there, or of a self-signed certificate that may sign others, can pose as any site towards them. The
+certificate that kelso hands over by itself vouches only for the names in it.
+
 No website password or browser address needs copying into kelso's settings. Pictures and typed input are not stored or
 logged at the gateway or worker; the browser's saved profile remains on the worker.
+
+## Pause a profile or a whole worker
+
+**Pause** on a profile's page stops that profile only. **Pause worker** on **Browser profiles** stops every profile on
+that worker, on a shared one also other people's, until somebody resumes it there. Both keep the profiles and their
+sign-ins. Pausing a worker asks for your passkey; an owner or admin can do it for every worker they see, a member for
+their own.
 
 ## Recover an existing worker
 

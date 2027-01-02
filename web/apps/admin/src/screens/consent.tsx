@@ -226,8 +226,8 @@ export function Consent() {
               <>
                 {remote ? (
                   <Alert variant="destructive" data-testid="consent-remote-warning">
-                    This sign-in shows a code on the next page for you to paste into a terminal. Continue only if you ran <code>kelso login --admin --remote</code>{" "}
-                    yourself, just now, and that terminal shows the check below. Never confirm a link someone sent you, and never send the code to anyone: whoever
+                    This sign-in shows a code on the next page for you to paste into a terminal. Continue only if you ran <code>kelso login --admin --remote</code> or{" "}
+                    <code>kelso browser setup</code> yourself, just now, and that terminal shows the check below. Never confirm a link someone sent you, and never send the code to anyone: whoever
                     pastes it into the terminal that started this gets admin access for {found.top_session && session > 0 ? sessionText(session) : "15 min"}, the session
                     chosen below.
                   </Alert>

@@ -81,6 +81,7 @@ export const routes = {
   cancelApproval: ["POST", "/v1/approvals/{approval}/cancel"],
   checkApprovalReturn: ["GET", "/v1/approvals/{approval}/return"],
   listBrowserHosts: ["GET", "/v1/admin/browser-hosts"],
+  pauseBrowserHost: ["POST", "/v1/admin/browser-hosts/{host}/pause"],
   resumeBrowserHost: ["POST", "/v1/admin/browser-hosts/{host}/resume"],
   listBrowserProfiles: ["GET", "/v1/browser-profiles"],
   getBrowserProfileSignIn: ["GET", "/v1/browser-profiles/{profile}/sign-in"],
@@ -446,6 +447,7 @@ export class Api {
 
   // Connections
   listBrowserHosts = () => this.data<Schemas["BrowserHostPage"]>("listBrowserHosts", { query: { include_removed: true } });
+  pauseBrowserHost = (host: string, stepUp: StepUpSigner) => this.data<Schemas["BrowserHostCut"]>("pauseBrowserHost", { params: { host }, stepUp });
   resumeBrowserHost = (host: string, stepUp: StepUpSigner) => this.data<Schemas["BrowserHost"]>("resumeBrowserHost", { params: { host }, stepUp });
   listBrowserProfiles = () => this.data<Schemas["BrowserProfilePage"]>("listBrowserProfiles");
   getBrowserProfile = (profile: string) => this.data<Schemas["BrowserProfile"]>("getBrowserProfile", { params: { profile } });

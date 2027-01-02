@@ -181,3 +181,22 @@ test("a refused call says whose limit it was and where it can be changed", async
   await entries.nth(2).getByRole("link", { name: "Open permissions" }).click();
   await expect(page).toHaveURL(/\/settings\/permissions$/);
 });
+
+test("entries show current names, with the ids one click away and no request per entry", async ({ signedIn: page, mockLog }) => {
+  const agent = "agt_triagetriagetriagetriage";
+  const entry = { event: "call.allowed", connection: "con_bbbbbbbbbbbbbbbbbbbbbbbbbb", chain: { root: "usr_unknownunknownunknownunkn", leaf: agent } };
+  await control(page, { entries: Array.from({ length: 20 }, () => ({ kind: "call", entry })) });
+  await go(page, "/audit");
+  const last = page.getByTestId("audit-entries").locator("li").filter({ hasText: "triage (agent)" }).first();
+  const fields = last.locator("dl");
+  await expect(fields).toContainText("github@work-github");
+  await expect(fields).toContainText('"leaf":"triage (agent)"');
+  await expect(fields).toContainText('"root":"usr_unknownunknownunknownunkn"');
+  await expect(fields).not.toContainText(agent);
+  await last.getByText("Raw entry with ids").click();
+  await expect(last.locator("details")).toContainText(agent);
+  await expect(last.locator("details")).toContainText("con_bbbbbbbbbbbbbbbbbbbbbbbbbb");
+  await axe(page, "audit names");
+  const { log } = await mockLog();
+  for (const list of ["/v1/me/devices", "/v1/admin/users", "/v1/admin/agents"]) expect(log.filter((e) => e.path.split("?")[0] === list).length, list).toBeLessThanOrEqual(2);
+});
