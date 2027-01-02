@@ -65,7 +65,26 @@ func failures(t *testing.T, tg managed.Target) []managed.Failure {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f
+	posted := 0
+	choice, err := managed.SignInChoice(context.Background(), tg, func() error {
+		_, err := tg.Operator(managed.Order{Do: managed.NewAccounts, NewAccounts: "read_only"})
+		return err
+	}, func() int {
+		r, err := tg.Operator(managed.Order{Do: managed.ReadLog})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range r.Log {
+			if e.Ran == "slack.message.post" {
+				posted++
+			}
+		}
+		return posted
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(f, choice...)
 }
 
 // The fake follows design 37 and the contract, as far as the suite sees.
@@ -88,6 +107,28 @@ func TestSuiteNoticesEachMissingCheck(t *testing.T) {
 			}
 			t.Log(f[0])
 		})
+	}
+}
+
+// The fake says of each way to sign in what the gateway says. The gateway's words are in a package that only it can import.
+func TestFakeSaysTheGatewaysWords(t *testing.T) {
+	raw, err := os.ReadFile("../../gateway/internal/managed/connect_ways.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := 0
+	for connector, ways := range fake.SignInWords() {
+		for _, words := range ways {
+			for _, w := range words {
+				said++
+				if !strings.Contains(string(raw), `"`+w+`"`) {
+					t.Errorf("%s: the gateway doesn't say %q", connector, w)
+				}
+			}
+		}
+	}
+	if said == 0 {
+		t.Error("no words")
 	}
 }
 

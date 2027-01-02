@@ -5,13 +5,14 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
 
-// SignInChoice connects Slack at a real gateway in the ways that its product chooses: as the app's one bot, and as a person who
-// only lets it read, though Slack gives more. The pool's host lets new accounts be changed, until narrow takes that back. posted
-// counts the messages that reached Slack.
+// SignInChoice connects Slack in the ways that the product chooses: as the app's one bot, and as a person who only lets it read,
+// though Slack gives more. The pool's host lets new accounts be changed, until narrow takes that back. posted counts the messages
+// that reached Slack.
 func SignInChoice(ctx context.Context, target Target, narrow func() error, posted func() int) ([]Failure, error) {
 	contract, err := LoadContract()
 	if err != nil {
@@ -65,10 +66,11 @@ func SignInChoice(ctx context.Context, target Target, narrow func() error, poste
 		b := r.browser()
 		b.open(bot.text("url"))
 		b.shows("This connects the app's bot, not your own account.")
-		b.slack()
+		b.slack(false)
 		r.ended(r.read(ws, bot.text("id")), "awaiting_completion", "")
 		done := r.is(r.complete(ws, bot.text("id"), b.returned().Get("code"), "u1"), http.StatusOK)
 		r.ended(done, "completed", "")
+		r.check(done.object("connection")["account_id_steady"] == false && done.object("connection")["account_host"] == "slack.com", "the bot's account is %v", done.body)
 		before := posted()
 		r.is(message("u1", done.object("connection")["id"]), http.StatusOK)
 		r.check(posted() == before+1, "the bot's message didn't reach Slack")
@@ -76,7 +78,7 @@ func SignInChoice(ctx context.Context, target Target, narrow func() error, poste
 		taken := r.is(create("u2", "oauth_app", nil), http.StatusCreated)
 		b = r.browser()
 		b.open(taken.text("url"))
-		b.slack()
+		b.slack(false)
 		b.shows("bot is already connected by somebody else in this workspace.", "sign in as yourself instead.")
 		r.ended(r.read(ws, taken.text("id")), "failed", "bot_already_connected")
 
@@ -84,7 +86,7 @@ func SignInChoice(ctx context.Context, target Target, narrow func() error, poste
 		b = r.browser()
 		b.open(person.text("url"))
 		b.shows("As yourself, only to read.", "only read this account, not change anything in it.")
-		b.slack()
+		b.slack(false)
 		b.shows("gave more than you chose; kelso uses only reading.")
 		b.press("return")
 		done = r.is(r.complete(ws, person.text("id"), b.returned().Get("code"), "u2"), http.StatusOK)
@@ -93,13 +95,72 @@ func SignInChoice(ctx context.Context, target Target, narrow func() error, poste
 		r.check(done.text("sign_in") == "oauth_user_read" && done.object("connection")["limited"] == false, "the completed session says %v", done.body)
 		id, _ := con.(string)
 		r.is(r.api(r.acting(ws, "u2"), post, "/v1/connections/"+id+"/ops/slack.channel.list", object{}), http.StatusOK)
-		before = posted()
-		a := message("u2", con)
-		r.check(a.status == http.StatusForbidden && posted() == before, "a write with an account connected only to read: status %d %s, %d messages at Slack",
-			a.status, a.text("code"), posted()-before)
+		sends := func(user string, con any) string {
+			id, _ := con.(string)
+			for _, v := range r.is(r.api(r.acting(ws, user), get, "/v1/catalog?connection="+id, nil), http.StatusOK).body["ops"].([]any) {
+				op, _ := v.(map[string]any)
+				if op["id"] != "slack.message.post" {
+					continue
+				}
+				for _, c := range op["connections"].([]any) {
+					if c, _ := c.(map[string]any); c["connection"] == id {
+						said, _ := c["outcome"].(string)
+						return said
+					}
+				}
+			}
+			return "not listed"
+		}
+		notSent := func(what, user string, con any, code string) {
+			n := posted()
+			a := message(user, con)
+			r.check(a.status == http.StatusForbidden && a.text("code") == code && posted() == n, "%s: status %d %s (%s), %d messages at Slack", what,
+				a.status, a.text("code"), a.text("detail"), posted()-n)
+		}
+		notSent("a write with an account connected only to read", "u2", con, "policy_denied")
+		r.check(sends("u2", con) == "deny", "the catalog says of sending with an account connected only to read: %s", sends("u2", con))
 		again := r.is(create("u2", "", object{"connection": con}), http.StatusCreated)
 		r.check(again.text("sign_in") == "oauth_user_read" && again.body["new_accounts"] == nil, "signing in again says %v", again.body)
 
+		// An account that was first connected only to read stays so, and says it once the person agrees to more.
+		through := func(a answer, user string, pages ...string) answer {
+			b := r.browser()
+			b.open(r.is(a, http.StatusCreated).text("url"))
+			b.slack(true)
+			if len(pages) > 0 {
+				b.shows(pages...)
+				b.press("return")
+			}
+			done := r.is(r.complete(ws, a.text("id"), b.returned().Get("code"), user), http.StatusOK)
+			r.ended(done, "completed", "")
+			return done
+		}
+		done = through(create("u2", "oauth_user", object{"connection": con}), "u2")
+		r.check(done.object("connection")["id"] == con && done.object("connection")["limited"] == true, "an account connected first only to read says %v", done.body)
+		notSent("a write with an account connected first only to read", "u2", con, "policy_denied")
+		// Disconnecting it doesn't free it from that.
+		id, _ = con.(string)
+		for until := time.Now().Add(time.Minute); r.manage(del, "/"+ws+"/connections/"+id, nil).status != http.StatusOK; r.pause() {
+			r.check(time.Now().Before(until), "the disconnected account's credential isn't destroyed")
+		}
+		done = through(create("u2", "oauth_user", nil), "u2")
+		r.check(done.object("connection")["limited"] == true, "an account connected anew after it was first connected only to read says %v", done.body)
+
+		// One that could write is only read while the person wants it so.
+		ws = r.workspace()
+		r.is(r.manage(http.MethodPatch, "/"+ws, object{"policy": object{"shortcut": "full-access"}}), http.StatusOK)
+		r.slackOffer(ws, "changes_allowed")
+		con = through(create("u1", "oauth_user", nil), "u1").object("connection")["id"]
+		r.is(message("u1", con), http.StatusOK)
+		done = through(create("u1", "oauth_user_read", object{"connection": con}), "u1", "gave more than you chose")
+		r.check(done.object("connection")["id"] == con && done.object("connection")["limited"] == false, "signed in again only to read: %v", done.body)
+		notSent("a write after signing in again only to read", "u1", con, "use_not_permitted")
+		r.check(message("u1", con).text("reason") == "signed_in_to_read", "a write after signing in again only to read doesn't say why")
+		through(create("u1", "oauth_user", object{"connection": con}), "u1")
+		r.is(message("u1", con), http.StatusOK)
+
+		ws = r.workspace()
+		r.is(r.manage(http.MethodPatch, "/"+ws, object{"policy": object{"shortcut": "full-access"}}), http.StatusOK)
 		r.must(narrow(), "the pool's host allows only reading")
 		r.slackOffer(ws, "read_only")
 		all := r.is(create("u2", "oauth_user", nil), http.StatusCreated)
@@ -107,6 +168,10 @@ func SignInChoice(ctx context.Context, target Target, narrow func() error, poste
 		b = r.browser()
 		b.open(all.text("url"))
 		b.shows("only read a newly connected account, even if Slack asks for more.")
+		b.slack(false)
+		done = r.is(r.complete(ws, all.text("id"), b.returned().Get("code"), "u2"), http.StatusOK)
+		r.check(done.object("connection")["limited"] == true, "an account that the host lets only be read says %v", done.body)
+		notSent("a write where the host allows only reading", "u2", done.object("connection")["id"], "policy_denied")
 	}}}
 	return runCases(ctx, cases, func(r *run) { r.Target, r.contract, r.dpop, r.nonces = target, contract, key, map[string]string{} }), nil
 }
@@ -134,9 +199,31 @@ func (b *browser) shows(words ...string) {
 	}
 }
 
-// slack clicks and comes back from Slack's page, where the person agrees.
-func (b *browser) slack() {
+// forms are those of the fake service's page: each has a button that ends the sign-in in one way.
+var forms, fields = regexp.MustCompile(`(?s)<form .*?</form>`), regexp.MustCompile(`name="(account|label|wider)" value="([^"]*)"`)
+
+// slack clicks and comes back from Slack's page, where the person agrees and Slack gives all that it can. At the fake, which plays
+// Slack itself, they press a button, or with ordered an order does that.
+func (b *browser) slack(ordered bool) {
 	b.press("start")
+	if b.left == nil && strings.HasPrefix(b.at.Path, "/fake-service/") {
+		person := SignIn{Result: "ok", Account: "T0FAKE:U0OCTOCAT", Label: "octocat", Wider: true}
+		if ordered {
+			b.r.order(Order{Do: NextSignIn, SignIn: &person})
+			b.open(b.at.String())
+			return
+		}
+		form := url.Values{"do": {"ok"}}
+		for i, f := range forms.FindAllString(b.page, -1) {
+			if i == 0 || strings.Contains(f, "gives more") {
+				for _, v := range fields.FindAllStringSubmatch(f, -1) {
+					form.Set(v[1], html.UnescapeString(v[2]))
+				}
+			}
+		}
+		b.do(post, b.at.String(), form, b.r.URL)
+		return
+	}
 	b.r.check(b.left != nil, "the browser isn't sent to Slack: status %d", b.code)
 	b.do(get, b.left.String(), url.Values{}, "")
 	b.r.check(b.at != nil, "Slack doesn't send the browser back")

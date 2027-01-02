@@ -18,6 +18,8 @@ type Order struct {
 	Approval  string `json:"approval,omitempty"`
 	Account   string `json:"account,omitempty"` // the service's id, as in SignIn
 	Seconds   int    `json:"seconds,omitempty"`
+	// read_only, changes_allowed or not_known
+	NewAccounts string `json:"new_accounts,omitempty"`
 
 	Ceiling *Ceiling `json:"ceiling,omitempty"`
 	SignIn  *SignIn  `json:"sign_in,omitempty"`
@@ -27,32 +29,33 @@ type Order struct {
 
 // The orders.
 const (
-	Stop       = "stop"       // the operator stops App
-	Start      = "start"      // and starts it again
-	Suspend    = "suspend"    // the operator suspends Workspace
-	Resume     = "resume"     // and lifts its own suspension
-	Delete     = "delete"     // the operator deletes Workspace
-	Restore    = "restore"    // and takes that back
-	Disable    = "disable"    // User of Workspace is disabled
-	Enable     = "enable"     // and enabled again
-	SetCeiling = "ceiling"    // App's ceiling becomes Ceiling, whole
-	Limit      = "limit"      // the operator refuses sign-ins to Account, in every workspace
-	Unlimit    = "unlimit"    // and allows them again
-	Blind      = "blind"      // the live check can't read what it needs
-	See        = "see"        // and can again
-	Hold       = "hold"       // new workspaces stay creating
-	Release    = "release"    // and become active
-	BrokerOff  = "broker_off" // the broker is offline: nothing is activated or destroyed
-	BrokerOn   = "broker_on"  // and is back
-	Advance    = "advance"    // time passes: Seconds. Signatures are still checked against the real clock
-	Backup     = "backup"     // the operator takes a backup, of everything
-	Rollback   = "rollback"   // and restores it: a new history, all tokens ended, every app stopped
-	NextSignIn = "sign_in"    // SignIn is what the service answers whoever comes next, without asking the person
-	NextAnswer = "answer"     // Answer replaces the next answers of an operation; without it, nothing is replaced any more
-	Decide     = "approve"    // a person approves Approval
-	Refuse     = "deny"       // or denies it
-	Deliver    = "event"      // Event arrives in every subscription of User in Workspace
-	ReadLog    = "log"        // Reply has what was received since the last ReadLog
+	Stop        = "stop"         // the operator stops App
+	Start       = "start"        // and starts it again
+	Suspend     = "suspend"      // the operator suspends Workspace
+	Resume      = "resume"       // and lifts its own suspension
+	Delete      = "delete"       // the operator deletes Workspace
+	Restore     = "restore"      // and takes that back
+	Disable     = "disable"      // User of Workspace is disabled
+	Enable      = "enable"       // and enabled again
+	SetCeiling  = "ceiling"      // App's ceiling becomes Ceiling, whole
+	Limit       = "limit"        // the operator refuses sign-ins to Account, in every workspace
+	Unlimit     = "unlimit"      // and allows them again
+	Blind       = "blind"        // the live check can't read what it needs
+	See         = "see"          // and can again
+	Hold        = "hold"         // new workspaces stay creating
+	Release     = "release"      // and become active
+	BrokerOff   = "broker_off"   // the broker is offline: nothing is activated or destroyed
+	BrokerOn    = "broker_on"    // and is back
+	NewAccounts = "new_accounts" // the pool's host lets accounts that are connected from now on do NewAccounts, in every workspace
+	Advance     = "advance"      // time passes: Seconds. Signatures are still checked against the real clock
+	Backup      = "backup"       // the operator takes a backup, of everything
+	Rollback    = "rollback"     // and restores it: a new history, all tokens ended, every app stopped
+	NextSignIn  = "sign_in"      // SignIn is what the service answers whoever comes next, without asking the person
+	NextAnswer  = "answer"       // Answer replaces the next answers of an operation; without it, nothing is replaced any more
+	Decide      = "approve"      // a person approves Approval
+	Refuse      = "deny"         // or denies it
+	Deliver     = "event"        // Event arrives in every subscription of User in Workspace
+	ReadLog     = "log"          // Reply has what was received since the last ReadLog
 )
 
 // Ceiling is what the operator allows an app. Permissions are the loosest ones.
@@ -66,11 +69,12 @@ type Ceiling struct {
 }
 
 // SignIn is one sign-in at the service. Result is ok, declined, service_refused, service_unavailable, refresh_required, setup_error, or
-// kelso_error when kelso itself fails.
+// kelso_error when kelso itself fails. Where the app's bot signs in, the account is always the bot's.
 type SignIn struct {
 	Result  string `json:"result"`
 	Account string `json:"account"` // the service's id
 	Label   string `json:"label"`
+	Wider   bool   `json:"wider,omitempty"` // the service gives more than a way that only reads asked for
 }
 
 // Answer replaces answers of Operation, an operationId; or UserToken, an exchanged assertion; or UserRequest, any request

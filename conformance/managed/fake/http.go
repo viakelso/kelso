@@ -40,7 +40,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.connect(w, r, form())
 	case strings.HasPrefix(p, "/fake-service/"):
 		g.service(w, r, form())
-	case p == "/connect-callback" && r.Method == http.MethodGet:
+	case p == "/connect-callback" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
 		g.callback(w, r)
 	default:
 		g.serveAPI(w, r, body)
