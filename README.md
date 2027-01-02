@@ -20,9 +20,10 @@ from 1.21; the toolchain fetches Go 1.27.5), GNU make 4+, Node 22+ and pnpm. Nod
 ### Docker Compose
 
 You need Docker with its Compose plugin. `make local-release` builds the programs and, in this Docker, the images.
+The clone goes to `kelso-source` because the installer puts kelso itself into `~/kelso`.
 
 ```sh
-git clone https://github.com/viakelso/kelso kelso-source   # ~/kelso is where the installer puts kelso
+git clone https://github.com/viakelso/kelso kelso-source
 cd kelso-source
 make local-release
 sh deploy/install.sh --mode compose --release-url "file://$PWD/dist/release" --insecure-skip-verify
@@ -35,7 +36,7 @@ On Linux, first prepare your own Postgres, its roles and the two system users as
 `KELSO_MIGRATE_DATABASE_URL` to those database connections, then run:
 
 ```sh
-git clone https://github.com/viakelso/kelso kelso-source   # ~/kelso is where the installer puts kelso
+git clone https://github.com/viakelso/kelso kelso-source
 cd kelso-source
 make local-release
 sh deploy/install.sh --mode binary --release-url "file://$PWD/dist/release" --insecure-skip-verify
@@ -80,9 +81,11 @@ install needs `--tls-binding-only`; for example, the line has this shape (use yo
 ```sh
 ~/kelso/kelso login --gateway https://localhost:8443 --gateway-identity kelso-gw:... --tls-binding-only
 ~/kelso/kelso connections list
-~/kelso/kelso call github.user.get   # a first call: whose GitHub account this is
-~/kelso/kelso ops list               # every call you can make
+~/kelso/kelso call github.user.get
+~/kelso/kelso ops list
 ```
+
+`call github.user.get` is a first call, which shows whose GitHub account this is. `ops list` shows every call you can make.
 
 Returned service text may be wrapped in `⟦untrusted:…⟧`, including your own comment when read back. The markers
 identify service content and keep its words distinct from kelso's instructions.

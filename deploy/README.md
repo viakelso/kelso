@@ -280,28 +280,37 @@ What is lost for good: the connections with the credentials they hold, the permi
 gateway's identity. A new installation is another gateway, so CLIs and agents must sign in again. To be able to come
 back, save a [backup](../docs/design/16-operations.md#backup-and-restore) and the recovery key first.
 
-With Docker Compose, for the folder `~/kelso`; run the first command in the repository:
+With Docker Compose, for the folder `~/kelso`, one step after the other:
 
-```sh
-sh deploy/install.sh --untrust-ca --mode compose --dir "$HOME/kelso"   # first: the folder knows what was trusted
-grep COMPOSE_PROJECT_NAME ~/kelso/.env                                 # the name that the next line goes by
-cd ~/kelso && env -u COMPOSE_PROJECT_NAME docker compose -f compose.yaml down -v
-```
+1. Take back the trust in the local CA, while the folder still knows what was trusted. Run this in the repository:
 
-1. Go on after `--untrust-ca` only if it says "Certificate trust removed." or that no certificate trust is recorded. A no
-   to its question changes nothing and is no error.
-2. Go on after `grep` only if it prints a name. `down -v` removes the containers, the networks and, with `-v`, all data of
-   the installation with that name, and of no other. If `grep` prints nothing, an older installer made this installation:
-   run the installer again first, which writes the name. Without it `down -v` takes `kelso`, which may be another
-   installation's.
-3. Then delete the folder, with the keys, the database passwords, the local CA and the CLI. **Look into it first.** If you
-   cloned the repository to `~/kelso`, the folder holds your repository too: delete only `compose.yaml`, `.env`,
+   ```sh
+   sh deploy/install.sh --untrust-ca --mode compose --dir "$HOME/kelso"
+   ```
+
+   Go on only if it says "Certificate trust removed." or that no certificate trust is recorded. A no to its question
+   changes nothing and is no error.
+2. Look up the name that Docker Compose knows this installation by:
+
+   ```sh
+   grep COMPOSE_PROJECT_NAME ~/kelso/.env
+   ```
+
+   If it prints nothing, an older installer made this installation: run the installer again first, which writes the name.
+   Without it the next step removes the installation named `kelso`, which may be another one.
+3. Remove the containers, the networks and all of kelso's data, of the installation with that name and of no other:
+
+   ```sh
+   cd ~/kelso && env -u COMPOSE_PROJECT_NAME docker compose -f compose.yaml down -v
+   ```
+4. Delete the folder, with the keys, the database passwords, the local CA and the CLI. **Look into it first:** if you
+   cloned the repository to `~/kelso`, this would delete your repository too. Then delete only `compose.yaml`, `.env`,
    `gateway.env`, `broker.env`, `installed`, `kelso`, `kelso-gateway`, `kelso-broker`, `ca`, `downloads`, `initdb` and
-   `secrets` there. Otherwise:
+   `secrets` in it. Otherwise:
 
-```sh
-cd ~ && rm -r ~/kelso
-```
+   ```sh
+   cd ~ && rm -r ~/kelso
+   ```
 
 What stays, for you to remove where you want it gone:
 
