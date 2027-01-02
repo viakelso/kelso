@@ -70,7 +70,9 @@ func (s *Service) withdrawn(ctx context.Context, rec record) (code, why string, 
 	case err == nil, errors.Is(err, core.ErrNothingAllowed):
 	case errors.Is(err, kelso.New(problem.UserDisabled, "")): // also as the cause of an access that reaches nothing
 		return CodeAccessEnded, "the user the call was made for is disabled", nil
-	case problem.TokenRefused(got):
+	case got == problem.UserUnknown:
+		return CodeAccessEnded, "the user the call was made for was removed", nil
+	case problem.TokenRefused(got), got == problem.WorkspaceDeleted: // a workspace that is suspended or stopped may come back
 		return CodeAccessEnded, "the access of the one who made the call was removed or has ended", nil
 	case got == problem.Internal || got == problem.Transient:
 		return "", "", err

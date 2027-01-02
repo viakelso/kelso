@@ -33,11 +33,12 @@ type connectTransient struct {
 	CallbackCode   string          `json:"callback_code,omitempty"`
 	CallbackIssuer string          `json:"callback_issuer,omitempty"`
 	Account        *StagingAccount `json:"account,omitempty"`
+	Input          *connectInput   `json:"input,omitempty"`
 }
 
 func connectParts(state string, p connectPrivate) (connectPrivate, connectTransient) {
-	t := connectTransient{p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer, p.Account}
-	p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer = "", "", "", ""
+	t := connectTransient{p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer, p.Account, p.Input}
+	p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer, p.Input = "", "", "", "", nil
 	if state != "completed" {
 		p.Account = nil
 	}
@@ -72,7 +73,7 @@ func (s *ConnectSessions) seal(ctx context.Context, q *store.Queries, r *store.C
 		}
 		r.PrivateEnc, r.PrivateWdek, r.PrivateKref = enc, w.DEK, w.KeyRef
 	}
-	if trans.AuthorizeURL == "" && trans.OAuthState == "" && trans.CallbackCode == "" && trans.CallbackIssuer == "" && trans.Account == nil {
+	if trans == (connectTransient{}) {
 		r.TransientEnc, r.TransientWdek, r.TransientKref = nil, nil, nil
 		return nil
 	}
@@ -131,7 +132,7 @@ func (s *ConnectSessions) open(ctx context.Context, q *store.Queries, r store.Co
 		if err = s.openPart(ctx, q, wsp, keys.Wrapped{DEK: r.TransientWdek, KeyRef: *r.TransientKref}, r.TransientEnc, connectTransientAAD(wsp, r.ID), &trans); err != nil {
 			return p, err
 		}
-		p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer, p.Account = trans.AuthorizeURL, trans.OAuthState, trans.CallbackCode, trans.CallbackIssuer, trans.Account
+		p.AuthorizeURL, p.OAuthState, p.CallbackCode, p.CallbackIssuer, p.Account, p.Input = trans.AuthorizeURL, trans.OAuthState, trans.CallbackCode, trans.CallbackIssuer, trans.Account, trans.Input
 	}
 	return p, nil
 }
@@ -202,6 +203,10 @@ func (s *ConnectSessions) change(ctx context.Context, wsp core.WorkspaceID, id s
 		}
 		locked := r
 		prior := connectSnapshot{r.State, p}
+		if p.Input != nil { // the snapshot keeps what was read
+			in := *p.Input
+			p.Input = &in
+		}
 		if err = s.enforce(ctx, q, st, &r); err != nil {
 			return err
 		}

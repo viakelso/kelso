@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
+	"encoding/json"
 	"html/template"
 	"net/http"
 	"net/netip"
@@ -23,6 +24,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/httpapi/gen"
 	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/pkg/hpke"
 )
 
 // The page of a connect session (37 Connect): a managing app sends its customer's browser here, and gets it back. The
@@ -48,8 +50,15 @@ var (
 	connectHTML string
 	//go:embed connect_page.css
 	connectCSS string
+	// connectJS seals a typed secret in the browser. Its source is web/apps/admin/src/connect-page (make gen-connect).
+	//go:embed connect_page.js
+	connectJS string
 
-	connectTemplate  = template.Must(template.New("connect").Parse(connectHTML))
+	connectTemplate   = template.Must(template.New("connect").Parse(connectHTML))
+	connectScriptHash = func() string {
+		sum := sha256.Sum256([]byte(connectJS))
+		return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	}()
 	connectBrowserID = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 )
 
@@ -58,7 +67,7 @@ var (
 func ProtectConnectPage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, connectPrefix) || r.URL.Path == oauthCallbackPath {
-			connectHeaders(w.Header(), "'none'")
+			connectHeaders(w.Header(), "'none'", "")
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -69,8 +78,13 @@ func ProtectConnectPage(next http.Handler) http.Handler {
 //
 // form-action has to allow every https address: browsers apply it to where the answer to a form leads as well, and Start
 // leads to the service, Back to the product.
-func connectHeaders(h http.Header, style string) {
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src "+style+"; img-src data:; form-action 'self' https:; frame-ancestors 'none'; base-uri 'none'")
+//
+// Only the page on which a secret is typed runs a script, its own, and that asks only this origin.
+func connectHeaders(h http.Header, style, script string) {
+	if script != "" {
+		script = " script-src " + script + "; connect-src 'self';"
+	}
+	h.Set("Content-Security-Policy", "default-src 'none';"+script+" style-src "+style+"; img-src data:; form-action 'self' https:; frame-ancestors 'none'; base-uri 'none'")
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -148,7 +162,8 @@ func (s *Server) connectGet(r *http.Request, t connectTry) connectShown {
 	case err == nil && t.link != "": // the same browser with the used link: a reload, or the back button
 		return connectTo(t.path())
 	case err == nil:
-		return connectStatus(p)
+		q := r.URL.Query()
+		return connectStatus(p, q.Has("server"), q.Has("again"))
 	case kelso.CodeOf(err) != problem.NotFound:
 		return s.connectFailed(ctx, r, err)
 	case t.link == "":
@@ -196,6 +211,28 @@ func (s *Server) connectPost(r *http.Request, t connectTry) connectShown {
 		if p, err = s.cfg.Connect.View(ctx, t.wsp, t.id, t.cookie); err == nil && p.AuthorizeURL != "" {
 			return connectTo(p.AuthorizeURL)
 		}
+	case "server":
+		typed := map[string]string{}
+		for name := range r.PostForm { // the session knows which of them it asked for
+			typed[name] = r.PostForm.Get(name)
+		}
+		if err = s.cfg.Connect.Server(ctx, t.wsp, t.id, t.cookie, typed); err == nil {
+			s.cfg.Connect.Settle(ctx, t.wsp, t.id, connectPageWait)
+		}
+	case "prepare":
+		return s.connectPrepare(r, t)
+	case "submit":
+		var taken bool
+		sealed, e := base64.RawURLEncoding.DecodeString(r.PostFormValue("sealed"))
+		if e != nil {
+			sealed = nil
+		}
+		if taken, err = s.cfg.Connect.Submit(ctx, t.wsp, t.id, t.cookie, r.PostFormValue("try"), sealed); err == nil && !taken {
+			return connectTo(t.path() + "?again") // the page says it only where it still waits for a secret
+		}
+		if err == nil {
+			s.cfg.Connect.Settle(ctx, t.wsp, t.id, connectPageWait)
+		}
 	case "back":
 		p, err = s.cfg.Connect.Back(ctx, t.wsp, t.id, t.link, t.cookie)
 	case "return":
@@ -217,6 +254,48 @@ func (s *Server) connectPost(r *http.Request, t connectTry) connectShown {
 		return connectStranger
 	}
 	return connectGone
+}
+
+// connectTarget is what the page's script seals for. It checks all of it: the broker's id and signature, and the destination
+// against the one that the person read.
+type connectTarget struct {
+	Suite       string   `json:"suite"`
+	Broker      string   `json:"broker"`
+	IdentityPub string   `json:"identity_pub"`
+	SealingPub  string   `json:"sealing_pub"`
+	SealingSig  string   `json:"sealing_pub_sig"`
+	Workspace   string   `json:"workspace"`
+	Connection  string   `json:"connection"`
+	Slot        string   `json:"slot"`
+	Number      string   `json:"number"`
+	Destination []string `json:"destination"`
+}
+
+// connectPrepare answers the page's script, just before it seals, with a fresh number of the broker's. 409 says that the session
+// waits for something else by now, and the page has to be read again; 503 that the broker doesn't answer, and the page can ask again.
+func (s *Server) connectPrepare(r *http.Request, t connectTry) connectShown {
+	ctx, try := r.Context(), r.PostFormValue("try")
+	c := s.cfg.Connect
+	err := c.Renew(ctx, t.wsp, t.id, t.cookie, try)
+	var to managed.SealTarget
+	var ok bool
+	if err == nil {
+		c.Settle(ctx, t.wsp, t.id, connectPageWait)
+		to, ok, err = c.Target(ctx, t.wsp, t.id, t.cookie, try)
+	}
+	switch {
+	case kelso.CodeOf(err) == problem.NotFound:
+		return connectShown{status: http.StatusNotFound, missed: true, data: struct{}{}}
+	case err != nil:
+		out := s.connectFailed(ctx, r, err)
+		out.data = struct{}{}
+		return out
+	case !ok:
+		return connectShown{status: http.StatusConflict, data: struct{}{}}
+	}
+	b64 := base64.RawURLEncoding.EncodeToString
+	return connectShown{status: http.StatusOK, data: connectTarget{Suite: hpke.SuiteName, Broker: string(to.Broker), IdentityPub: b64(to.Keys.Identity), SealingPub: b64(to.Keys.Sealing),
+		SealingSig: b64(to.Keys.Signature), Workspace: string(to.Workspace), Connection: string(to.Connection), Slot: to.Slot, Number: b64(to.Number), Destination: to.Destination}}
 }
 
 // connectReturned takes the service's redirect for a connect session: on to the product, or to the session's page when the
@@ -279,6 +358,7 @@ type connectShown struct {
 	status    int
 	to        string
 	page      connectPage
+	data      any // for the page's script, instead of a page
 	newCookie bool
 	missed    bool // no session was found for the request
 }
@@ -295,7 +375,18 @@ func (a connectShown) write(w http.ResponseWriter) {
 	h := w.Header()
 	style := connectStyle(a.page.Brand.Accent)
 	sum := sha256.Sum256([]byte(style))
-	connectHeaders(h, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+	script := ""
+	if a.page.Secret != nil && a.to == "" && a.data == nil {
+		script, a.page.Script = connectScriptHash, template.JS(connectJS) //nolint:gosec // our own script
+	}
+	connectHeaders(h, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'", script)
+	if a.data != nil {
+		raw, _ := json.Marshal(a.data)
+		h.Set("Content-Type", "application/json")
+		w.WriteHeader(a.status)
+		_, _ = w.Write(raw)
+		return
+	}
 	if a.to != "" {
 		h.Set("Location", a.to)
 		w.WriteHeader(a.status)

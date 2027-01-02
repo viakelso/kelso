@@ -79,6 +79,18 @@ func TestSealedStagingNeverReflectsServiceTextOrUsesAnotherPersonsAccount(t *tes
 	}
 }
 
+// Telegram has the token in the address, so it answers one that was cut off as an address it doesn't know.
+func TestSealedStagingCutOffTelegramTokenIsAWrongOne(t *testing.T) {
+	w, key := sealedWorld(t, nil)
+	a := inputAction(t, w, "cse_cut_off")
+	begin := stagedResult(t, w.stagingCall(a), "begun")
+	w.env.Inject(fakes.HostTelegram, fakes.Fault{Status: 404, Body: `{"ok":false,"error_code":404,"description":"Not Found"}`})
+	r := stagedResult(t, w.stagingCall(sealInput(t, w, key, a, begin, fakes.TelegramBotToken[:20])), "retry")
+	if r.Code != "credentials_rejected" || r.FailureClass != "rejected" || r.Input.TriesLeft != 4 {
+		t.Fatalf("a token that was cut off: %s", r)
+	}
+}
+
 func TestSealedStagingReconnectKeepsTheOldCredentialUntilActivation(t *testing.T) {
 	w, key := sealedWorld(t, nil)
 	a := inputAction(t, w, "cse_live_token")

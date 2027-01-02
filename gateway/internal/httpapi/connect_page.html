@@ -16,6 +16,9 @@
 {{- if .Note}}
 <p class="note" role="alert">{{.Note}}</p>
 {{- end}}
+{{- if .NeedsScript}}
+<noscript><p class="note">{{.NeedsScript}}</p></noscript>
+{{- end}}
 <div{{if .Wait}} role="status"{{end}}>
 {{- range .Text}}
 <p>{{.}}</p>
@@ -28,6 +31,43 @@
 </ul>
 {{- end}}
 </div>
+{{- if .Facts}}
+<dl>
+{{- range .Facts}}
+<dt>{{.Name}}</dt><dd>{{.Value}}</dd>
+{{- end}}
+</dl>
+{{- end}}
+{{- if .Fields}}
+<form method="post">
+<input type="hidden" name="do" value="server">
+{{- range .Fields}}
+<div class="field">
+<label for="field-{{.Name}}">{{.Label}}</label>
+<input id="field-{{.Name}}" name="{{.Name}}" type="text" inputmode="url" value="{{.Value}}" maxlength="300" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-{{.Name}}">
+<p class="hint" id="hint-{{.Name}}">{{.Hint}}</p>
+</div>
+{{- end}}
+<button class="primary">Continue</button>
+</form>
+{{- end}}
+{{- with .Secret}}
+<form method="post" autocomplete="off" id="seal" data-servers="{{.Servers}}">
+<input type="hidden" name="do" value="submit">
+<input type="hidden" name="try" value="{{.Try}}">
+<input type="hidden" name="sealed">
+<div class="field">
+<label for="secret">{{.Label}}</label>
+<input id="secret" type="password" required disabled autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="fault hint-secret">
+<p class="fault" id="fault" role="alert"></p>
+<p class="hint" id="hint-secret">{{.Hint}}{{if .Link}} <a href="{{.Link}}" target="_blank" rel="noreferrer">{{.LinkLabel}}</a>{{end}}</p>
+</div>
+<button class="primary" disabled>Connect</button>
+</form>
+{{- if .Other}}
+<p class="other"><a href="?server">Use another server</a></p>
+{{- end}}
+{{- end}}
 {{- if .Link}}
 <a class="button primary" href="{{.Link}}">{{.LinkLabel}}</a>
 {{- end}}
@@ -37,6 +77,9 @@
 <button name="do" value="{{.Do}}"{{if .Primary}} class="primary"{{end}}>{{.Label}}</button>
 {{- end}}
 </form>
+{{- end}}
+{{- if .Secret}}
+<script>{{.Script}}</script>
 {{- end}}
 </main>
 <footer>Secured by kelso

@@ -253,7 +253,9 @@ and starting only the new version afterwards ([operator steps](../../deploy/upgr
   opens mail to public servers and this additional trusted origin, including its private addresses; `list` admits
   only the listed origins. Leaving a service out closes it. This is one policy for every managed product in the pool.
   When a person's or a product's attempt says `destination_not_admitted`, run `kelso-broker pool sign-in-servers show`
-  in the pool's folder to see whether the service is closed or the server is absent from its list. A listed private
+  in the pool's folder to see whether the service is closed or the server is absent from its list.
+  `endpoint_unreachable` can also mean that the name leads to a private address that isn't listed; the attempt doesn't
+  say so, because a product's customer may have typed the name. A listed private
   exception is exact in protocol, host and port; forbidden address ranges and the connector's TLS/fence checks stay.
   Admission alone does not enable a sign-in method that the broker has not implemented.
 - **[For whom people agreed to a credential's use](40-oauth-app-use.md#what-an-entry-cant-do):** `kelso-broker consent

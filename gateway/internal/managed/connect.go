@@ -34,11 +34,12 @@ const (
 )
 
 // SignInOffer is the secret-free ConsentReport.sign_ins row. A missing snapshot is unknown, never permission.
-// App is product or shared, exactly as reported by the pool; the gateway cannot select an OAuth client.
+// App is product or shared, exactly as reported by the pool, and empty for a sealed way; the gateway cannot select an OAuth client.
 type SignInOffer struct {
 	Connector     string
 	Major         uint32
 	Authorization string
+	Method        string // MethodOAuth or MethodSealed
 	App           string
 	Reason        string
 }
@@ -82,7 +83,36 @@ type StagingAction struct {
 	Binding             StagingBinding
 	Generation          uint64
 	State, Code, Issuer string // private callback fields, never diagnostics
+	Input               *StagingInput
 }
+
+// StagingInput is one try of a sealed way: with begin what the person typed beside the secret, with stage also the secret as
+// their browser sealed it for the broker.
+type StagingInput struct {
+	Try            string
+	Config         map[string]string
+	Number, Sealed []byte
+}
+
+// StagingInputResult is what the broker says of a try. Number and Destination are what the browser seals for.
+type StagingInputResult struct {
+	Try            string
+	Number         []byte
+	NumberDeadline time.Time
+	Destination    []string
+	TriesLeft      uint32
+	Unverified     bool // whether it is the account of before can't be told at this service
+}
+
+// SealKeys are the public keys of a pool's broker, for the browser to check and to seal for.
+type SealKeys struct{ Identity, Sealing, Signature []byte }
+
+// The statuses of a sealed try that ended without ending the session: with StagingRetry the broker spent it, with StagingRefused
+// it took nothing, and the answer has no generation.
+const (
+	StagingRetry   = "retry"
+	StagingRefused = "refused"
+)
 
 // StagingAccount is private until a successful activation has been recorded in the gateway transaction.
 type StagingAccount struct {
@@ -105,6 +135,8 @@ type StagingResult struct {
 	Account                           *StagingAccount
 	AuthorizeURL, OAuthState          string // begin only
 	Wider                             bool   // a read-only choice, and the service granted more
+	Part                              string // which of a service's servers failed, where it has several
+	Input                             *StagingInputResult
 }
 
 // ConnectPort connects the engine to a pool. Prepare and Activated only write q, never contact the broker.
@@ -114,7 +146,9 @@ type ConnectPort interface {
 	Offers(context.Context, core.WorkspaceID) (SignInOffers, error)
 	// Service is the connector's name for people.
 	Service(connector string) string
-	Prepare(context.Context, *store.Queries, core.WorkspaceID, *StagingBinding) error
+	// Prepare returns what an account that is signed in to again leaves no choice about, by the key of its form's field.
+	Prepare(context.Context, *store.Queries, core.WorkspaceID, *StagingBinding) (fixed map[string]string, err error)
+	SealKeys(context.Context, core.WorkspaceID, core.BrokerID) (SealKeys, error)
 	Action(context.Context, core.WorkspaceID, StagingAction) (StagingResult, error)
 	Activated(context.Context, *store.Queries, core.WorkspaceID, StagingBinding, StagingResult) error
 	// RetireActivated records destruction through this generation when access ended before the activation answer arrived.
@@ -189,6 +223,7 @@ type connectPrivate struct {
 	Limited        bool            `json:"limited,omitempty"`
 	CancelReason   string          `json:"cancel_reason,omitempty"`
 	Notice         string          `json:"notice,omitempty"`
+	Input          *connectInput   `json:"input,omitempty"`
 }
 
 var connectProductState = regexp.MustCompile(`^[A-Za-z0-9._~-]{16,512}$`)
@@ -212,9 +247,7 @@ func connectEnd(r *store.ConnectSession, state, reason string, now time.Time) {
 		return
 	}
 	r.State, r.Reason, r.EndedAt = state, reason, &now
-	if r.Generation != "0" {
-		r.Action, r.RetryAt = "drop", now
-	} else if r.Action == "begin" && r.Attempt > 0 {
+	if r.Generation != "0" || r.Attempt > 0 { // a begin that was lost or refused can have left a session at the broker
 		r.Action, r.RetryAt = "drop", now
 	} else {
 		r.Action = ""
@@ -276,7 +309,7 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 		return out, err
 	}
 	// Before the pool's first report nobody can say that it offers nothing. The link waits, and Start asks again.
-	if offers.Known && connectOffer(offers.List, in.Connector, "") == nil {
+	if ways, _ := offeredWays(offers.List, in.Connector); offers.Known && len(ways) == 0 {
 		return out, kelso.New(problem.CeilingDenied, in.Connector)
 	}
 	user, err := w.User(ctx, by, wsp, in.User)
@@ -307,12 +340,19 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 			}
 			in.SignIn = c.SignIn
 		}
+		if way, _ := ConnectWay(in.Connector, in.SignIn); !way.Sealed() && c.AccountHost != "" {
+			// The OAuth apps are one server's, and an account doesn't move to another.
+			if at := oauthServer(in.Connector); at != "" && c.AccountHost != at {
+				return out, kelso.New(problem.InvalidInput, "sign_in: this account isn't at "+at)
+			}
+		}
 	}
 	var major uint32
 	if offer := connectOffer(offers.List, in.Connector, in.SignIn); offer != nil {
 		major = offer.Major
 	} else if offers.Known {
-		return out, kelso.New(problem.CeilingDenied, in.Connector+" "+in.SignIn)
+		way, _ := ConnectWay(in.Connector, in.SignIn)
+		return out, kelso.New(problem.CeilingDenied, in.Connector+" "+way.ID)
 	}
 	id := ids.New(ids.PrefixConnectSession)
 	link, err := connectSecret()
@@ -451,12 +491,15 @@ func (s *ConnectSessions) audit(ctx context.Context, q *store.Queries, r store.C
 		Fields: map[string]any{"session": r.ID, "app": r.AppID, "state": r.State, "reason": r.Reason, "generation": r.Generation}})
 }
 
-// connectOffer is the pool's offer of a way to sign in, or of any with an empty one; nil when it offers none.
-func connectOffer(offers []SignInOffer, connector, way string) *SignInOffer {
+// connectOffer is the pool's offer of a way to sign in, of the connector's default with an empty one; nil when it has none.
+func connectOffer(offers []SignInOffer, connector, id string) *SignInOffer {
+	way, ok := ConnectWay(connector, id)
+	if !ok {
+		return nil
+	}
 	for _, o := range offers {
-		if o.Connector == connector && (way == "" || o.Authorization == way) && o.Reason == "" && (o.App == "product" || o.App == "shared") {
-			copy := o
-			return &copy
+		if o.Connector == connector && o.Authorization == way.ID && o.Method == way.Method() && o.Reason == "" && (way.Sealed() || o.App == "product" || o.App == "shared") {
+			return &o
 		}
 	}
 	return nil

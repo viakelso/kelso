@@ -12,6 +12,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/kelso"
 	"viakelso.com/kelso/gateway/internal/keeper"
+	"viakelso.com/kelso/gateway/internal/managed"
 	"viakelso.com/kelso/gateway/internal/store"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -217,6 +218,9 @@ func (a *Admin) managedView(c store.Connection, orders []tunnelhub.Order) core.M
 			for _, cs := range mgmt.Credentials[c.ID] {
 				if cs.Slot == brokerlocal.SlotDefault {
 					v.SignIn, v.SignInReported = cs.Variant, true
+					if cs.Variant == "" && cs.Kind == "token" { // the broker says no way for a typed secret
+						v.SignIn = managed.SealedWay(c.Connector)
+					}
 				}
 			}
 		}

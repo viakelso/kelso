@@ -19,12 +19,16 @@ var ops = map[string]struct {
 	category, scope, title string
 	risk                   int
 }{
-	"github.issue.get":    {"read", "ops:read", "Read an issue", 1},
-	"github.issue.update": {"write", "ops:write", "Change an issue", 2},
-	"github.issue.create": {"outward", "ops:write", "Open an issue", 3},
-	"github.pull.merge":   {"high_risk", "ops:write", "Merge a pull request", 4},
-	"slack.channel.list":  {"read", "ops:read", "List channels", 1},
-	"slack.message.post":  {"outward", "ops:write", "Send a message", 3},
+	"github.issue.get":       {"read", "ops:read", "Read an issue", 1},
+	"github.issue.update":    {"write", "ops:write", "Change an issue", 2},
+	"github.issue.create":    {"outward", "ops:write", "Open an issue", 3},
+	"github.pull.merge":      {"high_risk", "ops:write", "Merge a pull request", 4},
+	"gitlab.project.list":    {"read", "ops:read", "List projects", 1},
+	"mattermost.team.list":   {"read", "ops:read", "List teams", 1},
+	"mattermost.post.create": {"outward", "ops:write", "Send a message", 3},
+	"telegram.message.send":  {"outward", "ops:write", "Send a message", 3},
+	"slack.channel.list":     {"read", "ops:read", "List channels", 1},
+	"slack.message.post":     {"outward", "ops:write", "Send a message", 3},
 }
 
 // request is what became of a call.
@@ -226,8 +230,14 @@ func (g *Gateway) call(c *call) (int, any, *refusal) {
 	c.e.Ran = name
 	m := g.result(c, r)
 	switch name {
-	case "slack.channel.list":
+	case "slack.channel.list", "mattermost.team.list":
 		m["data"] = map[string]any{"items": []any{map[string]any{"id": "C0FAKE", "name": "general"}}}
+	case "gitlab.project.list":
+		m["data"] = map[string]any{"items": []any{map[string]any{"id": 7, "path_with_namespace": "octocat/hello"}}}
+	case "mattermost.post.create":
+		m["data"] = map[string]any{"id": "fakepost000000000000000001"}
+	case "telegram.message.send":
+		m["data"] = map[string]any{"message_id": 7}
 	case "slack.message.post":
 		m["data"] = map[string]any{"channel": "C0FAKE", "ts": "1700000000.000100"}
 	default:

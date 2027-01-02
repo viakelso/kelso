@@ -307,6 +307,7 @@ const (
 	ServiceRefused      ConnectSessionFailedReason = "service_refused"
 	ServiceUnavailable  ConnectSessionFailedReason = "service_unavailable"
 	SetupError          ConnectSessionFailedReason = "setup_error"
+	TriesExhausted      ConnectSessionFailedReason = "tries_exhausted"
 )
 
 // Defines values for ConnectionAccountKind.
@@ -876,7 +877,8 @@ type ConnectSessionCancelled struct {
 // the session for another user than the one it was made for. service_refused, an administrator must approve
 // first, or the service blocks the app. service_unavailable, the service failed or gave another error.
 // refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
-// person has to connect again and agree to lasting access.
+// person has to connect again and agree to lasting access. tries_exhausted, the service refused five pasted tokens, or
+// too many servers were tried; the person can start again.
 // setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 // kelso.
 type ConnectSessionFailedReason string

@@ -403,8 +403,8 @@ func (g *Gateway) outcome(c *call) (int, any, *refusal) {
 // sayAccount adds the account's server and that its id is the account's own, as it always is at GitHub and, for a person, at Slack.
 // A bot's belongs to its app.
 func (g *Gateway) sayAccount(m map[string]any, connector, account string) {
-	if connector == "slack" {
-		m["account_host"] = "slack.com"
+	if host := map[string]string{"slack": "slack.com", "gitlab": "gitlab.com", "mattermost": "chat.example.test"}[connector]; host != "" {
+		m["account_host"] = host
 	}
 	if g.has("account id steady") {
 		m["account_id_steady"] = account != theBot.Account
@@ -481,10 +481,11 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 	return http.StatusOK, g.viewConnection(k), nil
 }
 
-// catalog is what the fake has: two connectors that work and the reasons for the others.
+// catalog is what the fake has: the connectors that work and the reasons for the others.
 var catalog = []struct{ id, name, not string }{
-	{"github", "GitHub", ""}, {"gitlab", "GitLab", "no_oauth_app"}, {"linear", "Linear", "turned_off"},
-	{"google", "Google", "unsupported"}, {"notion", "Notion", "unsupported"}, {"slack", "Slack", ""},
+	{"github", "GitHub", ""}, {"gitlab", "GitLab", ""}, {"linear", "Linear", "turned_off"},
+	{"google", "Google", "no_oauth_app"}, {"mattermost", "Mattermost", ""}, {"notion", "Notion", "unsupported"}, {"slack", "Slack", ""},
+	{"telegram", "Telegram", ""},
 }
 
 func (g *Gateway) notOffered(a *app, id string) string {
@@ -513,11 +514,11 @@ func (g *Gateway) connectors(c *call) (int, any, *refusal) {
 			m["offered"], m["not_offered"] = false, not
 		} else if id == "" {
 			delete(m, "offered") // which OAuth apps there are is known in a workspace only
-		} else {
+		} else if slices.ContainsFunc(ways[k.id], func(w way) bool { return !w.sealed }) {
 			m["oauth_app"] = "own"
 		}
 		if m["offered"] != false && (id != "" || g.has("sign-ins without a workspace")) {
-			m["sign_ins"] = viewWays(k.id)
+			m["sign_ins"] = g.viewWays(k.id)
 		}
 		items = append(items, m)
 	}

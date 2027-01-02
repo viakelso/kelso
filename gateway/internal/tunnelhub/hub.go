@@ -702,3 +702,12 @@ func (h *Hub) StagingProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32 {
 	}
 	return ss.hello.GetStagingProtocol()
 }
+
+// SealedStagingProtocol is StagingProtocol for secrets that a person's browser sealed.
+func (h *Hub) SealedStagingProtocol(wsp core.WorkspaceID, brk core.BrokerID) uint32 {
+	ss := h.live(wsp, brk)
+	if ss == nil {
+		return 0
+	}
+	return ss.hello.GetSealedStagingProtocol()
+}

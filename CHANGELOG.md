@@ -6,6 +6,17 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Customers of a product can connect Telegram, Mattermost and GitLab by pasting a token on kelso's page, also for their own
+  Mattermost or GitLab server. The browser encrypts the token for the broker, so the gateway passes on what it can't
+  read, and the page shows whose token it was before the person goes back to the product. A wrong server or token is corrected in place.
+  This needs JavaScript; signing in at the service still doesn't. The pool's host first admits servers with
+  `kelso-broker pool sign-in-servers apply`.
+
+- Changed contract: each way in `sign_ins` of `listManagedConnectors` has `method`, `oauth2` or `sealed`, and a connect session
+  can fail with the reason `tries_exhausted`. A way with `sealed` is used like the others.
+
+- Connecting GitLab with OAuth in a managed workspace works. Before, every such sign-in ended with an error of kelso.
+
 - With Docker Compose the broker connects again by itself after the gateway, its container or the computer was restarted.
   Before, an installation on `localhost` lost its broker then: searches worked, calls didn't, until the broker's
   container was made anew. Run the installer again once to get this; data, connections and logins stay. The broker's
@@ -70,8 +81,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   sends for a question, an older one doesn't count an `answer`, and migration 0107, which renames the decisions already
   recorded, locks the table of decisions while it runs. A page that had such a question open builds its statement again.
 
-- Questions of a service end when nobody can answer them any more: when the agent or its person loses access, or the use of
-  the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
+- Questions of a service end when nobody can answer them any more: when the agent or its person loses access, when the person
+  is removed from a managed workspace, or when the use of the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
   broker. A right or a connection that is taken away ends none: it may be given back in time.
 
 - An agent whose service question got no answer now reads why in a sentence, and that no answer was sent; the problem has

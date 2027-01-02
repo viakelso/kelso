@@ -723,9 +723,9 @@ product's list of connectors names those that the pool offers, and a session tak
 GET /v1/managed-workspaces/connectors?workspace=wsp_…
 
 200 {"new_accounts": "changes_allowed", "items": [{"connector": "slack", "name": "Slack", "offered": true, "oauth_app": "host", "sign_ins": [
-      {"id": "oauth_app", "description": "As the app's bot, in the channels it is added to", "signs_in_as": "bot",
+      {"id": "oauth_app", "description": "As the app's bot, in the channels it is added to", "method": "oauth2", "signs_in_as": "bot",
        "asks_for": ["Read the channels that the bot is in, …", "Send, change and delete messages, …", …], "asks_to_write": true, "default": true},
-      {"id": "oauth_user_read", "description": "As yourself, only to read", "signs_in_as": "person",
+      {"id": "oauth_user_read", "description": "As yourself, only to read", "method": "oauth2", "signs_in_as": "person",
        "asks_for": ["Read all public channels, and the private channels and direct messages that you are in, …", …], "asks_to_write": false, "default": false}, …]}, …]}
 
 POST /v1/managed-workspaces/{ws}/connect-sessions
@@ -748,8 +748,8 @@ POST /v1/managed-workspaces/{ws}/connect-sessions
   kept, and the session names it: another could ask for more than the person agreed to, or end with `other_account`. Only the pool knows
   that way. While the gateway hasn't heard it, as after a restart or when the pool is away, the session is refused with
   `check_unavailable`, unless the product names a way. If the pool has reported and there is no way to keep, as with a token that was
-  pasted on its host, trying again doesn't help: the session is refused with `invalid_input`, detail `sign_in`, until the product names
-  one. Without `connection` nothing is kept, also when the person then signs in to an account they have connected: the default is taken,
+  pasted on its host for a service whose tokens a person can't paste here, trying again doesn't help: the session is refused with
+  `invalid_input`, detail `sign_in`, until the product names one. Without `connection` nothing is kept, also when the person then signs in to an account they have connected: the default is taken,
   which may ask for more than before. The broker holds to it too: asked to sign in to a connection again without a way, it
   takes the one of the credential there, and refuses if it can't tell.
 - **Only to read** holds whatever the service grants. A new connection gets a ceiling that only reads, and that becomes
@@ -759,6 +759,8 @@ POST /v1/managed-workspaces/{ws}/connect-sessions
   raw requests, GraphQL, MCP tools and files, also after a renewal. A change is refused with `use_not_permitted`, reason
   `signed_in_to_read`, or `scopes_not_agreed` if the service gave more than was chosen, which the gateway sees before the broker; signing in again with the other way brings changes
   back. On the host, `ceiling show` prints the ceiling without that and says it beside.
+- **`method`** is `oauth2` where the person signs in at the service, and `sealed` where they [paste a token](#pasting-a-token) on kelso's
+  page. A product treats both alike: the same session, return and code.
 - **Slack has one bot for each of its workspaces.** If another user has it connected, the session fails with `bot_already_connected`, and
   the product can offer a way with `signs_in_as: person`.
 
@@ -767,6 +769,33 @@ POST /v1/managed-workspaces/{ws}/connect-sessions
 not as a permission. It is information for the person and no promise: the broker decides when the account is connected, and the
 connection's `limited` says what came of it. With `read_only` the page says it in a sentence. A session for a connected account doesn't
 have it, because that account keeps what it may do.
+
+### Pasting a token
+
+Telegram's bot tokens and the access tokens of Mattermost and GitLab are pasted on kelso's page, not in the product:
+
+| Connector | `sign_in` | The person gives | What the token can do |
+|---|---|---|---|
+| `telegram` | `bot_token`, the default | the token from BotFather | all that the bot can |
+| `mattermost` | `token`, the default | the server and the token | all that its account can; better not an administrator's |
+| `gitlab` | `token`, never the default | the server, `gitlab.com` or their own, and the token | what its scope `api` or `read_api` says |
+
+- **A token keeps the rights it was made with.** kelso can't make them smaller at the service, and `asks_for` says so. kelso's own
+  limits hold all the same: the policy, the ceiling, and `new_accounts`.
+- **They are offered only where the pool takes them.** For Mattermost and GitLab the pool's host first
+  [admits servers](#admission-of-servers-for-typed-sign-in); until then `not_offered` is `needs_operator`, or
+  `no_oauth_app` at GitLab if its OAuth app is missing too. GitLab without an OAuth app
+  is offered with the token alone and has no default, so a session has to name the way, or is refused with `ceiling_denied`.
+- **The person sees, in this order:** who asks and what a token lets kelso do; the field for the server, where there is one; the field
+  for the token, with where to make one and the server it goes to; then whose token it was, on which server and with which rights, or that
+  these aren't known. Only "Yes, back to …" makes the code. "No, don't connect it" ends the session with `by_person`.
+- **A mistake is corrected in the same session:** a wrong server or token brings the form back with what to do. Five tokens may reach
+  the service; then the session fails with `tries_exhausted`. The session lasts 30 minutes from the click.
+- **Signing in again** keeps the way and the server. GitLab's OAuth and its token can take each other's place at `gitlab.com`. An
+  account on another GitLab server has no OAuth here: a session that asks for it is refused with `invalid_input`, detail `sign_in`.
+
+How the token travels is in [Typed secrets on the staged path](#typed-secrets-on-the-staged-path), and the page's part in
+[The form for a token](#the-form-for-a-token).
 
 ### What each side must do
 
@@ -869,7 +898,8 @@ read names it: no session, list of connections, event, log entry or error.
 | `failed` | `service_refused` | an administrator must approve first, or the service blocks the app |
 | `failed` | `service_unavailable` | the service failed or gave another error |
 | `failed` | `refresh_required` | the service gave only access that ends soon and can't be renewed, so nothing was kept; the person has to agree to lasting access |
-| `failed` | `setup_error` | the OAuth app is set up wrongly; for the operator, not the person |
+| `failed` | `tries_exhausted` | the service refused the [pasted token](#pasting-a-token) too often; a new session gives new tries |
+| `failed` | `setup_error` | the OAuth app is set up wrongly, or the pool's host no longer admits the account's server; for the operator, not the person |
 | `failed` | `kelso_error` | an error of kelso |
 | `cancelled` | `by_person` | "Back" on kelso's page |
 | `cancelled` | `by_app` | the product cancelled it |
@@ -1073,8 +1103,9 @@ configuration; nonempty configuration is refused for that method. A configurable
 before secret entry, seal each try for precisely that configuration and keep candidate configuration private until
 activation. Explicit reconnect retains its server/account pin. The host chooses any manifest-valid public
 address plus optional trusted origins, or only a list that may include trusted private addresses. Existing DNS/all-address/connect-time,
-forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal is
-`destination_not_admitted`, before secret entry or a service try. Mail must support reading alone; optional SMTP uses
+forbidden-range, TLS and redirect checks still apply; public mode asks no approval per server. Refusal comes
+before secret entry or a service try: `destination_not_admitted` for a server that the host's rule leaves out, and
+`endpoint_unreachable` for one whose address is private or forbidden, as for a name that doesn't exist. Mail must support reading alone; optional SMTP uses
 the same password, and the form says that separate SMTP credentials are not yet supported. Mail, Mattermost and
 self-run GitLab are specified below.
 
@@ -1089,7 +1120,8 @@ A failed try returns `status: retry`, fixed `code`, `failure_class` and `input.t
 number. The gateway keeps the session `started` and prepares a fresh try after correction. The fifth charged failure
 ends `failed`/`tries_exhausted`. Probe waits are bounded to twenty seconds. TLS verification failure is
 `certificate_invalid`/`configuration`; no service request means no charged try. A transport failure is
-`server_unreachable`/`unavailable`; refusal of a token is `credentials_rejected`/`rejected`, without service text.
+`server_unreachable`/`unavailable`; refusal of a token is `credentials_rejected`/`rejected`, without service text. Telegram's
+404 is one too: the token is part of the address, and that is the answer to one that was cut off.
 Unusable identity answers are `probe_failed`; an unavailable service has class `unavailable`. The added `failure_part`
 is empty for Telegram and is `reading`/`sending` in mail. Success stages the secret with the usual five-minute
 completion deadline; the old live credential keeps working until activation.
@@ -1098,7 +1130,7 @@ The token records the managed product's consent without an OAuth app, encrypted 
 activation renews it only for the bound generation. It creates no guest product's consent and changes no ordinary
 pasted entry. The gateway only relays ciphertext. Browser sealing does not protect against malicious gateway-served
 JavaScript: a stronger guarantee needs a separately trusted client/origin and broker identity. The gateway's
-page has no form for a secret yet, so these connectors stay `unsupported` there.
+part is [the form for a token](#the-form-for-a-token).
 
 Sign-in offers use the existing optional `ConsentReport.sign_ins`. `SignInOffer.method` is `oauth2` or `sealed`;
 an empty method from an older broker means OAuth. A supported sealed row has no OAuth `app` and an empty `reason`;
@@ -1120,7 +1152,9 @@ is retained. Explicit reconnects retain the existing connection's pin and say `s
 login at a mail server is not a steady account identity.
 
 Preparation checks current host admission and every resolved address before issuing a number. An unavailable DNS
-answer is the existing `endpoint_unreachable` refusal: no entry target and no service try spent. Invalid forms and
+answer is the existing `endpoint_unreachable` refusal: no entry target and no service try spent. A name that leads to an address
+where nothing may be sent gets the same one, so that nobody learns which names the host's own network has; admission comes
+before the lookup. Invalid forms and
 `destination_not_admitted` likewise produce no entry target. Before opening the sealed password the broker checks
 again; it checks admission before dialing, before authentication, in the staging and activation transactions, and
 before cached-session use. A live connection retains the admission decision it opened under, so a later lookup
@@ -1154,7 +1188,7 @@ match its defaults. The gateway resolves that id against the broker's reported r
 association. On `password_rejected` or `credentials_rejected`, a row marked `app_password` may suggest an app password
 and its help link, without claiming this person's account supports it. A network/certificate failure must not be
 presented as an app-password problem. Account metadata remains private until completion. The gateway's
-page has no form for it yet.
+page has no form for mail yet, so mail stays `unsupported` there.
 
 #### Mattermost and GitLab tokens in stages
 
@@ -1213,7 +1247,12 @@ GitLab self-revoke or Mattermost token-deletion request that could break another
 Provider references: [Mattermost personal access tokens](https://docs.mattermost.com/developers/integrate/reference/personal-access-token),
 [GitLab token self API](https://docs.gitlab.com/api/personal_access_tokens/),
 [GitLab token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
-The gateway's page has no form for them yet.
+
+**A connection whose server isn't known yet.** The record of a connection is proposed to the broker when the session starts, before
+the person has named a server. GitLab's is proposed with `gitlab.com`, where its OAuth apps are too. Mattermost has no server of its
+own, so the gateway proposes the placeholder host `not-chosen.invalid`. The broker accepts that only from a managed pool's store, for a
+personal connection whose method takes the server with the secret, and nothing can be sent there: names under `.invalid` never resolve.
+The staged sign-in brings the real server with each try, and activation writes it.
 
 #### An account the operator has limited
 
@@ -2423,8 +2462,8 @@ without it, so the secret stays in no address bar or history of a page that matt
   broker's own check of `state` decide. Without the cookie nothing changes, and the page says to start again in the product.
 - **The first return carries the code.** Only the callback's own navigation makes one by itself. Loading the page again
   makes none and shows a button, which makes a new code and ends the earlier one.
-- **While something takes longer**, such as a workspace still `creating`, the page says so and loads itself again. There is
-  no script on it.
+- **While something takes longer**, such as a workspace still `creating`, the page says so and loads itself again. Only
+  [the page for a token](#the-form-for-a-token) has a script.
 - **Every answer at these addresses** and at `/oauth/callback`, errors included, has a content policy that allows the page's own style and the logo
   as data and nothing else, can't be framed, and sends `no-store`, `nosniff` and the referrer policy `same-origin`. Under
   it no other site learns the address, and the page's own form still names its origin; under `no-referrer` a browser sends
@@ -2442,8 +2481,54 @@ reading. An account already connected by somebody else is refused on the page wi
 `GET /v1/managed-workspaces/connectors?workspace=wsp_…` says what can be connected in that workspace. The OAuth apps are
 known only to its pool: without the parameter, and until the pool has reported, `offered` is absent instead of guessed.
 A session can be created before that report too; its page waits, and the link isn't used up until the pool offers the service.
-Somebody else's workspace is answered like an unknown one. The page signs in to what the pool offers with OAuth, in
+Somebody else's workspace is answered like an unknown one. The page signs in to what the pool offers, in
 [the way the product chose](#choosing-how-a-person-signs-in).
+
+#### The form for a token
+
+The page keeps its address and cookie rules. Its form sends one of these with `do`, each only from the page's own origin and with the
+session's cookie, and each body is bounded like every other:
+
+| `do` | With | What it does |
+|---|---|---|
+| `server` | `host` | a new try: the broker judges the address and gives a number |
+| `prepare` | `try` | answers the script, as JSON, with what to seal for, and a fresh number if the last one ran out. `409`: the session has gone on, and the page reads itself again and says that the token wasn't used. `503`: the broker doesn't answer now; the field keeps the token |
+| `submit` | `try`, `sealed` | takes the ciphertext of this try, once. Another try's is not used, and the page says so |
+| `back`, `return` | | as with OAuth |
+
+**The token is encrypted in the browser.** The page has one script, kelso's own and built from `web/apps/admin/src/connect-page`, which
+uses the admin app's code for sealing. When the person presses "Connect" it asks for the target, checks that the broker's id belongs to
+its key and that this key signed the sealing key, and compares the servers with those on the page. Then it seals the token with
+`SealEntry`, empties the field and sends the form. The field has no name and no value, so a form can't send it and no answer can hold
+it, and it stays off until the script runs. The ciphertext is bound to the workspace, broker, connection, server and the number of this
+try: in another session, for another server or a second time the broker refuses it. The gateway keeps it only until the broker has answered.
+
+**What this doesn't protect from** is a gateway that serves another script: it would see what is typed. It protects what an honest
+gateway stores, logs and passes on, and what somebody finds who later reads its database or memory.
+
+**Without JavaScript** this way doesn't work. The first page and the form say so and offer the way back. OAuth needs none. A browser
+without X25519 or Ed25519 in its Web Crypto is told that too, and the field stays off.
+
+**The content policy** of this one page also has the hash of the script and `connect-src 'self'`. There is no other inline code and no
+third party. All other pages keep the policy without scripts.
+
+**What a stranger learns:** nothing. Every `do` needs the cookie of the browser that used the link. What the person reads after a
+failure is made from the broker's fixed codes; the service's own text never gets to the gateway. A server that doesn't exist and one at
+a private address read the same. What isn't an address, or ends like a GitLab token, is not repeated or kept, since it can be the token in the
+wrong field. Only such a slip brings a token to the gateway in clear, and the page warns of it there.
+
+| Limit | Value | Protects | Who can change it |
+|---|---|---|---|
+| tokens that reach the service | 5 a session | accounts from guessing | nobody; it is the broker's |
+| questions to the broker about a server or a number | 40 a session, then `tries_exhausted` | kelso's host, from being used to search for other servers | nobody yet |
+| time | 30 minutes from the click | the staged attempt | nobody; the broker counts its own |
+| length of a token | 4 KiB | kelso's host, from storing more for a session | nobody yet |
+
+These hold beside the page's limit for strangers and the host's admission of servers. The two marked "yet" protect only whoever
+runs kelso, so each is one constant that a host's setting can replace later.
+
+**Open:** nothing limits how many sessions one person starts, so the 40 questions hold for a session, not for a person. What could be
+found out so is [in the threat model](04-threat-model.md#an-app-that-runs-managed-workspaces).
 
 ## Branding
 
@@ -2477,5 +2562,5 @@ counts are in memory only; the page stores no person's address, and nothing abou
 
 ## Not in the first version
 
-Take-over; shared connections; services on a private host; pasted tokens; OAuth apps
+Take-over; shared connections; services on a private host; mail passwords on the page; OAuth apps
 through the API; a broker run by someone else; counts of use; a stream of notices for the managing app; export.
