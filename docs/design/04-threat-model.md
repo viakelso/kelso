@@ -303,6 +303,12 @@ identity/token metadata. Another hostname is another account namespace, not proo
 reconnect refuses it. Copied tokens are forgotten locally, with manual revocation instructions, not revoked at
 the service where other integrations may share them. Gateway-served JavaScript retains the limits above.
 
+**A token that a product's customer pastes on the connect page** is encrypted there for the pool's broker
+([37](37-managed-workspaces.md#the-form-for-a-token)). The gateway's database, logs and events hold at most the ciphertext, which
+opens for one try of one session and one server. The customer trusts the operator's gateway to serve the honest script, as with
+every page of kelso. The product never sees the token. The page tells only its own browser whose token it was, and it can't be used to
+search for servers: the tries are counted, and the answers are fixed codes.
+
 ### A gateway that serves several workspaces
 
 The gateway process sets the workspace for RLS itself ([11](11-data-model-and-keys.md#workspace-isolation)), so RLS is
