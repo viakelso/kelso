@@ -24,6 +24,8 @@ var ops = map[string]struct {
 	"github.issue.create":    {"outward", "ops:write", "Open an issue", 3},
 	"github.pull.merge":      {"high_risk", "ops:write", "Merge a pull request", 4},
 	"gitlab.project.list":    {"read", "ops:read", "List projects", 1},
+	"mail.folder.list":       {"read", "ops:read", "List folders", 1},
+	"mail.message.send":      {"outward", "ops:write", "Send a message", 3},
 	"mattermost.team.list":   {"read", "ops:read", "List teams", 1},
 	"mattermost.post.create": {"outward", "ops:write", "Send a message", 3},
 	"telegram.message.send":  {"outward", "ops:write", "Send a message", 3},
@@ -232,6 +234,10 @@ func (g *Gateway) call(c *call) (int, any, *refusal) {
 	switch name {
 	case "slack.channel.list", "mattermost.team.list":
 		m["data"] = map[string]any{"items": []any{map[string]any{"id": "C0FAKE", "name": "general"}}}
+	case "mail.folder.list":
+		m["data"] = map[string]any{"items": []any{map[string]any{"name": "INBOX"}}}
+	case "mail.message.send":
+		m["data"] = map[string]any{"message_id": "<1@example.test>"}
 	case "gitlab.project.list":
 		m["data"] = map[string]any{"items": []any{map[string]any{"id": 7, "path_with_namespace": "octocat/hello"}}}
 	case "mattermost.post.create":

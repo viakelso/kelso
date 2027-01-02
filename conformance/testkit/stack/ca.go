@@ -12,6 +12,8 @@ import (
 	"math/big"
 	"net"
 	"time"
+
+	"viakelso.com/kelso/conformance/fakes"
 )
 
 // CA is a throwaway certificate authority: it issues the gateway's TLS certificate and front's. Its key lives only in
@@ -28,7 +30,7 @@ type CA struct {
 const Lifetime = 30 * 24 * time.Hour
 
 // NewCA makes a CA valid for Lifetime. Its key is in memory only, and X.509 name constraints bound what it can
-// vouch for to localhost, loopback addresses and the hosts front serves (FrontHosts): a process told to trust it
+// vouch for to localhost, loopback addresses and the hosts of the fakes (FrontHosts and the mail server's): a process told to trust it
 // (SSL_CERT_FILE, NODE_EXTRA_CA_CERTS) trusts it for nothing else.
 func NewCA() (*CA, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -40,7 +42,7 @@ func NewCA() (*CA, error) {
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "kelso test CA"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(Lifetime + time.Hour), IsCA: true,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
-		PermittedDNSDomainsCritical: true, PermittedDNSDomains: append([]string{"localhost"}, FrontHosts()...),
+		PermittedDNSDomainsCritical: true, PermittedDNSDomains: append([]string{"localhost", fakes.HostMail}, FrontHosts()...),
 		PermittedIPRanges: []*net.IPNet{v4, v6}}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
 	if err != nil {

@@ -378,8 +378,39 @@ func (s *Stack) OfferMattermost(ctx context.Context, pool *PoolHost, t managed.T
 	if err := s.connectSettings(ctx, t, "mattermost", "slack", "github"); err != nil {
 		return err
 	}
-	admitted, err := json.Marshal(map[string]any{"sign_in_servers": []any{map[string]any{"service": "mattermost", "mode": "list",
-		"servers": []string{"https://" + fakes.HostMattermost + ":443"}}}})
+	return admit(ctx, pool, "mattermost", "https://"+fakes.HostMattermost+":443")
+}
+
+// OfferMail starts a mail server at fakes.HostMail and lets app connect mailboxes there with the password that the person types. It
+// starts the pool again, because only then can its broker reach the server. The caller closes the server.
+func (s *Stack) OfferMail(ctx context.Context, pool *PoolHost, t managed.Target) (*fakes.MailServer, error) {
+	cert, err := s.CA.Issue(fakes.HostMail)
+	if err != nil {
+		return nil, err
+	}
+	srv, err := fakes.NewMailServer(fakes.MailOptions{Cert: &cert, Password: fakes.MailPassword})
+	if err != nil {
+		return nil, err
+	}
+	pool.Services += "," + fakes.HostMail + ":993=" + srv.IMAPAddr + "," + fakes.HostMail + ":465=" + srv.SMTPAddr
+	pool.Run.Stop(10 * time.Second)
+	if err = pool.StartRun(); err == nil {
+		if err = pool.up(ctx); err == nil {
+			if err = s.connectSettings(ctx, t, "mail", "mattermost", "slack", "github"); err == nil {
+				err = admit(ctx, pool, "mail", "imap://"+fakes.HostMail+":993", "submission://"+fakes.HostMail+":465")
+			}
+		}
+	}
+	if err != nil {
+		srv.Close()
+		return nil, err
+	}
+	return srv, nil
+}
+
+// admit lets people bring accounts of a service at these servers, and no other service's.
+func admit(ctx context.Context, pool *PoolHost, service string, servers ...string) error {
+	admitted, err := json.Marshal(map[string]any{"sign_in_servers": []any{map[string]any{"service": service, "mode": "list", "servers": servers}}})
 	if err != nil {
 		return err
 	}

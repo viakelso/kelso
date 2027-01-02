@@ -82,7 +82,12 @@ func (s *Stack) JoinPool(ctx context.Context) (*PoolHost, error) {
 	if err := h.StartRun(); err != nil {
 		return nil, err
 	}
-	err = WaitFor("the pool to start", 30*time.Second, func() (bool, error) {
+	return h, h.up(ctx)
+}
+
+// up waits until the pool answers its host.
+func (h *PoolHost) up(ctx context.Context) error {
+	return WaitFor("the pool to start", 30*time.Second, func() (bool, error) {
 		select {
 		case <-h.Run.Done:
 			return false, fmt.Errorf("pool exited: %w", h.Run.Err)
@@ -93,7 +98,6 @@ func (s *Stack) JoinPool(ctx context.Context) (*PoolHost, error) {
 		_, err := h.Cmd(part, "", "pool", "status")
 		return err == nil, nil
 	})
-	return h, err
 }
 
 // RestoreManaged runs the offline owner command without giving the serving process the owner's login.

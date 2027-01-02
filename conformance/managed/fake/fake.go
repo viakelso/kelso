@@ -157,7 +157,7 @@ func New(o Options) (*Gateway, error) {
 
 // DefaultCeiling is the ceiling an app starts with.
 func DefaultCeiling() managed.Ceiling {
-	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read"}, Connectors: []string{"github", "slack", "gitlab", "mattermost", "telegram"},
+	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read"}, Connectors: []string{"github", "slack", "gitlab", "mail", "mattermost", "telegram"},
 		Permissions: map[string]string{"read": "allow", "write": "allow", "outward": "ask", "high_risk": "ask"}}
 }
 

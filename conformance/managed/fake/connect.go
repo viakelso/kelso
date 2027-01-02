@@ -493,6 +493,10 @@ func (g *Gateway) service(w http.ResponseWriter, r *http.Request, form url.Value
 	}
 	chosen, _ := wayOf(s.Connector, s.SignIn)
 	callback := func(in managed.SignIn) {
+		if in.Result == passwordUnavailable && s.Connector == mailbox && s.Phase == "started" {
+			show(w, http.StatusOK, tokenPage(s, r.URL.RequestURI(), noMicrosoft))
+			return
+		}
 		if in.Result == tokenRejected && chosen.sealed && s.Phase == "started" {
 			note, over := g.refusedToken(s)
 			if !over {

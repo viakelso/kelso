@@ -88,7 +88,11 @@ func failures(t *testing.T, tg managed.Target) []managed.Failure {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return append(append(f, choice...), pasted...)
+	mailbox, err := managed.MailPassword(context.Background(), tg, managed.Mailbox{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.Concat(f, choice, pasted, mailbox)
 }
 
 // The fake follows design 37 and the contract, as far as the suite sees.

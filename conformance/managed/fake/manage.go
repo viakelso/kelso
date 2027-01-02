@@ -401,13 +401,13 @@ func (g *Gateway) outcome(c *call) (int, any, *refusal) {
 }
 
 // sayAccount adds the account's server and that its id is the account's own, as it always is at GitHub and, for a person, at Slack.
-// A bot's belongs to its app.
+// A bot's belongs to its app, and a mailbox's is only its login and server.
 func (g *Gateway) sayAccount(m map[string]any, connector, account string) {
 	if host := map[string]string{"slack": "slack.com", "gitlab": "gitlab.com", "mattermost": "chat.example.test"}[connector]; host != "" {
 		m["account_host"] = host
 	}
 	if g.has("account id steady") {
-		m["account_id_steady"] = account != theBot.Account
+		m["account_id_steady"] = account != theBot.Account && connector != mailbox
 	}
 }
 
@@ -484,7 +484,7 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 // catalog is what the fake has: the connectors that work and the reasons for the others.
 var catalog = []struct{ id, name, not string }{
 	{"github", "GitHub", ""}, {"gitlab", "GitLab", ""}, {"linear", "Linear", "turned_off"},
-	{"google", "Google", "no_oauth_app"}, {"mattermost", "Mattermost", ""}, {"notion", "Notion", "unsupported"}, {"slack", "Slack", ""},
+	{"google", "Google", "no_oauth_app"}, {"mail", "Mail", ""}, {"mattermost", "Mattermost", ""}, {"notion", "Notion", "unsupported"}, {"slack", "Slack", ""},
 	{"telegram", "Telegram", ""},
 }
 
