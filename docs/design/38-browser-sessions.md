@@ -710,9 +710,25 @@ held since before the picture had the focus counts too for a key or a click, whi
 modifier's key-up. It doesn't for a wheel: a wheel gives no focus, and a trackpad's pinch is a wheel with Ctrl that no key
 made. The Ctrl and Alt that a system reports for AltGr aren't taken for held ones. A Mac reports no key-up for a letter pressed with Cmd, so letting Cmd
 go lets those letters go. A key with Ctrl, Alt or Meta is a shortcut, except that AltGr, and Option on a Mac, write characters. Each
-key-up releases what its key-down pressed. Neko maps a character without a US key to a spare key and never frees that one,
-so after about 20 different ones the rest is lost without an error. The picture sends them with a warning that names them;
-paste and Keyboard refuse them. Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
+key-up releases what its key-down pressed.
+
+Any other character, from paste, Keyboard or a key on the picture, goes as a key too, so it keeps its place among the keys
+around it. Its keysym names the character, and the screen's keyboard gives it one of its about 20 spare keys. kelso's
+change to Neko (`browser/image/neko-keys.patch`) takes back the key whose use is the longest ago, but only once the window
+with the focus has answered that it has read every key before, and presses it only once that window has seen the change.
+If the window doesn't answer within two seconds, typing goes on without that certainty. The window manager is told not to
+set up its shortcuts again for each change; otherwise clicks would wait for it. The worker says in its `Hello` that its
+image takes any character. To one that doesn't say so the page sends only ASCII, names the rest and says that the worker
+needs an update. Chromium's input method takes about 60 characters for the start of a composition (U+07AE, U+FE50 to U+FE8C,
+U+FF20 and three rare letters); these, control characters and broken halves of a pair are named and not sent. Text
+that is composed (input methods, dead keys, phone keyboards) goes from Keyboard when the composition is finished.
+
+Two other ways were tried against real pages and not taken. **Pasting** leaves the text, a password too, in the browser's
+clipboard, in place of what was there; pages can refuse it, and a program of its own would have to tell when the browser has
+read it. **DevTools' `Input.insertText`** leaves no trace, but it overtakes keys that were sent before
+it, and text meant for the address bar lands in the page below it.
+
+Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
 that a person signed in to the profile, without naming sites or recording input.
 
 Ending asks the browser to write its profile before it is stopped. The page says the sign-ins are saved only after the

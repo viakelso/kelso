@@ -109,15 +109,20 @@ resuming and deleting individual profiles, and reports when the worker has not c
 
 ### Text in the live picture
 
-Paste and Keyboard support printable ASCII, Tab and Enter. Text with other characters (Cyrillic, umlauts, emoji)
-is refused before any of it is sent, and the notice names them. Text typed into Keyboard arrives bit by bit: a letter or
-word that can't be typed is left out, and the notice goes on naming it until you choose Keyboard or Address again.
+Paste, Keyboard and keys pressed on the picture take any text: accents, Cyrillic, €, emoji and other scripts, also in
+password fields, in the address bar and on pages that forbid pasting. It arrives as keys, in order, and nothing of it goes
+through the browser's clipboard. At most 2,000 characters are taken at a time; a long text with many different letters
+takes a few seconds to appear.
 
-Keys pressed on the picture write the character that your own keyboard gives, with Caps Lock and other layouts too.
-Letters without a key on a US keyboard, such as ü or Ж, are sent as well, but the worker's screen has room for about 20
-different ones in a session and can lose one. The page names those that may be missing. Direct CDP text insertion cannot
-type into Chromium’s address bar and would require a distinct worker input path with the same person-control checks, so
-it is not used as a fallback.
+Letters that take several keys to write, such as some accents, Japanese or a phone's suggestions, work in **Keyboard**: they
+are sent when the word is finished.
+
+A few rare characters can't be typed, among them the wide ＠ (U+FF20). Pasted text that has one is refused whole, and the
+notice names it. Typed text arrives without it, and the notice goes on naming what was left out until you choose Keyboard
+or Address again.
+
+If the notice says that the worker is an older one, only plain English letters, digits and common symbols work. Run
+`kelso browser setup` on the worker's machine to update it.
 
 The rendered input regression is opt-in because it builds and runs the shipped Chromium and Neko containers plus
 an outer Chromium viewer. After `make web-install` and `cd web/apps/admin && pnpm exec playwright install chromium`,
@@ -130,6 +135,6 @@ go test -tags kelso_container,kelso_viewer_text -count=1 -timeout 8m \
 
 It serves an isolated local echo page, sends all printable ASCII through paste and Keyboard both immediately and with
 100 ms between characters, compares the actual field and visible echo, sends keys as Caps Lock, German and AltGr layouts
-give them, and checks that Shift is released after typing and closing a view with Shift down. Typed values are excluded
-from diagnostics. The ordinary web check also tests explicit Cyrillic, umlaut and emoji refusal without partial input;
-it does not replace the rendered regression.
+give them, types other scripts, emoji and 200 different letters in all three ways into a text field and a password field,
+and checks that Shift is released after typing and closing a view with Shift down. Typed values are excluded from
+diagnostics. The ordinary web check tests what the page sends and refuses; it does not replace the rendered regression.

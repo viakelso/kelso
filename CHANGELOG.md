@@ -6,6 +6,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Any text can be typed and pasted into a browser profile's live picture: accents, Cyrillic, €, emoji and other scripts,
+  also in password fields, the address bar and on pages that forbid pasting. Nothing of it goes through the browser's
+  clipboard. A few rare characters can't be typed; the page names them. Run `kelso browser setup` on the worker's machine
+  to update it. Until then the page sends plain English letters, digits and common symbols only, and says so.
 - Signing in again to a browser profile no longer clears its other sign-ins unasked. Once a browser has run on the profile,
   the page asks whether to start empty or to keep what is there, says what each does, and waits for the answer. So does
   `kelso browser profiles sign-in`, which takes `--start-empty` or `--keep-sign-ins` and needs one of them in scripts.
