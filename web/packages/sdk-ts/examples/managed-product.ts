@@ -177,7 +177,7 @@ export class Product {
 
   /**
    * connect starts a session for the person signed in (duty 1). Redirect this browser to the returned address at once.
-   * signIn is the id of one of the connector's sign_ins; without it the default counts.
+   * signIn is the id of one of the connector's sign_ins; without it the default counts. GitLab may have none: name one there.
    */
   async connect(browser: BrowserSession, connector: string, signIn?: string): Promise<string> {
     await this.ready();

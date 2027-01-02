@@ -129,7 +129,8 @@ own login. [Claude Code's MCP guide](https://code.claude.com/docs/en/mcp) and
 
 Your product can let its own customers connect their accounts through kelso, without giving them kelso accounts: it gets
 a [managed workspace](docs/design/37-managed-workspaces.md) for each customer, and the people sign in at the service from
-a page in the product's style. This works for GitHub, GitLab.com, Google, Linear, Notion and Slack.
+a page in the product's style. This works for GitHub, GitLab.com, Google, Linear, Notion and Slack. For Mattermost,
+Telegram and any GitLab server they paste a token there.
 **[Build a product on kelso](docs/setup/product.md)** goes step by step from a fake gateway on your computer to the first
 customer's call on a gateway of your own, and says what is not there yet.
 

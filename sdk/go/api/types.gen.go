@@ -9067,7 +9067,7 @@ type ManagedConnector struct {
 	// Name The service's name for people.
 	Name string `json:"name"`
 
-	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one, and no other way is open. needs_operator, the host has to enter the OAuth app's secret again, or to allow a server first. unsupported, kelso can't serve it from a pool yet.
 	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
 
 	// OauthApp When a way with the method oauth2 is offered: whose OAuth app the service's page will name.
@@ -9080,7 +9080,7 @@ type ManagedConnector struct {
 	SignIns *[]ManagedSignIn `json:"sign_ins,omitempty"`
 }
 
-// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one, and no other way is open. needs_operator, the host has to enter the OAuth app's secret again, or to allow a server first. unsupported, kelso can't serve it from a pool yet.
 type ManagedConnectorNotOffered string
 
 // ManagedConnectorOauthApp When a way with the method oauth2 is offered: whose OAuth app the service's page will name.

@@ -783,7 +783,8 @@ Telegram's bot tokens and the access tokens of Mattermost and GitLab are pasted 
 - **A token keeps the rights it was made with.** kelso can't make them smaller at the service, and `asks_for` says so. kelso's own
   limits hold all the same: the policy, the ceiling, and `new_accounts`.
 - **They are offered only where the pool takes them.** For Mattermost and GitLab the pool's host first
-  [admits servers](#admission-of-servers-for-typed-sign-in); until then `not_offered` is `needs_operator`. GitLab without an OAuth app
+  [admits servers](#admission-of-servers-for-typed-sign-in); until then `not_offered` is `needs_operator`, or
+  `no_oauth_app` at GitLab if its OAuth app is missing too. GitLab without an OAuth app
   is offered with the token alone and has no default, so a session has to name the way, or is refused with `ceiling_denied`.
 - **The person sees, in this order:** who asks and what a token lets kelso do; the field for the server, where there is one; the field
   for the token, with where to make one and the server it goes to; then whose token it was, on which server and with which rights, or that
@@ -2514,11 +2515,12 @@ is not repeated or kept, since it can be the token in the wrong field.
 | Limit | Value | Protects | Who can change it |
 |---|---|---|---|
 | tokens that reach the service | 5 a session | accounts from guessing | nobody; it is the broker's |
-| questions to the broker about a server or a number | 40 a session, then `tries_exhausted` | other servers from being searched for through kelso | nobody |
+| questions to the broker about a server or a number | 40 a session, then `tries_exhausted` | kelso's host, from being used to search for other servers | nobody yet |
 | time | 30 minutes from the click | the staged attempt | nobody; the broker counts its own |
-| length of a token | 4 KiB | what a session stores | nobody |
+| length of a token | 4 KiB | kelso's host, from storing more for a session | nobody yet |
 
-These hold beside the page's limit for strangers and the host's admission of servers.
+These hold beside the page's limit for strangers and the host's admission of servers. The two marked "yet" protect only whoever
+runs kelso, so each is one constant that a host's setting can replace later.
 
 ## Branding
 

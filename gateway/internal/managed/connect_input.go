@@ -20,9 +20,11 @@ const (
 	// its own thirty minutes (37 Typed credentials), and the earlier end counts.
 	connectInputTime = 30 * time.Minute
 	// connectInputAsks is how often one session can make the broker look at what its person typed, beside the broker's five tries
-	// with the service. It keeps a session from being used to find out which servers exist. Nobody can change it.
+	// with the service. It protects kelso's host from being used to find out which servers exist. A host could get a
+	// setting for it.
 	connectInputAsks = 40
-	// connectSecretMax is the longest secret a browser may seal. It bounds what a session stores.
+	// connectSecretMax is the longest secret a browser may seal. It protects kelso's host from storing more for
+	// a session, and a host could get a setting for it too.
 	connectSecretMax = 4 << 10
 )
 

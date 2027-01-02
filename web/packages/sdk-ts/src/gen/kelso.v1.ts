@@ -9401,7 +9401,7 @@ export interface components {
             /** @description Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later. */
             offered?: boolean;
             /**
-             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
+             * @description Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one, and no other way is open. needs_operator, the host has to enter the OAuth app's secret again, or to allow a server first. unsupported, kelso can't serve it from a pool yet.
              * @enum {string}
              */
             not_offered?: "outside_ceiling" | "turned_off" | "no_oauth_app" | "needs_operator" | "unsupported";
