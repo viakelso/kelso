@@ -60,6 +60,28 @@ let phase="launch";
    },{strokes,delay});
    if(!await arrived(want)) throw new Error('own keys changed');
   }
+  // Any text, between plain letters. The 200 different ones are more than the screen's keyboard has room for at once, so
+  // that its keys have to be given back; the 60 of the next text come in another order than they were given.
+  const range=(from,n)=>Array.from({length:n},(_,i)=>String.fromCodePoint(from+i));
+  const many=[...range(0x410,64),...range(0x3b1,25),...range(0xe0,32),...range(0x4e00,79)];
+  const texts={
+   'mixed':'Gr\u00fc\u00dfe 5\u20ac ok','russian':'a\u0421\u044a\u0435\u0448\u044c \u0435\u0449\u0451, b','polish':'Za\u017c\u00f3\u0142\u0107 g\u0119\u015bl\u0105 ja\u017a\u0144',
+   'greek':'x\u039a\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1y','japanese':'x\u65e5\u672c\u8a9e\u30c6\u30b9\u30c8\u3001y','arabic':'a\u0645\u0631\u062d\u0628\u0627b',
+   'emoji':'a\u{1f44d}\u{1f3fd}b\u{1f469}\u{1f3fd}\u200d\u{1f4bb}c','lines':'\u00e4\n\n\u044f b\n',
+   '200-different':'a'+many.join('')+'b','again-in-another-order':many.slice().reverse().filter((_,i)=>i%3===0).join('')+many.slice(0,10).join(''),
+  };
+  for(const field of ['textarea','password']) for(const [name,value] of Object.entries(texts)) for(const method of ['paste','keyboard','own-keys']) {
+   if(field==='password' && name==='lines') continue;
+   phase='any-text-'+field+'-'+name+'-'+method;
+   await context.request.get(base+'/reset?field='+field);
+   if(method==='keyboard') {await page.locator('#keyboard').click();await page.locator('#text').pressSequentially(value);}
+   else await page.locator('#screen').evaluate((c,{v,keys})=>{
+    c.focus();
+    if(keys) {for(const key of v) for(const type of ['keydown','keyup']) c.dispatchEvent(new KeyboardEvent(type,{key:key==='\n'?'Enter':key,bubbles:true,cancelable:true}));return;}
+    const d=new DataTransfer();d.setData('text/plain',v);c.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));
+   },{v:value,keys:method==='own-keys'});
+   if(!await arrived(value)) throw new Error('text changed');
+  }
   // Shortcuts, and a selection with Shift that is still held from a capital.
   phase='shortcuts';
   await context.request.get(base+'/reset');

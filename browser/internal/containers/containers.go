@@ -30,6 +30,8 @@ import (
 const (
 	hostLabel    = "com.viakelso.browser.host"
 	sessionLabel = "com.viakelso.browser.session"
+	// characterLabel is "yes" on an image whose screen takes a key for any character (browser/image/neko-keys.patch).
+	characterLabel = "com.viakelso.browser.any-character"
 
 	browserUser = "10001"       // browser/image/Dockerfile
 	proxyUser   = "65534:65534" // nobody
@@ -80,8 +82,9 @@ type Config struct {
 
 // Backend implements backend.Backend.
 type Backend struct {
-	cfg     Config
-	sandbox bool
+	cfg          Config
+	sandbox      bool
+	anyCharacter bool
 
 	mu   sync.Mutex
 	busy map[string]bool // profiles
@@ -129,6 +132,12 @@ func Open(ctx context.Context, cfg Config) (*Backend, error) {
 	if err := b.trySandbox(ctx); err != nil {
 		return nil, err
 	}
+	// Asked of the image and not taken for granted: letters would be lost in an older one, and nobody would hear of it.
+	label, err := docker(ctx, "image", "inspect", "-f", `{{index .Config.Labels "`+characterLabel+`"}}`, cfg.Image)
+	if err != nil {
+		return nil, err
+	}
+	b.anyCharacter = label == "yes"
 	if cfg.RequireSandbox && !b.sandbox {
 		return nil, backend.ErrNoSandbox
 	}
@@ -176,6 +185,9 @@ else echo neither; tail -c 4000 "$said"; fi`
 
 // Sandbox implements backend.Backend.
 func (b *Backend) Sandbox() bool { return b.sandbox }
+
+// AnyCharacter implements backend.Backend.
+func (b *Backend) AnyCharacter() bool { return b.anyCharacter }
 
 // writeTime is Config.WriteTime or its default. Chromium keeps new cookies in memory for up to half a minute, so a sign-in
 // just before the end would be lost without it.

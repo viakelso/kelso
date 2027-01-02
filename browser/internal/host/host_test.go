@@ -37,6 +37,8 @@ type machine struct {
 	zero  time.Time
 	dir   string
 	slots int
+	// anyCharacter is what AnyCharacter says.
+	anyCharacter bool
 
 	mu       sync.Mutex
 	browsers map[string]*browser // by profile
@@ -124,7 +126,8 @@ func (m *machine) DeleteAll(context.Context) ([]string, error) {
 	return gone, m.deleteFails
 }
 
-func (m *machine) Sandbox() bool { return true }
+func (m *machine) Sandbox() bool      { return true }
+func (m *machine) AnyCharacter() bool { return m.anyCharacter }
 
 func (b *browser) Move(until time.Duration) error {
 	b.mu.Lock()
@@ -576,6 +579,18 @@ func TestStop(t *testing.T) {
 	w.reached("q", 1, v1.Failure_FAILURE_GONE)
 	if n := w.starts(); n != 1 {
 		t.Errorf("%d started", n)
+	}
+}
+
+// The gateway's page relies on it: a letter sent to a screen that doesn't take it is lost without an error.
+func TestHelloSaysWhetherAnyCharacterIsTaken(t *testing.T) {
+	w := newWire(t, nil)
+	for _, says := range []bool{true, false} {
+		w.anyCharacter = says
+		w.c = w.h.attach(func() {})
+		if got := w.next("the hello", func(f *v1.HostFrame) bool { return f.GetHello() != nil }).GetHello().GetAnyCharacter(); got != says {
+			t.Errorf("the browsers take any character: %v, the hello says %v", says, got)
+		}
 	}
 }
 

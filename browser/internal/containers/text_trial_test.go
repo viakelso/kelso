@@ -39,7 +39,7 @@ func TestViewerPrintableTextWithChromiumAndNeko(t *testing.T) {
 	}
 	trial := NewSignInTrial(t, root, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, `<!doctype html><button onclick="document.querySelector('textarea').focus()">Focus</button><textarea autofocus style="position:fixed;left:0;top:80px;width:95%;height:220px;font:24px monospace" oninput="document.querySelector('pre').textContent=this.value"></textarea><pre style="position:fixed;top:330px"></pre>`)
+		_, _ = io.WriteString(w, `<!doctype html><button onclick="document.querySelector('textarea').focus()">Focus</button><textarea autofocus style="position:fixed;left:0;top:80px;width:95%;height:220px;font:24px monospace" oninput="document.querySelector('pre').textContent=this.value"></textarea><input type="password" style="position:fixed;top:400px"><pre style="position:fixed;top:330px"></pre>`)
 	}))
 	b, err := trial.Start(t.Context(), backend.Spec{Profile: "text", Hosts: []string{"site.test:8000"}, Until: deadline.Now() + 10*time.Minute})
 	if err != nil {
@@ -99,7 +99,7 @@ func TestViewerPrintableTextWithChromiumAndNeko(t *testing.T) {
 		if wsjson.Read(r.Context(), c, &first) != nil {
 			return
 		}
-		if wsjson.Write(r.Context(), c, map[string]any{"control": true, "ends_at": time.Now().Add(time.Minute).Format(time.RFC3339)}) != nil {
+		if wsjson.Write(r.Context(), c, map[string]any{"control": true, "any_character": trial.AnyCharacter(), "ends_at": time.Now().Add(time.Minute).Format(time.RFC3339)}) != nil {
 			return
 		}
 		go func() {
@@ -139,8 +139,12 @@ func TestViewerPrintableTextWithChromiumAndNeko(t *testing.T) {
 			}
 		}
 	})
-	mux.HandleFunc("/reset", func(w http.ResponseWriter, _ *http.Request) {
-		page.JS(nil, `document.querySelector('textarea').value='';document.querySelector('pre').textContent='';document.querySelector('textarea').focus()`)
+	mux.HandleFunc("/reset", func(w http.ResponseWriter, r *http.Request) {
+		field := "textarea"
+		if r.URL.Query().Get("field") == "password" {
+			field = "input"
+		}
+		page.JS(nil, `for(const f of document.querySelectorAll('textarea,input'))f.value='';document.querySelector('pre').textContent='';document.querySelector(%q).focus()`, field)
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("/check", func(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +152,8 @@ func TestViewerPrintableTextWithChromiumAndNeko(t *testing.T) {
 		// Compare inside the browser; neither test errors nor output contain the typed text.
 		mode := r.URL.Query().Get("mode")
 		if mode == "keys" {
-			page.JS(&exact, `document.querySelector('textarea').value===%q`, r.URL.Query().Get("want"))
+			want, _ := json.Marshal(r.URL.Query().Get("want"))
+			page.JS(&exact, `document.activeElement.value===%s`, want)
 			_ = json.NewEncoder(w).Encode(exact)
 			return
 		}

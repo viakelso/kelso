@@ -6,6 +6,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Any text can be typed and pasted into a browser profile's live picture: accents, Cyrillic, €, emoji and other scripts,
+  also in password fields, the address bar and on pages that forbid pasting. Nothing of it goes through the browser's
+  clipboard. A few rare characters can't be typed; the page names them. Run `kelso browser setup` on the worker's machine
+  to update it. Until then the page sends plain English letters, digits and common symbols only, and says so.
+
 - A new connection asks less: you choose the service yourself, the label is suggested, and what has a default is folded under
   "Advanced settings". Where a service takes a token, its page starts with that; an OAuth app of your own is the other way,
   folded below.
