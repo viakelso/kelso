@@ -79,8 +79,8 @@ If you don't need two apps, the full sign-in on one connection avoids it.
   recipients differ. The send reads the draft's raw message (`google.draft.raw.get`), checks it, and sends exactly
   those bytes, so a change saved after the check is replaced by the approved version, never sent. While a
   `google.draft.send` is approved and hasn't run, `google.draft.update` and `google.draft.delete` of that draft are
-  refused (`conflict`). `google.draft.update` replaces only a draft as kelso writes one (plain text, no
-  attachments): a draft with attachments or HTML, such as one composed in Gmail, is refused (`conflict`) rather than
+  refused (`conflict`). `google.draft.update` replaces only a draft as kelso or Google's MCP server writes
+  one (plain text, no attachments): a draft with attachments or formatting, such as one composed in Gmail, is refused (`conflict`) rather than
   replaced, since the replacement would drop them. `google.draft.delete` deletes a draft for good (Gmail keeps no
   deleted draft), so it is a floor op that a person approves.
 - *Attachments are staged files.* `google.message.attach.send` and `google.draft.attach.create` take the mail's
@@ -167,13 +167,21 @@ calls go there, before that day too; until then they go by the API.
 
 | | What changes |
 | --- | --- |
-| An agent, the CLI, `kelso mcp`, and every login or app of which nobody said otherwise | needs one of the two ways below; from that day on it reads mail, drafts, calendars and files and changes labels by Google's MCP servers |
+| An agent, the CLI, `kelso mcp`, and every login or app of which nobody said otherwise | needs one of the two ways below; from that day on it reads mail, calendars and files, sends mail, writes drafts and changes labels by Google's MCP servers |
 | A login or app whose person or an admin stated that no AI agent or model is behind it | nothing: it stays with Google's API. kelso can't check the statement |
 | A click in kelso's own pages | nothing |
 
-Agents lose that day what kelso has only by the API: sending, writing drafts, changes of events, attachments of a
+Agents lose that day what kelso has only by the API: sending files with a mail, deleting a draft for good, changes of events, attachments of a
 mail, the mailbox history, watches for new mail and changed events, and raw requests. The connection's page and `kelso connections show` list it, and
-say what is still to do. There are two ways to get the connection ready:
+say what is still to do.
+
+Some things work differently there. Google may ask you too, about some actions; kelso shows its question as an approval. kelso's own
+approvals hold either way, and with **Full access** there are none, so an agent's mail can go out without any question. A draft that an
+agent sends goes out as a new mail with the draft's text, and the draft stays in your mailbox until you delete it in Gmail. A reply
+draft has the text of the message it answers below your agent's. Google turns web addresses in such a mail into ones that lead through
+google.com, and a reply may show as a new conversation in mail programs other than Gmail.
+
+There are two ways to get the connection ready:
 
 **One app for everything** is the simplest start if you run kelso for yourself and your AI agents are what uses it. Enable the MCP APIs (step 1 below) and tick **Use this
 client for an AI-powered agent** when you create [the OAuth client](#the-oauth-client-and-its-redirect-uri). When you add

@@ -140,11 +140,12 @@ func (d *gmailDraftRec) wire(format string) map[string]any {
 			}
 		}
 	}
-	snippet := strings.Join(strings.Fields(string(body)), " ")
-	if len(snippet) > 100 {
-		snippet = snippet[:100]
+	text := string(body)
+	if p, ok := gmailFullPayload(d.Raw, d.MsgID); ok {
+		text = gmailText(p, "text/plain")
 	}
-	msg["snippet"] = snippet
+	snippet := []rune(strings.Join(strings.Fields(text), " "))
+	msg["snippet"] = string(snippet[:min(len(snippet), 200)])
 	switch format {
 	case "minimal":
 	case "metadata":

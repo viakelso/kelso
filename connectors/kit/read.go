@@ -55,6 +55,12 @@ type OpReader interface {
 	ReadOp(readOp string, input json.RawMessage) (json.RawMessage, error)
 }
 
+// OnePage is implemented by the Ctx of a read op that runs as a declared read: its page can't be read on from, so it is given
+// without a cursor and isn't complete when there is more.
+type OnePage interface {
+	OnePage()
+}
+
 // ReadBudget is implemented by a Ctx that bounds the declared reads one op run sends (the gateway's per-run limit):
 // ReadsLeft is how many more requests it will send as declared reads in this run. Connector code calls the package
 // function ReadsLeft.
@@ -106,7 +112,7 @@ func ReadRaw(ctx Ctx, readOp string, req *Request) (*Response, error) {
 // ReadOp runs the read op readOp, declared by the calling op, on in (encoded as JSON, like a call's input) and
 // decodes its output into out (the read op's output type; nil discards it). Errors are the read op's own (an *Error
 // from the service, a *CallError from the kit) or the runtime's refusal; it fails with ErrNoReader when ctx is not an
-// OpReader. The read op must not paginate: its Ctx seals no cursors.
+// OpReader. Of a read op that paginates it returns the first page only, without the cursor (OnePage).
 func ReadOp(ctx Ctx, readOp string, in, out any) error {
 	r, ok := ctx.(OpReader)
 	if !ok {

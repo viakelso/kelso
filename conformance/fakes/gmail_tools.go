@@ -36,6 +36,7 @@ func (g *Gmail) CallTool(_, tool string, args json.RawMessage) json.RawMessage {
 		IncludeTrash                                         bool
 		DraftID, View                                        string
 		AddLabelIDs, RemoveLabelIDs                          []string
+		toolMail
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return toolError(err.Error())
@@ -76,7 +77,7 @@ func (g *Gmail) CallTool(_, tool string, args json.RawMessage) json.RawMessage {
 		if d == nil {
 			return toolError("The requested draft could not be found.")
 		}
-		if in.MessageFormat == "RAW" && strings.Contains(d.Raw, "multipart/") {
+		if in.MessageFormat == "RAW" && strings.Contains(d.Raw, "Content-Disposition: attachment") {
 			return toolError("RAW format is not supported for drafts with attachments or non-body parts. Use PLAIN_TEXT or FULL_CONTENT format instead.")
 		}
 		return toolResult(d.toolWire(in.MessageFormat))
@@ -102,6 +103,12 @@ func (g *Gmail) CallTool(_, tool string, args json.RawMessage) json.RawMessage {
 		}
 		g.apply(Change{Kind: ChangeUpdate, ID: in.MessageID, Data: change})
 		return toolResult(map[string]any{})
+	case "send_message":
+		return g.toolSend(in.DraftID, in.toolMail)
+	case "create_draft":
+		return g.toolNewDraft(in.toolMail)
+	case "update_draft":
+		return g.toolChangeDraft(in.DraftID, in.toolMail)
 	}
 	return toolError("Unknown tool " + tool)
 }
@@ -256,14 +263,14 @@ func (d *gmailDraftRec) toolWire(format string) map[string]any {
 	wire, _ := d.wire("full")["message"].(map[string]any)
 	out["snippet"] = wire["snippet"]
 	if payload, ok := wire["payload"].(map[string]any); ok && format != "MINIMAL" {
-		out["plaintextBody"] = gmailPlainText(payload)
+		out["plaintextBody"] = gmailText(payload, "text/plain")
 	}
 	return out
 }
 
-// gmailPlainText is the first plain text of a part tree.
-func gmailPlainText(part map[string]any) string {
-	if body, ok := part["body"].(map[string]any); ok && part["mimeType"] == "text/plain" {
+// gmailText is the first text of a kind in a part tree.
+func gmailText(part map[string]any, kind string) string {
+	if body, ok := part["body"].(map[string]any); ok && part["mimeType"] == kind {
 		if data, ok := body["data"].(string); ok {
 			b, _ := base64.URLEncoding.DecodeString(data)
 			return string(b)
@@ -271,7 +278,7 @@ func gmailPlainText(part map[string]any) string {
 	}
 	parts, _ := part["parts"].([]map[string]any)
 	for _, p := range parts {
-		if text := gmailPlainText(p); text != "" {
+		if text := gmailText(p, kind); text != "" {
 			return text
 		}
 	}

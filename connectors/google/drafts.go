@@ -39,6 +39,7 @@ const (
 type gmailDraft struct {
 	ID      string        `json:"id"`
 	Message *gmailMessage `json:"message"`
+	byTool  bool          // read by Google's MCP server, see ownLinks
 }
 
 type gmailDraftList struct {
@@ -71,6 +72,8 @@ type Draft struct {
 	InReplyTo   string       `json:"in_reply_to,omitempty" doc:"The Message-ID the draft answers, for a reply."`
 	Body        string       `json:"body,omitempty" kelso:"view=standard" doc:"The text: the text/plain part, or the HTML part's visible text; cut at 20000 characters (truncated.body)."`
 	Attachments []Attachment `json:"attachments,omitempty" doc:"The draft's attachments, as google.message.get lists a message's: name, type and size, and a download handle (download.op and download.args) for google.mail.attachment.download."`
+	Formatted   bool         `json:"formatted,omitempty" doc:"The draft has formatting, of which body gives the text only. The HTML form that Google's MCP server adds to a plain text doesn't count."`
+	Quoted      bool         `json:"quoted,omitempty" doc:"Below the draft's own text stands the text of the message it answers, as Google's MCP server adds it. body may leave it out."`
 	Undisplayed bool         `json:"undisplayed,omitempty" doc:"The draft has content besides its attachments that body doesn't show: an inline image, an HTML part next to the text, a part in an unknown charset."`
 	// DetailsMissing: Google's MCP server shows neither.
 	DetailsMissing bool `json:"details_missing,omitempty" doc:"The draft was read without its headers and attachments: in_reply_to and attachments are unknown, not empty. Google's MCP server answers so for a draft that has an attachment or other content besides its text."`
@@ -79,7 +82,7 @@ type Draft struct {
 // DraftSaved is what google.draft.create and google.draft.update return.
 type DraftSaved struct {
 	ID       string `json:"id" doc:"Draft id."`
-	Version  string `json:"version" doc:"The draft's message id after the change; pass it to google.draft.send."`
+	Version  string `json:"version,omitempty" doc:"The draft's message id after the change; pass it to google.draft.send. Absent when the service didn't say it: google.draft.get has it."`
 	ThreadID string `json:"thread_id,omitempty" doc:"Gmail thread id."`
 }
 
@@ -282,6 +285,9 @@ func projectDraft(d *gmailDraft, sz draftSizes, full, handles bool) (Draft, erro
 	}
 	if full {
 		bt := bodyText(p)
+		if d.byTool {
+			bt.Text = ownLinks(bt.Text)
+		}
 		out.Body = cutText(bt.Text, sz.body, "body", &out.Truncated)
 		var total int
 		if out.Attachments, total = attachmentsOf(d.Message.ID, p); total > len(out.Attachments) {
@@ -292,6 +298,9 @@ func projectDraft(d *gmailDraft, sz draftSizes, full, handles bool) (Draft, erro
 				out.Attachments[i].AttachmentID, out.Attachments[i].Download = "", nil
 			}
 		}
+		var plain bool
+		plain, out.Quoted = toolForm(p)
+		out.Formatted = !plain && hasHTML(p, 0)
 		out.Undisplayed = undisplayed(p, bt.From)
 	}
 	return out, nil
@@ -345,7 +354,7 @@ type DraftCreateIn struct {
 	Bcc       []string `json:"bcc,omitempty" kelso:"summary,target" doc:"Blind copy recipients, as to." jsonschema:"maxLength=400,pattern=^(((\\x22[^\\x00-\\x1f\\x7f\\x22\\x5c]+\\x22|[^\\x00-\\x1f\\x7f<>\\x22\\x5c]+) )?<[A-Za-z0-9!#$%&'*+/=?^_\\x60{|}~.-]+@[A-Za-z0-9.-]+>|[A-Za-z0-9!#$%&'*+/=?^_\\x60{|}~.-]+@[A-Za-z0-9.-]+)$"`
 	Subject   string   `json:"subject" kelso:"summary_trim=60,free_text" doc:"Subject, one line." jsonschema:"maxLength=500"`
 	Body      string   `json:"body" kelso:"free_text" doc:"Message text (plain text), up to the connection's max_body_chars characters (200000 unless the owner set it)."`
-	ThreadID  string   `json:"thread_id,omitempty" kelso:"summary" doc:"Reply draft: the thread_id of the message answered, from google.message.get." jsonschema:"maxLength=256,pattern=^[A-Za-z0-9_-]+$"`
+	ThreadID  string   `json:"thread_id,omitempty" kelso:"summary" doc:"Reply draft: the thread_id of the message answered, from google.message.get. Give in_reply_to too. A call that goes by Google's MCP server does without; it answers the newest message of the conversation, and Google puts that message's text below the draft's." jsonschema:"maxLength=256,pattern=^[A-Za-z0-9_-]+$"`
 	InReplyTo string   `json:"in_reply_to,omitempty" doc:"Reply draft: the message_id of the message answered, like <id@host>, from google.message.get." jsonschema:"maxLength=900,pattern=^<[^<>\\s]+@[^<>\\s]+>$"`
 	// References (1.12.0): as google.message.send's.
 	References []string `json:"references,omitempty" doc:"Reply draft, with in_reply_to: the references of the message answered, from google.message.get, root first. The reply's References header is these ids, then in_reply_to; without them it is in_reply_to alone. Each a Message-ID like <id@host>; at most the connection's max_items." jsonschema:"maxLength=900,pattern=^<[^<>\\s]+@[^<>\\s]+>$"`
@@ -423,9 +432,17 @@ var DraftCreate = kit.Op[DraftCreateIn, DraftSaved]{
 			return kit.Preview{}, err
 		}
 		text, lookalikes := renderMail(ctx, d, in.ThreadID)
-		return kit.Preview{After: text, Text: text, RiskNotes: append([]string{draftNote}, lookalikes...)}, nil
+		notes := []string{draftNote}
+		if kit.ByTool(ctx) && in.ThreadID != "" {
+			notes = append(notes, quoteNote)
+		}
+		notes = append(notes, linkNotes(ctx, d.Body)...)
+		return kit.Preview{After: text, Text: text, RiskNotes: append(notes, lookalikes...)}, nil
 	},
 	Run: func(ctx kit.Ctx, in DraftCreateIn) (DraftSaved, error) {
+		if kit.ByTool(ctx) {
+			return createDraftByTool(ctx, in)
+		}
 		msg, err := draftMessage(ctx, in)
 		if err != nil {
 			return DraftSaved{}, err
@@ -450,10 +467,10 @@ func previewDraft(ctx kit.Ctx, id string, fields kit.Fields) (Draft, error) {
 	return d, err
 }
 
-// previewRawDraft reads a draft for the preview of a write whose Run reads it raw (send, update): google.draft.raw.get
+// readRawDraft reads a draft for the preview of a write whose Run reads it raw (send, update): google.draft.raw.get
 // as a declared op read, so the approver sees the bytes Run checks and send sends (parseRawMessage), screened as that
 // op's output, not Gmail's own reading of them.
-func previewRawDraft(ctx kit.Ctx, id string) (Draft, error) {
+func readRawDraft(ctx kit.Ctx, id string) (Draft, error) {
 	if !validID(id) {
 		return Draft{}, invalidInput("input.id: not a draft id")
 	}
@@ -571,7 +588,7 @@ func previewMailbox(m Mailbox) string {
 // DraftUpdate replaces a draft's content with the input's. Like create it is not outward (risk 2); repeating it
 // gives the same draft. The preview reads the draft as google.draft.raw.get (a declared read) for the Before view.
 //
-// It replaces only a draft shaped as kelso composes one: a single plain-text part, no attachments. A draft with
+// It replaces only a draft shaped as kelso composes one: a plain text, no attachments (plainDraft). A draft with
 // attachments, or with HTML or other parts (one composed in Gmail or another client), is refused with conflict
 // rather than replaced: a replacement would drop its attachments and formatting, a loss a risk-2 change doesn't
 // get to make. Run reads the draft (kit.Read of google.draft.raw.get) and checks this before the PUT; such a draft
@@ -586,7 +603,7 @@ var DraftUpdate = kit.Op[DraftUpdateIn, DraftSaved]{
 		if err != nil {
 			return kit.Preview{}, err
 		}
-		before, err := previewRawDraft(ctx, in.ID)
+		before, err := readRawDraft(ctx, in.ID)
 		if err != nil {
 			return kit.Preview{}, err
 		}
@@ -599,11 +616,23 @@ var DraftUpdate = kit.Op[DraftUpdateIn, DraftSaved]{
 		if before.Undisplayed {
 			notes = append(notes, undisplayedNote)
 		}
+		if kit.ByTool(ctx) {
+			if before.Quoted {
+				notes = append(notes, "The text of the message answered stays below the text shown. This preview doesn't show it.")
+			}
+			notes = append(notes, linkNotes(ctx, d.Body)...)
+			if why := cantReplaceByTool(before, d, in.ThreadID); why != "" {
+				notes = append(notes, "As the draft reads now, the change is refused: "+why+".")
+			}
+		}
 		return kit.Preview{Before: renderDraft(ctx, before), After: after, RiskNotes: append(notes, lookalikes...)}, nil
 	},
 	Run: func(ctx kit.Ctx, in DraftUpdateIn) (DraftSaved, error) {
 		if !validID(in.ID) {
 			return DraftSaved{}, invalidInput("input.id: not a draft id")
+		}
+		if kit.ByTool(ctx) {
+			return updateDraftByTool(ctx, in)
 		}
 		msg, err := draftMessage(ctx, in.DraftCreateIn)
 		if err != nil {
@@ -630,9 +659,23 @@ var DraftUpdate = kit.Op[DraftUpdateIn, DraftSaved]{
 	},
 }
 
+// hasHTML reports whether a message has an HTML text, attachments aside.
+func hasHTML(p *gmailPart, depth int) bool {
+	if p == nil || depth > maxPartDepth || p.isAttachment() {
+		return false
+	}
+	if mt, _, _ := mime.ParseMediaType(p.MimeType); mt == "text/html" {
+		return true
+	}
+	return slices.ContainsFunc(p.Parts, func(c gmailPart) bool { return hasHTML(&c, depth+1) })
+}
+
 // plainDraft reports whether a draft's message is shaped as kelso composes one: a single text/plain part that is
-// not an attachment.
+// not an attachment, or what Google's tools made of a plain text. A quote below it would be lost.
 func plainDraft(p *gmailPart) bool {
+	if is, quoted := toolForm(p); is {
+		return !quoted
+	}
 	if p == nil || len(p.Parts) > 0 || p.isAttachment() {
 		return false
 	}
@@ -802,12 +845,17 @@ func checkDraftSend(raw *gmailDraft, version string, want recipientLists) error 
 	if raw == nil || raw.Message == nil || !validID(raw.Message.ID) {
 		return kit.ErrUpstreamBody
 	}
-	if raw.Message.ID != version {
+	have, ok := draftRecipients(raw.Message.Payload)
+	return checkSend(raw.Message.ID, version, have, ok, want)
+}
+
+// checkSend is checkDraftSend on a draft's version and recipients; readable is false when one of them can't be read.
+func checkSend(now, version string, have recipientLists, readable bool, want recipientLists) error {
+	if now != version {
 		return &kit.CallError{Code: problem.Conflict,
 			Reason: "the draft has changed since version " + version + "; read it again and send its current version"}
 	}
-	have, ok := draftRecipients(raw.Message.Payload)
-	if !ok {
+	if !readable {
 		return &kit.CallError{Code: problem.Conflict,
 			Reason: "the draft has a recipient kelso can't read; change it in Gmail or with google.draft.update"}
 	}
@@ -853,33 +901,29 @@ var DraftSend = kit.Op[DraftSendIn, Sent]{
 		if err != nil {
 			return kit.Preview{}, err
 		}
-		dr, err := previewRawDraft(ctx, in.ID)
+		dr, err := readRawDraft(ctx, in.ID)
 		if err != nil {
 			return kit.Preview{}, err
 		}
 		// The recipients as the input names them (the policy decided on them, Run checks them against the draft),
 		// with the draft's subject and text as read.
-		d := draft{Subject: dr.Subject, Body: dr.Body, InReplyTo: dr.InReplyTo}
-		for _, a := range addrs {
-			switch {
-			case slices.Contains(want.To, a.canonical()):
-				d.To = append(d.To, a)
-			case slices.Contains(want.Cc, a.canonical()):
-				d.Cc = append(d.Cc, a)
-			default:
-				d.Bcc = append(d.Bcc, a)
-			}
+		d := dr.to(want, addrs)
+		if kit.ByTool(ctx) {
+			d = d.asTool()
 		}
-		thread := ""
-		if dr.InReplyTo != "" {
-			thread = dr.ThreadID
-		}
-		pv := previewOf(ctx, d, thread)
+		pv := previewOf(ctx, d, dr.answers())
 		if dr.Version != in.Version {
 			pv.RiskNotes = append(pv.RiskNotes, "As the draft reads now, the send is refused: it has changed since version "+in.Version+".")
 		}
 		if read, ok := readableLists(dr); ok && !sameRecipients(read, want) {
 			pv.RiskNotes = append(pv.RiskNotes, "As the draft reads now, the send is refused: its recipients are not the ones shown.")
+		}
+		if kit.ByTool(ctx) {
+			pv.RiskNotes = append(pv.RiskNotes, "Google's MCP server sends the text shown as a new mail, without any formatting. The draft stays in the mailbox.")
+			if why := cantSendByTool(dr); why != "" {
+				pv.RiskNotes = append(pv.RiskNotes, "As the draft reads now, the send is refused: "+why+".")
+			}
+			return pv, nil
 		}
 		if n := len(dr.Attachments); n > 0 {
 			if total := dr.Truncated["attachments"]; total != nil {
@@ -890,6 +934,9 @@ var DraftSend = kit.Op[DraftSendIn, Sent]{
 		if dr.Undisplayed {
 			pv.RiskNotes = append(pv.RiskNotes, undisplayedNote+" It is sent with the draft.")
 		}
+		if dr.Quoted {
+			pv.RiskNotes = append(pv.RiskNotes, "The text of the message answered is sent below the draft's own, and the preview may not show it.")
+		}
 		if _, cut := dr.Truncated["body"]; cut {
 			pv.RiskNotes = append(pv.RiskNotes, "The text is longer than the preview shows.")
 		}
@@ -899,9 +946,12 @@ var DraftSend = kit.Op[DraftSendIn, Sent]{
 		return pv, nil
 	},
 	Run: func(ctx kit.Ctx, in DraftSendIn) (Sent, error) {
-		want, _, err := sendRecipients(ctx, in)
+		want, addrs, err := sendRecipients(ctx, in)
 		if err != nil {
 			return Sent{}, err
+		}
+		if kit.ByTool(ctx) {
+			return sendDraftByTool(ctx, in, want, addrs)
 		}
 		var rd gmailRawDraft
 		if err := read(ctx, DraftRawGet.ID, draftRequest(ctx, in.ID, "raw"), &rd); err != nil {
@@ -926,6 +976,30 @@ var DraftSend = kit.Op[DraftSendIn, Sent]{
 		out.Labels = validLabels(m.LabelIDs, &out.Truncated)
 		return out, nil
 	},
+}
+
+// to is the draft as a mail to the recipients that a send names: addrs, sorted into the headers by want.
+func (d Draft) to(want recipientLists, addrs []address) draft {
+	out := draft{Subject: d.Subject, Body: d.Body, InReplyTo: d.InReplyTo}
+	for _, a := range addrs {
+		switch {
+		case slices.Contains(want.To, a.canonical()):
+			out.To = append(out.To, a)
+		case slices.Contains(want.Cc, a.canonical()):
+			out.Cc = append(out.Cc, a)
+		default:
+			out.Bcc = append(out.Bcc, a)
+		}
+	}
+	return out
+}
+
+// answers is the conversation that the draft is a reply in, "" when it is none: Gmail gives every draft a conversation.
+func (d Draft) answers() string {
+	if d.InReplyTo == "" {
+		return ""
+	}
+	return d.ThreadID
 }
 
 // maxDraftSendBytes bounds the request google.draft.send sends: the manifest's max_request_bytes (kit's default),

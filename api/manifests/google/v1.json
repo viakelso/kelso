@@ -764,6 +764,21 @@
         {
           "method": "POST",
           "path": "/users/me/messages/send"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "gmail/send_message",
+            "returns": {
+              "id": "string",
+              "threadId": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -1907,11 +1922,31 @@
       "kind": "write",
       "rate_cost": 5,
       "rate_group": "gmail",
+      "reads": [
+        "google.message.get",
+        "google.thread.get"
+      ],
       "risk": 2,
       "routes": [
         {
           "method": "POST",
           "path": "/users/me/drafts"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "gmail/create_draft",
+            "returns": {
+              "id": "string",
+              "messageId": "string",
+              "threadId": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -2017,6 +2052,22 @@
         {
           "method": "PUT",
           "path": "/users/me/drafts/{id}"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "gmail/update_draft",
+            "returns": {
+              "id": "string",
+              "messageId": "string",
+              "threadId": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -2100,6 +2151,21 @@
         {
           "method": "POST",
           "path": "/users/me/drafts/send"
+        },
+        {
+          "rate_cost": 1,
+          "rate_group": "gmail_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "gmail/send_message",
+            "returns": {
+              "id": "string",
+              "threadId": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -2570,7 +2636,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.29.0",
+  "version": "1.30.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

@@ -259,7 +259,7 @@ type MessageSendIn struct {
 	Bcc       []string `json:"bcc,omitempty" kelso:"summary,target" doc:"Blind copy recipients, as to; other recipients don't see them." jsonschema:"maxLength=400,pattern=^(((\\x22[^\\x00-\\x1f\\x7f\\x22\\x5c]+\\x22|[^\\x00-\\x1f\\x7f<>\\x22\\x5c]+) )?<[A-Za-z0-9!#$%&'*+/=?^_\\x60{|}~.-]+@[A-Za-z0-9.-]+>|[A-Za-z0-9!#$%&'*+/=?^_\\x60{|}~.-]+@[A-Za-z0-9.-]+)$"`
 	Subject   string   `json:"subject" kelso:"summary_trim=60,free_text" doc:"Subject, one line. For a reply, the original subject with Re: in front keeps the conversation together." jsonschema:"maxLength=500"`
 	Body      string   `json:"body" kelso:"free_text" doc:"Message text (plain text), up to the connection's max_body_chars characters (200000 unless the owner set it)."`
-	ThreadID  string   `json:"thread_id,omitempty" kelso:"summary" doc:"Reply: the thread_id of the message answered, from google.message.get." jsonschema:"maxLength=256,pattern=^[A-Za-z0-9_-]+$"`
+	ThreadID  string   `json:"thread_id,omitempty" kelso:"summary" doc:"Reply: the thread_id of the message answered, from google.message.get. Give in_reply_to too; only a call that goes by Google's MCP server does without, and has no reply headers then." jsonschema:"maxLength=256,pattern=^[A-Za-z0-9_-]+$"`
 	InReplyTo string   `json:"in_reply_to,omitempty" doc:"Reply: the message_id (Message-ID header) of the message answered, like <id@host>, from google.message.get." jsonschema:"maxLength=900,pattern=^<[^<>\\s]+@[^<>\\s]+>$"`
 	// References (1.12.0) makes a reply's References header the full chain (RFC 5322 3.6.4).
 	References []string `json:"references,omitempty" doc:"Reply, with in_reply_to: the references of the message answered, from google.message.get, root first. The reply's References header is these ids, then in_reply_to; without them it is in_reply_to alone. Each a Message-ID like <id@host>; at most the connection's max_items." jsonschema:"maxLength=900,pattern=^<[^<>\\s]+@[^<>\\s]+>$"`
@@ -267,9 +267,11 @@ type MessageSendIn struct {
 
 // Sent is what google.message.send returns.
 type Sent struct {
-	ID        string        `json:"id"`
-	ThreadID  string        `json:"thread_id"`
-	Labels    []string      `json:"labels"`
+	ID       string   `json:"id"`
+	ThreadID string   `json:"thread_id"`
+	Labels   []string `json:"labels" doc:"The sent message's labels. Google's MCP server doesn't say them: then truncated names them."`
+	// DraftKept: Google's MCP server sends a draft as it is then, not as it was approved, so kelso sends the approved text as a mail.
+	DraftKept bool          `json:"draft_kept,omitempty" doc:"google.draft.send: the draft's text was sent as a new mail and the draft is still in the mailbox. Don't send it again; it can be deleted in Gmail."`
 	Truncated kit.Truncated `json:"truncated,omitempty" doc:"Fields of this object cut short (by a connection setting such as max_items, a fixed bound, or the service's own limit): the field's name and how many the service has (items or characters), null when it doesn't say how many, or cuts at this length without saying so: the field may then be whole. Absent when nothing was cut."`
 }
 
@@ -331,7 +333,8 @@ func toDraft(ctx kit.Ctx, in MessageSendIn) (draft, error) {
 	if in.InReplyTo != "" && !validMessageID(in.InReplyTo) {
 		return draft{}, invalidInput("input.in_reply_to: not a Message-ID like <id@host>")
 	}
-	if (in.InReplyTo != "") != (in.ThreadID != "") {
+	byTool := kit.ByTool(ctx)
+	if in.ThreadID == "" && in.InReplyTo != "" || in.ThreadID != "" && in.InReplyTo == "" && !byTool {
 		return draft{}, invalidInput("input: a reply gives both thread_id and in_reply_to")
 	}
 	if in.InReplyTo == "" && len(in.References) > 0 {
@@ -356,6 +359,9 @@ func toDraft(ctx kit.Ctx, in MessageSendIn) (draft, error) {
 	}
 	if utf8.RuneCountInString(in.Body) > longest {
 		return draft{}, invalidInput("input.body: longer than " + strconv.Itoa(longest) + " characters (the connection's max_body_chars)")
+	}
+	if byTool {
+		d = d.asTool()
 	}
 	return d, nil
 }
@@ -383,6 +389,9 @@ var MessageSend = kit.Op[MessageSendIn, Sent]{
 		if err != nil {
 			return Sent{}, err
 		}
+		if kit.ByTool(ctx) {
+			return sendByTool(ctx, d, in.ThreadID)
+		}
 		raw, err := d.rfc5322()
 		if err != nil {
 			return Sent{}, invalidInput("input: the message can't be composed")
@@ -407,6 +416,7 @@ func previewOf(ctx kit.Ctx, d draft, threadID string) kit.Preview {
 	if len(d.Bcc) > 0 {
 		notes = append(notes, "Bcc recipients are hidden from the others.")
 	}
+	notes = append(notes, linkNotes(ctx, d.Body)...)
 	return kit.Preview{After: normalizeNewlines(d.Body), Text: text, RiskNotes: append(notes, lookalikes...)}
 }
 
@@ -438,7 +448,11 @@ func renderMail(ctx kit.Ctx, d draft, threadID string) (string, []string) {
 	line("Bcc", d.Bcc)
 	b.WriteString("Subject: " + d.Subject + "\n")
 	if threadID != "" {
-		b.WriteString("Reply in thread " + threadID + " to " + d.InReplyTo + "\n")
+		b.WriteString("Reply in thread " + threadID)
+		if d.InReplyTo != "" {
+			b.WriteString(" to " + d.InReplyTo)
+		}
+		b.WriteString("\n")
 	}
 	if len(d.References) > 1 {
 		b.WriteString("References: " + strings.Join(d.References, " ") + "\n")

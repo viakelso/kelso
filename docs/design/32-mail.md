@@ -316,7 +316,8 @@ Google's wherever the op exists in both.
 ### Drafts and draft send: what is approved is what is sent
 
 `google.draft.send` sends exactly the bytes its declared read checked and its preview showed
-([google 1.6.0 and 1.9.0](../../api/manifests/google/v1.yaml)). The IMAP version keeps the same guarantee and is
+([google 1.6.0 and 1.9.0](../../api/manifests/google/v1.yaml); by Google's MCP server it sends
+[the approved text instead](09-connectors.md#google-its-mcp-servers)). The IMAP version keeps the same guarantee and is
 simpler, because an IMAP message never changes under its ref:
 
 1. **Preview and decision.** `mail.draft.send {id: ref, to, cc, bcc}` reads `mail.draft.raw.get` as a declared read

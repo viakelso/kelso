@@ -856,7 +856,7 @@ func invokeRead(op kit.AnyOp, ctx kit.Ctx, input json.RawMessage) (out any, err 
 }
 
 // opReadCtx is the Ctx of a read op run by ReadOp: its requests are declared reads of that op, through the caller's
-// reader (same limits, audit and purpose). It sends no declared reads of its own and seals no cursors.
+// reader (same limits, audit and purpose). It sends no declared reads of its own, and gives one page of a list.
 type opReadCtx struct {
 	context.Context
 	conn kit.Connection
@@ -870,7 +870,13 @@ type opReadCtx struct {
 	failed *readFailure
 }
 
-var _ kit.Ctx = (*opReadCtx)(nil)
+var (
+	_ kit.Ctx     = (*opReadCtx)(nil)
+	_ kit.OnePage = (*opReadCtx)(nil)
+)
+
+// OnePage implements kit.OnePage.
+func (c *opReadCtx) OnePage() {}
 
 func (c *opReadCtx) Request(method, pathTemplate string, opts ...kit.RequestOption) *kit.Request {
 	return kit.NewRequest(method, pathTemplate, opts...)

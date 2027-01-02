@@ -751,6 +751,20 @@ func TestPaginationSealedCursors(t *testing.T) {
 	}
 }
 
+type onePageCtx struct{ *testCtx }
+
+func (onePageCtx) OnePage() {}
+
+// A list read for another operation is its first page: it says that there is more and gives no cursor, which nobody could use.
+func TestOnePageHasNoCursor(t *testing.T) {
+	for things, complete := range map[int]bool{5: false, 1: true} {
+		p := list(t, onePageCtx{newCtx(mThingList, pagedThings(things))}, `{"owner":"a"}`)
+		if p.Next != "" || p.Complete != complete || len(p.Items) == 0 {
+			t.Errorf("%d things: %+v", things, p)
+		}
+	}
+}
+
 // wayCtx goes by the op's tool or by the API.
 type wayCtx struct {
 	sealingCtx
