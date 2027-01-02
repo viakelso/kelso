@@ -891,12 +891,12 @@ first. A name and a text are free text of whoever may edit the file.
 #### Google: its MCP servers
 
 The three operations that read Drive (1.22.0), and `google.message.list`, `search` and `get`, `google.thread.get` and
-`google.label.list` (1.24.0), `google.calendar.list`, `google.calendar.event.list` and `get` (1.25.0), and `google.message.labels.update`, `trash` and `untrash`,
-`google.draft.list`, `get` and `raw.get` (1.29.0), `google.message.send` and `google.draft.create`, `update` and `send` (1.30.0) have a
-second way: the tools of Google's MCP servers for Drive, Gmail and Calendar
+`google.label.list` (1.24.0), `google.calendar.list`, `google.calendar.event.list` and `get` (1.25.0), `google.message.labels.update`, `trash` and `untrash`,
+`google.draft.list`, `get` and `raw.get` (1.29.0), `google.message.send` and `google.draft.create`, `update` and `send` (1.30.0), and `google.calendar.event.create`, `update`, `respond` and
+`delete` (1.31.0) have a second way: the tools of Google's MCP servers for Drive, Gmail and Calendar
 ([31](31-rules-and-reach.md#operations-through-a-tool)). Agents take it from 1 February 2027 on, and before that wherever the connection has the
 sign-in for it ([a provider's rule](#a-providers-rule), 1.28.0): Google's terms let an outside AI agent use these services by its MCP servers only.
-Everything else has the API alone, so agents lose it that day: mail with files attached, deleting a draft, changes of events, attachments of a
+Everything else has the API alone, so agents lose it that day: mail with files attached, deleting a draft, attachments of a
 mail, the mailbox history, both watches and raw requests.
 Google lets only an OAuth app that is marked for AI agents in there, so the servers have an app (slot `mcp_app`) and a sign-in (slot
 `mcp`) of their own, one for all. Without that sign-in a call there is refused (`credential_missing`) and says how to add it; the
@@ -971,6 +971,10 @@ Calendars:
 - **A list always covers a stated time.** Google's tool covers seven days when it is told no end, and doesn't say so; so kelso
   always names both ends and states them in `range`. Without a `time_max` the list ends a year from now, or from a later `time_min`, and isn't `complete`
   (`service_cap`), since an endless series has no last occurrence. A start too late for a representable default end is refused before a call; name `time_max` for a bounded range.
+- **Changes of events make the same checks as by the API, on the event read just before,** and every call says who gets mail, since the
+  tools mail people unasked. They take no version of the event, so a change that somebody else makes in the same moment isn't
+  noticed; the previews say so. Somebody who is added in that moment gets the mail of the change too.
+- **An event with more people than `max_attendees` isn't changed, answered or deleted.**
 
 **Limits:** each server allows 5,000 calls a day, and a search of mail takes ten of them ([a daily limit](#a-daily-limit)). Google
 doesn't state its limit for each minute; kelso sends at most 30 a minute to each (rate groups `drive_tools`, `gmail_tools`

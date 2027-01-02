@@ -448,10 +448,10 @@ This will be the first public release. **There is no upgrade path from an instal
   kelso changes it. What nobody stated to be without an agent counts as one, the CLI and `kelso mcp` included.
   - An agent's call goes there as soon as the connection holds the sign-in for these servers, also before that day, and never
     steps back to Google's API. Logins and apps stated to be without an agent stay with the API; kelso can't check the statement.
-  - Agents read mail, drafts, labels, calendars and files there, send mail, write drafts, change labels, and move mail to the trash and
-    back. Until more of Google's tools are connected, they lose the rest: sending files, deleting drafts, changes of events, attachments of
-    a mail, the mailbox history, watches and raw requests. What Google's tools leave out is said in the answer: `details_missing` of a
-    draft, and the labels of a sent mail and after a move to the trash.
+  - Agents read mail, drafts, labels, calendars and files there, send mail, write drafts, change labels and events, and move mail to the
+    trash and back. They lose the rest: sending files, deleting drafts, attachments of a mail, the mailbox
+    history, watches and raw requests. What Google's tools leave out is said in the answer: `details_missing` of a draft, and the labels of
+    a sent mail and after a move to the trash.
   - A draft that an agent sends there goes out as a new mail with the approved text, and the draft stays (`draft_kept`). New in the API:
     `formatted` and `quoted` of a draft; its `version` can be absent after a save. Google turns web addresses in an agent's mail into ones
     that lead through google.com; the approval says so.

@@ -1512,6 +1512,43 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "POST",
           "path": "/calendars/{calendar}/events"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "calendar/create_event",
+            "returns": {
+              "attendees[*].displayName": "string",
+              "attendees[*].email": "string",
+              "attendees[*].optionalAttendee": "boolean",
+              "attendees[*].responseStatus": "string",
+              "attendees[*].self": "boolean",
+              "conferenceData.videoEntryPoint.uri": "string",
+              "created": "string",
+              "description": "string",
+              "end.date": "string",
+              "end.dateTime": "string",
+              "end.timeZone": "string",
+              "htmlLink": "string",
+              "id": "string",
+              "location": "string",
+              "organizer.displayName": "string",
+              "organizer.email": "string",
+              "organizer.self": "boolean",
+              "recurrence[*]": "string",
+              "recurringEventId": "string",
+              "start.date": "string",
+              "start.dateTime": "string",
+              "start.timeZone": "string",
+              "status": "string",
+              "summary": "string",
+              "updated": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -1560,6 +1597,43 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "PATCH",
           "path": "/calendars/{calendar}/events/{event}"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "calendar/update_event",
+            "returns": {
+              "attendees[*].displayName": "string",
+              "attendees[*].email": "string",
+              "attendees[*].optionalAttendee": "boolean",
+              "attendees[*].responseStatus": "string",
+              "attendees[*].self": "boolean",
+              "conferenceData.videoEntryPoint.uri": "string",
+              "created": "string",
+              "description": "string",
+              "end.date": "string",
+              "end.dateTime": "string",
+              "end.timeZone": "string",
+              "htmlLink": "string",
+              "id": "string",
+              "location": "string",
+              "organizer.displayName": "string",
+              "organizer.email": "string",
+              "organizer.self": "boolean",
+              "recurrence[*]": "string",
+              "recurringEventId": "string",
+              "start.date": "string",
+              "start.dateTime": "string",
+              "start.timeZone": "string",
+              "status": "string",
+              "summary": "string",
+              "updated": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -1601,6 +1675,43 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "PATCH",
           "path": "/calendars/{calendar}/events/{event}"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "destructiveHint": false,
+              "readOnlyHint": false
+            },
+            "name": "calendar/respond_to_event",
+            "returns": {
+              "attendees[*].displayName": "string",
+              "attendees[*].email": "string",
+              "attendees[*].optionalAttendee": "boolean",
+              "attendees[*].responseStatus": "string",
+              "attendees[*].self": "boolean",
+              "conferenceData.videoEntryPoint.uri": "string",
+              "created": "string",
+              "description": "string",
+              "end.date": "string",
+              "end.dateTime": "string",
+              "end.timeZone": "string",
+              "htmlLink": "string",
+              "id": "string",
+              "location": "string",
+              "organizer.displayName": "string",
+              "organizer.email": "string",
+              "organizer.self": "boolean",
+              "recurrence[*]": "string",
+              "recurringEventId": "string",
+              "start.date": "string",
+              "start.dateTime": "string",
+              "start.timeZone": "string",
+              "status": "string",
+              "summary": "string",
+              "updated": "string"
+            }
+          }
         }
       ],
       "scopes": [
@@ -2199,6 +2310,15 @@
           "base": "https://www.googleapis.com/calendar/v3/",
           "method": "DELETE",
           "path": "/calendars/{calendar}/events/{event}"
+        },
+        {
+          "rate_group": "calendar_tools",
+          "tool": {
+            "hints": {
+              "readOnlyHint": false
+            },
+            "name": "calendar/delete_event"
+          }
         }
       ],
       "scopes": [
@@ -2636,7 +2756,7 @@
     "rate_group": "gmail"
   },
   "title": "Google (Gmail, Calendar and Drive)",
-  "version": "1.30.0",
+  "version": "1.31.0",
   "watches": {
     "google.calendar.event.changed": {
       "cadence": {

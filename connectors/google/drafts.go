@@ -725,7 +725,7 @@ func deleted(err error) (Deleted, error) {
 	switch {
 	case err == nil:
 		return Deleted{Deleted: true}, nil
-	case errors.As(err, &se) && (se.Status == 404 || se.Status == 410):
+	case errors.As(err, &se) && (se.Class == kit.ErrNotFound):
 		return Deleted{AlreadyGone: true}, nil
 	}
 	return Deleted{}, err

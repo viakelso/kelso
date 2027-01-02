@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// The Calendar fake's MCP side: the reading tools of Google's Calendar MCP server over the same calendars, by the definitions
+// The Calendar fake's MCP side: the tools of Google's Calendar MCP server over the same calendars, by the definitions
 // the real one lists (without their descriptions). An event has no etag there, and a calendar no access role. A list has
 // the occurrences of a series, no cancelled event, and seven days where the call names no end.
 
@@ -39,7 +39,7 @@ func (c *Calendar) CallTool(_, tool string, args json.RawMessage) json.RawMessag
 	case "get_event":
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if e := c.find(calID(in.CalendarID), in.EventID); e != nil {
+		if e := c.find(calID(in.CalendarID), in.EventID); e != nil && e.Status != "cancelled" {
 			return toolResult(e.toolWire())
 		}
 		return toolError("The requested event could not be found or has been deleted.")
@@ -74,6 +74,8 @@ func (c *Calendar) CallTool(_, tool string, args json.RawMessage) json.RawMessag
 			out["nextPageToken"] = strconv.Itoa(end)
 		}
 		return toolResult(out)
+	case "create_event", "update_event", "delete_event", "respond_to_event":
+		return c.toolWrite(tool, args)
 	}
 	return toolError("Unknown tool " + tool)
 }
