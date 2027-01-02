@@ -66,6 +66,7 @@ for (const reach of ["personal", "connection", "all"] as const) {
     await expect(req).toContainText('kelso "trusted"');
     await expect(req).toContainText("<b>my laptop</b>");
     await expect(req.locator("b")).toHaveCount(0);
+    await expect(req.getByTestId("outlasts-hint")).toContainText("This agent is yours and ends when you leave the workspace.");
     await expect(req.getByRole("radio", { name: "All of my own accounts, later ones too", exact: true })).toBeChecked();
     if (reach === "connection") await req.getByRole("radio", { name: /Only this account:/ }).check();
     if (reach === "all") await req.getByRole("radio", { name: /Include workspace accounts/ }).check();

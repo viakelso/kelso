@@ -5986,6 +5986,20 @@ type ApprovalWait struct {
 	Result   *CallResult     `json:"result,omitempty"`
 }
 
+// AskedAbout defines model for AskedAbout.
+type AskedAbout struct {
+	Agent string `json:"agent"`
+
+	// ChangedAt When an owner or admin named the caller, or somebody in their place. Absent when that is more than 7 days ago.
+	ChangedAt *Time `json:"changed_at,omitempty"`
+
+	// Instead Who is asked now, when the caller no longer is. Display-escaped.
+	Instead *string `json:"instead,omitempty"`
+
+	// Name Display-escaped.
+	Name string `json:"name"`
+}
+
 // AuditEntry defines model for AuditEntry.
 type AuditEntry struct {
 	// Commit SHA-256, base64url without padding (43 characters).
@@ -9406,6 +9420,9 @@ type Me struct {
 	// Account The person's account (29 Account). It carries no verified address yet.
 	Account *Account `json:"account,omitempty"`
 
+	// AskedAbout The agents of the workspace that name the caller as the person to ask about them, and for 7 days after a change those that name somebody else instead. It gives the caller no right. Only for the person themselves, as ending_soon. Absent when there is none.
+	AskedAbout *[]AskedAbout `json:"asked_about,omitempty"`
+
 	// AuthorizationExpiresAt When the access that the token belongs to ends if nothing more happens. Use moves it; a renewal and this request don't. Absent when it never ends, and for a web session.
 	AuthorizationExpiresAt *Time     `json:"authorization_expires_at,omitempty"`
 	Chain                  *[]string `json:"chain,omitempty"`
@@ -9473,6 +9490,9 @@ type MemberLeaving struct {
 
 	// Apps The apps that the member let in and that still have access.
 	Apps []LeavingApp `json:"apps"`
+
+	// AskedAbout The agents of the workspace that name the member as the person to ask about them. They go on, and keep naming the member until somebody else is named. Absent when there is none.
+	AskedAbout *[]LeavingAgent `json:"asked_about,omitempty"`
 
 	// Drafts The drafts kelso keeps at services with their personal connections; a removal deletes them.
 	Drafts int `json:"drafts"`
@@ -11509,6 +11529,12 @@ type WorkspaceAgent struct {
 
 	// Responsible The user to ask about it, at first who made or accepted it. It gives them no right, and they may have left.
 	Responsible *string `json:"responsible,omitempty"`
+
+	// ResponsibleInactive True when they left the workspace or are disabled. The agent goes on, and owners and admins can name another person. Absent when false.
+	ResponsibleInactive *bool `json:"responsible_inactive,omitempty"`
+
+	// ResponsibleName Their name. Display-escaped.
+	ResponsibleName *string `json:"responsible_name,omitempty"`
 
 	// Scopes The scopes of its living logins
 	Scopes []string `json:"scopes"`

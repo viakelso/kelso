@@ -208,7 +208,7 @@ const insertWorkspaceAgent = `-- name: InsertWorkspaceAgent :one
 
 INSERT INTO agents (workspace_id, id, parent_id, name, jkt, responsible, every_shared)
 VALUES ($1, $2, $1, $3, $4, $5::text, $6)
-RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared
+RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was
 `
 
 type InsertWorkspaceAgentParams struct {
@@ -245,6 +245,8 @@ func (q *Queries) InsertWorkspaceAgent(ctx context.Context, arg InsertWorkspaceA
 		&i.AppID,
 		&i.Responsible,
 		&i.EveryShared,
+		&i.ResponsibleSince,
+		&i.ResponsibleWas,
 	)
 	return i, err
 }
@@ -290,7 +292,7 @@ func (q *Queries) LastAgentAccess(ctx context.Context, workspaceID string, agent
 }
 
 const listWorkspaceAgents = `-- name: ListWorkspaceAgents :many
-SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared FROM agents
+SELECT workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was FROM agents
 WHERE workspace_id = $1 AND parent_id = $1 AND owner_user_id IS NULL AND status = 'active'
 ORDER BY name, id
 `
@@ -319,6 +321,8 @@ func (q *Queries) ListWorkspaceAgents(ctx context.Context, workspaceID string) (
 			&i.AppID,
 			&i.Responsible,
 			&i.EveryShared,
+			&i.ResponsibleSince,
+			&i.ResponsibleWas,
 		); err != nil {
 			return nil, err
 		}

@@ -28,6 +28,9 @@ type Querier interface {
 	// The agent gets an access of its own: from now on it belongs to its person, and not to the device that registered it.
 	AgentToOwner(ctx context.Context, workspaceID string, iD string, parentID string) (int64, error)
 	AgentToWorkspace(ctx context.Context, arg AgentToWorkspaceParams) (Agent, error)
+	// The agents of the workspace about which somebody is asked, and for 7 days after a change those about which they no longer are, with
+	// who is asked instead. changed_at is the epoch for what didn't change in that time.
+	AgentsAskedAbout(ctx context.Context, userID string, workspaceID string) ([]AgentsAskedAboutRow, error)
 	// Adds the time in which kelso was off, if it was longer than a day, to the lag of the last use of each access: nobody could use it
 	// then. One that was over when the pause began stays over, since its end moves by the pause and no further. The next use sets the lag
 	// anew. The sum ends at five years, so that the end can't overflow. Only RecordAlive may follow: until then kelso_pause adds it too.
@@ -1334,6 +1337,8 @@ type Querier interface {
 	MemberAddConnectionMember(ctx context.Context, workspaceID string, iD string, connectionID string, principalID *string) error
 	// Whether the user is the workspace's only active member.
 	MemberAlone(ctx context.Context, workspaceID string, userID string) (bool, error)
+	// The agents of the workspace that name the user as the person to ask about them, by name. They go on without them.
+	MemberAskedAbout(ctx context.Context, workspaceID string, userID string) ([]MemberAskedAboutRow, error)
 	MemberClearConnectionMembers(ctx context.Context, workspaceID string, connectionID string) (int64, error)
 	// A connection's scope, owner and status, locked against a concurrent change of its members.
 	MemberConnection(ctx context.Context, workspaceID string, iD string) ([]MemberConnectionRow, error)
@@ -1714,8 +1719,9 @@ type Querier interface {
 	SetAgentKey(ctx context.Context, jkt string, workspaceID string, iD string) error
 	// The choice is stored only with the decision that this transaction approved.
 	SetAgentPairingChoice(ctx context.Context, agentPairing json.RawMessage, workspaceID string, iD string) (int64, error)
-	// Only an active member can be asked about it.
-	SetAgentResponsible(ctx context.Context, responsible string, workspaceID string, iD string) (Agent, error)
+	// Only an active member can be asked about it. Everybody replaced in the last 7 days stays noted, since two changes can come before
+	// somebody looks. Whoever makes a change knows of it and isn't.
+	SetAgentResponsible(ctx context.Context, responsible string, by string, workspaceID string, iD string) (Agent, error)
 	// States of an active device that no AI agent is behind it, or takes that back. Stated again, it keeps its time.
 	SetDeviceWithoutAgent(ctx context.Context, stated bool, workspaceID string, iD string, userID string) (int64, error)
 	SetEveryShared(ctx context.Context, everyShared bool, workspaceID string, iD string) error

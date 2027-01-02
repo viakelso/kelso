@@ -135,6 +135,23 @@ func TestHandOverRoutes(t *testing.T) {
 	}
 }
 
+// The list says whom to ask about an agent by name, made safe to show, and that they are no longer here.
+func TestWhomToAskInTheList(t *testing.T) {
+	a := &workspaceAgents{list: []core.WorkspaceAgent{{Responsible: "usr_x", ResponsibleName: "Ada\x1b[31m", ResponsibleInactive: true}, {Responsible: "usr_y", ResponsibleName: "Bo"}}}
+	w, _ := appsWorld(t, func(c *httpapi.Config) { c.WorkspaceAgents = a })
+	var got struct {
+		Items []struct {
+			Name     string `json:"responsible_name"`
+			Inactive bool   `json:"responsible_inactive"`
+		} `json:"items"`
+	}
+	r := w.send(w.principal(core.ScopeAdminUsers, core.ScopeAdminConnections), http.MethodGet, "/v1/admin/agents", nil)
+	if json.Unmarshal(r.body, &got) != nil || len(got.Items) != 2 || !strings.HasPrefix(got.Items[0].Name, "Ada") || strings.Contains(got.Items[0].Name, "\x1b") ||
+		!got.Items[0].Inactive || got.Items[1].Name != "Bo" || got.Items[1].Inactive {
+		t.Fatalf("%d %s", r.code, r.body)
+	}
+}
+
 // Each change of an agent of the workspace needs the right, and what gives it more a fresh confirmation too; without them it does
 // nothing. What is shown once stays in no cache.
 func TestWorkspaceAgentRoutes(t *testing.T) {

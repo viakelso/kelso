@@ -264,6 +264,70 @@ func TestTheCLISaysOnceWhatEnded(t *testing.T) {
 	}
 }
 
+// Whoever is asked about an agent of the workspace from now on, or no longer, hears it once. What didn't change lately says nothing.
+func TestTheCLISaysOnceWhoIsAskedAboutAnAgent(t *testing.T) {
+	h := newHarness(t)
+	at := time.Now().Add(-72 * time.Hour) // not today: the test moves today's dates in the notice file
+	h.g.AskedAbout = &[]gen.AskedAbout{{Agent: "agt_new", Name: "nightly", ChangedAt: &at}, {Agent: "agt_was", Name: "digest", ChangedAt: &at, Instead: new("Ada")},
+		{Agent: "agt_old", Name: "reports"}}
+	h.login()
+	h.tty = true
+	r := h.run("whoami")
+	if r.code != 0 || !strings.Contains(r.err, "you are the person to ask about the agent nightly of the workspace now") ||
+		!strings.Contains(r.err, "people ask Ada about the agent digest of the workspace now, no longer you") || strings.Contains(r.err, "reports") || strings.Contains(r.out, "Notice") {
+		t.Fatalf("first: %d %s\n%s", r.code, r.err, r.out)
+	}
+	f := filepath.Join(h.dir, config.NoticeFile)
+	b, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := func(ago time.Duration) string { return time.Now().UTC().Add(-ago).Format("2006-01-02") }
+	if err := os.WriteFile(f, []byte(strings.ReplaceAll(string(b), day(0), day(48*time.Hour))), 0o600); err != nil { //nolint:gosec // G703: a file in the test's own directory
+		t.Fatal(err)
+	}
+	if r := h.run("whoami"); r.code != 0 || strings.Contains(r.err, "Notice") {
+		t.Fatalf("two days later: %d %s", r.code, r.err)
+	}
+	again := at.Add(30 * time.Minute) // replaced and named again between two looks
+	(*h.g.AskedAbout)[0].ChangedAt = &again
+	if b, err = os.ReadFile(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte(strings.ReplaceAll(string(b), day(0), day(48*time.Hour))), 0o600); err != nil { //nolint:gosec // G703: a file in the test's own directory
+		t.Fatal(err)
+	}
+	if r := h.run("whoami"); !strings.Contains(r.err, "the agent nightly") || strings.Contains(r.err, "digest") {
+		t.Fatalf("named again: %s", r.err)
+	}
+}
+
+// An agent of the workspace isn't anybody's to make again on Connect: its owners and admins give it a new key.
+func TestTheWayOnForAnAgentOfTheWorkspace(t *testing.T) {
+	h := newHarness(t)
+	h.g.Ended = &[]gen.EndedAccess{{Holder: "agt_nightly", Name: "nightly", EndedAt: time.Now().Add(-time.Hour), Reason: gen.EndedAccessReasonAuthorizationInactive, OfWorkspace: new(true)}}
+	h.login()
+	h.tty = true
+	if r := h.run("whoami"); r.code != 0 || !strings.Contains(r.err, "kelso team agent key agt_nightly") || strings.Contains(r.err, "/connect") {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+}
+
+// A new key before an end that use doesn't move stops an agent of the workspace and keeps the end, so it isn't the advice there.
+func TestAnAgentOfTheWorkspaceNearItsEnd(t *testing.T) {
+	h := newHarness(t)
+	at := time.Now().Add(24 * time.Hour)
+	h.g.EndingShared = []gen.EndingAccess{{Holder: "agt_chosen", Name: "chosen", OfWorkspace: new(true), Access: gen.AccessEnd{EndsAt: &at, Soon: true, Chosen: new(true)}},
+		{Holder: "agt_longest", Name: "longest", OfWorkspace: new(true), Access: gen.AccessEnd{EndsAt: &at, Soon: true}}}
+	h.login()
+	h.tty = true
+	r := h.run("whoami")
+	if r.code != 0 || !strings.Contains(r.err, "kelso devices keep agt_chosen --without-end") || strings.Contains(r.err, "agent key agt_chosen") ||
+		!strings.Contains(r.err, "once it has ended, not before, ") || !strings.Contains(r.err, "kelso team agent key agt_longest") {
+		t.Fatalf("%d %s", r.code, r.err)
+	}
+}
+
 // Agents set up on one day end on one day. The person hears the nearest three and how many more, once a day like the others, so
 // the result of their command stays in sight.
 func TestManyAccessesThatEndSoonAreOneShortNotice(t *testing.T) {
@@ -502,11 +566,21 @@ func TestAnAgentHearsThatItsAccessEnds(t *testing.T) {
 	if r := list(); !strings.Contains(r.err, "this access to kelso ends at") || !strings.Contains(r.err, h.g.URL()+"/connect") {
 		t.Fatalf("near its end: %s", r.err)
 	}
+	h.g.AgentChain = &[]string{"agt_aaaaaaaaaaaaaaaaaaaaaaaaaa"} // an agent of the workspace: nobody makes it again on Connect
+	state(2*time.Hour, 48*time.Hour)
+	if r := list(); !strings.Contains(r.err, "once it has ended, not before, ") || !strings.Contains(r.err, "kelso team agent key agt_aaaaaaaaaaaaaaaaaaaaaaaaaa") || strings.Contains(r.err, "/connect") {
+		t.Fatalf("an agent of the workspace near a maximum: %s", r.err)
+	}
+	h.g.AgentAccess.Chosen = new(true) // a new key would stop it and keep this end
+	state(2*time.Hour, 48*time.Hour)
+	if r := list(); !strings.Contains(r.err, "kelso devices keep agt_aaaaaaaaaaaaaaaaaaaaaaaaaa --without-end") || strings.Contains(r.err, "agent key") {
+		t.Fatalf("an agent of the workspace near its chosen end: %s", r.err)
+	}
 	state(2*time.Hour, 23*time.Hour)
-	if r := list(); strings.Contains(r.err, "Notice") || h.g.Looks != 2 {
+	if r := list(); strings.Contains(r.err, "Notice") || h.g.Looks != 4 {
 		t.Fatalf("again on the same day: %s after %d looks", r.err, h.g.Looks)
 	}
-	h.g.AgentAccess = nil
+	h.g.AgentAccess, h.g.AgentChain = nil, nil
 	state(2*time.Hour, 48*time.Hour)
 	h.g.SignedIn = []gen.SignedInDevice{{Id: "agt_cccccccccccccccccccccccccc", Name: "quarterly", Access: &gen.AccessEnd{EndsAt: &at, Soon: true}}}
 	if r := list(); strings.Contains(r.err, "Notice") {

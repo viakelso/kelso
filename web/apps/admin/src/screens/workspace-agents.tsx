@@ -304,17 +304,19 @@ function Entry({ a, people, shared, onDone }: { a: Agent; people: People | undef
 function Responsible({ a, people, onDone }: { a: Agent; people: People | undefined; onDone: () => void }) {
   const { api } = useSession();
   const [next, setNext] = useState<string | null>(null);
+  /** Two people can have one name; then only the id tells them apart. */
+  const shared = (name: string | undefined) => name !== undefined && [...(people ?? []).values()].filter((u) => u.name === name).length > 1;
   const save = useAction(async () => {
     await api.setWorkspaceAgentResponsible(a.id, next!);
     setNext(null);
     onDone();
   });
-  const now = a.responsible ? people?.get(a.responsible) : undefined;
   if (next === null)
     return (
       <>
-        <PlainText text={a.responsible ? (now?.name ?? a.responsible) : "nobody is named"} max={64} />
-        {now && !now.active ? " (not active here any more)" : ""}
+        {a.responsible_name ? <PlainText escaped={a.responsible_name} max={64} /> : (a.responsible ?? "nobody is named")}
+        {a.responsible && shared(people?.get(a.responsible)?.name) ? <span className="font-mono text-xs"> {a.responsible}</span> : null}
+        {a.responsible_inactive ? <span data-testid="responsible-inactive"> (not active here any more: name somebody else)</span> : null}
         <Button size="sm" variant="outline" className="ms-2" aria-label={`Change whom to ask about ${a.name}`} onClick={() => setNext("")}>
           Change
         </Button>
@@ -336,7 +338,7 @@ function Responsible({ a, people, onDone }: { a: Agent; people: People | undefin
           {[...(people ?? [])].map(([id, u]) =>
             u.active && id !== a.responsible ? (
               <option key={id} value={id}>
-                {u.name}
+                {shared(u.name) ? `${u.name} (${id})` : u.name}
               </option>
             ) : null,
           )}
@@ -348,7 +350,7 @@ function Responsible({ a, people, onDone }: { a: Agent; people: People | undefin
           Cancel
         </Button>
       </span>
-      <span className="text-xs text-muted-foreground">It only says whom to ask. They get no right by it.</span>
+      <span className="text-xs text-muted-foreground">It only says whom to ask, and gives no right. They and the person before read it on Home.</span>
       <ErrorAlert error={save.error} />
     </form>
   );
@@ -387,7 +389,13 @@ export function ChoiceFields({ id, shared, c, set }: { id: string; shared: Schem
           ))}
         </ul>
       ) : (
-        <p className="ms-6 text-sm text-muted-foreground">There is no shared connection yet.</p>
+        <p className="ms-6 text-sm text-muted-foreground">
+          There is no shared connection yet, and the agent uses no others.{" "}
+          <Link to="/connections/new" className="underline underline-offset-2">
+            Make a connection
+          </Link>{" "}
+          that is shared first.
+        </p>
       )}
       <label className="flex items-center gap-2 text-sm">
         <input type="radio" name={`conns-${id}`} checked={c.every} onChange={() => set({ ...c, every: true })} /> Every shared connection, also those made later

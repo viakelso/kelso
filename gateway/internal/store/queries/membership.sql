@@ -135,6 +135,12 @@ WHERE a.workspace_id = @workspace_id AND a.owner_user_id = @user_id::text AND a.
 GROUP BY a.workspace_id, a.id
 ORDER BY last_used DESC, a.name, a.id;
 
+-- name: MemberAskedAbout :many
+-- The agents of the workspace that name the user as the person to ask about them, by name. They go on without them.
+SELECT id, name FROM agents
+WHERE workspace_id = @workspace_id AND owner_user_id IS NULL AND responsible = @user_id::text AND status = 'active'
+ORDER BY name, id;
+
 -- name: MemberLivingApps :many
 -- The apps that hold a living access of the user, by name.
 SELECT p.id, p.name FROM apps p

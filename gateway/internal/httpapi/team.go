@@ -160,6 +160,13 @@ func (s *Server) GetUserLeaving(ctx context.Context, req gen.GetUserLeavingReque
 			out.Agents[i].Offered = &a.Offered
 		}
 	}
+	if len(l.AskedAbout) > 0 {
+		asked := make([]gen.LeavingAgent, len(l.AskedAbout))
+		for i, a := range l.AskedAbout {
+			asked[i] = gen.LeavingAgent{Id: a.ID, Name: a.Name}
+		}
+		out.AskedAbout = &asked
+	}
 	for i, a := range l.Apps {
 		out.Apps[i] = gen.LeavingApp{Id: a.ID, Name: a.Name}
 	}
