@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -308,7 +309,9 @@ func TestChangedConnectorCodeCannotSkipTheHeldRequestAndReportSuccess(t *testing
 	}
 }
 
-func TestALostDeclaredReadResponseKeepsItsOwnAuditGrant(t *testing.T) {
+// declaredReadRuntime is a write whose declared read is a tool call of its own.
+func declaredReadRuntime(t *testing.T) (*capEnv, *serviceGrantCounter) {
+	t.Helper()
 	counter, sink := &serviceGrantCounter{}, &auditSink{}
 	c := kit.Connector{ID: "demo", Major: 1, Ops: []kit.AnyOp{
 		kit.Op[toolIn, toolOut]{ID: "demo.page.get", Version: 1, Title: "Get", Summary: "Get {title}", Run: func(ctx kit.Ctx, in toolIn) (out toolOut, err error) {
@@ -325,6 +328,11 @@ func TestALostDeclaredReadResponseKeepsItsOwnAuditGrant(t *testing.T) {
 		{ID: "demo.page.create", Version: 1, Kind: manifest.KindWrite, Risk: 2, Effects: []string{}, Wire: manifest.WireSingle, Reads: []string{"demo.page.get"}, Idempotency: manifest.IdempotencyAtMostOnce, Routes: []manifest.Route{{Tool: &manifest.ToolRoute{Name: "docs/create"}}}},
 	}
 	e := newCapEnv(t, c, m, nil, func(cfg *opruntime.Config) { cfg.Approvals, cfg.Audit = counter, sink.append })
+	return e, counter
+}
+
+func TestALostDeclaredReadResponseKeepsItsOwnAuditGrant(t *testing.T) {
+	e, counter := declaredReadRuntime(t)
 	pending := mcpwire.Pending{V: 1, Continuation: "12345678901234567890123456789012", QuestionDigest: "1234567890123456789012345678901234567890123456789012345678901234", Deadline: time.Now().Add(time.Hour).UnixMilli(), Questions: []mcpwire.Question{{Message: "Allow?", Choices: []mcpwire.Choice{{Label: "Once", Lifetime: "once"}}}}}
 	question, _ := pending.Encode()
 	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
@@ -385,5 +393,119 @@ func TestALostDeclaredReadResponseKeepsItsOwnAuditGrant(t *testing.T) {
 	entries, err = opruntime.JournalReadAudits(persisted)
 	if err != nil || len(entries) != 2 || entries[0].ID == entries[1].ID {
 		t.Fatal("read and lookup audits were merged", err)
+	}
+}
+
+func TestALiveQuestionNamesTheExecutingBrokerRun(t *testing.T) {
+	e, _, pending := questionRuntime(t, false)
+	pending.Live = true
+	raw, err := pending.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		body := []byte(`{"result":{"structuredContent":{"id":"created"}}}`)
+		if len(e.router.Requests) == 2 {
+			body = raw
+		}
+		return core.ExecResult{Run: 7, Result: &brokerv1.ExecResult{ExecId: req.Exec.ExecId, Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: body}}}, nil
+	}
+	flow := &core.ServiceCall{Journal: core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)}
+	if _, err := e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow); !errors.Is(err, core.ErrJournalWaiting) {
+		t.Fatal(err)
+	}
+	if question := flow.Question(); question == nil || question.Run != 7 {
+		t.Fatal("live question lost the executing run")
+	}
+}
+
+func TestALiveQuestionWithoutABrokerRunCannotBecomeAnApproval(t *testing.T) {
+	e, _, pending := questionRuntime(t, false)
+	pending.Live = true
+	raw, err := pending.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.ExecId, Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: raw}}}, nil
+	}
+	flow := &core.ServiceCall{Journal: core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)}
+	_, err = e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+	if kelso.CodeOf(err) != problem.UnknownOutcome || flow.Question() != nil || e.sent() != 1 {
+		t.Fatal("a live question with no executing run was published", err)
+	}
+}
+
+func TestTheBrokerLearnsWhetherAPersonCouldAnswerThisRequest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		flow *core.ServiceCall
+		want bool
+	}{
+		"call that can't be held":     {nil, false},
+		"call whose trace overflowed": {&core.ServiceCall{Journal: core.NewCallJournal(time.Now(), 0)}, false},
+		"call that can be held":       {&core.ServiceCall{Journal: core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, _ := questionRuntime(t, false)
+			e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+				return core.ExecResult{Result: &brokerv1.ExecResult{ExecId: req.Exec.ExecId, Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: []byte(`{"result":{"structuredContent":{"id":"created"}}}`)}}}, nil
+			}
+			ctx := t.Context()
+			if tc.flow != nil {
+				ctx = core.WithServiceCall(ctx, tc.flow)
+			}
+			if _, err := e.runIn(ctx, t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow); err != nil {
+				t.Fatal(err)
+			}
+			if len(e.router.Requests) != 2 {
+				t.Fatal("want both steps of the operation", len(e.router.Requests))
+			}
+			for i, req := range e.router.Requests {
+				if req.Exec.GetMcp().GetCanAsk() != tc.want {
+					t.Error("request", i, "told the broker otherwise")
+				}
+			}
+		})
+	}
+}
+
+func TestALiveQuestionOfADeclaredReadStaysUnknownWhenItsAnswerIsRefused(t *testing.T) {
+	e, _ := declaredReadRuntime(t)
+	pending := mcpwire.Pending{V: 1, Continuation: "12345678901234567890123456789012", QuestionDigest: "1234567890123456789012345678901234567890123456789012345678901234", Deadline: time.Now().Add(time.Hour).UnixMilli(), Live: true, Questions: []mcpwire.Question{{Message: "Allow?", Choices: []mcpwire.Choice{{Label: "Once", Lifetime: "once"}}}}}
+	question, _ := pending.Encode()
+	e.router.Func = func(req core.ExecRequest) (core.ExecResult, error) {
+		if !req.Exec.GetMcp().GetCanAsk() {
+			t.Error("the broker was not told that a person can answer a declared read")
+		}
+		return core.ExecResult{Run: 7, Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK, CredentialSlot: "default", Mcp: &brokerv1.McpResult{Result: question}}}, nil
+	}
+	flow := &core.ServiceCall{Journal: core.NewCallJournal(time.Now(), core.ServiceCallJournalMaxBytes)}
+	if _, err := e.runIn(core.WithServiceCall(t.Context(), flow), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow); !errors.Is(err, core.ErrJournalWaiting) || flow.Question() == nil || flow.Question().Run != 7 {
+		t.Fatal("the read's question was not held with its broker run", err)
+	}
+	raw, err := flow.Journal.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := 0
+	reply, _ := (mcpwire.Reply{V: 1, Mode: "answer", Continuation: pending.Continuation, QuestionDigest: pending.QuestionDigest, Answers: []mcpwire.Answer{{Action: "accept", Choice: &index}}}).Encode()
+	e.router.Func = func(core.ExecRequest) (core.ExecResult, error) {
+		return core.ExecResult{Run: 7, Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: grant.RefusalCredentialMissing}}, nil
+	}
+	var persisted []byte
+	// The first run's answer is refused. A recovering run can't tell whether the answer left before it.
+	for _, recovery := range []bool{false, true} {
+		held, err := core.RestoreCallJournal(raw, core.ServiceCallJournalMaxBytes, func(_ context.Context, b []byte) error { persisted = bytes.Clone(b); return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held.AnswerReady(); recovery {
+			held.RecoveryReady()
+		}
+		_, err = e.runIn(core.WithServiceCall(t.Context(), &core.ServiceCall{Journal: held, Reply: reply, Approval: "appr_service"}), t, "demo.page.create", `{"title":"first"}`, core.OutcomeAllow)
+		if kelso.CodeOf(err) != problem.UnknownOutcome || strings.Contains(err.Error(), "No response to") == recovery {
+			t.Fatal("recovery", recovery, err)
+		}
+		raw = persisted
 	}
 }

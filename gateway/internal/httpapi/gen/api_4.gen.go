@@ -1433,9 +1433,11 @@ type GetConsistencyProofParams struct {
 
 // BeginBrowserProfileSignInJSONBody defines body for BeginBrowserProfileSignIn for application/json ContentType.
 type BeginBrowserProfileSignInJSONBody struct {
-	// Clean Start empty instead of keeping the existing sign-ins.
-	Clean   *bool `json:"clean,omitempty"`
-	LengthS *int  `json:"length_s,omitempty"`
+	// Clean Start empty instead of keeping the existing sign-ins. It may be left out only while the profile is unused (used) or to join your running session; otherwise invalid_input.
+	Clean *bool `json:"clean,omitempty"`
+
+	// LengthS Left out, it also joins your running session whatever its length.
+	LengthS *int `json:"length_s,omitempty"`
 }
 
 // BeginBrowserProfileSignInParams defines parameters for BeginBrowserProfileSignIn.

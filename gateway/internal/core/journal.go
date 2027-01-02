@@ -162,6 +162,13 @@ func (j *CallJournal) encodedLocked(allowActive bool) ([]byte, error) {
 	return raw, nil
 }
 
+// CanWait reports whether the step being sent could still be held for a person, as Snapshot decides afterwards.
+func (j *CallJournal) CanWait() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return !j.discarded && !j.parallel && j.active <= 1
+}
+
 // Snapshot is an owned copy for the workspace seal. A trace that overflowed or contained concurrent effects cannot
 // be used to reconstruct an interrupted operation. An ordinary call is unaffected by losing its optional trace.
 func (j *CallJournal) Snapshot() ([]byte, error) {

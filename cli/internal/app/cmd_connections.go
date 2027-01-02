@@ -758,6 +758,15 @@ func asSelf(s *session) confirmer {
 	return confirmer{api: s.api(), status: s.client.OwnStepUpStatus, ended: func(context.Context) error { return nil }}
 }
 
+// confirmationRanOut is a confirmation that nobody gave in time. Nothing was denied, so a command may ask for a new one.
+type confirmationRanOut struct{ error }
+
+func (e confirmationRanOut) Unwrap() error { return e.error }
+
+func ranOut(what string) error {
+	return confirmationRanOut{clierr.New("step_up_required", clierr.ExitDenied, what, "run the command again")}
+}
+
 func (inv *invocation) confirmAs(ctx context.Context, s *session, by confirmer, method, route string, params map[string]string, body any,
 	ifMatch, summary string) (string, error) {
 	generic, err := output.Normalize(body)
@@ -839,11 +848,13 @@ func (inv *invocation) confirmAs(ctx context.Context, s *session, by confirmer, 
 				return "", err
 			}
 			return base64.RawURLEncoding.EncodeToString(a), nil
-		case kelso.StepUpExpired, kelso.StepUpConsumed:
+		case kelso.StepUpExpired:
+			return "", ranOut("the passkey step expired")
+		case kelso.StepUpConsumed:
 			return "", clierr.New("step_up_required", clierr.ExitDenied, "the passkey step "+st.Status, "run the command again")
 		}
 		if !inv.env.Now().Before(deadline) {
-			return "", clierr.New("step_up_required", clierr.ExitDenied, "the passkey step was not completed", "run the command again")
+			return "", ranOut("the passkey step was not completed")
 		}
 	}
 }

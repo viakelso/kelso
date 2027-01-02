@@ -688,7 +688,10 @@ deciding scope, ending `ttl` (1 minute to 30 days) after issue if one was asked 
 refresh tokens once; the page puts them and the key into one file for `kelso agent import` and keeps nothing. The key is
 extractable only because
 it must leave the browser in that file: the same trust as `kelso agent token` writing a 0600 file for the agent.
-`kelso agent import` warns when the file's mode lets other users of the host read it.
+`kelso agent import` warns when the file's mode lets other users of the host read it. It needs no kelso sign-in on that
+machine. Where there is one for the same gateway, its pinned identity and its trust in the certificate are used too; otherwise
+`--tls-binding-only` trusts a gateway with a private CA by the identity in the file, as at `kelso login`, and the page adds it
+to the command where it is needed.
 
 <a id="what-a-login-reaches"></a>**What a login reaches** is chosen when it is made, written with it (`token_families.reach`)
 and shown with it (`reach` in `GET /v1/me/devices`):

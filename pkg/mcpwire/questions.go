@@ -50,6 +50,7 @@ type Pending struct {
 	QuestionDigest string     `json:"question_digest"`
 	Deadline       int64      `json:"deadline"` // Unix milliseconds; the service's deadline or an explicitly marked local timeout
 	LocalTimeout   bool       `json:"local_timeout"`
+	Live           bool       `json:"live,omitempty"` // bound to the executing broker run by the gateway
 	Questions      []Question `json:"questions"`
 }
 

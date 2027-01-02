@@ -255,3 +255,30 @@ func TestAnOversizedResultAfterDispatchStaysUnknownAndDoesNotMakeTheResponsePend
 		t.Fatal("oversized result restored permission to dispatch", err)
 	}
 }
+
+// A service is told that it may ask only while the call could be held. Beside another step it couldn't, nor afterwards:
+// their order is lost.
+func TestACallWithParallelStepsCannotWait(t *testing.T) {
+	j := NewCallJournal(time.Now(), 1<<20)
+	step := func(label string, send func()) {
+		if _, err := j.Step(t.Context(), "mcp", stepKey(label), func(JournalRequest) (JournalOutput, error) { send(); return journalData("ok"), nil }); err != nil {
+			t.Error(err)
+		}
+	}
+	step("alone", func() {
+		if !j.CanWait() {
+			t.Error("a single step can't wait")
+		}
+		step("beside it", func() {
+			if j.CanWait() {
+				t.Error("one of two parallel steps would be held")
+			}
+		})
+	})
+	if j.CanWait() {
+		t.Error("a call whose order is lost would be held")
+	}
+	if _, err := j.Snapshot(); !errors.Is(err, ErrJournalParallel) {
+		t.Error("CanWait and Snapshot disagree", err)
+	}
+}

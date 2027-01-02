@@ -27,6 +27,7 @@ test("allow a top-level sign-in with step-up, arriving from /oauth2/authorize", 
   await enrol(page);
   const req = page.getByTestId("consent-request");
   await expect(req).toContainText("kelso CLI");
+  await expect(req).toContainText("Only continue if you ran kelso login --admin or kelso browser setup yourself");
   await expect(req).toContainText("admin:audit");
   await expect(req).toContainText("top");
   await expect(req).toContainText("https://gw.test/v1");

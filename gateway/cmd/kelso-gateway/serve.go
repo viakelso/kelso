@@ -626,6 +626,14 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pools := brokerpools.New(g.idn)
 	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: pools, StoreEnrolled: g.storeEnrolled, Data: km, Grant: km,
 		ServiceQuestions: mcpwire.Protocol, ServiceQuestionRetention: f.serviceQuestionRetention,
+		QuestionRun: func(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID, run int64) error {
+			defer g.jobs.Wake(leftJob, wsp) // it ends the calls
+			return g.approve.ServiceBrokerRun(ctx, wsp, broker, run)
+		},
+		QuestionEnd: func(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID, run int64, notice *brokerv1.ServiceQuestionEnd) error {
+			defer g.jobs.Wake(leftJob, wsp)
+			return g.approve.ServiceQuestionEnded(ctx, wsp, broker, run, notice)
+		},
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
@@ -888,9 +896,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Used: tok.Used, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
-		ServiceQuestions: apr,
-		Filter:           tg.Filter(filter.New()),
-		Taints:           g.taint, Delimiter: tg.Delimiter(),
+		ServiceQuestions: apr, DropQuestion: hub.DropServiceQuestion,
+		Filter: tg.Filter(filter.New()),
+		Taints: g.taint, Delimiter: tg.Delimiter(),
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), limiter.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,

@@ -1,6 +1,7 @@
 package browsers
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -29,6 +30,7 @@ type PersonSession struct {
 	EndsAt  time.Time `json:"ends_at,omitempty"`
 	Saved   bool      `json:"saved"`
 	Busy    bool      `json:"busy"`
+	Used    bool      `json:"used"` // a browser ran on the profile, so it may hold sign-ins and what an agent left
 }
 
 // ViewerGrant is returned once to the signed-in person. Its address must not be logged or persisted by the client.
@@ -38,8 +40,10 @@ type ViewerGrant struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// BeginSignIn gives a person an exclusive session, without taking over or cutting an agent's browser.
-func (s *Service) BeginSignIn(ctx context.Context, by core.Principal, ref string, length time.Duration, clean bool) (out PersonSession, err error) {
+// BeginSignIn gives a person an exclusive session, without taking over or cutting an agent's browser. A length of 0 or a
+// nil clean is not said: either joins what runs. Otherwise the length is 15 minutes, and clean must be said once a browser
+// has run on the profile.
+func (s *Service) BeginSignIn(ctx context.Context, by core.Principal, ref string, length time.Duration, clean *bool) (out PersonSession, err error) {
 	if err = s.profilePerson(by); err != nil {
 		return out, err
 	}
@@ -49,18 +53,18 @@ func (s *Service) BeginSignIn(ctx context.Context, by core.Principal, ref string
 	if !core.SteppedUp(ctx) {
 		return out, kelso.New(problem.StepUpRequired, "starting a sign-in needs a touch")
 	}
-	if length == 0 {
-		length = 15 * time.Minute
-	}
-	if length < time.Second || length > MaxLength || length%time.Second != 0 {
+	if length != 0 && length < time.Second || length > MaxLength || length%time.Second != 0 {
 		return out, kelso.New(problem.InvalidInput, "session length")
 	}
 	err = s.profileChange(ctx, by, ref, func(p *profile) error {
 		if err := p.signInLogin(by); err != nil {
 			return err
 		}
-		if p.closed || p.con.Status != "active" || !p.holderOK {
-			return kelso.New(problem.Conflict, "the profile or its worker is not ready")
+		if p.closed {
+			return kelso.New(problem.Conflict, "the workspace is closed")
+		}
+		if p.off != "" {
+			return kelso.New(problem.Conflict, p.off)
 		}
 		if p.atProvider() {
 			return kelso.New(problem.InvalidInput, "sign-in through a provider is not available")
@@ -76,19 +80,30 @@ func (s *Service) BeginSignIn(ctx context.Context, by core.Principal, ref string
 			if err != nil {
 				return err
 			}
-			if len(settings) != 1 || settings[0].Clean != clean || time.Duration(p.cur.LengthS)*time.Second != length {
+			if len(settings) != 1 || clean != nil && settings[0].Clean != *clean || length != 0 && time.Duration(p.cur.LengthS)*time.Second != length {
 				return kelso.New(problem.Conflict, "finish the running sign-in first before changing its clean start or length")
 			}
 			var e error
 			out, e = p.personView(by)
 			return e
 		}
+		empty := clean == nil || *clean
+		if clean == nil {
+			used, err := p.q.BrowserProfileUsed(p.ctx, p.row.WorkspaceID, p.con.ID)
+			if err != nil {
+				return err
+			}
+			if used {
+				return kelso.New(problem.InvalidInput, "clean: a browser has run on this profile; say whether to start empty or to keep what is there")
+			}
+		}
+		length := cmp.Or(length, 15*time.Minute)
 		id := ids.New(ids.PrefixBrowserSession)
 		seconds := int32(length / time.Second) //nolint:gosec // length is bounded by MaxLength
 		if err := p.q.BrowserPersonSessionInsert(p.ctx, store.BrowserPersonSessionInsertParams{WorkspaceID: p.row.WorkspaceID, ID: id, ConnectionID: p.con.ID, PersonID: string(by.ID), LengthS: seconds, Now: p.now}); err != nil {
 			return err
 		}
-		if err := p.q.BrowserPersonRecordInsert(p.ctx, store.BrowserPersonRecordInsertParams{WorkspaceID: p.row.WorkspaceID, ID: id, PersonID: string(by.ID), WebSession: optional(by.WebSession), LoginFamily: optional(string(by.Family)), Scopes: by.Scopes, Clean: clean, EndsAt: p.now.Add(length)}); err != nil {
+		if err := p.q.BrowserPersonRecordInsert(p.ctx, store.BrowserPersonRecordInsertParams{WorkspaceID: p.row.WorkspaceID, ID: id, PersonID: string(by.ID), WebSession: optional(by.WebSession), LoginFamily: optional(string(by.Family)), Scopes: by.Scopes, Clean: empty, EndsAt: p.now.Add(length)}); err != nil {
 			return err
 		}
 		var err error
@@ -104,7 +119,7 @@ func (s *Service) BeginSignIn(ctx context.Context, by core.Principal, ref string
 		if err != nil {
 			return err
 		}
-		run.EmptyProfile = clean
+		run.EmptyProfile = empty
 		if p.row.Want, err = protojson.Marshal(run); err != nil {
 			return err
 		}
@@ -141,7 +156,8 @@ func (p *profile) personView(by core.Principal) (out PersonSession, err error) {
 		out.Session, out.State, out.EndsAt, out.Saved = b.ID, b.State, records[0].EndsAt, records[0].SavedAt != nil
 	}
 	out.Busy = p.cur != nil && p.cur.ID != out.Session
-	return out, nil
+	out.Used, err = p.q.BrowserProfileUsed(p.ctx, p.row.WorkspaceID, p.con.ID)
+	return out, err
 }
 
 // EndSignIn requests a clean stop; the session remains ending until the worker confirms its end.

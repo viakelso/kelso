@@ -313,6 +313,8 @@ type Querier interface {
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
 	BrowserProfileSettings(ctx context.Context, hosts []string, maxFileBytes int64, workspaceID string, connectionID string) error
 	BrowserProfileStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error
+	// Whether a browser ever ran on the profile: its host confirmed one for a session.
+	BrowserProfileUsed(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	// A personal worker never holds another person's profile, or a shared profile.
 	BrowserProfileWorkers(ctx context.Context, workspaceID string, owner string, personal bool) ([]BrowserProfileWorkersRow, error)
 	BrowserProfilesAtProviders(ctx context.Context, workspaceID string) ([]string, error)
@@ -1682,6 +1684,10 @@ type Querier interface {
 	ServiceQuestionCallsDrop(ctx context.Context, workspaceID string, now time.Time) error
 	ServiceQuestionCallsExecuting(ctx context.Context, workspaceID string, after string, lim int32) ([]ServiceQuestionCall, error)
 	ServiceQuestionChooseAnswer(ctx context.Context, nonce []byte, workspaceID string, approvalID string, now time.Time) (int64, error)
+	// The live questions nobody waits for any more: the one a notice names, in the broker's current run, or without a
+	// continuation every one of an earlier run. An executor already owns its answer's outcome. Stateless questions have no
+	// run and never match.
+	ServiceQuestionEndedWork(ctx context.Context, arg ServiceQuestionEndedWorkParams) ([]string, error)
 	ServiceQuestionExecutorLive(ctx context.Context, executor string, workspaceID string) (bool, error)
 	ServiceQuestionFind(ctx context.Context, workspaceID string, brokerID string, connectionID string, continuation string) ([]ServiceQuestion, error)
 	ServiceQuestionGet(ctx context.Context, workspaceID string, approvalID string) ([]ServiceQuestion, error)

@@ -265,6 +265,24 @@ func (s *Service) descriptorHash(b store.BrowserSession, in json.RawMessage) ([]
 	return grant.DescriptorHash(string(s.cfg.Workspace), b.ConnectionID, core.OpBrowserOpenName, in)
 }
 
+// offText says what keeps a profile from being opened: itself, or what it lives on, each of which somebody else can end. ""
+// if nothing does. kelso browser open gives each text its remedy.
+func offText(con store.Connection, holder string) string {
+	switch {
+	case con.Status != "active":
+		return "the browser profile is off"
+	case holder == "active":
+		return ""
+	case con.BrowserHostID == nil:
+		return "the browser profile's provider is off"
+	case holder == "paused":
+		return "the browser profile's worker is paused"
+	case holder == "pending":
+		return "the browser profile's worker waits for approval"
+	}
+	return "the browser profile's worker was withdrawn"
+}
+
 // Request opens a session for p, or asks a person whether it may. Only a token can: a person without an agent will open
 // one through their viewer.
 func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) (Opened, error) {
@@ -294,8 +312,8 @@ func (s *Service) Request(ctx context.Context, p core.Principal, r OpenRequest) 
 		return Opened{}, err
 	}
 	con := row.Connection
-	if con.Status != "active" || row.HolderStatus != "active" {
-		return Opened{}, kelso.New(problem.Conflict, "the browser profile is off")
+	if off := offText(con, row.HolderStatus); off != "" {
+		return Opened{}, kelso.New(problem.Conflict, off)
 	}
 	if err := s.change(ctx, con.ID, func(p *profile) error {
 		text, err := p.uncertainText()

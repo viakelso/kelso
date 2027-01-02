@@ -14,7 +14,7 @@ import (
 
 // BrowserProfiles manages profile metadata; browser content never passes through these routes.
 type BrowserProfiles interface {
-	BeginSignIn(context.Context, core.Principal, string, time.Duration, bool) (browsers.PersonSession, error)
+	BeginSignIn(context.Context, core.Principal, string, time.Duration, *bool) (browsers.PersonSession, error)
 	SignInSession(context.Context, core.Principal, string) (browsers.PersonSession, error)
 	OpenSignInViewer(context.Context, core.Principal, string) (browsers.ViewerGrant, error)
 	EndSignIn(context.Context, core.Principal, string) (browsers.PersonSession, error)
@@ -199,6 +199,10 @@ func genProfileReleaseReview(runs []browsers.Uncertain) gen.BrowserProfileReleas
 func genBrowserProfile(v browsers.ProfileView) gen.BrowserProfile {
 	out := gen.BrowserProfile{Id: v.ID, Label: v.Label, Scope: v.Scope, Owner: v.Owner, Worker: v.Worker, WorkerName: v.WorkerName, Operator: v.Operator, Status: v.Status, Hosts: v.Hosts,
 		CanManage: v.CanManage, CanRelease: v.CanRelease, Uncertain: []gen.BrowserProfileUncertain{}, DeletionRequestedAt: v.DeletionRequestedAt, DeletedAt: v.DeletedAt, DeletionFailed: v.DeletionFailed, DismissedAt: v.DismissedAt}
+	if v.WorkerStatus != "" {
+		status := gen.BrowserHostStatus(v.WorkerStatus)
+		out.WorkerStatus = &status
+	}
 	for _, u := range v.Uncertain {
 		out.Uncertain = append(out.Uncertain, gen.BrowserProfileUncertain{Run: u.Run, ReleasedBy: nonEmpty(string(u.ReleasedBy)), Since: u.Since, Reason: u.Reason, Until: u.Until})
 	}
@@ -223,7 +227,7 @@ func profileSharedScope(ctx context.Context, b BrowserProfiles, p core.Principal
 }
 
 func genPersonSession(v browsers.PersonSession) gen.BrowserPersonSession {
-	out := gen.BrowserPersonSession{Profile: v.Profile, Session: nonEmpty(v.Session), State: nonEmpty(v.State), Saved: v.Saved, Busy: v.Busy}
+	out := gen.BrowserPersonSession{Profile: v.Profile, Session: nonEmpty(v.Session), State: nonEmpty(v.State), Saved: v.Saved, Busy: v.Busy, Used: &v.Used}
 	if !v.EndsAt.IsZero() {
 		out.EndsAt = &v.EndsAt
 	}
@@ -254,7 +258,7 @@ func (s *Server) BeginBrowserProfileSignIn(ctx context.Context, r gen.BeginBrows
 	if r.Body.LengthS != nil {
 		length = time.Duration(*r.Body.LengthS) * time.Second
 	}
-	v, err := b.BeginSignIn(ctx, p, id, length, r.Body.Clean == nil || *r.Body.Clean)
+	v, err := b.BeginSignIn(ctx, p, id, length, r.Body.Clean)
 	if err != nil {
 		return nil, err
 	}

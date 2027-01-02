@@ -147,6 +147,11 @@ func TestViewerPrintableTextWithChromiumAndNeko(t *testing.T) {
 		var exact bool
 		// Compare inside the browser; neither test errors nor output contain the typed text.
 		mode := r.URL.Query().Get("mode")
+		if mode == "keys" {
+			page.JS(&exact, `document.querySelector('textarea').value===%q`, r.URL.Query().Get("want"))
+			_ = json.NewEncoder(w).Encode(exact)
+			return
+		}
 		page.JS(&exact, `(()=>{const mode=%q;const want=mode==='single'?'a':Array.from({length:95},(_,i)=>String.fromCharCode(i+32)).join('')+(mode==='suffix'?'a':'');return document.querySelector('textarea').value===want && document.querySelector('pre').textContent===want})()`, mode)
 		_ = json.NewEncoder(w).Encode(exact)
 	})

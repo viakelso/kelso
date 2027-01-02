@@ -21,7 +21,22 @@ export function shellArgument(value: string): string {
 /** loginCommand is the line that signs a CLI in. Without a public authority the identity alone vouches for the gateway. */
 export function loginCommand(origin: string, identity: string | undefined, install: Install | undefined): string {
   if (!identity) return `kelso login --gateway ${shellArgument(origin)}`;
-  return `kelso login --gateway ${shellArgument(origin)} --gateway-identity ${identity}${install?.private_ca && origin.startsWith("https:") ? " --tls-binding-only" : ""}`;
+  return `kelso login --gateway ${shellArgument(origin)} --gateway-identity ${identity}${byIdentity(origin, install)}`;
+}
+
+/** importCommand is the line that takes over an agent's login file, which names the gateway and its identity. */
+export function importCommand(origin: string, file: string, dir: string, install: Install | undefined): string {
+  return `kelso agent import ${file} --out ${dir}${byIdentity(origin, install)}`;
+}
+
+/** keyCommand is the line that gives an agent's machine its new key. */
+export function keyCommand(origin: string, agent: string, dir: string, identity: string | undefined, install: Install | undefined): string {
+  const line = `kelso agent key ${agent} --out ${dir} --gateway ${shellArgument(origin)}`;
+  return identity ? `${line} --gateway-identity ${identity}${byIdentity(origin, install)}` : line;
+}
+
+function byIdentity(origin: string, install: Install | undefined): string {
+  return install?.private_ca && origin.startsWith("https:") ? " --tls-binding-only" : "";
 }
 
 /** onlyThisComputer reports whether an address leads every computer to itself. */

@@ -246,25 +246,28 @@ func TestBrowserOpenInterruptedWhileWaiting(t *testing.T) {
 	canary.AssertAbsent(t, "interrupted command output", out.Bytes())
 }
 
-// A missing profile and a paused profile tell a new caller what their user needs to do, without sending a command.
+// A missing profile, a paused profile and a paused or withdrawn worker tell a new caller what their user needs to do, without sending a command.
 func TestBrowserOpenExplainsUnavailableProfiles(t *testing.T) {
 	for _, c := range []struct {
-		code         string
+		name, code   string
 		status       int
 		detail, hint string
 	}{
-		{"not_found", 404, "browser profile", "kelso browser profiles create"},
-		{"conflict", 409, "the browser profile is off", "kelso browser profiles resume"},
-		{"invalid_input", 400, "name one of the browser profiles: bank, shop", "bank, shop"},
+		{"not_found", "not_found", 404, "browser profile", "kelso browser profiles create"},
+		{"conflict", "conflict", 409, "the browser profile is off", "kelso browser profiles resume"},
+		{"worker-paused", "conflict", 409, "the browser profile's worker is paused", "choose Resume on the Browser profiles page"},
+		{"worker-withdrawn", "conflict", 409, "the browser profile's worker was withdrawn", "make a new profile on an active worker"},
+		{"worker-pending", "conflict", 409, "the browser profile's worker waits for approval", "until a person approves it"},
+		{"invalid_input", "invalid_input", 400, "name one of the browser profiles: bank, shop", "bank, shop"},
 	} {
-		t.Run(c.code, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			h := browserHarness(t, shop(gen.BrowserSessionStateReady))
 			h.g.Browser.OpenProblem = &gen.Problem{Code: gen.ErrorCode(c.code), Status: c.status, Title: c.code, Detail: &c.detail}
 			r := h.run("browser", "open", "--purpose", "look", "--", "true")
 			if r.code == 0 || !strings.Contains(r.err, c.hint) || r.out != "" {
 				t.Errorf("exit %d, %s", r.code, r.err)
 			}
-			golden(t, "browser-open-"+c.code, []byte(r.err))
+			golden(t, "browser-open-"+c.name, []byte(r.err))
 			if h.g.Browser.Addresses != 0 || len(h.g.Browser.Closed) != 0 {
 				t.Error("used a browser after its opening was refused")
 			}

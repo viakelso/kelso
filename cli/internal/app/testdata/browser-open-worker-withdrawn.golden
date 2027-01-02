@@ -1,0 +1,1 @@
+{"error":{"code":"conflict","message":"conflict","hint":"this profile can't be opened any more, because its worker was withdrawn in kelso; ask your user to make a new profile on an active worker with kelso browser profiles create NAME, and to sign in there","status":409,"detail":"the browser profile's worker was withdrawn","exit":1}}

@@ -1325,6 +1325,61 @@ func (q *Queries) ApprovalsFromBefore(ctx context.Context, arg ApprovalsFromBefo
 	return items, nil
 }
 
+const serviceQuestionEndedWork = `-- name: ServiceQuestionEndedWork :many
+SELECT s.approval_id FROM service_questions s
+JOIN approvals a ON a.workspace_id = s.workspace_id AND a.id = s.approval_id
+JOIN service_question_calls c ON c.workspace_id = s.workspace_id AND c.call_id = s.call_id AND c.active_approval = s.approval_id
+WHERE s.workspace_id = $1
+  AND ($2::text = '' OR s.approval_id = $2) AND s.approval_id > $3::text
+  AND c.status = 'pending' AND a.status IN ('pending', 'approved')
+  AND s.broker_id = $4 AND EXISTS (
+    SELECT 1 FROM brokers b WHERE b.workspace_id = s.workspace_id AND b.id = s.broker_id AND b.runs = $5::bigint)
+  AND CASE WHEN $6::text = '' THEN (a.context->>'service_broker_run')::bigint < $5
+    ELSE s.continuation = $6 AND (a.context->>'service_broker_run')::bigint = $5 END
+ORDER BY s.approval_id LIMIT $7
+`
+
+type ServiceQuestionEndedWorkParams struct {
+	WorkspaceID  string
+	ApprovalID   string
+	After        string
+	BrokerID     string
+	Run          int64
+	Continuation string
+	PageSize     int32
+}
+
+// The live questions nobody waits for any more: the one a notice names, in the broker's current run, or without a
+// continuation every one of an earlier run. An executor already owns its answer's outcome. Stateless questions have no
+// run and never match.
+func (q *Queries) ServiceQuestionEndedWork(ctx context.Context, arg ServiceQuestionEndedWorkParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, serviceQuestionEndedWork,
+		arg.WorkspaceID,
+		arg.ApprovalID,
+		arg.After,
+		arg.BrokerID,
+		arg.Run,
+		arg.Continuation,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var approval_id string
+		if err := rows.Scan(&approval_id); err != nil {
+			return nil, err
+		}
+		items = append(items, approval_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const teamInviteTTLSet = `-- name: TeamInviteTTLSet :execrows
 UPDATE workspaces SET invite_ttl_s = $1::integer WHERE workspace_id = $2
 `

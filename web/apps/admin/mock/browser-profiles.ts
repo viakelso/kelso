@@ -21,6 +21,7 @@ export class BrowserProfilesWorld {
 
 /** Profile metadata only: no cookies, browser addresses or image data in the mock. */
 export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string, route: Route) {
+  const shown = (v: Profile): Profile => ({ ...v, ...(v.worker ? { worker_status: w.hosts.find((h) => h.id === v.worker)?.status ?? "active" } : {}) });
   const get = (ref: string) => {
     const v = w.items.get(ref) ?? [...w.items.values()].find((x) => x.label === ref);
     if (!v) throw new MockError(404, "not_found", "browser profile");
@@ -28,12 +29,14 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
   };
   route("GET", "/v1/browser-profiles/{profile}/sign-in", {}, (c) => {
     const v = get(c.params.profile!);
-    return w.signIns.get(v.id) ?? { profile: v.id, busy: false, saved: false };
+    return w.signIns.get(v.id) ?? { profile: v.id, busy: false, saved: false, used: false };
   });
   route("POST", "/v1/browser-profiles/{profile}/sign-in", { stepUp: true }, (c) => {
     const v = get(c.params.profile!);
-    const b = c.body as { length_s?: number };
-    const s: Schemas["BrowserPersonSession"] = { profile: v.id, session: "brs_person", state: "person", ends_at: new Date(Date.now() + (b.length_s ?? 900) * 1000).toISOString(), busy: false, saved: false };
+    const b = c.body as { length_s?: number; clean?: boolean };
+    const before = w.signIns.get(v.id);
+    if (b.clean === undefined && before?.used && (!before.state || before.state === "ended")) throw new MockError(400, "invalid_input", "clean");
+    const s: Schemas["BrowserPersonSession"] = { profile: v.id, session: "brs_person", state: "person", ends_at: new Date(Date.now() + (b.length_s ?? 900) * 1000).toISOString(), busy: false, saved: false, used: true };
     w.signIns.set(v.id, s);
     return s;
   });
@@ -59,10 +62,11 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
     w.workers.push({ id: h.id, name: h.name, scope: h.scope });
     return h;
   });
-  route("GET", "/v1/browser-profiles", {}, () => ({ items: [...w.items.values()].filter((v) => !v.deleted_at && !v.dismissed_at), workers: w.workers }));
-  route("GET", "/v1/browser-profiles/{profile}", {}, (c) => get(c.params.profile!));
+  route("GET", "/v1/browser-profiles", {}, () => ({ items: [...w.items.values()].filter((v) => !v.deleted_at && !v.dismissed_at).map(shown), workers: w.workers }));
+  route("GET", "/v1/browser-profiles/{profile}", {}, (c) => shown(get(c.params.profile!)));
   route("POST", "/v1/browser-profiles", { stepUp: true, status: 201 }, (c) => {
     const b = c.body as Schemas["BrowserProfileCreate"];
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(b.label)) throw new MockError(400, "invalid_input", "label");
     if ([...w.items.values()].some((v) => v.label === b.label)) throw new MockError(409, "conflict", "the label is used");
     const worker = b.worker ? w.workers.find((h) => h.id === b.worker || h.name === b.worker) : w.workers.length === 1 ? w.workers[0] : undefined;
     if (!worker) throw new MockError(404, "not_found", "browser worker");
@@ -85,6 +89,7 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
       return v;
     }
     if (v.status === "removed") throw new MockError(409, "conflict");
+    if (b.label && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(b.label)) throw new MockError(400, "invalid_input", "label");
     if (b.label) v.label = b.label;
     if (b.hosts) v.hosts = b.hosts;
     if (b.paused !== undefined) v.status = b.paused ? "disabled" : "active";

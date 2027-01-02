@@ -27,6 +27,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -187,6 +188,7 @@ var errNoPermits = errors.New("outbound: nobody decides about the use of credent
 func (o *Outbound) CloseIdle() {
 	o.transport.CloseIdleConnections()
 	o.streams.hold.CloseIdleConnections()
+	o.streams.live.CloseIdleConnections()
 }
 
 func fail(code string, sent bool, cause string) *verify.OutboundError {
@@ -305,6 +307,9 @@ func (o *Outbound) sameServers(rec brokerlocal.ConnectionRecord, slot string) er
 
 // Do performs steps 10 and 11 for a call that passed steps 1–9.
 func (o *Outbound) Do(ctx context.Context, c verify.Call) (*verify.Response, error) {
+	if c.ProtocolStream {
+		return o.do(ctx, c, o.streams.live)
+	}
 	return o.do(ctx, c, o.transport)
 }
 
@@ -351,6 +356,9 @@ func (o *Outbound) do(ctx context.Context, c verify.Call, rt http.RoundTripper) 
 		lineage, failure := store.MCPLineageOf(cred)
 		if failure != nil {
 			cred.Secret.Clear()
+			if resp.BodyStream != nil {
+				_ = resp.BodyStream.Close()
+			}
 			return nil, fail(grant.RefusalUpstreamError, true, "the sign-in identity is unavailable")
 		}
 		resp.MCPLineage, resp.MCPGeneration = lineage, cred.Generation
@@ -479,20 +487,35 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 		})(r, via)
 	}}
 	var sent atomic.Bool
-	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }}
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+		sent.Store(true)
+		if c.OnWire != nil {
+			c.OnWire()
+		}
+	}}
 	req = req.WithContext(httptrace.WithClientTrace(ctx, trace))
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: sent.Load(), Err: classify(err)}
 	}
-	defer func() { _ = resp.Body.Close() }()
+	keepStream := false
+	defer func() {
+		if !keepStream {
+			_ = resp.Body.Close()
+		}
+	}()
 	o.providerWait(c, resp)
 
 	maxb := c.MaxResponseBytes
 	if maxb <= 0 {
 		maxb = tunnelwire.DefaultMaxResponse
 	}
-	rb, err := io.ReadAll(io.LimitReader(resp.Body, maxb+1))
+	var rb []byte
+	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	keepStream = c.Protocol && c.ProtocolStream && resp.StatusCode == http.StatusOK && media == "text/event-stream" && resp.Header.Get("Content-Encoding") == ""
+	if !keepStream {
+		rb, err = io.ReadAll(io.LimitReader(resp.Body, maxb+1))
+	}
 	if err != nil {
 		return nil, &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true, Err: classify(err)}
 	}
@@ -504,6 +527,9 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 		}
 	}
 	out := &verify.Response{Status: resp.StatusCode, Header: kept, Body: rb, Injected: injected}
+	if keepStream {
+		out.BodyStream = resp.Body
+	}
 	if int64(len(rb)) > maxb {
 		out.Body, out.Truncated = rb[:maxb], true
 	}

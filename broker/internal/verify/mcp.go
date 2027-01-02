@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -200,6 +201,22 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		e.sign(ctx, frame, ck, t0, 0, delivered, 0, acct)
 		return Result{Frame: frame}
 	}
+	live := &liveSession{connection: ck.g.Con}
+	if prepareErr == nil && q != nil && q.record.Binding.Protocol != mcpclient.StatelessVersion {
+		live, prepareErr = e.takeLive(ctx, q.record.ID, ck.g.Con)
+		if live == nil {
+			live = &liveSession{connection: ck.g.Con}
+		}
+	}
+	defer func() {
+		if live.life != nil && !live.retained {
+			live.life.end()
+			live.clearSecrets()
+		}
+	}()
+	for _, secret := range live.secrets {
+		injected = append(injected, bytes.Clone(secret))
+	}
 	var usedLineage [32]byte
 	var usedGeneration uint64
 	first := true
@@ -219,10 +236,22 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		if q != nil {
 			expected = q.record.Binding.Lineage
 		}
+		var onWire func()
+		late := func() bool { return false }
+		if q != nil && r.Call {
+			ctx, onWire, late = untilOnWire(ctx, time.UnixMilli(q.record.Deadline).Sub(e.c.Now()))
+		}
 		do := func() (*Response, error) {
-			return e.c.Outbound.Do(ctx, Call{RateGroup: ck.group, Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
+			requestContext := ctx
+			if r.Stream {
+				if live.life == nil {
+					live.life = newLiveLifetime(ctx)
+				}
+				requestContext = live.life.ctx
+			}
+			return e.c.Outbound.Do(requestContext, Call{RateGroup: ck.group, Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
-				MaxResponseBytes: limit, ExpectedMCPLineage: expected, TrackMCPLineage: e.serviceQuestions.Load() && r.Call, NoRetry: q != nil && r.Call, Protocol: true, Inject: srv.Header, Variants: variants,
+				MaxResponseBytes: limit, ExpectedMCPLineage: expected, TrackMCPLineage: e.serviceQuestions.Load() && r.Call, NoRetry: q != nil && r.Call, ProtocolStream: r.Stream, OnWire: onWire, Protocol: true, Inject: srv.Header, Variants: variants,
 				KeepResponse: append([]string{"Retry-After"}, mcpclient.ResponseHeaders...)})
 		}
 		resp, err := do()
@@ -233,6 +262,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		}
 		first = false
 		var oe *OutboundError
+		if late() && errors.As(err, &oe) && !oe.Sent {
+			return nil, questionRefusal(grant.RefusalServiceQuestionExpired)
+		}
 		if err == nil || !errors.As(err, &oe) || oe.Sent || oe.Repeated {
 			frame.CredentialSlot = slot
 		}
@@ -263,6 +295,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		if err != nil {
 			return nil, err
 		}
+		if resp.BodyStream != nil {
+			return &mcpclient.Response{Status: resp.Status, Header: resp.Header, BodyStream: resp.BodyStream, StreamBytes: limit}, nil
+		}
 		if resp.Truncated || int64(len(resp.Body)) > limit {
 			remaining = 0
 			return nil, &OutboundError{Code: grant.RefusalResponseTooLarge, Sent: true}
@@ -282,7 +317,14 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	var out []byte
 	err := prepareErr
 	if err == nil {
-		out, err = e.runRemoteMCP(ctx, transport, c, ck, srv, func() string { return slot }, clean, q, func() ([32]byte, uint64) { return usedLineage, usedGeneration })
+		out, err = e.runRemoteMCP(ctx, transport, c, ck, srv, func() string { return slot }, clean, q, func() ([32]byte, uint64) { return usedLineage, usedGeneration }, func() [][]byte { return injected }, live)
+	}
+	var handedOut func(Delivery)
+	if live.retained {
+		handedOut = live.sent
+	}
+	if err == nil && live.session != nil && !live.retained && int64(len(out)) > maxb { // the stream kept the first request's bound
+		err = &OutboundError{Code: grant.RefusalResponseTooLarge, Sent: true}
 	}
 	if !manifest.PinChecked(ck.m.Manifest, slot) {
 		// The session ran on the server's own slot (its sign-in, or a token only it takes): no identity probe checked
@@ -296,6 +338,8 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		var me *mcpclient.Error
 		detail := ""
 		switch {
+		case errors.Is(err, errLiveSessionLost):
+			code, sent, detail = grant.RefusalServiceQuestionClosed, false, "service_question_no_response"
 		case errors.Is(err, errDefinitionChanged):
 			code, sent = grant.RefusalDefinitionChanged, false
 			detail = grant.RefusalDetail(code, manifest.MisfitReason(err))
@@ -304,6 +348,15 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			detail = oe.refusalDetail()
 		case errors.As(err, &me):
 			sent = me.Sent
+			if me.LiveEnded {
+				code = grant.RefusalServiceQuestionClosed
+				if q != nil && called == 0 {
+					detail = "service_question_no_response"
+				}
+			}
+			if me.ResponseLimit {
+				code = grant.RefusalResponseTooLarge
+			}
 			if me.Confirmation {
 				code = grant.RefusalServiceQuestionUnsupported
 				detail = grant.RefusalDetail(code, me.Reason)
@@ -316,7 +369,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			}
 		}
 		switch {
-		case writeSent || e.serviceQuestions.Load() && called > 0:
+		case errors.Is(err, errLiveSessionLost), me != nil && me.LiveEnded, writeSent || e.serviceQuestions.Load() && called > 0:
 			// The call may have changed something: whatever failed after it was sent leaves the outcome unknown.
 			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_UNKNOWN_OUTCOME, code, detail
 		case q != nil && called == 0:
@@ -329,6 +382,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		}
 		e.sign(ctx, frame, ck, t0, status, nil, 0, acct)
 		e.keepQuestionResult(ctx, q, frame)
+		if handedOut != nil {
+			handedOut(NotSent)
+		}
 		return Result{Frame: frame}
 	}
 	// Step 12 for tool answers: the leak scan over every secret of the connection.
@@ -336,7 +392,18 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	frame.Status, frame.Mcp = brokerv1.ExecResult_OK, &brokerv1.McpResult{Result: out}
 	e.sign(ctx, frame, ck, t0, status, out, uint(max(scrub, 0)), acct)
 	e.keepQuestionResult(ctx, q, frame)
-	return Result{Frame: frame}
+	return Result{Frame: frame, Sent: handedOut}
+}
+
+// untilOnWire is ctx that ends after left, a question's deadline, unless its answer is on the wire by then: an answer
+// given in time has the call's ordinary time to finish. late reports whether the deadline came first.
+func untilOnWire(ctx context.Context, left time.Duration) (_ context.Context, onWire func(), late func() bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	var first sync.Once
+	expired := false
+	timer := time.AfterFunc(left, func() { first.Do(func() { expired = true; cancel() }) })
+	onWire = func() { first.Do(func() {}) }
+	return ctx, onWire, func() bool { timer.Stop(); onWire(); cancel(); return expired }
 }
 
 // timesSent is how many requests of one Outbound.Do reached the service, or may have.
@@ -368,28 +435,54 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 
 // runRemoteMCP opens a session and lists the tools ({"tools": […]}) or calls one ({"result": …} or {"error": …})
 // once its definition still hashes to the pinned one, or still fits the op it carries out.
-func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot func() string, clean func([]byte) bool, q *remoteQuestion, identity func() ([32]byte, uint64)) ([]byte, error) {
+func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *brokerv1.McpCall, ck *checked, srv *manifest.MCP, slot func() string, clean func([]byte) bool, q *remoteQuestion, identity func() ([32]byte, uint64), secrets func() [][]byte, live *liveSession) ([]byte, error) {
 	var sess *mcpclient.Session
 	var tools []json.RawMessage
 	var err error
-	for attempt := 0; attempt < 2; attempt++ {
-		sess, err = e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), srv.URL, attempt > 0)
+	if live.session != nil {
+		sess = live.session
+		if q == nil || sess.Protocol() != q.record.Binding.Protocol {
+			return nil, errLiveSessionLost
+		}
+		err = sess.Rebind(t, e.responseLimit(ck))
 		if err == nil {
 			tools, err = sess.ListTools(ctx)
 		}
-		if err == nil {
-			break
-		}
-		if sess != nil {
+		if err != nil {
+			var protocolError *mcpclient.Error
+			if errors.As(err, &protocolError) && protocolError.Status == http.StatusNotFound {
+				if body := sess.LiveCloser(); body != nil {
+					_ = body.Close()
+				}
+				return nil, errLiveSessionLost
+			}
 			_ = sess.Close(ctx)
-		}
-		if attempt > 0 || !mcpclient.VersionRejected(err) {
 			return nil, err
 		}
-		_ = e.c.State.Store().ForgetMCPProtocol(ck.g.Con, c.GetServer(), srv.URL)
+	} else {
+		for attempt := 0; attempt < 2; attempt++ {
+			sess, err = e.openRemoteMCP(ctx, t, ck.g.Con, c.GetServer(), srv.URL, c.GetCanAsk() && c.GetTool() != manifest.ToolsList, attempt > 0)
+			if err == nil {
+				tools, err = sess.ListTools(ctx)
+			}
+			if err == nil {
+				break
+			}
+			if sess != nil {
+				_ = sess.Close(ctx)
+			}
+			if attempt > 0 || !mcpclient.VersionRejected(err) {
+				return nil, err
+			}
+			_ = e.c.State.Store().ForgetMCPProtocol(ck.g.Con, c.GetServer(), srv.URL)
+		}
 	}
 	// Recovery ends before a tool can be sent. A call error, including a version error, never enters this loop.
-	defer func() { _ = sess.Close(ctx) }()
+	defer func() {
+		if !live.retained {
+			_ = sess.Close(ctx)
+		}
+	}()
 	if c.GetTool() == manifest.ToolsList {
 		for _, name := range sess.Dropped {
 			if manifest.ValidToolName(name) {
@@ -409,7 +502,32 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 		return nil, errDefinitionChanged
 	}
 	if sess.CanConfirm() {
-		return e.callWithQuestion(ctx, sess, tools, c, ck, srv, slot(), clean, q, identity)
+		out, err := e.callWithQuestion(ctx, sess, tools, c, ck, srv, slot(), clean, q, identity)
+		if err == nil && sess.HeldLive() {
+			pending, readErr := mcpwire.ReadPending(out)
+			if readErr != nil {
+				return nil, readErr
+			}
+			// Nobody is asked what the service no longer waits for: the call ends as it ended there.
+			if ended, overtaken, endErr := sess.Overtaken(ctx); overtaken {
+				e.dropLiveRecord(ck.g.Con, pending.Continuation)
+				return ended.Result, endErr
+			}
+			if live.session == nil {
+				live.session = sess
+				live.stream = sess.LiveCloser()
+				live.ending = sess.LiveEnding()
+			}
+			live.clearSecrets()
+			for _, secret := range secrets() {
+				live.secrets = append(live.secrets, bytes.Clone(secret))
+			}
+			if err = e.holdLive(pending.Continuation, live, time.UnixMilli(pending.Deadline)); err != nil {
+				e.dropLiveRecord(ck.g.Con, pending.Continuation)
+				return nil, err
+			}
+		}
+		return out, err
 	}
 	if q != nil {
 		return nil, questionRefusal(grant.RefusalServiceQuestionClosed)
@@ -436,7 +554,7 @@ func pinned(tools []json.RawMessage, tool string, tdh []byte) bool {
 
 // openRemoteMCP learns once per connection endpoint. A cached stateless server needs no handshake on later calls;
 // legacy servers still initialize each action's session, as their protocol requires.
-func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con, server, endpoint string, fresh bool) (*mcpclient.Session, error) {
+func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con, server, endpoint string, canAsk, fresh bool) (*mcpclient.Session, error) {
 	st := e.c.State.Store()
 	known := ""
 	if !fresh {
@@ -445,6 +563,8 @@ func (e *Executor) openRemoteMCP(ctx context.Context, t mcpclient.Transport, con
 	opts := mcpclient.Options{ClientName: mcpClientName, ClientVersion: "1", Protocol: known, Budget: e.MaxResponse()}
 	if e.serviceQuestions.Load() {
 		opts.Confirmations = &questionBounds
+		// Only a call whose gateway can hold it, and for which there is room, gets a person's answer.
+		opts.LiveConfirmations = canAsk && e.liveRoom(con)
 	}
 	sess, info, err := mcpclient.Open(ctx, t, opts)
 	if err != nil {

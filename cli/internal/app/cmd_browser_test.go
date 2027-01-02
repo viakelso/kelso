@@ -474,6 +474,44 @@ func TestBrowserSetupEnrolsTheWorker(t *testing.T) {
 	}
 }
 
+// The confirmation comes after the build. When nobody gave it in time, setup asks on a terminal whether to ask again, with
+// a new confirmation for the same request; a no, a denial and a run without questions end it.
+func TestBrowserSetupAsksAgainWhenTheConfirmationRanOut(t *testing.T) {
+	for name, c := range map[string]struct {
+		answers string
+		denied  bool
+		yes     bool
+		stepUps int
+		done    bool
+	}{
+		"asked again":       {answers: "\n\ny\n\ny\n", stepUps: 3, done: true},
+		"declined":          {answers: "\n\ny\nn\n", stepUps: 1},
+		"denied":            {answers: "\n\ny\n\n", denied: true, stepUps: 1},
+		"without questions": {yes: true, stepUps: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, m, src := setupHarness(t)
+			m.images = false
+			h.tty, h.envs = true, map[string]string{"KELSO_PROMPTS": "plain"}
+			if h.g.StepUpsExpire = 2; c.denied {
+				h.g.StepUpsExpire, h.g.StepUpOutcome = 0, "denied"
+			}
+			before := h.g.StepUps()
+			args := []string{"browser", "setup", "--source", src}
+			if c.yes {
+				args = append(args, "--yes")
+			}
+			r := h.runTTYIn(c.answers, args...)
+			if n := h.g.StepUps() - before; n != c.stepUps {
+				t.Errorf("%d confirmations, not %d", n, c.stepUps)
+			}
+			if (r.code == 0) != c.done || (len(h.g.BrowserHostTokens) == 1) != c.done {
+				t.Errorf("code %d, %d tokens\n%s", r.code, len(h.g.BrowserHostTokens), r.err)
+			}
+		})
+	}
+}
+
 // Without the top-level sign-in, setup signs in on a terminal before the plan and any build, and names the command
 // without one, before it changes anything.
 func TestBrowserSetupSignsInAtTheTopFirst(t *testing.T) {

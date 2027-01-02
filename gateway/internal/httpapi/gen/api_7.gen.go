@@ -893,6 +893,9 @@ type BrowserPersonSession struct {
 	Saved   bool    `json:"saved"`
 	Session *string `json:"session,omitempty"`
 	State   *string `json:"state,omitempty"`
+
+	// Used A browser has run on the profile, a person's or an agent's, so it may hold sign-ins and what an agent left. Starting then needs clean. Absent from a gateway that doesn't tell.
+	Used *bool `json:"used,omitempty"`
 }
 
 // BrowserProfileWorker defines model for BrowserProfileWorker.

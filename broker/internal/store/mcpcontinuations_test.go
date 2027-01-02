@@ -442,3 +442,39 @@ func TestAFullSizeMCPContinuationKeepsItsPrivateMaterialAndDispatchState(t *test
 		t.Fatal("an oversized encoded continuation row was accepted", err)
 	}
 }
+
+// A question nobody will answer leaves at once. One whose answer may have been sent keeps its record: its result is looked
+// up by it.
+func TestOnlyAnUnansweredMCPContinuationCanBeDropped(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openContinuationStore(t)
+	pasted(t, s)
+	pending := putContinuation(t, s, continuationBinding(t, s), []byte(`{}`))
+	claimed := putContinuation(t, s, continuationBinding(t, s), []byte(`{}`))
+	if err := s.ClaimMCPContinuation(ctx, getContinuation(t, s, claimed), sha256.Sum256([]byte("answer"))); err != nil {
+		t.Fatal(err)
+	}
+	count := func(want int) {
+		t.Helper()
+		if n, err := s.MCPContinuations(con1); err != nil || n != want {
+			t.Fatalf("%d kept, want %d: %v", n, want, err)
+		}
+	}
+	count(2)
+	for _, id := range []string{"unknown", claimed} {
+		if err := s.DropMCPContinuation(con1, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DropMCPContinuation("con_other", pending); err != nil {
+		t.Fatal(err)
+	}
+	count(2)
+	if err := s.DropMCPContinuation(con1, pending); err != nil {
+		t.Fatal(err)
+	}
+	count(1)
+	if got := getContinuation(t, s, claimed); got.Stage == store.MCPPending {
+		t.Fatal("the answered one changed")
+	}
+}

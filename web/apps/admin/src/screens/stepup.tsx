@@ -91,9 +91,9 @@ function PolicyChangeView({ api, h }: { api: Api; h: HandOff }) {
   );
 }
 
-/** requesterLabel names where a step-up request came from: a CLI device, a `kelso login --admin` sign-in, or the web. */
+/** requesterLabel names where a step-up request came from: a CLI device, an admin sign-in of the CLI, or the web. */
 export function requesterLabel(r: HandOff["requested_by"]): string {
-  if (r.via === "cli") return r.kind === "device" ? "CLI device" : "CLI admin sign-in, kelso login --admin";
+  if (r.via === "cli") return r.kind === "device" ? "CLI device" : "CLI admin sign-in, from kelso login --admin or kelso browser setup";
   return r.kind === "user" ? "web session" : `${r.kind}, ${r.via}`;
 }
 
@@ -176,7 +176,7 @@ export function StepUpHandOffPage({ id }: { id: string }) {
             ) : null}
             {h.data.x.requested_by.via !== "cli" ? (
               <Alert variant="warning" data-testid="step-up-requester">
-                This request didn't come from the CLI. A terminal command asks from a CLI device or a <code>kelso login --admin</code> sign-in; don&apos;t
+                This request didn't come from the CLI. A terminal command asks from a CLI device or an admin sign-in, which <code>kelso login --admin</code> and <code>kelso browser setup</code> make; don&apos;t
                 confirm unless you know where it came from.
               </Alert>
             ) : null}

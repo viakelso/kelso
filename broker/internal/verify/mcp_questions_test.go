@@ -30,11 +30,19 @@ func (w *mcpWorld) answerQuestion(con, tool, kind string, pin []byte, args strin
 	g := w.baseGrant(con, "x", issueGet())
 	g.Act = grant.Action{K: grant.ActionMCP, Srv: fakes.ServiceGitHub, Tool: tool, Egress: kind, TDH: pin, AH: ah, Reply: rh}
 	g.Cls = grant.Class{Kind: kind, Eff: []grant.Effect{}}
-	c := &brokerv1.McpCall{Server: g.Act.Srv, Tool: tool, Egress: kind, ToolDefinitionHash: pin, Arguments: []byte(args), Reply: raw}
+	c := &brokerv1.McpCall{Server: g.Act.Srv, Tool: tool, Egress: kind, ToolDefinitionHash: pin, Arguments: []byte(args), Reply: raw, CanAsk: true}
 	if edit != nil {
 		edit(&g, c)
 	}
-	return w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "answer", Grant: w.sign(w.gk, g), Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil)
+	return w.deliver(w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "answer", Grant: w.sign(w.gk, g), Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil))
+}
+
+// deliver is the tunnel sending r.
+func (w *mcpWorld) deliver(r verify.Result) verify.Result {
+	if r.Sent != nil && !w.undelivered {
+		r.Sent(verify.Sent)
+	}
+	return r
 }
 
 // A fake service's finite question has a private state and two equal-looking labels. Only the exact original

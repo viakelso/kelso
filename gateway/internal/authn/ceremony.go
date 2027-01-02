@@ -242,7 +242,7 @@ func (s *Service) EnrolOptions(ctx context.Context, req core.EnrolRequest, c cor
 	if err := s.limiter.check(c.RemoteAddr, now); err != nil {
 		return core.WebAuthnOptions{}, err
 	}
-	if !text(req.DisplayName, 0, 200) {
+	if !text(req.DisplayName, 0, maxNameLen) {
 		return core.WebAuthnOptions{}, kelso.New(problem.InvalidInput, "display_name")
 	}
 	rp, err := s.relyingParty(ctx)
@@ -268,7 +268,16 @@ func (s *Service) EnrolOptions(ctx context.Context, req core.EnrolRequest, c cor
 			return errRefused
 		}
 		codeID = ec.ID
-		return nil
+		// Only a name that is missing: a recovery changes none.
+		typed := strings.TrimSpace(req.DisplayName)
+		if typed == "" || u.DisplayName != "" {
+			return nil
+		}
+		if _, err := q.TeamSetDisplayName(ctx, typed, now, s.wsp(), u.ID); err != nil {
+			return internal("store display name", err)
+		}
+		return s.audit(ctx, q, core.AuditAdmin, audit.EventUserRoleChanged,
+			map[string]any{"user": u.ID, "display_name": typed, "previous_display_name": ""})
 	})
 	if errors.Is(err, errRefused) {
 		return core.WebAuthnOptions{}, s.failed(ctx, c, "enrol_code", "", nil)

@@ -26,7 +26,8 @@ type ConfirmationChoice struct {
 }
 
 // ConfirmationQuestion is a confirmation that needs no data entry. Field is the property the wire uses for its choice;
-// an empty Field is a confirmation with no content. None of the text is trusted formatting.
+// an empty Field is a confirmation with no content. Boolean: the values are JSON's true and false. None of the text is
+// trusted formatting.
 type ConfirmationQuestion struct {
 	ID               string
 	Message          string
@@ -35,6 +36,7 @@ type ConfirmationQuestion struct {
 	Field            string
 	FieldTitle       string
 	FieldDescription string
+	Boolean          bool
 	Choices          []ConfirmationChoice
 }
 
@@ -179,25 +181,27 @@ func readConfirmationQuestion(id string, raw json.RawMessage, maxChoices int) (C
 		return q, nil
 	}
 	for field, property := range schema.Properties {
-		if field == "" || len(schema.Required) != 1 || schema.Required[0] != field {
+		// An optional field is answered too: who accepts chooses.
+		if field == "" || len(schema.Required) > 1 || len(schema.Required) == 1 && schema.Required[0] != field {
 			return bad()
 		}
 		var p struct {
-			Type        string    `json:"type"`
-			Title       string    `json:"title"`
-			Description string    `json:"description"`
-			Enum        []*string `json:"enum"`
-			EnumNames   []*string `json:"enumNames"`
+			Type        string            `json:"type"`
+			Title       string            `json:"title"`
+			Description string            `json:"description"`
+			Default     json.RawMessage   `json:"default"` // the service's suggestion, which the client never selects
+			Enum        []json.RawMessage `json:"enum"`
+			EnumNames   []*string         `json:"enumNames"`
 			OneOf       []struct {
-				Const       *string `json:"const"`
-				Title       string  `json:"title"`
-				Description string  `json:"description"`
+				Const       json.RawMessage `json:"const"`
+				Title       string          `json:"title"`
+				Description string          `json:"description"`
 			} `json:"oneOf"`
 		}
-		if confirmationSchema(property, &p) != nil || p.Type != "string" || len(p.Enum) > 0 && len(p.OneOf) > 0 {
+		if confirmationSchema(property, &p) != nil || p.Type != "string" && p.Type != "boolean" || len(p.Enum) > 0 && len(p.OneOf) > 0 {
 			return bad()
 		}
-		q.Field, q.FieldTitle, q.FieldDescription = field, p.Title, p.Description
+		q.Field, q.FieldTitle, q.FieldDescription, q.Boolean = field, p.Title, p.Description, p.Type == "boolean"
 		if len(p.Enum) > maxChoices || len(p.OneOf) > maxChoices {
 			return ConfirmationQuestion{}, confirmationError("mcp_question_max_choices exceeded")
 		}
@@ -205,32 +209,35 @@ func readConfirmationQuestion(id string, raw json.RawMessage, maxChoices int) (C
 			if len(p.EnumNames) != 0 && len(p.EnumNames) != len(p.Enum) {
 				return bad()
 			}
-			for i, value := range p.Enum {
-				if value == nil {
+			for i, raw := range p.Enum {
+				value, label, ok := q.value(raw)
+				if !ok {
 					return bad()
 				}
-				label := *value
 				if len(p.EnumNames) > 0 {
 					if p.EnumNames[i] == nil {
 						return bad()
 					}
 					label = *p.EnumNames[i]
 				}
-				q.Choices = append(q.Choices, ConfirmationChoice{Value: *value, Label: label})
+				q.Choices = append(q.Choices, ConfirmationChoice{Value: value, Label: label})
 			}
 		} else {
 			if len(p.EnumNames) != 0 {
 				return bad()
 			}
 			for _, choice := range p.OneOf {
-				if choice.Const == nil {
+				value, label, ok := q.value(choice.Const)
+				if !ok {
 					return bad()
 				}
-				label := choice.Title
-				if label == "" {
-					label = *choice.Const
+				if choice.Title != "" {
+					label = choice.Title
 				}
-				q.Choices = append(q.Choices, ConfirmationChoice{Value: *choice.Const, Label: label, Description: choice.Description})
+				q.Choices = append(q.Choices, ConfirmationChoice{Value: value, Label: label, Description: choice.Description})
+			}
+			if q.Boolean && len(q.Choices) == 0 {
+				q.Choices = []ConfirmationChoice{{Value: "true", Label: "Yes"}, {Value: "false", Label: "No"}}
 			}
 		}
 	}
@@ -248,6 +255,24 @@ func readConfirmationQuestion(id string, raw json.RawMessage, maxChoices int) (C
 		}
 	}
 	return q, nil
+}
+
+// value reads one value of the question's type, and the label it has without a title.
+func (q *ConfirmationQuestion) value(raw json.RawMessage) (value, label string, ok bool) {
+	if q.Boolean {
+		switch string(raw) {
+		case "true":
+			return "true", "Yes", true
+		case "false":
+			return "false", "No", true
+		}
+		return "", "", false
+	}
+	var s *string
+	if json.Unmarshal(raw, &s) != nil || s == nil {
+		return "", "", false
+	}
+	return *s, *s, true
 }
 
 // ConfirmationAnswer is an explicit decision about one question. Choice is its zero-based position, not text supplied
@@ -281,7 +306,10 @@ func (r *ConfirmationRound) InputResponses(answers map[string]ConfirmationAnswer
 				if a.Choice == nil || *a.Choice < 0 || *a.Choice >= len(q.Choices) {
 					return nil, fmt.Errorf("mcp: confirmation choice is invalid")
 				}
-				content[q.Field] = q.Choices[*a.Choice].Value
+				value := q.Choices[*a.Choice].Value
+				if content[q.Field] = value; q.Boolean {
+					content[q.Field] = value == "true"
+				}
 			} else if a.Choice != nil {
 				return nil, fmt.Errorf("mcp: confirmation has no choice field")
 			}

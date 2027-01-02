@@ -48,12 +48,59 @@ function symbol(key) { const points=Array.from(key); if(points.length!==1) retur
 function press(keysym,down) { if(keysym!==undefined) send({key:{keysym,down}}); }
 function tap(keysym) { press(keysym,true);press(keysym,false); }
 function pasteShortcut(e) { return (e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="v"; }
-canvas.addEventListener("keydown",e=>{ if(pasteShortcut(e))return; const n=symbol(e.key);if(n!==undefined){e.preventDefault();keys.add(n);press(n,true);} });
-canvas.addEventListener("keyup",e=>{ if(pasteShortcut(e))return; const n=symbol(e.key);if(n!==undefined){e.preventDefault();keys.delete(n);press(n,false);} });
+const held=new Map();
+const mac=/^(Mac|iP)/.test(navigator.platform);
+const modifiers=[["shiftKey",65505],["ctrlKey",65507],["altKey",65513],["metaKey",65515]];
+function shifted(c) { return /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(c) || c!==c.toLowerCase(); }
+function character(e) { return Array.from(e.key).length===1 && (e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || mac)); }
+function holdModifiers(e,assume) {
+ const graph=e.getModifierState("AltGraph");
+ for(const [name,n] of modifiers) {
+  if(!e[name] || keys.has(n) || n===65507 && graph && !mac)continue;
+  if(![...held.values()].includes(n)) {
+   if(!assume || graph)continue;
+   held.set(name,n);
+  }
+  keys.add(n);press(n,true);
+ }
+}
+function dropShift(e) { if(!e.shiftKey && keys.has(65505))releaseKeys(); }
+canvas.addEventListener("keydown",e=>{
+ if(pasteShortcut(e))return;
+ const n=symbol(e.key);
+ if(n===undefined)return;
+ e.preventDefault();
+ if(character(e)) {
+  if(!plain.test(e.key))mark("May be missing: ",e.key);
+  releaseKeys();
+  if(shifted(e.key)){keys.add(65505);press(65505,true);}
+ } else {
+  const modifier=modifiers.find(m=>m[1]===n);
+  if(n!==65505)dropShift(e);
+  if(modifier)held.delete(modifier[0]);
+  else holdModifiers(e,true);
+ }
+ const id=e.code || e.key, before=held.get(id);
+ if(before===n && !e.repeat && keys.has(n))press(n,false);
+ if(before!==undefined && before!==n && keys.has(before)){keys.delete(before);press(before,false);}
+ held.set(id,n);keys.add(n);press(n,true);
+});
+canvas.addEventListener("keyup",e=>{
+ const id=e.code || e.key, modifier=modifiers.find(m=>m[1]===symbol(e.key));
+ if(e.key==="Meta")for(const [k,m] of held)if(!modifiers.some(x=>x[1]===m)){held.delete(k);if(keys.delete(m))press(m,false);}
+ const assumed=modifier && held.delete(modifier[0]), n=held.get(id) ?? (assumed?modifier[1]:undefined);
+ if(n===undefined)return;
+ e.preventDefault();held.delete(id);
+ const still=[...held.values()];
+ if(!keys.has(n) || still.includes(n))return;
+ keys.delete(n);press(n,false);
+ if(keys.has(65505) && !still.includes(65505)){keys.delete(65505);press(65505,false);}
+});
 function releaseKeys() { for(const n of keys) press(n,false);keys.clear(); }
-window.addEventListener("blur",releaseKeys);
-window.addEventListener("pagehide",releaseKeys);
-canvas.addEventListener("blur",releaseKeys);
+function letGo() { releaseKeys();held.clear(); }
+window.addEventListener("blur",letGo);
+window.addEventListener("pagehide",letGo);
+canvas.addEventListener("blur",letGo);
 function point(e) { const r=canvas.getBoundingClientRect();return {x:Math.min(canvas.width-1,Math.max(0,Math.floor((e.clientX-r.left)*canvas.width/r.width))),y:Math.min(canvas.height-1,Math.max(0,Math.floor((e.clientY-r.top)*canvas.height/r.height)))}; }
 const buttons={0:1,1:2,2:3};
 function flushMove(force) {
@@ -62,38 +109,50 @@ function flushMove(force) {
  send({pointer:{...pendingMove,button:0,down:false}});
  pendingMove=undefined;lastMove=now;
 }
-canvas.addEventListener("pointerdown",e=>{if(!ready)return;e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId);flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:true}});});
+canvas.addEventListener("pointerdown",e=>{if(!ready)return;e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId);dropShift(e);holdModifiers(e,true);flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:true}});});
 canvas.addEventListener("pointermove",e=>{if(!ready)return;e.preventDefault();pendingMove=point(e);});
 function release(e) {if(!ready)return;e.preventDefault();flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:false}});}
 canvas.addEventListener("pointerup",release);canvas.addEventListener("pointercancel",release);
 canvas.addEventListener("contextmenu",e=>e.preventDefault());
-canvas.addEventListener("wheel",e=>{e.preventDefault();send({wheel:{dx:Math.max(-1000,Math.min(1000,Math.round(e.deltaX))),dy:Math.max(-1000,Math.min(1000,Math.round(e.deltaY)))}});},{passive:false});
-document.getElementById("address").onclick=()=>{press(65507,true);tap(108);press(65507,false);text.inputMode="url";text.hidden=false;text.focus();};
-document.getElementById("keyboard").onclick=()=>{text.inputMode="text";text.hidden=false;text.focus();};
+canvas.addEventListener("wheel",e=>{e.preventDefault();holdModifiers(e,false);send({wheel:{dx:Math.max(-1000,Math.min(1000,Math.round(e.deltaX))),dy:Math.max(-1000,Math.min(1000,Math.round(e.deltaY)))}});},{passive:false});
+document.getElementById("address").onclick=()=>{say("");press(65507,true);tap(108);press(65507,false);text.inputMode="url";text.hidden=false;text.focus();};
+document.getElementById("keyboard").onclick=()=>{say("");text.inputMode="text";text.hidden=false;text.focus();};
 document.getElementById("tab").onclick=()=>tap(65289);
 document.getElementById("enter").onclick=()=>tap(65293);
 document.getElementById("backspace").onclick=()=>tap(65288);
 document.getElementById("up").onclick=()=>send({wheel:{dx:0,dy:-120}});
 document.getElementById("down").onclick=()=>send({wheel:{dx:0,dy:120}});
-function type(value) {
+const plain=/^[\x20-\x7e\n\t]*$/, plainOnly="You can paste or type plain English letters, digits and common symbols here. Other letters, accents and emoji don't work in this field yet.";
+const named={};
+function say(message) { for(const k in named)delete named[k];notice.textContent=message; }
+function mark(what,value) {
+ (named[what]??=new Set()).add(visible(value));
+ notice.textContent=Object.entries(named).map(([k,v])=>k+[...v].join(" ")+". ").join("")+"Check the text in the picture. "+plainOnly;
+}
+function visible(value) { return value.replace(/\p{C}/gu,c=>"U+"+c.codePointAt(0).toString(16).toUpperCase().padStart(4,"0")); }
+function type(value,piece) {
  value=value.replace(/\r\n?/g,"\n");
  if(value.length>4000 || Array.from(value).length>2000) {
-  notice.textContent="Nothing was typed. Paste at most 2,000 characters at a time.";
+  say("Nothing was typed. Paste at most 2,000 characters at a time.");
   return;
  }
- if(/[^\x20-\x7e\n\t]/.test(value)) {
-  notice.textContent="Nothing was typed. You can paste or type plain English letters, digits and common symbols here. Other letters, accents and emoji don't work in this field yet.";
+ if(!plain.test(value)) {
+  if(piece)mark("Left out: ",value);
+  else say("Nothing was typed, because of: "+[...new Set(Array.from(value).filter(c=>!plain.test(c)).map(visible))].join(" ")+". "+plainOnly);
   return;
  }
- notice.textContent="";
+ if(!piece)say("");
+ write(value);
+}
+function write(value) {
  releaseKeys();
  for(const c of value) {
-  const shifted=/[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(c);
+  const shift=shifted(c);
   try {
-   if(shifted) { keys.add(65505);press(65505,true); }
+   if(shift) { keys.add(65505);press(65505,true); }
    tap(c==="\n"?65293:c==="\t"?65289:symbol(c));
   } finally {
-   if(shifted) { press(65505,false);keys.delete(65505); }
+   if(shift) { press(65505,false);keys.delete(65505); }
   }
  }
 }
@@ -102,5 +161,5 @@ canvas.addEventListener("paste",e=>{
  releaseKeys();
  type(e.clipboardData?.getData("text/plain") || "");
 });
-text.addEventListener("input",e=>{if(e.isComposing)return;if(e.inputType==="deleteContentBackward" && text.value==="")tap(65288);else type(text.value);text.value="";});
-text.addEventListener("compositionend",e=>{type(e.data);text.value="";});
+text.addEventListener("input",e=>{if(e.isComposing)return;if(e.inputType==="deleteContentBackward" && text.value==="")tap(65288);else type(text.value,e.inputType==="insertText" || e.inputType==="insertLineBreak");text.value="";});
+text.addEventListener("compositionend",e=>{type(e.data,true);text.value="";});

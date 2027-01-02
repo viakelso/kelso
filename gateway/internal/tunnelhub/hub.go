@@ -100,13 +100,17 @@ type StateSink interface {
 
 // Config configures a Hub.
 type Config struct {
-	// ServiceQuestions is enabled only with the complete stateless person-answering path. Zero advertises none.
+	// ServiceQuestions is enabled only with the complete person-answering path. Zero advertises none.
 	ServiceQuestions         uint32
 	ServiceQuestionRetention time.Duration
-	Tx                       Tx
-	Locators                 Locators  // finds the workspace of a join token and of a broker CA
-	Data                     DataKeys  // seals the broker CA keys
-	Grant                    GrantKeys // the grant keys the keyset publishes
+	// QuestionRun ends pending live questions from earlier broker runs. QuestionEnd handles one best-effort
+	// end notice, scoped to the authenticated session's existing run number.
+	QuestionRun func(context.Context, core.WorkspaceID, core.BrokerID, int64) error
+	QuestionEnd func(context.Context, core.WorkspaceID, core.BrokerID, int64, *brokerv1.ServiceQuestionEnd) error
+	Tx          Tx
+	Locators    Locators  // finds the workspace of a join token and of a broker CA
+	Data        DataKeys  // seals the broker CA keys
+	Grant       GrantKeys // the grant keys the keyset publishes
 	// Pools are the broker pools and whose stores they hold. nil: this gateway takes no pool.
 	Pools *brokerpools.Records
 	// StoreEnrolled runs after both sides of a pool store's enrolment have committed.
@@ -618,6 +622,19 @@ func (h *Hub) RenewSource(ctx context.Context, wsp core.WorkspaceID, brk core.Br
 		return kelso.New(problem.BrokerUpgradeNeeded, "watch_protocol")
 	}
 	return s.enqueue(ctx, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_SourceRenew{SourceRenew: r}})
+}
+
+// DropServiceQuestion tells the broker run that asked a live question that nobody will answer it. Best effort: another run
+// has no such question, and a broker that isn't connected or is busy keeps its place until the deadline.
+func (h *Hub) DropServiceQuestion(wsp core.WorkspaceID, brk core.BrokerID, run int64, continuation string) {
+	s := h.live(wsp, brk)
+	if s == nil || run <= 0 || s.run != run || continuation == "" {
+		return
+	}
+	select {
+	case s.send <- &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_ServiceQuestionDrop{ServiceQuestionDrop: &brokerv1.ServiceQuestionDrop{Continuation: continuation}}}:
+	default:
+	}
 }
 
 // Offer sends a change proposal without waiting for its outcome: a CREDENTIAL proposal is held by the broker until

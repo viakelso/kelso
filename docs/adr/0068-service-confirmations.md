@@ -34,7 +34,12 @@ endpoints. Its HTTP binding permits caching the era and probing again when the a
    receives kelso's approval, then the service's. The second page explains that the first was already given. Never
    probe a service for a preview before policy allows the call: a service that has no question may execute at once.
 2. **Implement stateless confirmation first.** Do not advertise elicitation until the complete person-answering
-   path is present. Live-session questions are a separate final part; until then they are clearly unsupported.
+   path is present, and on a live session only for a call the gateway can hold. A live session's question keeps the
+   original bounded response stream open, in the final part. A response names the server request on that session; a lost
+   session cannot be reconstructed by calling the tool again. A question the service no longer waits for ends through one
+   best-effort health notice or with the next broker run the gateway sees, else at its deadline or at the answer. There is
+   no list of open sessions to compare and no epoch besides the broker run. In the other direction one best-effort
+   frame names a question the gateway gave up, so that it doesn't keep its place at the broker.
    A server that asks nothing follows its ordinary call path, without an extra approval or discovery request.
 3. **Remember the newest mutually supported protocol with the connection.** Learn it once for a server's endpoint.
    Probe a new endpoint with `server/discover` before selecting a legacy handshake: `initialize` selects legacy
@@ -47,8 +52,9 @@ endpoints. Its HTTP binding permits caching the era and probing again when the a
 4. **Show the service's exact words as plain text.** Keep its preview, question and ordered choices together and
    attribute them to the service. They create no formatting, links or images. Support confirmation choices,
    including a finite enum or `oneOf` property used to encode buttons, rather than arbitrary input fields or URL
-   interactions. An unsupported or oversized question is refused clearly, not shortened or interpreted into another
-   question. A person can always use the protocol's refusal action. Closing the page sends nothing.
+   interactions. A single boolean is a choice of two. A schema's default is never selected for the person. An unsupported
+   or oversized question is refused clearly, not shortened or interpreted into another question. On a live session an
+   unsupported one gets a protocol error in the running call, so that a tool which also works without it still finishes. A person can always use the protocol's refusal action. Closing the page sends nothing.
 5. **Use the connection's existing approval rules.** Call the existing eligibility check, rather than duplicating
    it. Use the same confirmation method: require a passkey where that connection's approvals require one, and do
    not add one where they do not. In every method, evidence binds the question digest, chosen option, continuation,
@@ -75,7 +81,8 @@ endpoints. Its HTTP binding permits caching the era and probing again when the a
 10. **Make pending work and results durable.** A gateway restart restores pending questions. A stateless broker
     restores an unsent continuation. A live session cannot generally be recreated after a broker restart: without
     actual server-supported resumption, it is interrupted and its outcome may be unknown. Never start the original
-    tool again to repair a lost session or result. Reuse approval wait/notification and normal content-delivery
+    tool again to repair a lost session or result. An answer refused on the way leaves a live call unknown too: the
+   service had begun it. Reuse approval wait/notification and normal content-delivery
     checks. Keep terminal results sealed with the workspace key and readable only by the requesting agent.
 11. **Bound retention and removal.** Questions and results have named size limits. After the call ends, the default
     retention is 24 hours, adjustable by the operator. This does not extend an open question's service deadline.
@@ -92,6 +99,24 @@ Ship three reviewable parts: the stateless broker foundation; the complete state
 live-session elicitation. The first part alone offers no new answering capability to agents. Use protocol fakes for
 faults and boundary tests. Public specifications establish the wire; a service's particular policies, error shapes,
 expiry and saved-permission scope still need an authorized interoperability trial.
+
+Every request to a service needs a grant, and between the calls of a live question there is none. Two things are left out
+for that reason:
+
+- **Pings.** A server's `ping` is not answered while a person decides. A server that insists on an answer ends the call,
+  and the question with it.
+- **Telling the service that nobody will answer.** At the deadline, after a cancellation and when the broker shuts down,
+  the broker closes the stream without `notifications/cancelled`. It sends that notification only where a call's grant
+  still holds and the stream is still open: when a running call ends its session with the tool unanswered. A call that
+  already let go of the stream, because it broke off, grew too large or brought more unsupported questions than a call may
+  ask, sends none. A service sees the closed stream, but may go on with its tool, so the outcome is unknown.
+
+One more thing is left out because the gateway claims an answer once, before the broker gets it:
+
+- **Trying the tool list again.** The broker reads `tools/list` again before it sends the answer, to check the tool's
+  definition. If that fails, even for a moment, the answer isn't sent and the question ends: the gateway ends a call on any
+  refusal of a claimed answer. Trying again would need an outcome of its own that says that nothing was sent and the
+  question still waits.
 
 ## Alternatives considered
 

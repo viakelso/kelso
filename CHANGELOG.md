@@ -6,6 +6,43 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Signing in again to a browser profile no longer clears its other sign-ins unasked. Once a browser has run on the profile,
+  the page asks whether to start empty or to keep what is there, says what each does, and waits for the answer. So does
+  `kelso browser profiles sign-in`, which takes `--start-empty` or `--keep-sign-ins` and needs one of them in scripts.
+  In the API, `clean` may be left out only for an unused profile or to join your running session; `used` tells
+  whether a browser has run on the profile.
+
+- When nobody confirmed the new worker within two minutes after the build, `kelso browser setup` asks whether to ask again
+  instead of ending.
+
+- The name an owner types with the first enrol code is kept and shown to others. Before, only the passkey had it.
+
+- The audit log shows browser workers by name, and the pages where you confirm a command's sign-in or request name
+  `kelso browser setup` too when it may have asked.
+
+- `kelso agent import` works on a machine without a kelso sign-in. For a gateway with a local or self-signed certificate it
+  has `--tls-binding-only`, as `kelso login` does, and the page puts it into the command.
+
+- `kelso agent pair` and `kelso agent key` work on a machine without a kelso sign-in too. Before, the command that the page
+  gives for such a machine ended with "no profile yet". `kelso agent key` also has `--tls-binding-only` now, for a gateway
+  with a local or self-signed certificate, and the page puts it into the command.
+
+- When a browser worker is paused or withdrawn, `kelso browser open`, the sign-in page, the profile list and the
+  profile's own page say so and what helps: resume a paused worker; a profile whose worker was withdrawn can't be opened
+  any more and needs a new one. Before, an agent was told to resume the profile, which changed nothing.
+
+- A website account or browser profile can be given any name: the page makes a usable one from it ("my shop" becomes
+  `my-shop`) and shows it, with the rule, before your passkey.
+
+- Typing into a browser profile's live picture: capitals with Caps Lock and characters of other keyboard layouts (German
+  Shift+7, a plain `*`) arrive. What can't be typed is named and stays named, both on the picture and in Keyboard.
+
+- A browser profile stays signed in to sites that use a cookie without an end date, also after its browser was ended and
+  opened again. Tabs of the session before don't come back. Run `kelso browser setup` again to rebuild the image.
+
+- A browser worker's image built from a checkout with a strict umask (such as 077) keeps Chromium's password and card
+  prompts off. Before, Chromium could not read its policy and said nothing. Run `kelso browser setup` again to rebuild.
+
 - `kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that a product's customers connect from now on be
   changed, in all its workspaces at once: also with uploads, requests kelso doesn't recognise (raw requests) and the services' own tools.
   Without the flag they stay read only, as before, and the command says so. Accounts that are connected already keep what they may do.
@@ -94,11 +131,18 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   immediately; broker retries run concurrently after local deadlines, and an explicit same-browser retry can replace
   an unaccepted return code without extending its deadline. Unchanged polls do not rewrite stored data.
 
+- A person can also answer, in approvals, a confirmation that an MCP server of protocol 2025-06-18 or 2025-11-25 asks in
+  the middle of a tool call. The call stays open at the service meanwhile and is never sent again; if the service stops
+  waiting, or the broker restarts, the approval closes and the call's outcome is unknown. At most 16 such calls wait per
+  connection and 256 per broker store. A yes or no, an optional choice and one with a default can be answered too. A
+  request for anything else gets a protocol error, and the tool goes on. Between broker and gateway, `McpCall.can_ask`,
+  `Health.service_question_end` and `ServiceQuestionDrop` are new.
+
 - A person's response to a stateless MCP service confirmation can be given in approvals. The page shows the service's
   exact ordered choices as plain text; lasting choices also require connection-settings permission. Interrupted calls
   and requester-only results are sealed and retained for 24 hours by default, configurable with
   `--service-question-retention`. Late or duplicate answers send nothing again; uncertain outcomes remain unknown.
-  Live-session questions and data-entry or URL forms remain unsupported. Google manifest 1.27.0 declares its documented
+  Data-entry or URL forms remain unsupported. Google manifest 1.27.0 declares its documented
   confirmation lifetimes and choice coverage. Upgrading requires stopping every gateway sharing the database before
   migrations, then starting only the new version.
 

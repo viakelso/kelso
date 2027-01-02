@@ -9,27 +9,30 @@ import { slug } from "../lib/agent-login";
 import type { Lang } from "../lib/permissions";
 import { newKeyText } from "../lib/new-key-i18n";
 import { Link } from "../lib/router";
-import { useSession } from "../lib/session";
+import { useInstall, useSession } from "../lib/session";
 import { Command, ErrorAlert, when } from "../lib/ui";
 import { useAction } from "../lib/use-async";
-import { identityOf } from "../lib/install";
+import { identityOf, keyCommand } from "../lib/install";
 
-export type Given = Schemas["AgentKeyCode"] & { command: string };
+export type Given = Schemas["AgentKeyCode"] & { agent: string; name: string; identity: string | undefined };
 
-/** givenCode adds to a code the command that takes it on the agent's machine. */
+/** givenCode adds to a code what the command that takes it on the agent's machine names. */
 export const givenCode = (code: Schemas["AgentKeyCode"], agent: string, name: string, identity: string | undefined): Given => ({
   ...code,
-  command: `kelso agent key ${agent} --out ~/.config/kelso-agent-${slug(name)} --gateway ${window.location.origin}${identity ? ` --gateway-identity ${identity}` : ""}`,
+  agent,
+  name,
+  identity,
 });
 
 /** KeyCode shows the code for an agent's new key, once. */
 export function KeyCode({ given, watches, lang = "en", onDone }: { given: Given; watches: boolean; lang?: Lang; onDone: () => void }) {
   const t = newKeyText[lang];
+  const command = keyCommand(window.location.origin, given.agent, `~/.config/kelso-agent-${slug(given.name)}`, given.identity, useInstall());
   return (
     <div className="flex flex-col gap-3 text-sm" data-testid="new-key-code">
       <p className="font-mono text-2xl tracking-widest">{given.code}</p>
       <p>{t.until(when(given.expires_at))}</p>
-      <Command command={given.command} label={t.command} lang={lang} />
+      <Command command={command} label={t.command} lang={lang} />
       <p className="text-muted-foreground">{t.directory}</p>
       {watches ? (
         <p>

@@ -158,3 +158,24 @@ func TestThePersonResponseBindingMatchesTheSharedSDKVector(t *testing.T) {
 		t.Fatal("Go and the person's SDK bind different responses")
 	}
 }
+
+func TestALiveQuestionKeepsItsLifecycleKindOnTheWire(t *testing.T) {
+	p := pending()
+	p.Live = true
+	raw, err := p.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadPending(raw)
+	if err != nil || !got.Live || got.QuestionDigest != p.QuestionDigest {
+		t.Fatal("live question lost its lifecycle kind", err)
+	}
+	p.Live = false
+	raw, err = p.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"live"`) {
+		t.Fatal("ordinary stateless confirmation gained live-session metadata")
+	}
+}

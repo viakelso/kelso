@@ -79,10 +79,10 @@ func (inv *invocation) stepUpUpstream(ctx context.Context, s *session, by confir
 			return "", clierr.New("step_up_denied", clierr.ExitDenied, "the confirmation was denied in the browser; nothing was changed",
 				"if you didn't run this command, sign out the device that did (kelso devices list, kelso devices revoke) and tell your administrator")
 		case api.ConfirmStatusStatusExpired:
-			return "", clierr.New("step_up_required", clierr.ExitDenied, "the confirmation expired", "run the command again")
+			return "", ranOut("the confirmation expired")
 		}
 		if !inv.env.Now().Before(deadline) {
-			return "", clierr.New("step_up_required", clierr.ExitDenied, "the confirmation was not completed", "run the command again")
+			return "", ranOut("the confirmation was not completed")
 		}
 	}
 }
