@@ -447,7 +447,15 @@ message CarryUp {
     Piece cdp = 2; // a piece of one of the browser's messages
     Picture picture = 3;
     Closed closed = 4; // the last frame
+    LeftOut left_out = 5;
   }
+}
+
+// LeftOut says that a key of the viewer's Input wasn't pressed: its character needs a change of the screen's keyboard, and
+// the browser didn't answer, so that another character could have come out. Only from a worker that says any_character. A
+// gateway that doesn't know it closes the stream.
+message LeftOut {
+  uint32 keysym = 1;
 }
 
 // CarryDown is what the gateway sends on Carry.

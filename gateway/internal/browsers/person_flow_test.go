@@ -2,6 +2,7 @@ package browsers
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -159,7 +160,7 @@ func TestViewerHearsWhetherTheWorkerTakesAnyCharacter(t *testing.T) {
 			w, _, con := personWorld(t)
 			beginPerson(w, con)
 			url, client := w.serve()
-			browsertest.FakeBrowser(t, w.clock, url, client, browsertest.AnyCharacter(says))
+			fake := browsertest.FakeBrowser(t, w.clock, url, client, browsertest.AnyCharacter(says))
 			eventuallyPerson(w, "the worker's human browser", func() bool { return w.row(deref(w.wanted(con).SessionID)).State == statePerson })
 			grant, secret := viewerSecret(w, con)
 			c, _, err := websocket.Dial(w.ctx, personWeb(w)+strings.Replace(ViewerSocketPath, "{viewer}", grant.Viewer, 1), nil) //nolint:bodyclose // websocket closes the response
@@ -173,6 +174,30 @@ func TestViewerHearsWhetherTheWorkerTakesAnyCharacter(t *testing.T) {
 			var status map[string]any
 			if err := wsjson.Read(w.ctx, c, &status); err != nil || status["any_character"] != says {
 				t.Errorf("the worker says %v, the page hears %v, %v", says, status["any_character"], err)
+			}
+			if !says {
+				return
+			}
+			// A key that the screen didn't press reaches the page by its character.
+			for _, k := range []struct {
+				keysym uint32
+				want   string
+			}{{0xfc, "ü"}, {0x0101f600, "😀"}} {
+				eventuallyPerson(w, "the viewer's control at Neko", func() bool { return fake.LeaveOut(con, k.keysym) })
+				for {
+					typ, msg, err := c.Read(w.ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if typ != websocket.MessageText {
+						continue
+					}
+					var said map[string]string
+					if json.Unmarshal(msg, &said) != nil || said["left_out"] != k.want {
+						t.Errorf("the page hears %q, not %q", msg, k.want)
+					}
+					break
+				}
 			}
 		})
 	}

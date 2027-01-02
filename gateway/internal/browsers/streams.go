@@ -129,6 +129,10 @@ func (st *Stream) Receive() (*v1.CarryUp, error) {
 		if size = len(x.Picture.GetJpeg()); st.open.GetKind() != v1.Open_KIND_VIEW {
 			why = v1.Closed_REASON_FAULT
 		}
+	case *v1.CarryUp_LeftOut:
+		if st.open.GetKind() != v1.Open_KIND_VIEW {
+			why = v1.Closed_REASON_FAULT
+		}
 	case *v1.CarryUp_Closed:
 		why = x.Closed.GetReason()
 		if why == v1.Closed_REASON_UNSPECIFIED {

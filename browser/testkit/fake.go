@@ -41,6 +41,19 @@ func AnyCharacter(says bool) Option { return func(b *fakeBackend) { b.anyCharact
 // Fake observes only the fake page's form submission, never a real site's contents.
 type Fake struct{ b *fakeBackend }
 
+// LeaveOut says that a key of the viewer in control of a profile's browser wasn't pressed, if there is such a viewer.
+func (f *Fake) LeaveOut(profile string, keysym uint32) (said bool) {
+	f.b.mu.Lock()
+	runs := append([]*fakeBrowser(nil), f.b.runs...)
+	f.b.mu.Unlock()
+	for _, run := range runs {
+		if run.profile == profile {
+			said = run.n.LeaveOut(run.n.Host(), keysym) == nil || said
+		}
+	}
+	return said
+}
+
 // Submitted reports whether Enter reached this profile's fake sign-in form.
 func (f *Fake) Submitted(profile string) bool {
 	f.b.mu.Lock()

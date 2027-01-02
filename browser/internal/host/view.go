@@ -561,6 +561,9 @@ func (h *Host) picture(ctx context.Context, open carrier, st *stream, link []byt
 	}
 	// Its WebSocket is open before it may be given control, and for as long as the stream: Neko takes control away a few
 	// seconds after it ends, also from a viewer that hasn't typed yet.
+	nv.OnLeftOut(func(keysym uint32) {
+		_ = up.send(&v1.CarryUp{Frame: &v1.CarryUp_LeftOut{LeftOut: &v1.LeftOut{Keysym: keysym}}})
+	})
 	closeWS, err := nv.Connect(ctx)
 	if err != nil {
 		if ctx.Err() == nil { // not when the stream ended meanwhile, as when a newer one replaces it
