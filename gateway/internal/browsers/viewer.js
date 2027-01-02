@@ -53,7 +53,17 @@ const mac=/^(Mac|iP)/.test(navigator.platform);
 const modifiers=[["shiftKey",65505],["ctrlKey",65507],["altKey",65513],["metaKey",65515]];
 function shifted(c) { return /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(c) || c!==c.toLowerCase(); }
 function character(e) { return Array.from(e.key).length===1 && (e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || mac)); }
-function holdModifiers(e) { for(const [name,n] of modifiers) if(e[name] && !keys.has(n)){if(![...held.values()].includes(n))held.set(name,n);keys.add(n);press(n,true);} }
+function holdModifiers(e,assume) {
+ const graph=e.getModifierState("AltGraph");
+ for(const [name,n] of modifiers) {
+  if(!e[name] || keys.has(n) || n===65507 && graph && !mac)continue;
+  if(![...held.values()].includes(n)) {
+   if(!assume || graph)continue;
+   held.set(name,n);
+  }
+  keys.add(n);press(n,true);
+ }
+}
 function dropShift(e) { if(!e.shiftKey && keys.has(65505))releaseKeys(); }
 canvas.addEventListener("keydown",e=>{
  if(pasteShortcut(e))return;
@@ -68,7 +78,7 @@ canvas.addEventListener("keydown",e=>{
   const modifier=modifiers.find(m=>m[1]===n);
   if(n!==65505)dropShift(e);
   if(modifier)held.delete(modifier[0]);
-  else holdModifiers(e);
+  else holdModifiers(e,true);
  }
  const id=e.code || e.key, before=held.get(id);
  if(before===n && !e.repeat && keys.has(n))press(n,false);
@@ -99,12 +109,12 @@ function flushMove(force) {
  send({pointer:{...pendingMove,button:0,down:false}});
  pendingMove=undefined;lastMove=now;
 }
-canvas.addEventListener("pointerdown",e=>{if(!ready)return;e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId);dropShift(e);holdModifiers(e);flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:true}});});
+canvas.addEventListener("pointerdown",e=>{if(!ready)return;e.preventDefault();canvas.focus();canvas.setPointerCapture(e.pointerId);dropShift(e);holdModifiers(e,true);flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:true}});});
 canvas.addEventListener("pointermove",e=>{if(!ready)return;e.preventDefault();pendingMove=point(e);});
 function release(e) {if(!ready)return;e.preventDefault();flushMove(true);send({pointer:{...point(e),button:buttons[e.button]||1,down:false}});}
 canvas.addEventListener("pointerup",release);canvas.addEventListener("pointercancel",release);
 canvas.addEventListener("contextmenu",e=>e.preventDefault());
-canvas.addEventListener("wheel",e=>{e.preventDefault();holdModifiers(e);send({wheel:{dx:Math.max(-1000,Math.min(1000,Math.round(e.deltaX))),dy:Math.max(-1000,Math.min(1000,Math.round(e.deltaY)))}});},{passive:false});
+canvas.addEventListener("wheel",e=>{e.preventDefault();holdModifiers(e,false);send({wheel:{dx:Math.max(-1000,Math.min(1000,Math.round(e.deltaX))),dy:Math.max(-1000,Math.min(1000,Math.round(e.deltaY)))}});},{passive:false});
 document.getElementById("address").onclick=()=>{say("");press(65507,true);tap(108);press(65507,false);text.inputMode="url";text.hidden=false;text.focus();};
 document.getElementById("keyboard").onclick=()=>{say("");text.inputMode="text";text.hidden=false;text.focus();};
 document.getElementById("tab").onclick=()=>tap(65289);

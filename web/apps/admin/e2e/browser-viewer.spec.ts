@@ -345,6 +345,69 @@ test("a key-up that never comes and a Ctrl held before the picture had the focus
   ] as [string, string, Stroke[]][]) expect(row(await strokes(page, messages, list)), name).toBe(want);
 });
 
+for (const [name, modifier] of [
+  ["Ctrl held outside the picture", "ctrlKey"],
+  ["Shift held outside the picture", "shiftKey"],
+  ["a trackpad's pinch", "ctrlKey"],
+] as const) {
+  test(`a wheel presses nothing that no key-up would let go: ${name}`, async ({ page, violations }) => {
+    void violations;
+    const { messages } = await openControls(page);
+    const before = messages.length;
+    const screen = page.locator("#screen");
+    // A pinch also comes while the picture has the focus; the others come before it.
+    if (name.includes("pinch")) await screen.focus();
+    await screen.dispatchEvent("wheel", { deltaY: 9, [modifier]: true });
+    await screen.click();
+    const after = () => messages.slice(before).flatMap((m) => m.input ? [m.input] : []);
+    await expect.poll(() => after().some((i) => i.pointer?.button === 1 && !i.pointer.down)).toBe(true);
+    expect(after().some((i) => i.wheel?.dy === 9)).toBe(true);
+    expect(after().filter((i) => i.key)).toEqual([]);
+  });
+}
+
+test("a modifier that the picture saw go down counts for a wheel, also after a character", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  const before = messages.length;
+  const screen = page.locator("#screen");
+  await screen.focus();
+  await screen.dispatchEvent("keydown", { ...shift, shiftKey: true });
+  for (const type of ["keydown", "keyup"]) await screen.dispatchEvent(type, { key: "a", code: "KeyA", shiftKey: true, modifierCapsLock: true });
+  await screen.dispatchEvent("wheel", { deltaY: 9, shiftKey: true });
+  await screen.dispatchEvent("keyup", shift);
+  await expect.poll(() => messages.slice(before).filter((m) => m.input?.key?.keysym === 65505 && !m.input.key.down).length).toBe(2);
+  const held = new Set<number>();
+  let during: number[] = [];
+  for (const { input } of messages.slice(before)) {
+    if (input?.key?.down) held.add(input.key.keysym);
+    else if (input?.key) held.delete(input.key.keysym);
+    if (input?.wheel) during = [...held];
+  }
+  expect(during).toEqual([65505]);
+  expect([...held]).toEqual([]);
+});
+
+test("Enter while AltGr is still down is a plain Enter and leaves nothing pressed", async ({ page, violations }) => {
+  void violations;
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "Win32" }));
+  const { messages } = await openControls(page);
+  const graph = { ctrlKey: true, altKey: true, modifierAltGraph: true };
+  const keys = await strokes(page, messages, [
+    { key: "Control", code: "ControlLeft", ctrlKey: true }, { key: "AltGraph", code: "AltRight", ...graph },
+    ...tapOf({ key: "@", code: "KeyQ", ...graph }), ...tapOf({ key: "Enter", code: "Enter", ...graph }),
+    { key: "Control", code: "ControlLeft", up: true }, { key: "AltGraph", code: "AltRight", up: true },
+  ]);
+  const held = new Set<number>();
+  let during: number[] | undefined;
+  for (const k of keys) {
+    if (k.down) held.add(k.keysym); else held.delete(k.keysym);
+    if (k.down && k.keysym === 65293) during = [...held];
+  }
+  expect(during).toEqual([65293]);
+  expect([...held]).toEqual([]);
+});
+
 test("a Mac's Option writes characters, elsewhere Alt is a shortcut", async ({ page, violations }) => {
   void violations;
   const list = [{ key: "Alt", code: "AltLeft", altKey: true }, ...tapOf({ key: "@", code: "KeyL", altKey: true }), { key: "Alt", code: "AltLeft", up: true }];

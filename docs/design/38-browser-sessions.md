@@ -706,7 +706,9 @@ message, protecting the worker's input queue. A person can paste it in smaller p
 permission. A character from a key on the picture is sent with the Shift that it needs on the worker's US keyboard, whatever the
 person's own keyboard needed; modifiers that they hold are let go for it and pressed again for the next shortcut, named key,
 click or wheel. A Shift that only the character needed goes before any of these, also while its key is still down. A modifier
-held since before the picture had the focus counts too. A Mac reports no key-up for a letter pressed with Cmd, so letting Cmd
+held since before the picture had the focus counts too for a key or a click, which give the picture the focus and so the
+modifier's key-up. It doesn't for a wheel: a wheel gives no focus, and a trackpad's pinch is a wheel with Ctrl that no key
+made. The Ctrl and Alt that a system reports for AltGr aren't taken for held ones. A Mac reports no key-up for a letter pressed with Cmd, so letting Cmd
 go lets those letters go. A key with Ctrl, Alt or Meta is a shortcut, except that AltGr, and Option on a Mac, write characters. Each
 key-up releases what its key-down pressed. Neko maps a character without a US key to a spare key and never frees that one,
 so after about 20 different ones the rest is lost without an error. The picture sends them with a warning that names them;
