@@ -133,8 +133,9 @@ a page in the product's style. This works for GitHub, GitLab.com, Google, Linear
 **[Build a product on kelso](docs/setup/product.md)** goes step by step from a fake gateway on your computer to the first
 customer's call on a gateway of your own, and says what is not there yet.
 
-kelso destroys the credentials when a connection, a person or a workspace is removed. It ends the access at the service
-itself only for some GitHub tokens, when the whole workspace is deleted.
+kelso destroys the credentials when a connection or a person is removed, and when a workspace's deletion is carried out.
+By default that begins 7 days after the order and can take a week more. Only then does it also try to end some GitHub
+tokens at GitHub.
 
 For people who already use kelso there is the [registered app](docs/setup/product.md#the-other-kind-a-registered-app): an
 administrator registers it, and each user approves its access to their own connections.
