@@ -595,6 +595,16 @@ func (t *Tx) stageTarget(p stagePending, policy StagePolicy, activate bool) (bro
 	if rec.Connector != p.Account.Connector || rec.Account != "" && rec.Account != p.Account.ID {
 		return rec, "other_account", nil
 	}
+	// A product's session proposes a connection of its own, so the account that it reconnects is at the other one.
+	if p.Binding.Reconnect != "" && p.Binding.Reconnect != rec.ID {
+		again, ok, err := t.Record(p.Binding.Reconnect)
+		if err != nil {
+			return rec, "", err
+		}
+		if ok && again.Owner == p.Binding.Owner && len(t.Credentials(again.ID)) > 0 && again.Account != "" && again.Account != p.Account.ID {
+			return rec, "other_account", nil
+		}
+	}
 	if policy == nil {
 		return rec, "", ErrInvalid
 	}
