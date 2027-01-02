@@ -33,7 +33,6 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/manifest"
-	"viakelso.com/kelso/pkg/netguard"
 )
 
 type serverWorld struct {
@@ -53,7 +52,7 @@ func serverAdmissionError(err error) error {
 		return nil
 	}
 	code := brokerlocal.CodeEndpointUnreachable
-	if errors.Is(err, pool.ErrDestinationNotAdmitted) || errors.Is(err, netguard.ErrBlocked) {
+	if errors.Is(err, pool.ErrDestinationNotAdmitted) {
 		code = "destination_not_admitted"
 	}
 	return &state.ChangeError{Code: code}

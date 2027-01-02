@@ -306,8 +306,13 @@ the service where other integrations may share them. Gateway-served JavaScript r
 **A token that a product's customer pastes on the connect page** is encrypted there for the pool's broker
 ([37](37-managed-workspaces.md#the-form-for-a-token)). The gateway's database, logs and events hold at most the ciphertext, which
 opens for one try of one session and one server. The customer trusts the operator's gateway to serve the honest script, as with
-every page of kelso. The product never sees the token. The page tells only its own browser whose token it was, and it can't be used to
-search for servers: the tries are counted, and the answers are fixed codes.
+every page of kelso. The product never sees the token. The page tells only its own browser whose token it was.
+
+**The server that this person types** is a question to the pool's broker, and the answers are fixed codes. A name that leads to a
+private or forbidden address gets the same answer as one that doesn't exist, so the page doesn't say which names the network of the pool's host
+knows. Where only some servers are admitted, another name is refused before it is looked up. Three things remain. How long an
+answer takes can still tell a little. With a list, whoever types a name learns whether it is on it. And a session can ask 40 times,
+but nothing limits how many sessions a person starts.
 
 ### A gateway that serves several workspaces
 
@@ -407,9 +412,9 @@ changes nothing, which makes previews and scanners harmless. Only a form from th
 it ties the session to this browser: a passed-on link that was used shows a stranger nothing of the session, and a
 callback without the cookie changes nothing, whatever `state` it brings. The return goes only to the registered address
 kept with the session, never to one from the request. It brings no reason and no account data, and the code is made once by
-the callback's own navigation. What the service or the product chose as text is escaped; the page has no script, loads
-nothing from elsewhere and can't be framed. Two limits remain. The content policy lets forms lead to any https address,
-because browsers apply it to redirects too; the page's forms have fixed targets. And a victim who presses "Start" on an
+the callback's own navigation. What the service or the product chose as text is escaped; the page loads nothing from elsewhere
+and can't be framed. It has a script only where a token is pasted: kelso's own, allowed by its hash. Two limits remain.
+The content policy lets forms lead to any https address, because browsers apply it to redirects too; the page's forms have fixed targets. And a victim who presses "Start" on an
 attacker's unused link and signs in has done so in their own browser: only the product's check of who returns stops
 that, as the table says.
 
