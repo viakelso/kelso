@@ -2,7 +2,8 @@
 
 kelso keeps its most important keys in one file, the keyring. By default that is a plain file that only the service's user can
 read. If you run kelso on AWS, a KMS key can seal it: then a copy of the file opens only for a machine that may use that key.
-You don't need this to run kelso, and you can go back at any time. Today it works for the gateway, not for the broker.
+You don't need this to run kelso, and you can go back at any time. The steps below are for the gateway; a
+[broker or a broker pool](#a-broker-or-a-broker-pool) has a keyring of its own.
 
 **It doesn't protect a running machine.** Whoever controls the machine while kelso runs has the keys, sealed or not.
 
@@ -76,6 +77,37 @@ that the same KMS key sealed also opens: sealing says who may open a copy, not w
 A new gateway can begin sealed: `kelso-gateway init --kms-key …`. Then no plain file ever exists. Make the recovery key and an export
 once the owner has signed in: until then the KMS key is the only way in. The installer has no option for this; seal after it.
 
+## A broker or a broker pool
+
+A broker's keyring opens the credentials stored on it, and a pool's keyring those of all its stores. It is set up like the
+gateway's, with these differences:
+
+1. Use **another KMS key and another role** than the gateway's, with `"kms:EncryptionContext:kelso:role": "broker"` in the policy. If
+   both run on one machine they share its role, and the gateway's user can then ask KMS for the broker's key too; it still has to
+   get the broker's file.
+2. Stop the broker or the pool, seal as its user or as root, and start it again:
+
+   ```sh
+   kelso-broker keys seal --without-recovery-copy --kms-key arn:aws:kms:REGION:ACCOUNT:key/ID
+   ```
+
+   For a pool, name the pool's folder with `--state-dir`. Its stores have no keyrings of their own, so a start of the pool asks KMS
+   once, however many stores it has.
+3. A new one can begin sealed: `kelso-broker join --kms-key …` or `kelso-broker pool setup --kms-key …`. The KMS key is tried
+   before the join token is used.
+
+What is different from the gateway:
+
+- **There is no recovery copy.** A broker can't export its keys, so `keys seal` wants `--without-recovery-copy`. A copy of the
+  folder works only together with the KMS key. If that key is lost, every account on the broker has to be connected again.
+- **The broker's identity isn't sealed.** Whoever has a copy of the folder can't open its credentials, but can still [connect as
+  that broker](../design/04-threat-model.md#tb2--tb3-gateway-to-broker). Revoke the broker when a disk or a backup is lost.
+- **Older copies of the plain file** still open the credentials stored until then. Delete them. If somebody else may have one, end
+  those credentials at their services and connect the accounts again.
+- **A destroyed credential** is destroyed at once, also while KMS is away. An older copy of a pool's folder still opens what it
+  held, for whoever may use the KMS key. So [keep a pool's keyring out of its stores'
+  backup](../design/37-managed-workspaces.md#after-a-restore), sealed or not.
+
 ## Which credentials kelso takes
 
 In this order:
@@ -97,42 +129,46 @@ Not supported:
 ## Who else on the machine can use the role
 
 Every program that reaches the instance metadata service gets the role's credentials. They open nothing without the file, but
-keep others away from them: run nothing else on the machine, or let your firewall pass `169.254.169.254` only for the gateway's
-user.
+keep others away from them: run nothing else on the machine, or let your firewall pass `169.254.169.254` only for the users of
+the gateway and the broker.
 
 ## Where to put variables
 
-A binary install reads `etc/gateway/gateway.env`, both for the service and for host commands. From it, host commands take
-`AWS_ENDPOINT_URL_KMS` and the three access key variables, unless your shell sets them. Others, such as `HTTPS_PROXY`, have to be in your shell
-too. With Docker Compose, set them for the `gateway` service.
+A binary install reads `etc/gateway/gateway.env` or `etc/broker/broker.env`, both for the service and for host commands. From
+them, host commands take `AWS_ENDPOINT_URL_KMS` and the three access key variables, unless your shell sets them. Others, such as
+`HTTPS_PROXY`, have to be in your shell too. With Docker Compose, set them for the `gateway` or `broker` service.
 
 ## Know it in time
 
-A running gateway doesn't ask KMS again, so it doesn't notice that its key was disabled or will be deleted. You would find out at the
-next start. [Set an alarm](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys-creating-cloudwatch-alarm.html) for the key. Before an
+A running gateway, broker or pool doesn't ask KMS again, so it doesn't notice that its key was disabled or will be deleted. You
+would find out at the next start. [Set an
+alarm](https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys-creating-cloudwatch-alarm.html) for the key. Before an
 upgrade, the installer checks that the keyring still opens while the old gateway runs, where it also checks the database.
 
 ## When KMS doesn't answer
 
-- A running gateway goes on. It doesn't ask KMS again until its next start.
-- At a start the gateway tries for two minutes and then ends, and your service manager starts it again. A host command
+- A running gateway, broker or pool goes on. It doesn't ask KMS again until its next start.
+- At a start it tries for two minutes and then ends, and your service manager starts it again. A host command
   tries for 15 seconds.
 - If KMS refuses (the key is disabled, the role may not use it), both end at once and name KMS's error.
 
-Disabling the key therefore doesn't stop a running gateway. Stop the gateway itself.
+Disabling the key therefore doesn't stop a running program. Stop the program itself.
 
 ## Changing and leaving
+
+The same commands exist as `kelso-broker keys …`, for a stopped broker.
 
 If `keys seal` or `keys unseal` is cut short, by a full disk or a power cut, the keyring is as it was before and opens. Run the command
 again: that also removes a half-written file, which after an unseal can hold the keys in the clear.
 
-- **Another KMS key:** `kelso-gateway keys seal --kms-key` with the new ARN. Backups of the file from before still need the old key.
+- **Another KMS key:** `kelso-gateway keys seal --kms-key` with the new ARN. Backups of the file from before still need the old
+  key.
 - **Rotation in KMS** needs nothing from kelso. It doesn't change the keys in the keyring; `keys rotate-root` does.
 - **Back to a plain file:** `kelso-gateway keys unseal`, while the KMS key still works.
 - **The KMS key is lost:** stop the gateway, move `keyring.json` in the state directory aside, and restore the export in its place
-  (`kelso-gateway keys restore --from FILE`, with `--kms-key` to seal it with another key). On a new machine the
-  [rest of the state directory](../design/16-operations.md#backups-in-r2) is needed too. Without an export the gateway's keys are gone, and with them every secret in its
-  database.
+  (`kelso-gateway keys restore --from FILE`, with `--kms-key` to seal it with another key). On a new machine the [rest of the
+  state directory](../design/16-operations.md#backups-in-r2) is needed too. Without an export the gateway's keys are gone, and
+  with them every secret in its database.
 
 - **An older release** can't read a sealed file: run `keys unseal` before you go back to one.
 

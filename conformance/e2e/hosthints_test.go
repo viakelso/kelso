@@ -45,6 +45,7 @@ var hostGrammar = map[string]map[string][]string{
 		"state":      {"log"},
 		"receipts":   {"export"},
 		"trust":      {"repin", "revoke-key"},
+		"keys":       {"seal", "unseal"},
 	},
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 
 	"viakelso.com/kelso/pkg/aead"
@@ -22,6 +23,9 @@ var ErrSealed = errors.New("localfile: the keyring file is sealed by a key servi
 
 // ErrOtherRole is returned by Open for a file that was sealed for another program.
 var ErrOtherRole = errors.New("localfile: the keyring file was sealed for another program")
+
+// ErrSealChanged is the error of a change when another process sealed or unsealed the file since this keyring read it.
+var ErrSealChanged = errors.New("localfile: the keyring was sealed or unsealed meanwhile; run the command again")
 
 // maxSealedSize bounds a sealed file: its content is base64 and may have MaxFileSize bytes itself.
 const maxSealedSize = MaxFileSize/3*4 + 64<<10
@@ -215,13 +219,41 @@ func (k *Keyring) reseal(s *seal) error {
 	if err := k.removeLeftovers(); err != nil { // they may hold the keys as the file had them before
 		return err
 	}
-	old := k.seal
-	k.seal = s
-	if err := k.commit(k.f); err != nil {
-		k.seal = old
+	return k.commitAs(k.f, s)
+}
+
+// checkSeal refuses a change when the file was sealed or unsealed since this keyring read it: writing it back as it was
+// would undo that, and put the keys on the disk in the clear. Called with mu held.
+func (k *Keyring) checkSeal() error {
+	b, err := os.ReadFile(k.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("localfile: read keyring: %w", err)
+	}
+	body, _, err := decodeSealed(b)
+	if err != nil {
 		return err
 	}
+	id := ""
+	if k.seal != nil {
+		id = k.seal.body.ID
+	}
+	if body.ID != id {
+		return ErrSealChanged
+	}
 	return nil
+}
+
+// Inspect returns the service and key that seal the file at path, without asking the service; "" for a plain one.
+func Inspect(path string) (backend, keyID string, err error) {
+	_, b, err := read(path)
+	if err != nil {
+		return "", "", err
+	}
+	body, _, err := decodeSealed(b)
+	return body.Backend, body.KeyID, err
 }
 
 // Content returns the keyring as a plain file holds it, for an export that protects it in another way.

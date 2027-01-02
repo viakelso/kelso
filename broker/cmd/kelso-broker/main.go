@@ -32,6 +32,7 @@
 //	trust repin [--gateway-identity kelso-gw:…] [--bundle FILE --bundle-hash HASH]
 //	trust revoke-key <kid>
 //	pool setup|run|status|managing-app|ordinary|host-list|sign-in-servers|oauth-app|limits|store|repin
+//	keys seal --kms-key ARN --without-recovery-copy | keys unseal (while the broker or pool is stopped)
 //	resolve HOST
 //	version
 //
@@ -149,6 +150,7 @@ commands:
   manage           show | set MODE | reset   (how much the gateway may manage: remote, confirmed, local; set only here)
   lock             set CONNECTION | clear CONNECTION   (a maximum ceiling the gateway can't exceed; set only here)
   limit            reset ACCOUNT | reset --all   (replace an account's limits that can't be read; in a broker pool)
+  keys             seal | unseal   (protect the keyring file with an AWS KMS key, and back, while the broker or pool is stopped)
   pool             setup | run | status | managing-app | ordinary | host-list | sign-in-servers | oauth-app | limits | store | repin   (the stores of many workspaces in one process)
   resolve HOST     print the addresses HOST resolves to, as the broker's own dial does (no state needed)
   version          print the release, the source commit and the protocols it speaks (no state needed)
@@ -463,6 +465,7 @@ func joinFlags(fs *flag.FlagSet, args []string, e *env) (joinArgs, error) {
 	fs.StringVar(&in.CAFile, "ca-file", "", "extra PEM roots for the gateway certificate")
 	var allow multi
 	fs.Var(&allow, "allow-private-host", "a service host that may resolve to a private address (repeatable)")
+	fs.StringVar(&in.KMSKey, "kms-key", "", "make the keyring sealed from the start: "+kmsKeyUsage)
 	fs.BoolVar(&in.Rejoin, "rejoin", false, "enrol an already joined broker again, with a new join token; it keeps its identity and state")
 	if _, err := parse(fs, args, false); err != nil {
 		return in, err
@@ -526,6 +529,7 @@ func (e *env) runFlags(fs *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
+	e.opts.keyPatience = runPatience
 	if e.opts.log == nil {
 		level, err := logLevel(e.env("KELSO_BROKER_LOG_LEVEL"))
 		if err != nil {
@@ -551,7 +555,7 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		return poolCommand(ctx, dir, rest, e)
 	}
 	grouped := map[string]bool{"connection": true, "ceiling": true, "settings": true, "credential": true, "oauth": true,
-		"state": true, "trust": true, "receipts": true, "approvers": true, "consent": true, "host-list": true, "manage": true, "lock": true, "limit": true}
+		"state": true, "trust": true, "receipts": true, "approvers": true, "consent": true, "host-list": true, "manage": true, "lock": true, "limit": true, "keys": true}
 	if grouped[cmd] {
 		if len(rest) == 0 {
 			return usagef("%s: missing subcommand", cmd)
@@ -596,6 +600,21 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 			return err
 		}
 		return call("status", struct{}{})
+	case "keys seal":
+		key := fs.String("kms-key", "", kmsKeyUsage)
+		without := fs.Bool("without-recovery-copy", false, "needed, since a broker can't make a recovery copy: if the KMS key is lost, every account has to be connected again")
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		if *key == "" {
+			return usagef("keys seal needs --kms-key, %s", kmsKeyUsage)
+		}
+		return sealKeyring(ctx, dir, *key, *without, e.opts, e.stdout)
+	case "keys unseal":
+		if _, err := parse(fs, rest, false); err != nil {
+			return err
+		}
+		return sealKeyring(ctx, dir, "", false, e.opts, e.stdout)
 	case "sources":
 		if _, err := parse(fs, rest, false); err != nil {
 			return err

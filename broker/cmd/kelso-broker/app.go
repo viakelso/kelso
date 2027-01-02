@@ -83,6 +83,9 @@ type options struct {
 	poolStarted func(*poolHost)
 	poolKeys    func(*localfile.Keyring) pool.Backend
 	poolStuck   time.Duration
+	// keyPatience is how long the key service that seals the keyring is asked again while it doesn't answer; at least a
+	// command's.
+	keyPatience time.Duration
 }
 
 // app is an opened broker: its identity, store and state, outbound, OAuth and executor.
@@ -187,9 +190,10 @@ func openApp(ctx context.Context, dir string, opts options) (*app, error) {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
-	kr, err := localfile.New(filepath.Join(dir, keyringFile))
+	opts.log = log
+	kr, err := openKeyring(ctx, dir, opts)
 	if err != nil {
-		return nil, fmt.Errorf("keyring: %w", err)
+		return nil, err
 	}
 	st, err := openStore(ctx, dir, log, store.Options{KeyWrapper: kr, Workspace: cfg.Workspace, BrokerGroup: cfg.Group})
 	if err != nil {

@@ -6,13 +6,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"viakelso.com/kelso/broker/internal/pool"
 	"viakelso.com/kelso/broker/internal/state"
-	"viakelso.com/kelso/pkg/keywrap/localfile"
 	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
@@ -21,14 +19,14 @@ import (
 // (docs/design/37, OAuth apps).
 
 // needOAuthApps opens what the OAuth apps need, also for a command while the pool doesn't run.
-func (h *poolHost) needOAuthApps() error {
+func (h *poolHost) needOAuthApps(ctx context.Context) error {
 	if h.signIn != nil {
 		return nil
 	}
 	var err error
 	if h.kr == nil {
-		if h.kr, err = localfile.New(filepath.Join(h.dir, keyringFile)); err != nil {
-			return fmt.Errorf("keyring: %w", err)
+		if h.kr, err = openKeyring(ctx, h.dir, h.opts); err != nil {
+			return err
 		}
 	}
 	if h.ms = h.opts.manifests; h.ms == nil {
@@ -65,11 +63,11 @@ type oauthAppArgs struct {
 }
 
 // oauthAppIn reads the arguments of a command for one app.
-func oauthAppIn(h *poolHost, raw json.RawMessage) (in oauthAppArgs, err error) {
+func oauthAppIn(ctx context.Context, h *poolHost, raw json.RawMessage) (in oauthAppArgs, err error) {
 	if err := decode(raw, &in); err != nil {
 		return in, err
 	}
-	return in, h.needOAuthApps()
+	return in, h.needOAuthApps(ctx)
 }
 
 // oauthAppError says what a host can do about err.
@@ -119,7 +117,7 @@ func tokenServers(ms *state.Manifests, connector string) ([]string, error) {
 }
 
 func poolOAuthAppSet(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
-	in, err := oauthAppIn(h, raw)
+	in, err := oauthAppIn(ctx, h, raw)
 	defer clear(in.Secret)
 	if err != nil {
 		return nil, err
@@ -148,8 +146,8 @@ func poolOAuthAppSet(ctx context.Context, h *poolHost, raw json.RawMessage) (any
 	return "the host has this OAuth app now. No managing app may use it yet: name those that may with pool oauth-app allow" + to, nil
 }
 
-func poolOAuthAppAllow(_ context.Context, h *poolHost, raw json.RawMessage) (any, error) {
-	in, err := oauthAppIn(h, raw)
+func poolOAuthAppAllow(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
+	in, err := oauthAppIn(ctx, h, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +168,7 @@ func poolOAuthAppAllow(_ context.Context, h *poolHost, raw json.RawMessage) (any
 }
 
 func poolOAuthAppForget(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
-	in, err := oauthAppIn(h, raw)
+	in, err := oauthAppIn(ctx, h, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +180,7 @@ func poolOAuthAppForget(ctx context.Context, h *poolHost, raw json.RawMessage) (
 }
 
 func poolOAuthAppRemove(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
-	in, err := oauthAppIn(h, raw)
+	in, err := oauthAppIn(ctx, h, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +203,7 @@ type oauthAppJSON struct {
 }
 
 func poolOAuthAppList(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
-	if _, err := oauthAppIn(h, raw); err != nil {
+	if _, err := oauthAppIn(ctx, h, raw); err != nil {
 		return nil, err
 	}
 	all, err := h.signIn.All()
