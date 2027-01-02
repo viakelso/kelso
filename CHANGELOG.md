@@ -85,8 +85,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   sends for a question, an older one doesn't count an `answer`, and migration 0107, which renames the decisions already
   recorded, locks the table of decisions while it runs. A page that had such a question open builds its statement again.
 
-- Questions of a service end when nobody can answer them any more: when the agent or its person loses access, or the use of
-  the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
+- Questions of a service end when nobody can answer them any more: when the agent or its person loses access, when the person
+  is removed from a managed workspace, or when the use of the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
   broker. A right or a connection that is taken away ends none: it may be given back in time.
 
 - An agent whose service question got no answer now reads why in a sentence, and that no answer was sent; the problem has
