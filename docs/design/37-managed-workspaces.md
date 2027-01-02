@@ -794,8 +794,20 @@ Telegram's bot tokens and the access tokens of Mattermost and GitLab are pasted 
 - **Signing in again** keeps the way and the server. GitLab's OAuth and its token can take each other's place at `gitlab.com`. An
   account on another GitLab server has no OAuth here: a session that asks for it is refused with `invalid_input`, detail `sign_in`.
 
-How the token travels is in [Typed secrets on the staged path](#typed-secrets-on-the-staged-path), and the page's part in
-[The form for a token](#the-form-for-a-token).
+**A mailbox** (`mail`, `sign_in` `password`, the default) is connected in the same way with a password or an app password, for reading by
+IMAP and, if the person wants it, sending by SMTP with the same login and password:
+
+- **The address is enough where kelso knows the provider:** Gmail, Fastmail, iCloud, Yahoo, GMX and WEB.DE. The page fills in the
+  servers and links to the provider's help on app passwords, or on turning IMAP on. For every other address, or when the person
+  wants it, the page asks for the servers, ports and encryption.
+- **Microsoft's mail doesn't work:** Outlook.com, Hotmail, Live and Microsoft 365 take no passwords over IMAP any more, not even app passwords. The page
+  says so from the start, and again for such an address or server before anybody can type a password.
+- **Without a server for sending** the connection can only read and sort mail; a send is refused.
+- **A password has all rights of the mailbox**, and kelso's own limits hold as for a token.
+- **The pool's host admits mail servers** too, with the service `mail`; until then `not_offered` is `needs_operator`.
+
+How the token or password travels is in [Typed secrets on the staged path](#typed-secrets-on-the-staged-path), and the page's part in
+[The form for a token](#the-form-for-a-token) and [for a mailbox](#the-form-for-a-mailbox).
 
 ### What each side must do
 
@@ -1173,18 +1185,18 @@ IMAP destination (`public` or a listed `imap` origin); otherwise the offer has `
 Actual server admission is always checked when supplied. `SignInOffer.mail_providers` is a small public table beside
 the manifest, not an external address lookup or admission list. Each `MailProviderDefaults` has `id`, exact `domains`,
 non-secret server/port/TLS `config`, primary-documentation `source`, optional `password_help_url`/`app_password`,
-`password_unavailable`, and `setup_help_url`/`imap_must_be_enabled`. The browser matches the lower-case domain locally,
+`password_unavailable`, and `setup_help_url`/`imap_must_be_enabled`. The gateway matches the lower-case domain itself,
 prefills full-address login and editable servers, and shows the destination before sealing. Suggestions never grant
 admission. The table covers Gmail, Fastmail, iCloud, Yahoo, GMX, WEB.DE and Microsoft personal addresses. Microsoft
 personal password sign-in is unavailable: that row has no servers and warns before password entry; manual server
 entry remains possible. GMX and WEB.DE need IMAP enabled first. Sources and help links ship with the broker.
 
 `StagingInputResult.mail_provider` names a row only when the login domain and actual IMAP and optional SMTP settings
-match its defaults. The gateway resolves that id against the broker's reported rows; custom servers have no provider
-association. On `password_rejected` or `credentials_rejected`, a row marked `app_password` may suggest an app password
+match its defaults; custom servers have no provider association there. The gateway's page goes by the server for reading, so that an
+organisation's address at such a provider gets the same hints. On `password_rejected` or `credentials_rejected`, a row marked `app_password` may suggest an app password
 and its help link, without claiming this person's account supports it. A network/certificate failure must not be
 presented as an app-password problem. Account metadata remains private until completion. The gateway's
-page has no form for mail yet, so mail stays `unsupported` there.
+part is [the form for a mailbox](#the-form-for-a-mailbox).
 
 #### Mattermost and GitLab tokens in stages
 
@@ -1246,7 +1258,8 @@ Provider references: [Mattermost personal access tokens](https://docs.mattermost
 
 **A connection whose server isn't known yet.** The record of a connection is proposed to the broker when the session starts, before
 the person has named a server. GitLab's is proposed with `gitlab.com`, where its OAuth apps are too. Mattermost has no server of its
-own, so the gateway proposes the placeholder host `not-chosen.invalid`. The broker accepts that only from a managed pool's store, for a
+own, so the gateway proposes the placeholder host `not-chosen.invalid`, and for a mailbox the same as `imap_host` and `login`. The
+broker accepts that only without any other setting, such as a pinned certificate, because nobody confirmed one, and only from a managed pool's store, for a
 personal connection whose method takes the server with the secret, and nothing can be sent there: names under `.invalid` never resolve.
 The staged sign-in brings the real server with each try, and activation writes it.
 
@@ -2459,7 +2472,7 @@ without it, so the secret stays in no address bar or history of a page that matt
 - **The first return carries the code.** Only the callback's own navigation makes one by itself. Loading the page again
   makes none and shows a button, which makes a new code and ends the earlier one.
 - **While something takes longer**, such as a workspace still `creating`, the page says so and loads itself again. Only
-  [the page for a token](#the-form-for-a-token) has a script.
+  [the page for a token or password](#the-form-for-a-token) has a script.
 - **Every answer at these addresses** and at `/oauth/callback`, errors included, has a content policy that allows the page's own style and the logo
   as data and nothing else, can't be framed, and sends `no-store`, `nosniff` and the referrer policy `same-origin`. Under
   it no other site learns the address, and the page's own form still names its origin; under `no-referrer` a browser sends
@@ -2514,13 +2527,35 @@ is not repeated or kept, since it can be the token in the wrong field.
 
 | Limit | Value | Protects | Who can change it |
 |---|---|---|---|
-| tokens that reach the service | 5 a session | accounts from guessing | nobody; it is the broker's |
+| tokens or passwords that reach the service | 5 a session | accounts from guessing | nobody; it is the broker's |
 | questions to the broker about a server or a number | 40 a session, then `tries_exhausted` | kelso's host, from being used to search for other servers | nobody yet |
 | time | 30 minutes from the click | the staged attempt | nobody; the broker counts its own |
-| length of a token | 4 KiB | kelso's host, from storing more for a session | nobody yet |
+| length of a token or password | 4 KiB | kelso's host, from storing more for a session | nobody yet |
 
 These hold beside the page's limit for strangers and the host's admission of servers. The two marked "yet" protect only whoever
 runs kelso, so each is one constant that a host's setting can replace later.
+
+#### The form for a mailbox
+
+It is the same form with the same script, limits and rules. What differs:
+
+- **`do=server` has `login` alone, or also** `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port` and `smtp_tls`. With the login
+  alone the gateway looks for its domain among the providers that the pool reported. No other server is asked, and none learns the
+  address: there is no lookup of autoconfiguration, MX records or the like, and kelso doesn't guess names from the domain.
+- **What the gateway checks itself:** a mail address where there are no servers, else any login of one line; a server's name; a port
+  from 1 to 65535, where empty means the usual one; and `starttls` or TLS from the start, never without. A field that isn't valid
+  is not kept or shown again. Whether a server may be used is for the broker, which looks at its name, port and protocol.
+- **Microsoft's servers for reading** are refused here, before the broker is asked, since an organisation's address doesn't show that its
+  mail is there ([Microsoft's announcement](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/deprecation-of-basic-authentication-exchange-online)).
+- **The password is taken as it was typed:** blanks at either end and letters of every language belong to it. Only a line break, a
+  zero byte and more than 4 KiB of UTF-8 are refused. It is tried for reading first and then for sending, and the page says which of the two failed.
+- **The page shows the login, and each server with its port**, before the password can be typed, as the broker named them. The script
+  seals for exactly these.
+- **Signing in again** keeps the login and the servers and asks only for the password. A mail server can't say whether it is the
+  mailbox of before, and the page says that.
+
+With `mode: public` the host admits every port of a public server. A person could try which of them answer, within the 40 questions
+of a session, and learns one of the fixed codes. A host that doesn't want that lists the servers.
 
 ## Branding
 
@@ -2554,5 +2589,5 @@ counts are in memory only; the page stores no person's address, and nothing abou
 
 ## Not in the first version
 
-Take-over; shared connections; services on a private host; mail passwords on the page; OAuth apps
+Take-over; shared connections; services on a private host; a separate login for sending mail; OAuth apps
 through the API; a broker run by someone else; counts of use; a stream of notices for the managing app; export.

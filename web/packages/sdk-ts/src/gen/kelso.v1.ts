@@ -9420,7 +9420,7 @@ export interface components {
             /** @description In a few words, such as "As yourself, only to read". */
             description: string;
             /**
-             * @description oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where the service has several. The link, the return and the completion are the same.
+             * @description oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, or type the password of a mailbox there, and their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where it can't know it. The link, the return and the completion are the same.
              * @enum {string}
              */
             method: "oauth2" | "sealed";
@@ -9429,7 +9429,7 @@ export interface components {
              * @enum {string}
              */
             signs_in_as: "person" | "bot";
-            /** @description What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token lets kelso do: it has the rights it was made with, and kelso can't make them smaller at the service. */
+            /** @description What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token or password lets kelso do: it keeps its rights at the service, and kelso can't make them smaller there. */
             asks_for: string[];
             /** @description Whether that includes writing. With false kelso only reads, whatever the service grants. An account that is first connected so stays read only in its workspace, also when it signs in again in another way, until the pool's host opens it. */
             asks_to_write: boolean;
@@ -9458,7 +9458,7 @@ export interface components {
         };
         /**
          * @description created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes,
-         *     and a pasted token for 30, in which the person can correct it.
+         *     and a pasted token or typed password for 30, in which the person can correct it.
          *     awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
          *     are final and never change. x-kelso-transitions lists the states that may follow each.
          * @enum {string}
