@@ -6,6 +6,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- A customer of a product who connects an account again but chooses another one at the service now ends that connect session with
+  `failed` and `other_account`, as documented. It was `cancelled` and `access_ended`.
 - Customers of a product can connect Telegram, Mattermost and GitLab by pasting a token on kelso's page, also for their own
   Mattermost or GitLab server. The browser encrypts the token for the broker, so the gateway passes on what it can't
   read, and the page shows whose token it was before the person goes back to the product. A wrong server or token is corrected in place.
@@ -843,6 +845,11 @@ This will be the first public release. **There is no upgrade path from an instal
   Without that, an agent still ends with its person, and the removal now says so with the agents' names. In the API: `offer` under
   `/v1/agents/{agent}`, `/v1/admin/agent-offers`, and `/v1/admin/agents/{agent}/responsible`, which names another person to ask
   about an agent of the workspace.
+- Whoever becomes the person to ask about an agent of the workspace, and everybody who was replaced, now reads it: on Home, with the next `kelso`
+  command, and as `asked_about` in `/v1/me`. Devices lists the agents that name you. `kelso team agent list` shows that person's
+  name and whether they are still here, `kelso team agent responsible` takes a name too, and disabling or removing a member names these
+  agents first. The agents go on. Pages and commands that make an agent of your own say where to make one that outlasts a person, and
+  [An agent of the workspace](docs/setup/workspace-agents.md) is a short guide.
 - Workspaces with several people, roles, shared and personal connections, invitations, and sign-in with passkeys or
   the workspace's own OpenID Connect provider.
 - A new member's Home points to Connect and Team until they connect a CLI or agent. Approval lists say View request when the person cannot decide it;

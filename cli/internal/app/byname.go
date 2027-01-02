@@ -24,6 +24,9 @@ func idByName[T any](ctx context.Context, v string, n named[T]) (string, error) 
 	if strings.HasPrefix(v, n.prefix) {
 		return v, nil
 	}
+	if strings.TrimSpace(v) == "" { // an unset variable would pick whoever has no name
+		return "", clierr.Usage("the name of the " + n.what + " is empty")
+	}
 	var ids []string
 	var cursor *string
 	for seen := 0; seen < maxListed; {

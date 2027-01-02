@@ -1288,6 +1288,12 @@ type WorkspaceAgent struct {
 	// Responsible The user to ask about it, at first who made or accepted it. It gives them no right, and they may have left.
 	Responsible *string `json:"responsible,omitempty"`
 
+	// ResponsibleInactive True when they left the workspace or are disabled. The agent goes on, and owners and admins can name another person. Absent when false.
+	ResponsibleInactive *bool `json:"responsible_inactive,omitempty"`
+
+	// ResponsibleName Their name. Display-escaped.
+	ResponsibleName *string `json:"responsible_name,omitempty"`
+
 	// Scopes The scopes of its living logins
 	Scopes []string `json:"scopes"`
 

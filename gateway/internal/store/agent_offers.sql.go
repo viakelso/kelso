@@ -55,7 +55,7 @@ func (q *Queries) AgentOfferConnections(ctx context.Context, workspaceID string,
 const agentToWorkspace = `-- name: AgentToWorkspace :one
 UPDATE agents SET owner_user_id = NULL, parent_id = workspace_id, name = $1, responsible = $2::text, every_shared = $3
 WHERE workspace_id = $4 AND id = $5 AND owner_user_id = $6::text AND app_id IS NULL AND status = 'active'
-RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared
+RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was
 `
 
 type AgentToWorkspaceParams struct {
@@ -91,8 +91,57 @@ func (q *Queries) AgentToWorkspace(ctx context.Context, arg AgentToWorkspacePara
 		&i.AppID,
 		&i.Responsible,
 		&i.EveryShared,
+		&i.ResponsibleSince,
+		&i.ResponsibleWas,
 	)
 	return i, err
+}
+
+const agentsAskedAbout = `-- name: AgentsAskedAbout :many
+SELECT a.id, a.name, coalesce(a.responsible = $1::text, false)::boolean AS asked,
+  coalesce(nullif(u.display_name, ''), u.handle, a.responsible, '')::text AS now_named,
+  coalesce(CASE WHEN c.at > clock_timestamp() - interval '7 days' THEN c.at END, 'epoch')::timestamptz AS changed_at
+FROM agents a LEFT JOIN users u ON u.workspace_id = a.workspace_id AND u.id = a.responsible
+CROSS JOIN LATERAL (SELECT CASE a.responsible WHEN $1::text THEN a.responsible_since ELSE (a.responsible_was->>($1::text))::timestamptz END AS at) c
+WHERE a.workspace_id = $2 AND a.owner_user_id IS NULL AND a.status = 'active'
+  AND (a.responsible = $1::text OR c.at > clock_timestamp() - interval '7 days')
+ORDER BY a.name, a.id
+`
+
+type AgentsAskedAboutRow struct {
+	ID        string
+	Name      string
+	Asked     bool
+	NowNamed  string
+	ChangedAt time.Time
+}
+
+// The agents of the workspace about which somebody is asked, and for 7 days after a change those about which they no longer are, with
+// who is asked instead. changed_at is the epoch for what didn't change in that time.
+func (q *Queries) AgentsAskedAbout(ctx context.Context, userID string, workspaceID string) ([]AgentsAskedAboutRow, error) {
+	rows, err := q.db.Query(ctx, agentsAskedAbout, userID, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentsAskedAboutRow{}
+	for rows.Next() {
+		var i AgentsAskedAboutRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Asked,
+			&i.NowNamed,
+			&i.ChangedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const dropAgentBundles = `-- name: DropAgentBundles :exec
@@ -502,15 +551,26 @@ func (q *Queries) RevokeHelpersOf(ctx context.Context, workspaceID string, agent
 }
 
 const setAgentResponsible = `-- name: SetAgentResponsible :one
-UPDATE agents a SET responsible = $1::text
-WHERE a.workspace_id = $2 AND a.id = $3 AND a.owner_user_id IS NULL AND a.status = 'active'
+UPDATE agents a SET responsible = $1::text,
+  responsible_was = CASE a.responsible WHEN $1::text THEN a.responsible_was ELSE (
+    SELECT coalesce(jsonb_object_agg(w.key, w.value), '{}')
+    FROM jsonb_each_text(a.responsible_was || CASE WHEN a.responsible IS NULL THEN '{}' ELSE jsonb_build_object(a.responsible, clock_timestamp()) END) w
+    WHERE w.key NOT IN ($1::text, $2::text) AND w.value::timestamptz > clock_timestamp() - interval '7 days') END,
+  responsible_since = CASE a.responsible WHEN $1::text THEN a.responsible_since ELSE clock_timestamp() END
+WHERE a.workspace_id = $3 AND a.id = $4 AND a.owner_user_id IS NULL AND a.status = 'active'
   AND EXISTS (SELECT 1 FROM users u WHERE u.workspace_id = a.workspace_id AND u.id = $1::text AND u.status = 'active')
-RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared
+RETURNING workspace_id, id, parent_id, owner_user_id, name, jkt, status, created_at, last_seen_at, last_seen_address, app_id, responsible, every_shared, responsible_since, responsible_was
 `
 
-// Only an active member can be asked about it.
-func (q *Queries) SetAgentResponsible(ctx context.Context, responsible string, workspaceID string, iD string) (Agent, error) {
-	row := q.db.QueryRow(ctx, setAgentResponsible, responsible, workspaceID, iD)
+// Only an active member can be asked about it. Everybody replaced in the last 7 days stays noted, since two changes can come before
+// somebody looks. Whoever makes a change knows of it and isn't.
+func (q *Queries) SetAgentResponsible(ctx context.Context, responsible string, by string, workspaceID string, iD string) (Agent, error) {
+	row := q.db.QueryRow(ctx, setAgentResponsible,
+		responsible,
+		by,
+		workspaceID,
+		iD,
+	)
 	var i Agent
 	err := row.Scan(
 		&i.WorkspaceID,
@@ -526,6 +586,8 @@ func (q *Queries) SetAgentResponsible(ctx context.Context, responsible string, w
 		&i.AppID,
 		&i.Responsible,
 		&i.EveryShared,
+		&i.ResponsibleSince,
+		&i.ResponsibleWas,
 	)
 	return i, err
 }

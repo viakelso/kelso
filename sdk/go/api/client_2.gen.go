@@ -2839,14 +2839,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/admin/agents/{agent}/reset (the `ResetWorkspaceAgentKey` operationId).
 	ResetWorkspaceAgentKeyWithResponse(ctx context.Context, agent string, params *ResetWorkspaceAgentKeyParams, reqEditors ...RequestEditorFn) (*ResetWorkspaceAgentKeyResponse, error)
 
-	// SetWorkspaceAgentResponsibleWithBodyWithResponse Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+	// SetWorkspaceAgentResponsibleWithBodyWithResponse Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/admin/agents/{agent}/responsible (the `SetWorkspaceAgentResponsible` operationId).
 	SetWorkspaceAgentResponsibleWithBodyWithResponse(ctx context.Context, agent string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetWorkspaceAgentResponsibleResponse, error)
 
-	// SetWorkspaceAgentResponsibleWithResponse Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+	// SetWorkspaceAgentResponsibleWithResponse Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//

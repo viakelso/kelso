@@ -29,6 +29,8 @@ More about particular services:
 - [Mattermost](mattermost.md)
 - [Approval notifications](notifications.md)
 
+For automation that has to go on when people leave, make [an agent of the workspace](workspace-agents.md).
+
 [Permission settings](../design/30-agent-permissions.md) explains Full access, Ask for changes and the narrower choices.
 For developing against fake services, [kelso-dev](../../conformance/cmd/kelso-dev/README.md) is a test-only stack with a
 scripted owner and prepared accounts. It is not an installation and does not connect real service accounts.

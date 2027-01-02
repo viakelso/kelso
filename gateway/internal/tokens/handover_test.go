@@ -3,6 +3,7 @@ package tokens_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -437,6 +438,159 @@ func TestWhoIsResponsibleForAWorkspaceAgent(t *testing.T) {
 	}
 	if _, err := e.svc.SetAgentResponsible(e.ctx, e.web(ada), l.Agent.ID, core.UserID(ada)); code(err) != problem.InsufficientScope {
 		t.Errorf("who is responsible has a right: %v", err)
+	}
+}
+
+// Whom a change names and whom it replaces are both told for 7 days, and nobody else is: no agent, no bystander, and not the admin who
+// passed their own agent on. Naming the same person again tells nobody anew and writes no audit entry.
+func TestWhoIsAskedAboutAnAgentIsTold(t *testing.T) {
+	e := setup(t)
+	l, key, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{EveryShared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada, bo, cy := e.addUser("ada"), e.addUser("bo"), e.addUser("cy")
+	name := func(u ids.UserID) core.WorkspaceAgent {
+		t.Helper()
+		a, err := e.svc.SetAgentResponsible(e.ctx, e.admin(), l.Agent.ID, core.UserID(u))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	told := func(p core.Principal) string {
+		t.Helper()
+		list, err := e.svc.AskedAbout(e.ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, a := range list {
+			out = append(out, fmt.Sprintf("%s recent=%v instead=%s", a.Name, !a.ChangedAt.IsZero(), a.Instead))
+		}
+		return strings.Join(out, "; ")
+	}
+	expect := func(step string, want map[ids.UserID]string) {
+		t.Helper()
+		for _, u := range []ids.UserID{e.owner, ada, bo, cy} {
+			if got := told(e.web(u)); got != want[u] {
+				t.Errorf("%s: %s is told %q, want %q", step, u, got, want[u])
+			}
+		}
+	}
+	const now, always = "nightly recent=true instead=", "nightly recent=false instead="
+	expect("made", map[ids.UserID]string{e.owner: always})
+	name(ada)
+	expect("the admin passed it on", map[ids.UserID]string{ada: now})
+	if a := name(bo); a.ResponsibleName != "bo" || a.ResponsibleInactive {
+		t.Errorf("shown as %q, inactive %v", a.ResponsibleName, a.ResponsibleInactive)
+	}
+	expect("changed", map[ids.UserID]string{ada: "nightly recent=true instead=bo", bo: now})
+	if got := told(e.mustVerify(e.mustRefreshAt(key, l.RefreshTokens["/v1"]).AccessToken, key)); got != "" {
+		t.Errorf("the agent is told %q", got)
+	}
+	helper, app := e.web(bo), e.web(bo) // an agent and an app of the person who is asked act for them, and aren't told either
+	helper.Kind, helper.ID = ids.KindAgent, core.PrincipalID(ids.New(ids.PrefixAgent))
+	helper.Chain.IDs = append(helper.Chain.IDs, helper.ID)
+	app.App = ids.New(ids.PrefixApp)
+	if got := told(helper) + told(app); got != "" {
+		t.Errorf("an agent or an app of the person is told %q", got)
+	}
+	e.exec(`UPDATE agents SET responsible_since = now() - interval '8 days', responsible_was = jsonb_build_object($2::text, now() - interval '8 days') WHERE id = $1`,
+		string(l.Agent.ID), string(ada))
+	entries := countEvents(e, "agent.responsible_set")
+	name(bo)
+	expect("a week later, and the same again", map[ids.UserID]string{bo: always})
+	if n := countEvents(e, "agent.responsible_set"); n != entries || n != 2 {
+		t.Errorf("%d entries after naming the same person again, %d before", n, entries)
+	}
+	for _, status := range []string{"disabled", "left"} {
+		e.exec(`UPDATE users SET status = $2 WHERE id = $1`, string(bo), status)
+		list, err := e.svc.ListWorkspaceAgents(e.ctx, e.admin())
+		if err != nil || len(list) != 1 || !list[0].ResponsibleInactive || list[0].Responsible != core.UserID(bo) || list[0].ResponsibleName != "bo" {
+			t.Errorf("%s: %+v, %v", status, list, err)
+		}
+	}
+	e.exec(`UPDATE users SET status = 'active' WHERE id = $1`, string(bo))
+	e.exec(`UPDATE agents SET status = 'revoked' WHERE id = $1`, string(l.Agent.ID))
+	expect("the agent ended", nil)
+}
+
+// Two changes in a row tell everybody who was replaced, also when the admin stood in between, and with the time of their own
+// replacement.
+func TestEverybodyReplacedAsTheOneToAskIsTold(t *testing.T) {
+	e := setup(t)
+	l, _, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{EveryShared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada, bo, cy := e.addUser("ada"), e.addUser("bo"), e.addUser("cy")
+	told := func(u ids.UserID) core.AskedAbout {
+		t.Helper()
+		list, err := e.svc.AskedAbout(e.ctx, e.web(u))
+		if err != nil || len(list) > 1 {
+			t.Fatalf("%+v, %v", list, err)
+		}
+		if len(list) == 0 {
+			return core.AskedAbout{}
+		}
+		return list[0]
+	}
+	var first time.Time
+	for i, u := range []ids.UserID{ada, bo, cy, e.owner, bo} {
+		if _, err := e.svc.SetAgentResponsible(e.ctx, e.admin(), l.Agent.ID, core.UserID(u)); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			first = told(ada).ChangedAt
+		}
+	}
+	if a := told(ada); a.Instead != "bo" || first.IsZero() || !a.ChangedAt.Equal(first) {
+		t.Errorf("who was replaced four changes ago: %+v, first told of %v", a, first)
+	}
+	if c := told(cy); c.Instead != "bo" || !c.ChangedAt.After(first) {
+		t.Errorf("who was replaced by the admin: %+v", c)
+	}
+	if b := told(bo); b.Instead != "" || b.ChangedAt.IsZero() {
+		t.Errorf("who was named again: %+v", b)
+	}
+	if a := told(e.owner); a.Name != "" {
+		t.Errorf("the admin who made the changes: %+v", a)
+	}
+}
+
+// A change that meets another one at the same time is in the audit log with the person whom it really replaced.
+func TestTwoChangesOfTheOneToAskAtOnce(t *testing.T) {
+	e := setup(t)
+	l, _, err := e.makeWorkspaceAgent("nightly", core.ConnectionChoice{EveryShared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada, bo := e.addUser("ada"), e.addUser("bo")
+	if _, err := e.svc.SetAgentResponsible(e.ctx, e.admin(), l.Agent.ID, core.UserID(ada)); err != nil {
+		t.Fatal(err)
+	}
+	other := storetest.Uncommitted(t, e.db, `UPDATE agents SET responsible = $2 WHERE id = $1`, string(l.Agent.ID), string(bo))
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.svc.SetAgentResponsible(e.ctx, e.admin(), l.Agent.ID, core.UserID(ada))
+		done <- err
+	}()
+	if !storetest.Open(t, e.db.AppDSN).WaitBlocked(e.ctx) {
+		t.Fatal("the second change didn't wait for the first")
+	}
+	other.Commit()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var last map[string]any
+	for _, a := range e.audit.Entries() {
+		if a.Event == "agent.responsible_set" {
+			last = a.Fields
+		}
+	}
+	if countEvents(e, "agent.responsible_set") != 2 || last["responsible"] != string(ada) || last["responsible_before"] != string(bo) {
+		t.Errorf("%d entries, the last %+v", countEvents(e, "agent.responsible_set"), last)
 	}
 }
 

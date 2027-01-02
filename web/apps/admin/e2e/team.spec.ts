@@ -817,6 +817,64 @@ test("an owner accepts or declines what a colleague offers, and names whom to as
   expect(log.filter((x) => /agent-offers\/.*(accept|decline)$/.test(x.path) && x.status < 300)).toHaveLength(2);
 });
 
+test("whom a change names and whom it replaces read it on Home", async ({ signedIn: page }) => {
+  await team(page, { agent: "nightly", personal: true });
+  const card = page.getByTestId("workspace-agent");
+  const ask = async (who: string) => {
+    await go(page, "/team/agents");
+    await card.getByRole("button", { name: "Change whom to ask about nightly" }).click();
+    await card.getByLabel("Who to ask about nightly").selectOption(who);
+    await card.getByRole("button", { name: "Save" }).click();
+    await expect(card).toContainText(who);
+  };
+  const news = page.getByTestId("asked-about-news");
+  await ask("Bob Member");
+  await team(page, { viewer: "member" });
+  await go(page, "/");
+  await page.reload();
+  await expect(news).toContainText("You are the person to ask about nightly now.");
+  await expect(news.getByRole("link")).toHaveCount(0); // a member has no page of theirs to go to
+  await axe(page, "home with news of an agent");
+  await go(page, "/devices");
+  await expect(page.getByTestId("asked-about")).toContainText("nightly");
+  await axe(page, "devices with an agent of the workspace");
+
+  await team(page, { viewer: "owner" });
+  await page.reload();
+  await ask("Ada Admin");
+  await team(page, { viewer: "member" });
+  await go(page, "/");
+  await page.reload();
+  await expect(news).toContainText("People ask Ada Admin about nightly now, no longer you.");
+  await go(page, "/devices");
+  await expect(page.getByRole("heading", { name: "CLIs" }).or(page.getByText("Nothing is signed in as you."))).toBeVisible();
+  await expect(page.getByTestId("asked-about")).toHaveCount(0);
+});
+
+test("disabling or removing a member names the agents of the workspace that need somebody else to ask", async ({ signedIn: page }) => {
+  await team(page, { agent: "nightly", personal: true, asksBob: true });
+  await go(page, "/team");
+  const member = page.getByTestId("team-member").filter({ hasText: "Bob Member" });
+  await member.getByRole("button", { name: /Manage/ }).click();
+  await page.getByRole("dialog", { name: /Bob Member/ }).getByText("What disabling does").click();
+  await expect(page.getByTestId("disable-effects")).toContainText("nightly, which belongs to the workspace and goes on");
+  await page.getByRole("dialog", { name: /Bob Member/ }).getByRole("button", { name: "Remove from the workspace…" }).click();
+  await expect(page.getByTestId("leave-consequences")).toContainText("Name somebody else under Agents of the workspace.");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+});
+
+test("an agent whose person to ask was removed says so until somebody else is named", async ({ signedIn: page }) => {
+  await team(page, { agent: "nightly", responsibleGone: true });
+  await go(page, "/team/agents");
+  const card = page.getByTestId("workspace-agent");
+  await expect(card.getByTestId("responsible-inactive")).toContainText("name somebody else");
+  await card.getByRole("button", { name: "Change whom to ask about nightly" }).click();
+  await card.getByLabel("Who to ask about nightly").selectOption("Bob Member");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card).toContainText("Bob Member");
+  await expect(card.getByTestId("responsible-inactive")).toHaveCount(0);
+});
+
 test("somebody alone in a workspace sees nothing of its own agents, unless there are some", async ({ signedIn: page }) => {
   await team(page, { alone: true });
   await page.reload();

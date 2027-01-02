@@ -21,7 +21,7 @@ import { useAction, useLoad } from "../lib/use-async";
 import { ConnectionLimit } from "./agent-limits";
 import { AgentNameField } from "./agent-name";
 import { usableIds } from "./bundles";
-import { isManager } from "./users";
+import { OutlastsHint } from "./asked-about";
 
 export function Connect() {
   const { api } = useSession();
@@ -31,6 +31,7 @@ export function Connect() {
   const login = loginCommand(origin, identity.data, install);
   return (
     <Page title="Connect a CLI or agent" description="Give an agent a login of its own, or sign in the kelso CLI for yourself.">
+      <OutlastsHint what="An agent that you pair or make a login file for here" />
       <Card>
         <CardHeader>
           <CardTitle>1. Get the CLI</CardTitle>
@@ -322,19 +323,6 @@ function AgentForm({ identity, setIssued }: { identity: string | undefined; setI
           <CardDescription>
             For an agent that can&apos;t run the pairing command, or that should reach only some accounts. It gets its own key and a narrower login that ends by itself unless you say otherwise, so it never holds yours. From a signed-in CLI, <code>kelso agent token</code> does the same.
           </CardDescription>
-          {me?.with_others ? (
-            <CardDescription data-testid="outlasts-hint">
-              It is yours and ends when you leave. For automation that has to outlast a person, make it the workspace&apos;s from the start:{" "}
-              {isManager(me) ? (
-                <Link to="/team/agents" className="underline underline-offset-2">
-                  Agents of the workspace
-                </Link>
-              ) : (
-                "an owner or admin does that on the Team page"
-              )}
-              .
-            </CardDescription>
-          ) : null}
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <AgentNameField id="agent-name" value={name} onChange={setName} hint="Shown on Devices and in the audit log." placeholder="triage-bot" />

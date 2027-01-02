@@ -113,6 +113,12 @@ describe("the leave dialog", () => {
     expect(restWhileDisabled(leaving(0))).not.toMatch(/watch/i);
     expect(leaveConsequences({ who: "Bob", personal, leaving: { ...leaving(0), watches: 0 } }).join("\n")).not.toMatch(/0 watches/);
   });
+  it("names the workspace's agents that go on without their person to ask, and who can name another", () => {
+    const l = { ...leaving(0), asked_about: [{ id: "agt_w", name: "nightly" }] };
+    expect(leaveConsequences({ who: "Bob", personal, leaving: l }).join("\n")).toMatch(/ask about nightly, which belongs to the workspace and goes on\. Name somebody else/);
+    expect(leaveConsequences({ who: "you", personal, leaving: l }).join("\n")).toMatch(/An owner or admin can name somebody else/);
+    expect(restWhileDisabled(l)).toMatch(/nightly, which belongs to the workspace and goes on/);
+  });
   it("without personal connections says so", () => {
     expect(leaveConsequences({ who: "Bob", personal: [] }).join("\n")).toMatch(/no personal connections/);
     // Not known yet (loading, or the list failed): never "no personal connections".

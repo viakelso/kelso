@@ -21,6 +21,7 @@ type Leaving struct {
 	// who set it. A bot's account is in neither, where the connector tells a bot.
 	Theirs, Unknown []LeavingConnection
 	Agents          []LeavingAgent
+	AskedAbout      []LeavingAgent // agents of the workspace that name the member as the person to ask. They go on
 	Apps            []LeavingApp
 	Personal        []LeavingConnection
 	// Watches counts all of them, and WatchesActive those that aren't paused. Drafts are those kelso keeps with the personal
@@ -118,6 +119,13 @@ func (s *Service) Leaving(ctx context.Context, p core.Principal, id core.UserID)
 				v.LastUsed = time.Unix(a.LastUsed, 0).UTC()
 			}
 			out.Agents = append(out.Agents, v)
+		}
+		asked, err := q.MemberAskedAbout(ctx, wsp, user)
+		if err != nil {
+			return err
+		}
+		for _, a := range asked {
+			out.AskedAbout = append(out.AskedAbout, LeavingAgent{ID: a.ID, Name: a.Name})
 		}
 		apps, err := q.MemberLivingApps(ctx, wsp, user)
 		if err != nil {

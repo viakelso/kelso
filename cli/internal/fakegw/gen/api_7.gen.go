@@ -5057,7 +5057,7 @@ type StrictServerInterface interface {
 	// ResetWorkspaceAgentKey resetAgentKey for an agent of the workspace (step-up). Needs admin:connections too.
 	// (POST /v1/admin/agents/{agent}/reset)
 	ResetWorkspaceAgentKey(ctx context.Context, request ResetWorkspaceAgentKeyRequestObject) (ResetWorkspaceAgentKeyResponseObject, error)
-	// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right. Needs admin:connections too.
+	// SetWorkspaceAgentResponsible Name another active member to ask about an agent of the workspace. It gives them no right; they and the one before are told (Me.asked_about). Needs admin:connections too.
 	// (PUT /v1/admin/agents/{agent}/responsible)
 	SetWorkspaceAgentResponsible(ctx context.Context, request SetWorkspaceAgentResponsibleRequestObject) (SetWorkspaceAgentResponsibleResponseObject, error)
 	// ListApps Registered apps (scope admin:apps).
