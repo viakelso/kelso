@@ -1255,7 +1255,9 @@ first untrusted comment, and push users to turn the protection off. So ([ADR-003
   inherit its session as before.
 - **Managing apps.** Operations and event delivery use the live managing-app automation setting, including for a
   token issued before it changed. Agents use their writing session in both interactive and automated apps; only an
-  interactive app's own token uses its separate reader session.
+  interactive app's own token uses its separate reader session. What agents have read is kept for the piece of work that
+  the product names with `kelso_work`, and not for the person
+  ([37](37-managed-workspaces.md#which-work-session-a-token-has)).
 - **Downloads.** What an `interactive` app downloads through a handle, or reads by MCP `resources/read`, raises its
   reader session, as its op results do. A file's text that comes inline has no handle: it is an op result and is treated
   as one. Some download ops declare no item identity, so their inline text has no reference that an app could name. An
