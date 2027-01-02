@@ -534,9 +534,9 @@ func TestInstallerSaysWhereAReleaseComesFrom(t *testing.T) {
 	t.Parallel()
 	empty := t.TempDir()
 	for _, c := range []struct{ name, mode, url, says, build string }{
-		{"the default address", "compose", "", "no kelso release is published yet", "KELSO_DIST_REGISTRY=localhost:5000 "},
-		{"the default address, binaries", "binary", "", "no kelso release is published yet", "KELSO_DIST_PLATFORMS="},
-		{"an empty folder", "compose", "file://" + empty, "there is no release in " + empty, "KELSO_DIST_REGISTRY=localhost:5000 "},
+		{"the default address", "compose", "", "no kelso release is published yet", "make local-release"},
+		{"the default address, binaries", "binary", "", "no kelso release is published yet", "make local-release"},
+		{"an empty folder", "compose", "file://" + empty, "there is no release in " + empty, "make local-release"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -545,7 +545,7 @@ func TestInstallerSaysWhereAReleaseComesFrom(t *testing.T) {
 			env := append(installEnv(t, home, &testRelease{}, map[string]string{"docker": "#!/bin/sh\nexit 0\n",
 				"curl": "#!/bin/sh\necho curl was called\nexit 22\n"}), "KELSO_RELEASE_URL="+c.url)
 			out, err := runInstaller(t, env, "", "--mode", c.mode, "--dir", dir)
-			if err == nil || !strings.Contains(out, c.says) || !strings.Contains(out, c.build) || !strings.Contains(out, "make dist") ||
+			if err == nil || !strings.Contains(out, c.says) || !strings.Contains(out, c.build) ||
 				!strings.Contains(out, "sh deploy/install.sh --mode "+c.mode+" --release-url ") || strings.Contains(out, "curl was called") {
 				t.Fatalf("installer: %v\n%s", err, out)
 			}
@@ -568,6 +568,7 @@ const fakeDocker = `#!/bin/sh
 log=$FAKE_DOCKER_LOG
 printf 'docker %s\n' "$*" >>"$log"
 [ "$*" != 'compose version' ] || exit 0
+case "$*" in 'image inspect sha256:'*) [ -z "${FAKE_IMAGE_GONE:-}" ]; exit ;; esac
 # The scripts in the install folder: no broker runs, and the program's own arguments are shown one by one.
 if [ -n "${FAKE_SCRIPTS:-}" ]; then
 	[ -z "${KELSO_DATABASE_URL:-}" ] || { echo "fake docker: KELSO_DATABASE_URL leaked into compose" >&2; exit 1; }
@@ -582,7 +583,7 @@ fi
 [ -z "${KELSO_DATABASE_URL:-}" ] || { echo "fake docker: KELSO_DATABASE_URL leaked into compose" >&2; exit 1; }
 stdin() { got=$(cat); [ -z "$got" ] || printf 'STDIN %s\n' "$got" >>"$log"; }
 case "$*" in
-*' pull') exit 0 ;;
+*' pull' | *' pull postgres') exit 0 ;;
 *' -e KELSO_MIGRATE_DATABASE_URL_FILE=/run/secrets/migrate_database_url gateway init --check')
 	[ -z "${FAKE_CHECK_FAILS:-}" ] || { echo "rules[0]: write connection.id" >&2; exit 1; }
 	exit 0 ;;
@@ -727,8 +728,31 @@ func TestInstallerComposeFlow(t *testing.T) {
 		out, err := runInstaller(t, env, "\n", args...)
 		if err != nil || !strings.Contains(out, "Open:\n\n    "+origin+"/enrol\n\n") ||
 			!strings.Contains(out, "Enrol code (single use, valid until 12:00 UTC):\n\n    ABCD-EFGH\n\n") ||
-			!strings.Contains(out, "Sign in with the CLI:\n\n    kelso login --gateway "+origin+" --gateway-identity "+fakeGID+" --tls-binding-only\n") {
+			!strings.Contains(out, "Sign in with the CLI:\n\n    "+dir+"/kelso login --gateway "+origin+" --gateway-identity "+fakeGID+" --tls-binding-only\n") {
 			t.Fatalf("installer (a private CA: the CLI trusts the binding): %v\n%s", err, out)
+		}
+		if !strings.Contains(out, "Connect an account for my agent. The page then shows how to pair the agent. Directly:\n\n    "+origin+"/connections/new?for_agent=1\n") {
+			t.Fatalf("the end names no next step:\n%s", out)
+		}
+		if wait, open := strings.Index(out, "Waiting for the gateway at"), strings.Index(out, origin+"/enrol\n"); wait < 0 || open < wait {
+			t.Fatalf("the address to open was shown before the gateway answered:\n%s", out)
+		}
+		// The release's CLI is in the folder, and the gateway's container gets the builds from a folder whose content a
+		// later run can replace while it is mounted.
+		cliBuild, err := os.ReadFile(bins.cli)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{"kelso", "downloads/cli/" + runtime.GOOS + "_" + runtime.GOARCH + "/kelso"} {
+			if got, err := os.ReadFile(filepath.Join(dir, p)); err != nil || !bytes.Equal(got, cliBuild) {
+				t.Errorf("%s is not the release's CLI: %v", p, err)
+			}
+		}
+		if fi, err := os.Stat(filepath.Join(dir, "kelso")); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("the CLI in the folder: %v, want mode 755", err)
+		}
+		if fi, err := os.Stat(filepath.Join(dir, "downloads")); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("the gateway's user can't read downloads/: %v", err)
 		}
 		calls := readLog(t, log)
 		if !strings.Contains(calls, "broker join --gateway "+origin+" --gateway-identity "+fakeGID+
@@ -856,7 +880,8 @@ func TestInstallerComposeFlow(t *testing.T) {
 		before := len(calls)
 		out, err = runInstaller(t, env, "", args...)
 		if err != nil || !strings.Contains(out, "Upgraded to kelso v0.0.0-e2e\nGateway identity: "+fakeGID+"\n\nDone\nOpen kelso:\n\n    "+origin+"\n\n"+
-			"Sign in with the CLI:\n\n    kelso login --gateway "+origin+" --gateway-identity "+fakeGID+" --tls-binding-only\n") ||
+			"The pages' commands call the CLI kelso. To use that name in this terminal:\n\n    export PATH='"+dir+"':\"$PATH\"\n\n"+
+			"Sign in with the CLI:\n\n    "+dir+"/kelso login --gateway "+origin+" --gateway-identity "+fakeGID+" --tls-binding-only\n") ||
 			strings.Contains(out, "Join command") {
 			t.Fatalf("re-run: %v\n%s", err, out)
 		}
@@ -932,6 +957,41 @@ func TestInstallerComposeFlow(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(filepath.Join(dir, ".env")); !bytes.Equal(b, envb) {
 			t.Fatal("the refused downgrade rewrote .env")
+		}
+	})
+
+	// A release built here names its images by their ids, in this Docker: none of them is pulled, and .env pins the ids.
+	// An image that is gone stops the install, and so does an id in a release that was signed, so that could be a
+	// download: nothing but this machine's own build may name what this Docker happens to hold.
+	t.Run("images of this Docker", func(t *testing.T) {
+		ids := map[string]string{"kelso-gateway": "sha256:" + strings.Repeat("c3", 32), "kelso-broker": "sha256:" + strings.Repeat("d4", 32)}
+		local := newRelease(t)
+		local.sign(t, local.manifest(t, ids))
+		for _, c := range []struct {
+			name, says string
+			args, env  []string
+		}{
+			{name: "installs", args: []string{"--insecure-skip-verify"}},
+			{name: "gone", args: []string{"--insecure-skip-verify"}, env: []string{"FAKE_IMAGE_GONE=1"}, says: "is not in this Docker: run make local-release again"},
+			{name: "a signed release", says: "Sigstore signature does not verify"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				env, dir, log := setup(t, join(fakeGID, origin))
+				env = append(append(env, "KELSO_RELEASE_URL=file://"+local.dir), c.env...)
+				out, err := runInstaller(t, env, "", append([]string{"--mode", "compose", "--dir", dir, "--origin", origin, "--answers-from-stdin"}, c.args...)...)
+				calls := readLog(t, log)
+				if c.says != "" {
+					if err == nil || !strings.Contains(out, c.says) || strings.Contains(calls, "gateway init") {
+						t.Fatalf("installer: %v\n%s\n%s", err, out, calls)
+					}
+					return
+				}
+				envb, _ := os.ReadFile(filepath.Join(dir, ".env"))
+				if err != nil || !strings.Contains(calls, " pull postgres\n") || strings.Contains(calls, " pull\n") ||
+					!strings.Contains(string(envb), "KELSO_GATEWAY_IMAGE="+ids["kelso-gateway"]+"\n") || !strings.Contains(string(envb), "KELSO_BROKER_IMAGE="+ids["kelso-broker"]+"\n") {
+					t.Fatalf("installer: %v\n%s\n%s\n%s", err, out, calls, envb)
+				}
+			})
 		}
 	})
 
@@ -1258,7 +1318,6 @@ func TestInstallBinaryMode(t *testing.T) {
 	// 3. init ran (the migrations on the empty schema); the gateway's unit is started.
 	w.waitOutput(inst, regexp.MustCompile(`(fake systemctl: restart kelso-gateway)`), 120*time.Second)
 	w.gid = w.waitOutput(inst, reGID, time.Second)
-	w.enrol = w.waitOutput(inst, reEnrol, time.Second)
 	gwUnit, gwRun := unitService(t, filepath.Join(units, "kelso-gateway.service"))
 	brUnit, brRun := unitService(t, filepath.Join(units, "kelso-broker.service"))
 	for unit, want := range map[string][]string{
@@ -1285,7 +1344,8 @@ func TestInstallBinaryMode(t *testing.T) {
 	w.releasePort()
 	w.gateway = w.start("kelso-gateway (installed unit)", w.baseEnv(dir), nil, "sh", "-c", gwRun)
 
-	// 4. the owner enrols at the URL the installer printed, once the installer saw the gateway answer.
+	// 4. the owner enrols at the URL the installer prints once it saw the gateway answer.
+	w.enrol = w.waitOutput(inst, reEnrol, 60*time.Second)
 	if got := w.waitOutput(inst, regexp.MustCompile(`(?m)^    (https://\S+/enrol)$`), time.Second); got != w.origin+"/enrol" {
 		t.Fatalf("enrol URL %q", got)
 	}
@@ -1322,10 +1382,10 @@ func TestInstallBinaryMode(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatalf("the installer didn't finish:\n%s", inst.Out.String())
 	}
-	if inst.Err != nil || !regexp.MustCompile(`\nDone\nOpen kelso:\n\n    https://\S+\n\nSign in with the CLI:\n\n    kelso login --gateway \S+ --gateway-identity kelso-gw:[a-z2-7]+ --tls-binding-only\n`).MatchString(inst.Out.String()) {
+	if inst.Err != nil || !regexp.MustCompile(`\nDone\nOpen kelso:\n\n    https://\S+\n\nNext, on Home: [^\n]+\n\n    https://\S+/connections/new\?for_agent=1\n\n[^\n]+\nThe pages' commands call the CLI kelso\. [^\n]+\n\n    export PATH='[^\n]+':"\$PATH"\n\nSign in with the CLI:\n\n    \S+/kelso login --gateway \S+ --gateway-identity kelso-gw:[a-z2-7]+ --tls-binding-only\n`).MatchString(inst.Out.String()) {
 		t.Fatalf("installer (the local CA: the CLI trusts the binding): %v\n%s", inst.Err, inst.Out.String())
 	}
-	if !strings.Contains(inst.Out.String(), "Website accounts (optional, on Linux with Docker):\n\n    kelso browser setup --gateway "+w.origin+" --gateway-identity "+w.gid+" --tls-binding-only\n") {
+	if !strings.Contains(inst.Out.String(), "Website accounts (optional, on Linux with Docker):\n\n    "+prefix+"/kelso browser setup --gateway "+w.origin+" --gateway-identity "+w.gid+" --tls-binding-only\n") {
 		t.Fatalf("installer omitted the browser setup handoff:\n%s", inst.Out.String())
 	}
 	// What it did as root: two system users, each owning its state; every command as the service's user; the

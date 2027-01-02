@@ -95,7 +95,7 @@ terminal detection); the installer, a POSIX `sh` script, has the same three help
 Single-binary mode (`install.sh --mode binary`) installs systemd units (user or system) and needs an existing
 Postgres URL. A SQLite single-binary mode comes later ([11](11-data-model-and-keys.md#sqlite-later)).
 [deploy/README.md](../../deploy/README.md) describes both modes as built, and how to install a local build
-(`make dist`) before a release is published.
+(`make local-release`) before a release is published.
 
 ### TLS and exposure
 

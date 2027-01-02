@@ -6,6 +6,16 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- `make local-release` builds everything an installation from source needs in one step: this machine's programs, the CLI
+  and, in this machine's Docker, the images. A local registry is no longer needed. The installer accepts an image named by its
+  id alone only from a release on this machine, and only if this Docker has it.
+
+- The installer puts the `kelso` CLI beside the installation (`~/kelso/kelso` with Docker Compose), prints its path and uses
+  it in the commands at the end. Docker Compose installations now offer the CLI on "Connect a CLI or agent" too.
+
+- The installer shows the address and the enrol code once the gateway answers, says before the trust question what yes does,
+  and ends with the next step: Connect an account for my agent.
+
 - The confirmation of looser permissions shows each change once: the accounts it holds for are named with the change, not in a
   line each, and the change "from → to" stands beside it. It says that new connections can only read where that is so on the
   brokers, and no longer where it isn't.

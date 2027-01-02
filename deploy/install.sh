@@ -13,7 +13,7 @@
 #      verification, and only for a release on this machine (a file:// URL). A release older than the installed
 #      one (or than --min-version) is refused.
 #   2. Installs the binaries (each checked against the manifest's SHA-256), or writes the compose file with the
-#      images pinned by the digests the manifest lists.
+#      images pinned by the digests the manifest lists, and puts the CLI into the install folder.
 #   3. Runs `kelso-gateway init --json`: the gateway identity, the workspace
 #      and its keys, the migrations, the one-time enrol code and the first broker join token. Then starts the
 #      gateway.
@@ -26,7 +26,8 @@
 #      `kelso-gateway admin join-token` when the gateway was set up before). Once the owner has enrolled, it approves
 #      exactly this broker on this host, with the short authentication string (SAS) this broker gave it
 #      (`kelso-gateway admin approve-broker`). Then starts the broker.
-#   6. Ends every run, an upgrade too, with the address to open and the CLI's sign-in line.
+#   6. Ends every run, an upgrade too, with the address to open and the CLI's sign-in line; a new install also with the
+#      next step in the browser.
 #
 # A plain local install asks no configuration questions: it stays on this computer and lets the owner choose each
 # connection's access in the browser, confirmed by its broker. --interactive asks the address and host-limit questions;
@@ -45,7 +46,7 @@
 set -eu
 
 # Where releases come from; the environment overrides it (mirrors). No release is published yet: the default base
-# is a placeholder, so install a local build (make dist) with --release-url file://… --insecure-skip-verify
+# is a placeholder, so install a local build (make local-release) with --release-url file://… --insecure-skip-verify
 # (deploy/README.md), or a dry-run release (make release-dry) as scripts/release/signing.md shows.
 RELEASE_BASE=${KELSO_RELEASE_BASE:-https://get.viakelso.com/releases}
 RELEASE_URL=${KELSO_RELEASE_URL:-}
@@ -160,7 +161,7 @@ Usage: install.sh [options]
   --trust-ca                  consent in advance to the previewed CA trust commands; not with --no-prompts
   --untrust-ca                remove only recorded CA trust, after preview and consent, then exit;
                               use the original --mode and --dir, before removing the installation
-  --dir DIR                   where state, configuration and secrets go
+  --dir DIR                   where state, configuration and secrets go, and with compose the kelso CLI
                               (default: ~/kelso for compose; /var/lib/kelso as root, else ~/.local/share/kelso)
   --prefix DIR                binary: where the binaries go (default /usr/local/bin as root, else ~/.local/bin)
   --tls-cert FILE --tls-key FILE
@@ -520,12 +521,7 @@ release_there() {
 	*) warn "no kelso release is published yet, so there is nothing to download." ;;
 	esac
 	warn "Build one from the source, in the repository's folder, then install that:"
-	if [ "$MODE" = compose ]; then
-		warn "  docker run -d --name kelso-registry -p 127.0.0.1:5000:5000 registry:2"
-		warn "  KELSO_DIST_REGISTRY=localhost:5000 KELSO_DIST_PLATFORMS=linux/$ARCH make dist"
-	else
-		warn "  KELSO_DIST_PLATFORMS=$OS/$ARCH make dist"
-	fi
+	warn "  make local-release"
 	# shellcheck disable=SC2016 # printed for the person's own shell
 	warn '  sh deploy/install.sh --mode '"$MODE"' --release-url "file://$PWD/dist/release" --insecure-skip-verify'
 	die "nothing was installed"
@@ -595,9 +591,20 @@ artefact() {
 	[ "$(sha256 "$2")" = "$_want" ] || die "$1 does not match the manifest's SHA-256; refusing to install it"
 }
 
-# image NAME: the manifest's image reference for NAME, which must be pinned by digest.
+# image NAME: the manifest's image reference for NAME, which must be pinned by digest. A release built on this machine
+# (make local-release, installed with --insecure-skip-verify) may name an image of this Docker by its id instead: that
+# is the SHA-256 of its content too, so no tag can put another image in its place. A downloaded release never may.
 image() {
 	_ref=$(awk -v n="$1" '$1 == "image" && $2 == n { print $3; exit }' "$TMP/$MANIFEST")
+	if [ "$SKIP_VERIFY" = 1 ]; then
+		[ -n "$_ref" ] || die "the release has no images, so --mode compose can't install it: run make local-release while Docker runs"
+		if matches '^sha256:[0-9a-f]{64}$' "$_ref"; then
+			docker image inspect "$_ref" </dev/null >/dev/null 2>&1 ||
+				die "the image of $1 is not in this Docker: run make local-release again, here"
+			printf '%s' "$_ref"
+			return 0
+		fi
+	fi
 	matches '^[a-z0-9.:/_-]+@sha256:[0-9a-f]{64}$' "$_ref" || die "the release names no digest-pinned image for $1"
 	printf '%s' "$_ref"
 }
@@ -1492,12 +1499,46 @@ EOF
 	done
 	host_script gateway
 	host_script broker
+	# The builds are in a folder below the mounted one: cli_downloads replaces it, and the running container sees the new one.
+	mkdir -p "$DIR/downloads"
+	chmod 0755 "$DIR/downloads"
+	cli_downloads "$DIR/downloads/cli"
+	install_cli
 	say "Wrote $DIR/compose.yaml; images pinned by digest:"
 	say "  $GATEWAY_IMAGE"
 	say "  $BROKER_IMAGE"
 	say "Pulling the images…"
-	dc pull </dev/null || die "docker compose pull failed"
+	case $GATEWAY_IMAGE$BROKER_IMAGE in
+	sha256:*sha256:*) dc pull postgres </dev/null || die "docker compose pull failed" ;; # kelso's own are here already
+	*) dc pull </dev/null || die "docker compose pull failed" ;;
+	esac
 }
+
+# install_cli puts the release's CLI for this computer, which cli_downloads checked, into the install folder.
+install_cli() {
+	_c=$DIR/downloads/cli/${OS}_$ARCH/kelso
+	if [ ! -f "$_c" ]; then
+		warn "the release has no kelso CLI for this computer ($OS/$ARCH)"
+		return 0
+	fi
+	cp "$_c" "$DIR/.kelso.new"
+	chmod 0755 "$DIR/.kelso.new"
+	mv -f "$DIR/.kelso.new" "$DIR/kelso"
+	say "The kelso CLI is $DIR/kelso"
+}
+
+# cli_command: how this install's CLI is called, as the hints print it: by its path, unless PATH finds this very file.
+cli_command() {
+	_c=$(cli_file)
+	if [ ! -x "$_c" ] || [ "$(command -v kelso 2>/dev/null)" = "$_c" ]; then
+		printf kelso
+		return
+	fi
+	case $_c in *[!a-zA-Z0-9._,/-]*) quoted "$_c" ;; *) printf '%s' "$_c" ;; esac
+}
+
+# cli_file is where this installation keeps the CLI.
+cli_file() { if [ "$MODE" = compose ]; then printf '%s' "$DIR/kelso"; else printf '%s' "$PREFIX/kelso"; fi; }
 
 # quoted STRING: STRING as one word of a shell script.
 quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
@@ -2130,7 +2171,9 @@ ca_apply() {
 	case $OS in
 	darwin) ca_mac || ct_failed=1 ;;
 	linux)
+		[ "$CT_EXEC" = 1 ] || say "For Chrome and Chromium, for you alone:"
 		ca_nss || { [ "$CT_EXEC" != 1 ] || return 1; ct_failed=1; }
+		[ "$CT_EXEC" = 1 ] || say "For the whole computer (curl and most other programs):"
 		if [ "$ct_action" = remove ]; then
 			for ct_backend in debian fedora; do ca_linux_store "$ct_backend" || ct_failed=1; done
 		elif command -v update-ca-certificates >/dev/null 2>&1 && [ -d "$(ca_store_dir debian)" ]; then
@@ -2179,14 +2222,19 @@ ca_consent() {
 	fi
 	case $ct_yes in
 	y | Y | yes | Yes | YES) return 0 ;;
-	*) say "No certificate trust changed. Run the commands above manually when you choose."; return 1 ;;
+	*)
+		say "No certificate trust changed. Run the commands above manually when you choose."
+		[ "$OS:$ct_action" != linux:add ] || say "For Chrome and Chromium those for you alone are enough."
+		return 1
+		;;
 	esac
 }
 
 ca_operation() {
 	ct_review_dir=
 	ca_prepare "$1" "$2"
-	say "Review the commands for this user's NSS database and the system trust store:"
+	say "Yes runs the commands below. Programs on this computer then accept certificates of this CA, which can sign only"
+	say "for ${HOST#[}. Your system may ask for your password. No changes nothing."
 	CT_EXEC=0
 	ca_plan_reset
 	if ! ca_apply; then
@@ -2291,8 +2339,12 @@ choose_changes() {
 # A pending marker survives a stop after join: the broker must enforce the owner's confirmation before it starts.
 complete_local_defaults() {
 	[ "$(state_get new_connections)" = pending ] || return 0
-	broker_host manage set confirmed </dev/null || die "broker confirmation setup did not finish; rerun the installer before starting this broker"
+	_out=$(broker_host manage set confirmed </dev/null 2>&1) || {
+		printf '%s\n' "$_out" >&2
+		die "broker confirmation setup did not finish; rerun the installer before starting this broker"
+	}
 	state_set new_connections confirmed
+	note "This broker takes a new connection only after you confirmed it with your passkey."
 }
 
 # join_with TOKENFILE FLAGS...: kelso-broker join against this gateway.
@@ -2499,6 +2551,14 @@ main() {
 	if [ "$TLS" = self-signed ]; then
 		if [ "$TRUST_CA" = 1 ] || [ -n "$CODE$NEW_CA" ] || ! gw_admin enrol-code --check >/dev/null 2>&1; then trust_ca; fi
 	fi
+	state_set gateway "$GID"
+	state_set tls "$TLS"
+
+	start kelso-gateway
+	say "Waiting for the gateway at $ORIGIN…"
+	wait_until 300 "the gateway at $ORIGIN" gateway_up
+	GW_STOPPED=
+	# Only now does the address open.
 	if [ -n "$CODE" ]; then
 		if [ "$SIGN_IN" = upstream ]; then
 			section "Link the owner's sign-in at the identity provider"
@@ -2517,13 +2577,6 @@ main() {
 		fi
 		note "Account always offers the recovery key. The browser reminds you once a connection works; without it a lost gateway host cannot be restored from backup."
 	fi
-	state_set gateway "$GID"
-	state_set tls "$TLS"
-
-	start kelso-gateway
-	say "Waiting for the gateway at $ORIGIN…"
-	wait_until 300 "the gateway at $ORIGIN" gateway_up
-	GW_STOPPED=
 
 	if [ "$UPGRADE" = 1 ]; then
 		# A previous run may have joined but stopped before configuring the local broker's confirmation requirement.
@@ -2538,7 +2591,7 @@ main() {
 		return 0
 	fi
 
-	# --- 4. enrol the owner's passkey (its code is above, printed before the gateway started) ---
+	# --- 4. enrol the owner's passkey (its code is above) ---
 	if [ -z "$CODE" ]; then
 		section "Enrol the owner"
 		copy_block "The gateway was set up before. An owner who has no way in (a passkey or a link at the identity provider) gets a new code with:" "$(gw_host_command) admin enrol-code"
@@ -2556,9 +2609,7 @@ main() {
 	# --- 6. what comes next ---
 	finish
 	# The owner may have linked or enrolled while the install ran.
-	if [ -n "$CODE" ] && gw_admin enrol-code --check >/dev/null 2>&1; then
-		note "Next, connect an account in the browser. Account always offers the recovery key ($ORIGIN/account)."
-	elif [ -n "$CODE" ]; then
+	if [ -n "$CODE" ] && ! gw_admin enrol-code --check >/dev/null 2>&1; then
 		if [ "$SIGN_IN" = upstream ]; then
 			note "Not done yet in the browser: link the owner's sign-in ($ORIGIN/enrol), then connect an account there."
 		else
@@ -2575,16 +2626,23 @@ finish() {
 	# the private CA again: the broker's copy of it says so.
 	_gateway=$ORIGIN
 	case $ORIGIN in *[!a-zA-Z0-9._:/-]*) _gateway=$(quoted "$ORIGIN") ;; esac
-	_login="kelso login --gateway $_gateway --gateway-identity $GID"
+	_cli=$(cli_command)
+	_cli_file=$(cli_file)
+	_login="--gateway $_gateway --gateway-identity $GID"
 	_roots=$DIR/secrets/ca.pem
 	[ "$MODE" = compose ] || _roots=$BR_ETC/ca.pem
 	if [ "$TLS" = self-signed ] || [ -s "$_roots" ]; then _login="$_login --tls-binding-only"; fi
 	section "Done"
 	copy_block "Open kelso:" "$ORIGIN"
-	copy_block "Sign in with the CLI:" "$_login"
-	copy_block "Website accounts (optional, on Linux with Docker):" "kelso browser setup${_login#kelso login}"
+	if [ "$UPGRADE" != 1 ]; then
+		copy_block "Next, on Home: Connect an account for my agent. The page then shows how to pair the agent. Directly:" "$ORIGIN/connections/new?for_agent=1"
+		note "The rest is optional; an agent doesn't need your own CLI sign-in."
+	fi
+	# The web pages' commands name it kelso.
+	[ "$_cli" = kelso ] || copy_block "The pages' commands call the CLI kelso. To use that name in this terminal:" "export PATH=$(quoted "${_cli_file%/*}"):\"\$PATH\""
+	copy_block "Sign in with the CLI:" "$_cli login $_login"
+	copy_block "Website accounts (optional, on Linux with Docker):" "$_cli browser setup $_login"
 	half_made
-	[ "$UPGRADE" = 1 ] || say "Add your first connection in the browser: $ORIGIN/connections/new"
 	if [ "$(state_get new_connections)" = confirmed ]; then
 		note "Choose each connection's access on its first page; this broker checks your passkey confirmation of its exact record."
 		note "Read only and Ask for changes are choices there. For host-only connection setup, the operator can run: $(br_host_command) manage set local."

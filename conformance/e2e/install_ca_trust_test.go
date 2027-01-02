@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -115,7 +116,7 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 ca_store_dir() { printf '%s/%s' "$CA_STORE" "$1"; }
 at_terminal() { [ "$NO_PROMPTS" = 0 ] && [ "$CA_HAS_TTY" = 1 ] && [ "${CT_EXEC:-0}" = 0 ]; }
 ask() { printf 'QUESTION\n' >> "$CA_CALLS"; ct_yes=$CA_ANSWER; }
-ROOT=0 OS=linux NO_PROMPTS=0 TRUST_CA=0 CA_HAS_TTY=0 CA_ANSWER=no CA_PUBLIC_TEMP=
+ROOT=0 OS=linux HOST=localhost NO_PROMPTS=0 TRUST_CA=0 CA_HAS_TTY=0 CA_ANSWER=no CA_PUBLIC_TEMP=
 TMP=$HOME/installer-tmp
 mkdir -p "$TMP"
 ` + setup + "\n" + body
@@ -139,7 +140,8 @@ func TestInstallerCATrustNeedsConsent(t *testing.T) {
 		t.Run(setup, func(t *testing.T) {
 			f := newCAFixture(t)
 			out, err := f.run(t, setup, `ca_operation add "$CA_CERT"`)
-			if err != nil || !strings.Contains(out, "No certificate trust changed") || !strings.Contains(out, "certutil") || strings.Contains(f.log(), "SYSTEM") || strings.Contains(f.log(), "NSS") {
+			if err != nil || !strings.Contains(out, "No certificate trust changed") || !strings.Contains(out, "certutil") ||
+				!regexp.MustCompile(`(?s)Yes runs the commands below.*for you alone:.*certutil.*For the whole computer.*those for you alone are enough`).MatchString(out) || strings.Contains(f.log(), "SYSTEM") || strings.Contains(f.log(), "NSS") {
 				t.Fatalf("unapproved trust changed: %v\n%s\n%s", err, out, f.log())
 			}
 			for _, path := range []string{filepath.Join(f.home, ".pki", "nssdb"), f.receipt("cert.pem"), filepath.Join(f.home, "SHOULD_NOT_EXIST")} {

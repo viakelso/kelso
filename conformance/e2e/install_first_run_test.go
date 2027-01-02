@@ -78,6 +78,7 @@ state_get() { cat "$DIR/state"; }
 state_set() { printf '%s' "$2" > "$DIR/state"; }
 broker_host() { printf '%s\n' "$*" >> "$DIR/calls"; [ "$FAIL" = 0 ]; }
 die() { printf '%s\n' "$*"; exit 1; }
+note() { :; }
 DIR=$1 FAIL=$2
 printf '%s' "$3" > "$DIR/state"
 complete_local_defaults

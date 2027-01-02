@@ -178,7 +178,6 @@ func (in *binaryInstall) startGateway() {
 	w.t.Helper()
 	in.wait(`(fake systemctl: restart kelso-gateway)`, 120*time.Second)
 	w.gid = in.wait(reGID.String(), time.Second)
-	w.enrol = in.wait(reEnrol.String(), time.Second)
 	_, gwRun := unitService(w.t, filepath.Join(in.units, "kelso-gateway.service"))
 	self, err := os.ReadFile(filepath.Join(in.dir, "ca", "kelso-ca.pem"))
 	if err != nil || !w.roots.AppendCertsFromPEM(self) {
@@ -187,6 +186,7 @@ func (in *binaryInstall) startGateway() {
 	w.caFile = w.file("ca.pem", append(append([]byte{}, w.ca.PEM...), self...))
 	w.releasePort()
 	w.gateway = w.start("kelso-gateway (installed unit)", w.baseEnv(in.dir), nil, "sh", "-c", gwRun)
+	w.enrol = in.wait(reEnrol.String(), 60*time.Second) // printed once the gateway answers
 }
 
 // joinBroker waits until the installer has approved the broker it joins and runs that broker as its unit says.

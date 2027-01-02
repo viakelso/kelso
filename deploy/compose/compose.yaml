@@ -1,9 +1,9 @@
 # kelso self-hosted (16 Install, --mode compose): gateway, broker and Postgres.
 #
 # install.sh writes this file next to a .env (0600) that names every kelso image by digest, taken from the verified
-# release manifest; a tag is never used. Postgres is pinned here. The database passwords, the gateway's database
-# URL and identity URL, its TLS certificate and key and the broker's extra roots are files in ./secrets: the directory is 0700, the
-# files 0644 because each container reads its bind-mounted secrets as its own non-root user. No secret is in a
+# release manifest (or, for a release built on this machine, by the image's own id); a tag is never used. Postgres is
+# pinned here. The database passwords, the gateway's database URL and identity URL, its TLS certificate and key and the
+# broker's extra roots are files in ./secrets: the directory is 0700, the files 0644 because each container reads its bind-mounted secrets as its own non-root user. No secret is in a
 # container's environment: the gateway reads its database URLs from the files KELSO_DATABASE_URL_FILE and
 # KELSO_IDENTITY_DATABASE_URL_FILE name (kelso_app, and the identity role public_identity), and the owner's URL is mounted for `init` alone, for the migrations.
 #
@@ -74,10 +74,13 @@ services:
       KELSO_COMPOSE: "true"
       # The identity provider's private roots, when install.sh --upstream-ca-file gave them (empty: none).
       KELSO_UPSTREAM_CA_FILE: ${KELSO_UPSTREAM_CA_FILE:-}
+      # The release's CLI builds, which "Connect a CLI or agent" offers; install.sh checks and writes them.
+      KELSO_CLI_DOWNLOADS: /srv/kelso-downloads/cli
     secrets: [tls_cert, tls_key, database_url, identity_database_url, upstream_ca]
     # Named volumes take the ownership of the image's directory: /home/nonroot belongs to the nonroot user.
     volumes:
       - gateway:/home/nonroot
+      - ./downloads:/srv/kelso-downloads:ro
     tmpfs:
       - /tmp:uid=65532,gid=65532,mode=0700
     ports:
