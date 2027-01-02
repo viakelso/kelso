@@ -17,5 +17,5 @@
     "types": ["vite/client", "node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "mock", "e2e", "e2e-real", "vite.config.ts", "playwright.config.ts", "playwright.real.config.ts", "playwright.install.config.ts", "e2e-install", "eslint.config.js"]
+  "include": ["src", "mock", "e2e", "e2e-real", "vite.config.ts", "vite.connect.config.ts", "playwright.config.ts", "playwright.real.config.ts", "playwright.install.config.ts", "e2e-install", "eslint.config.js"]
 }

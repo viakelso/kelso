@@ -29,8 +29,9 @@ inputs() {
 		echo Makefile scripts/stamp.sh go.work go.work.sum ':(glob)**/go.mod' ':(glob)**/go.sum' tools api \
 			gateway/internal/store gateway/internal/httpapi/oapi-codegen.yaml gateway/internal/httpapi/gen \
 			sdk/go/api cli/internal/fakegw/gen web/package.json web/.npmrc web/pnpm-lock.yaml web/pnpm-workspace.yaml \
-			web/packages/sdk-ts/package.json web/packages/sdk-ts/src/gen web/apps/admin/security-headers.json \
-			gateway/internal/webadmin/security-headers.json
+			web/packages/sdk-ts/package.json web/packages/sdk-ts/src web/apps/admin/security-headers.json \
+			gateway/internal/webadmin/security-headers.json web/apps/admin/package.json web/apps/admin/vite.connect.config.ts \
+			web/apps/admin/src/connect-page gateway/internal/httpapi/connect_page.js
 		;;
 	webadmin)
 		echo Makefile scripts/stamp.sh web/package.json web/.npmrc web/pnpm-lock.yaml web/pnpm-workspace.yaml web/apps/admin \

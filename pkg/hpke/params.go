@@ -14,6 +14,9 @@ const (
 	AEAD uint16 = 0x0002 // AES-256-GCM
 )
 
+// SuiteName names the suite where a target for sealing is handed out (OpenAPI SealTarget.suite).
+const SuiteName = "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM"
+
 // InfoTag is the domain-separation prefix of the info string of a blob that goes to no broker (a keyring export).
 const InfoTag = "kelso-seal-v1"
 
