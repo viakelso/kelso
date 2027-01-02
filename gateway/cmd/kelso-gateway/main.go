@@ -75,7 +75,8 @@ commands:
   admin restored    finish a database restore for outside products, offline; stop all managing apps and reset managed authority
   admin managing-apps  the apps that may run workspaces of their own: add, list, show, change, stop, start, add-key,
                     retire-key, connect-settings
-  admin managed-workspaces  the workspaces those apps run: list, show, suspend, resume, delete, restore
+  admin managed-workspaces  the workspaces those apps run: list, show, suspend, resume, delete, restore, limit,
+                    clear-work
   admin broker-pools  the processes that hold the stores of many workspaces: token, list, approve, revoke,
                     stores, settle
   admin access-limits  when an access ends by itself: show the limits, or apply stricter ones that wait (show|apply)

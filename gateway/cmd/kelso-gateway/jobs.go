@@ -38,6 +38,7 @@ const (
 	managedJob  = "managed workspaces"
 	browsersJob = "browser sessions"
 	connectJob  = "connect sessions"
+	workJob     = "work sessions" // the ended sessions and the work keys of managed workspaces
 )
 
 // logRounds is the audit log's job (12 Write path). An entry this process commits gets its number within the sequence
@@ -215,6 +216,10 @@ func (g *gateway) backgroundJobs(l *audit.Log) []jobs.Job {
 		local("memberships", sweep, nil, g.reconcileMembers),
 		local("read taints", time.Hour, dues{"read_taints.expires_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.taint.Sweep(ctx, wsp); return err }),
+		{Name: workJob, Active: true, Delay: time.Hour, Limit: 1, Timeout: slow,
+			Run: func(ctx context.Context, wsp core.WorkspaceID) (time.Duration, error) {
+				return 0, g.work.Sweep(ctx, wsp)
+			}},
 		local("watch batches", time.Hour, dues{"watch_batches.accepted_at": events.BatchRetention, "write_marks.expires_at": 0},
 			func(ctx context.Context, wsp core.WorkspaceID) error { _, err := g.intake.Prune(ctx, wsp); return err }),
 		local("delivery markers", time.Hour, nil, func(ctx context.Context, wsp core.WorkspaceID) error { return g.authn.PruneMarkers(ctx, wsp) }),

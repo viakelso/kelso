@@ -186,6 +186,24 @@ func (o Operator) SetUsersLimit(ctx context.Context, id core.WorkspaceID, n int)
 	})
 }
 
+// ClearWork has do clear what a user's work has read (37 Which work session a token has), all own tokens' shared session or the keys
+// whose sessions have ended. The log of the home workspace says so first, as for SetUsersLimit.
+func (o Operator) ClearWork(ctx context.Context, id core.WorkspaceID, user core.UserID, shared bool, do func() error) error {
+	if err := o.w.r.tx(ctx, func(q *identitydb.Queries, now time.Time) (*core.AuditEntry, error) {
+		row, err := o.row(ctx, q, id)
+		if err == nil {
+			err = usable(row, now)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &core.AuditEntry{Event: EventWorkCleared, Fields: map[string]any{"app": row.AppID, "workspace": string(id), "user": string(user), "shared": shared}}, nil
+	}); err != nil {
+		return err
+	}
+	return do()
+}
+
 // usable refuses to suspend or resume what is neither active nor suspended.
 func usable(row identitydb.ManagedWorkspace, now time.Time) error {
 	if row.State == "creating" {
