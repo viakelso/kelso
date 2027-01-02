@@ -88,8 +88,8 @@ func sealedFromTheStart(ctx context.Context, dir, kmsKey string, stdout io.Write
 	return nil
 }
 
-// sealKeyring runs `keys seal` (kmsKey isn't ""; withoutCopy is its --without-recovery-copy) and `keys unseal`. The broker or pool must not run: it would write the file
-// again as it opened it.
+// sealKeyring runs `keys seal` (kmsKey isn't ""; withoutCopy is its --without-recovery-copy) and `keys unseal`. The broker or
+// pool must not run: it would write the file again as it opened it.
 func sealKeyring(ctx context.Context, dir, kmsKey string, withoutCopy bool, opts options, stdout io.Writer) error {
 	if exists(filepath.Join(dir, storeEnrolment)) {
 		return errors.New("this folder is a store of a broker pool: the pool's keyring holds its keys, so name the pool's folder with --state-dir")
