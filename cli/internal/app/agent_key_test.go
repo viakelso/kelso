@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,22 +47,40 @@ func TestAgentKey(t *testing.T) {
 	}
 }
 
-// The agent's machine often has no kelso sign-in of its own.
+// The agent's machine often has no kelso sign-in of its own, also for a gateway whose certificate no CA there vouches for.
 func TestAgentKeyWithoutASignIn(t *testing.T) {
-	h := newHarness(t)
-	h.g.Policy.Agents = []gen.Agent{{Id: resetAgent, Name: "triage"}}
-	h.g.Policy.KeyCode, h.g.Policy.KeyLogins = "BCDF-GHJK", 1
-	home, paths := h.withoutASignIn()
-	dir := filepath.Join(home, "agent")
-	r := h.runIn("BCDF-GHJK\n", "agent", "key", resetAgent, "--out", dir, "--gateway", h.g.URL(), "--gateway-identity", h.g.Fingerprint())
-	if r.code != 0 {
-		t.Fatalf("key: %d %s", r.code, r.err)
-	}
-	if r := h.runAgent(agentRun{env: map[string]string{"KELSO_CONFIG_DIR": dir}}, "whoami"); r.code != 0 {
-		t.Fatalf("whoami: %d %s", r.code, r.err)
-	}
-	if _, err := os.Stat(paths.Config); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the command made a profile: %v", err)
+	for name, private := range map[string]bool{"a trusted certificate": false, "a private certificate": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.g.Policy.Agents = []gen.Agent{{Id: resetAgent, Name: "triage"}}
+			h.g.Policy.KeyCode, h.g.Policy.KeyLogins = "BCDF-GHJK", 1
+			home, paths := h.withoutASignIn()
+			dir := filepath.Join(home, "agent")
+			args := []string{"agent", "key", resetAgent, "--out", dir, "--gateway", h.g.URL(), "--gateway-identity", h.g.Fingerprint()}
+			if private {
+				h.client = &http.Client{}
+				if r := h.runIn("BCDF-GHJK\n", args...); r.code == 0 {
+					t.Fatal("sent the code over a certificate that nobody vouches for")
+				}
+				if r := h.runIn("BCDF-GHJK\n", "agent", "key", resetAgent, "--out", dir, "--gateway", h.g.URL(), "--tls-binding-only"); r.code != 2 {
+					t.Fatalf("the flag without an identity: %d %s", r.code, r.err)
+				}
+				args = append(args, "--tls-binding-only")
+			}
+			if r := h.runIn("BCDF-GHJK\n", args...); r.code != 0 {
+				t.Fatalf("key: %d %s", r.code, r.err)
+			}
+			cfg, err := config.Store{Dir: dir}.Load()
+			if err != nil || cfg.GatewayIdentity != h.g.Fingerprint() || cfg.TLSBindingOnly != private {
+				t.Fatalf("%+v %v", cfg, err)
+			}
+			if r := h.runAgent(agentRun{env: map[string]string{"KELSO_CONFIG_DIR": dir}}, "whoami"); r.code != 0 {
+				t.Fatalf("whoami: %d %s", r.code, r.err)
+			}
+			if _, err := os.Stat(paths.Config); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the command made a profile: %v", err)
+			}
+		})
 	}
 }
 

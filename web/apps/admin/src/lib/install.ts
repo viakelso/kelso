@@ -29,6 +29,12 @@ export function importCommand(origin: string, file: string, dir: string, install
   return `kelso agent import ${file} --out ${dir}${byIdentity(origin, install)}`;
 }
 
+/** keyCommand is the line that gives an agent's machine its new key. */
+export function keyCommand(origin: string, agent: string, dir: string, identity: string | undefined, install: Install | undefined): string {
+  const line = `kelso agent key ${agent} --out ${dir} --gateway ${shellArgument(origin)}`;
+  return identity ? `${line} --gateway-identity ${identity}${byIdentity(origin, install)}` : line;
+}
+
 function byIdentity(origin: string, install: Install | undefined): string {
   return install?.private_ca && origin.startsWith("https:") ? " --tls-binding-only" : "";
 }

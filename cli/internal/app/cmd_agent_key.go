@@ -26,11 +26,13 @@ func init() {
 		examples: []string{
 			"kelso agent key agt_… --out ~/.config/kelso-agent-triage",
 			"kelso agent key agt_… --out ~/.config/kelso-agent-triage --gateway https://… --gateway-identity kelso-gw:…",
+			"kelso agent key agt_… --out ~/.config/kelso-agent-triage --gateway https://… --gateway-identity kelso-gw:… --tls-binding-only",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "agent", Required: true}}, Flags: []argv.Flag{
 			{Name: "out", Kind: argv.String, Required: true, Help: "the agent's config directory: the one it had, whose old login is replaced, or a new one"},
 			{Name: "gateway", Kind: argv.String, Help: "gateway base URL, when the directory is new"},
 			{Name: "gateway-identity", Kind: argv.String, Help: "the gateway identity (kelso-gw:…) to pin, when the directory is new"},
+			{Name: "tls-binding-only", Kind: argv.Bool, Help: "trust a self-signed or private-CA gateway through its pinned identity, as in kelso login"},
 		}},
 		run: runAgentKey,
 	})
@@ -57,6 +59,7 @@ func runAgentKey(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return err
 	}
+	cfg.TLSBindingOnly = cfg.TLSBindingOnly || inv.flag("tls_binding_only")
 	unlock, err := lockLogin(ctx, out)
 	if err != nil {
 		return err
