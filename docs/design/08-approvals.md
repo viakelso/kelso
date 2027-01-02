@@ -142,28 +142,43 @@ the server's request, on the same session. It never sends the `tools/call` again
 current definition and the sign-in. The result, or the next question, comes from the same stream.
 
 - **When it is offered.** The broker advertises elicitation only for a call that a person can answer: the gateway has the
-  answering path, says that it can hold this very call (`McpCall.can_ask`), and there is room for one more waiting call.
-  Otherwise the server learns that this client takes no questions. Forms to fill in, URLs, questions outside the tool's
-  own response and resuming a broken stream are unsupported.
+  answering path, says that it can hold this very call (`McpCall.can_ask`), and there is room for one more waiting call
+  and its sealed record. Otherwise the server learns that this client takes no questions. Questions outside the tool's own
+  response and resuming a broken stream are unsupported.
+- **What can be asked.** One choice: an enum or `oneOf` of strings, a yes or no (`boolean`, shown with the schema's titles
+  or as Yes and No), or only accept or decline. The field may be optional or have a `default`; kelso shows neither a
+  selected choice nor the default, and who accepts always chooses. Anything else, such as text, a number, several fields
+  or a URL, is no question for a person: the broker answers that request with the JSON-RPC error `-32602` within the
+  running call, and the tool goes on and may finish. A server gets 32 such errors per call, then the call ends as unknown.
 - **How many wait.** At most 16 live calls per connection and 256 per broker store (`mcp_live_sessions`). A waiting call
-  takes no place among the broker's running calls. Each holds one connection to the service and at most one unread
-  message of 64 KiB. The response size bounds the whole stream, every question, comment and pause included.
+  takes no place among the broker's running calls. Each holds one connection to the service, one unread message of at most
+  64 KiB and, over HTTP/2, a receive window of 256 KiB that the service can fill. The response size bounds the whole
+  stream, every question, comment and pause included.
 - **Other messages.** While the call is open, the server's pings, notifications and other requests are ignored, as
   before. A second question waits until the first is answered; until then the broker reads no further, so it notices a
   cancellation or a lost stream only after that answer.
 - **When the service stops waiting.** It may cancel the question, finish the call, or lose the stream or session. The
   broker then closes its side and sends one short notice in `Health`: the continuation's id and a fixed reason, no service
-  text. It is best effort. The gateway closes the approval as unknown at once. Its recovery job then ends the call, with
+  text. It is best effort, and follows the question: if the service stops waiting before the question has left the broker,
+  the call ends and nobody is asked. At the question's deadline there is no notice, as the gateway has the same deadline.
+  The gateway closes the approval as unknown at once. Its recovery job then ends the call, with
   kelso's own approval of it, its audit entry and the start of the retention clock, and says that no response to this
-  question was sent. A result that the service sends without waiting for the answer is not delivered.
+  question was sent. A result that the service sends without waiting for the answer is delivered only if it comes before
+  the question has left the broker. The page says that the service may stop waiting before the time shown.
+- **The deadline** ends what has not been sent. An answer already on the wire has the ordinary time of a call.
 - **Broker and gateway restarts.** A new broker run ends every live question still pending from an earlier one; the
   gateway knows the run from `Hello`. A reconnect of the same run, or a gateway restart, keeps them. An answer already on
   its way keeps its own outcome.
 - **What slips through** ends at the answer, or expires at its deadline. The page then says that the service no longer
   waits and that nothing was sent.
 - **A refused answer.** If access, policy, consent, the definition or the sign-in no longer allow the answer, nothing is
-  sent, and person and agent read why. The call's outcome is still unknown, because the service had begun it. The broker
-  isn't told when the gateway refuses, so the service's stream can stay open until the question's deadline.
+  sent, and person and agent read why. The call's outcome is still unknown, because the service had begun it.
+- **A question given up.** When the agent cancels, the answer is refused or the gateway can't hold the question, it tells
+  the broker run that asked (`ServiceQuestionDrop`), once and best effort. The broker closes the stream, frees the place
+  and deletes the record, and sends no notice back. An unknown question, or one whose answer is on its way, is left alone.
+  An older broker ignores the frame and keeps the place until the deadline.
+- **After a gateway stops with an answer on its way**, recovery reads only a result the broker kept. If that fails for any
+  reason, the outcome is unknown; kelso never says then that no response was sent.
 
 A notice of an earlier run or about an ended question changes nothing, and nothing here ever sends a call or an answer
 again.

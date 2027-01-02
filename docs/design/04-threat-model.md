@@ -490,11 +490,12 @@ the key: what concerns a workspace as a whole in the operator's log, users and a
   ambiguous JSON and unsupported schemas, and preserves every supported label and description. Opaque continuation
   state is separate from the human-readable value and cannot escape through its JSON encoding or formatting. The
   broker advertises confirmation support only after negotiating the complete person-facing protocol with the gateway; on
-  a live session also only for a call the gateway can hold. Unsupported forms are refused clearly
+  a live session also only for a call the gateway can hold. Unsupported forms are refused clearly, on a live session with
+  a bounded number of protocol errors in the running call
   ([ADR-0068](../adr/0068-service-confirmations.md)).
 - **A service that keeps its call open.** A live question holds a stream to the service for as long as a person thinks. So
   their number is bounded per connection and per broker store, one service can't take every place, and a waiting stream
-  buffers little. The answer goes once, to the request that asked, on its own session. A service that cancels, ends or
+  buffers little. A question the gateway gives up frees its place at once. The answer goes once, to the request that asked, on its own session. A service that cancels, ends or
   floods its stream, or a broker restart, ends the question without an answer, and the call is unknown, never repeated.
   The notice of such an end carries an id and a fixed reason; the authenticated tunnel supplies broker and run, so a
   broker can end only its own questions, and a lost notice doesn't let a late answer through

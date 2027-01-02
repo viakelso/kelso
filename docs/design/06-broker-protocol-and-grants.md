@@ -402,6 +402,7 @@ message GatewayFrame {
     // 12, 13 reserved: PollNow, WebhookVerify (webhook ingress, later; WebhookVerify carries the raw body, capped)
     RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
     EntryNumberRequest entry_number_request = 17; // before a person's client seals a credential
+    ServiceQuestionDrop service_question_drop = 18; // a live question nobody will answer
   }
 }
 
@@ -576,7 +577,8 @@ or an unknown outcome, never cause another tool dispatch. See [08](08-approvals.
 `McpCall.can_ask` says that the gateway can hold this call for a person; without it the broker advertises no elicitation
 on a live session. It isn't in the grant: it lets the service ask, and only a signed `act.reply` answers. When a live
 question ends, `Health.service_question_end` names its continuation and a fixed reason, once and best effort. The gateway
-takes broker and run from the tunnel ([08](08-approvals.md#a-question-on-a-live-session)).
+takes broker and run from the tunnel. In the other direction `ServiceQuestionDrop` names a continuation that the gateway
+gave up. It goes only to the session of the broker run that asked ([08](08-approvals.md#a-question-on-a-live-session)).
 
 
 ### Request hash
