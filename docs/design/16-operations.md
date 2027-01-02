@@ -308,6 +308,9 @@ For a [broker pool](37-managed-workspaces.md#broker-pool), which has the stores 
   what should be there. Where it names a `problem`, the secret can't be opened: enter it with `set`. Enter the apps that are
   missing. Then repeat each `refuse` and each `remove` made since the backup, because until then the old permissions hold.
   The pool's log names an app that a workspace needed and didn't get.
+- **An older `pool.db` also brings back each managing app's creation cap.** Look at `kelso-broker pool status`, and close again what
+  was closed since the backup: `pool managing-app allow APP --allow-changes=false`
+  ([37](37-managed-workspaces.md#the-creation-cap-of-an-app)).
 - **Never run a copy of the whole pool.** It has the same identity. The gateway then admits only the one that connected
   last, ends the tunnels of the other within minutes, and counts nothing that the other says it destroyed. But the copy has the credentials too and can use them at the services. Revoke
   the pool then (`kelso-gateway admin broker-pools revoke`), and have the accounts connected again.

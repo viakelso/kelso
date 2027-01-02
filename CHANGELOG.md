@@ -6,6 +6,13 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- `kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that a product's customers connect from now on be
+  changed, in all its workspaces at once. Without the flag they stay read only, as before, and the command says so. Accounts
+  that are connected already keep what they may do. In `pool status`, `managing_apps` is now a list of objects with the
+  app, whether it gets new stores, and its creation cap; before, it listed only the ids.
+- A managed connection says `limited: true` also where the pool's host allows less than was asked for, such as reading only.
+  Before, it said `false` there.
+
 - Changed contract: `ManagedConnection.service_access` replaces `provider_revocation` with a per-connection state,
   reason and available manual revocation guidance. It currently says `not_attempted`, with a reason for a disconnected
   account, a removed user and a credential out of reach: the person may still need to remove access at the service.

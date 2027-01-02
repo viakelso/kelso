@@ -921,8 +921,9 @@ living credential, not retained in the outcome. It has `id`, `host`, optional `s
 and `no_scopes`. Begin puts its existing private `CredentialResult` (URL/state, client id, chosen variant/scopes) in
 `StagingResult.oauth`. The authorize URL/state/PKCE binding lives only in the pending OAuth handler; its loss ends
 `exchange_lost`. Activation checks the host's current permission for the chosen app again. `limited` compares the
-canonical connection's effective ceiling with the original proposed connection's ceiling, across every dimension. The
-original ceiling is sealed with the credential so clipping the new record does not erase this comparison.
+canonical connection's effective ceiling with the proposed connection's ceiling as the broker stored it, across every
+dimension; that one is sealed with the credential. What the [creation cap](#the-creation-cap-of-an-app) cut before it was stored
+only the gateway knows, which kept what it asked for. So it says `limited` too where the stored ceiling is narrower than that.
 
 | Action | Durable result |
 |---|---|
@@ -1427,7 +1428,8 @@ So the limit belongs to the account, not to the credential:
    host [gives up a limit that can't be read](#when-a-limit-cant-be-read).
 7. **Save the limits file together with the stores.** A store restored from a backup has the limits of that time: what
    was narrowed since is wide again. The same holds for the limits file, and nothing notices it: host limits set since
-   the backup are lost and must be set again.
+   the backup are lost and must be set again. An app's [creation cap](#the-creation-cap-of-an-app) is in the register and comes
+   back with that: look at `pool status` after a restore.
 8. **A personal connection's binding to its owner isn't part of the limit** or its lock, or whoever signs in once to a
    shared mailbox would keep everybody else out of it. People the host chose for the account are. If they leave out
    the person who signs in, that is refused with `ceiling_locked`, not as an account that somebody else has connected.
@@ -1563,8 +1565,8 @@ ordinary credentials, OAuth and standalone brokers keep their existing local net
 
 ## Broker pool
 
-- The operator pairs the pool with the gateway once. For each managing app the pool host holds the creation cap and the
-  OAuth apps it may use. A label from the gateway changes neither.
+- The operator pairs the pool with the gateway once. For each managing app the pool host holds the
+  [creation cap](#the-creation-cap-of-an-app) and the OAuth apps it may use. A label from the gateway changes neither.
 - Each workspace gets its own broker identity, store and store key. **The managing app of a workspace is written into
   its store at enrolment and never changes to another app.** A later [take-over](#a-later-take-over) may only end it.
   Enrolment is keyed by the workspace id, so a retry finds the same store.
@@ -1723,13 +1725,14 @@ the other way round:
 | In the pool's folder | What it is |
 |---|---|
 | `broker.json`, `identity.json`, `certificate.der`, `trust-bundle` | the pool's registration at the gateway |
-| `pool.db` | the register: the apps and limits the host set, [its list of products](40-oauth-app-use.md#the-hosts-list), its [OAuth apps](#oauth-apps), and every enrolment |
+| `pool.db` | the register: the apps, [their creation caps](#the-creation-cap-of-an-app) and the limits the host set, [its list of products](40-oauth-app-use.md#the-hosts-list), its [OAuth apps](#oauth-apps), and every enrolment |
 | `keyring` | the keys of all stores, and one for each secret of an OAuth app |
 | `limits.db` | the [limits of accounts](#the-account-keeps-its-limit) |
 | `stores/<workspace>/` | a store with its own identity, certificate and settings |
 
 - **A new pool takes nobody.** The host names each managing app (`pool managing-app allow`), or allows ordinary workspaces
-  (`pool ordinary allow`). Refusing one later ends no store.
+  (`pool ordinary allow`). Refusing one later ends no store. Whether the app's customers' accounts may be changed is
+  [a flag of the same command](#the-creation-cap-of-an-app).
 - **A place in the register comes before anything else of a store:** before its folder, its identity and its keys. A crash at any
   step goes on there and makes nothing twice. A store that is bound is never made anew. A removed one keeps its row, so an
   old copy of its folder is removed again and not used.
@@ -1765,6 +1768,38 @@ the other way round:
   the identity may be stolen too, it is replaced first. Credentials, consents and keys that the host revoked stay as they are.
 - Whoever reads the pool's folder has every credential in it. Its key file must not be in the same backup as the stores
   ([After a restore](#after-a-restore)).
+
+### The creation cap of an app
+
+`kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that the app's customers connect from now on be
+changed, not only read. The words and their meaning are those of
+[`join --allow-changes`](06-broker-protocol-and-grants.md#account-pin-and-the-account-index): changes, raw requests, the service's
+own tools and uploads. Only the size of a file differs: each connector's own maximum stays, as in a store that is read only. Without the
+flag new accounts are read only, and the command says so and names the flag.
+
+| | |
+|---|---|
+| Whom it protects | the product's customers, from a product or gateway in wrong hands: no account can be connected with more than the host allowed |
+| Who lifts it | the pool's host, with this command. No message of the gateway and no route of the product does, and neither can move a workspace to another app's cap: the app is the one in the store's [enrolment](#broker-pool) |
+| What else applies | what the person granted at the service, the app's [ceiling](#the-ceiling-and-the-stop) at the gateway, the workspace's policy and the [account's limit](#the-account-keeps-its-limit) |
+
+- **One setting holds for all stores of the app,** present and new ones. It is in the pool's register, and each store reads it there
+  whenever it needs it. So a store that was closed, or comes from a backup, can't have an older one. Each store only writes into its
+  change log that it changed.
+- **Only a flag changes it.** `allow` again without one leaves it as it is, `refuse` too. `--allow-changes=false` makes new accounts read
+  only again. `pool status` shows each app with its cap.
+- **A store whose cap the host set for it alone** (`settings apply` in its folder) **keeps that one, wider or narrower, until it is
+  given the app's again.** The command names these stores. What the gateway narrows in a store's settings counts beside the app's cap,
+  so it can't keep open what the host closes.
+- **Accounts connected before keep their ceiling,** in both directions, and the command says so. Nobody who connected an account to be read
+  finds it writable because of a setting made later. Opening the cap doesn't help such an account when it is disconnected and connected
+  again either: its [limit](#the-account-keeps-its-limit) stays. The host opens one with `ceiling apply --connection … --allow-changes` in
+  the store's folder.
+- **Closing it counts at once for new accounts,** also for a sign-in that is under way: it ends with a connection within the present cap.
+  An account that is connected goes on as it is until it is disconnected, or until the host narrows it.
+- **The product sees it.** What a product can ask for isn't refused but cut, and the connection says `limited: true`, when it is connected and
+  in the list. Before anybody connects, the list of connectors doesn't say it yet.
+- A pool from before this setting has none, so its apps are read only, as they were. A store whose cap was changed there keeps it.
 
 ### After a restore
 
@@ -1855,7 +1890,17 @@ For each connector a managing app offers, kelso uses the first that exists:
 Before people can connect, the operator says which product the managing app is (`kelso-broker pool host-list apply`, with
 `{"products": [{"id": "…", "managing_app": "app_…"}]}`), enters an app (`pool oauth-app set`; the host's also needs `allow`)
 and sets the return addresses, connectors and [branding](#branding). Without the first, every connector is reported as
-`no_oauth_app`.
+`no_oauth_app`. In all, for a product whose customers' accounts it should change:
+
+```
+kelso-broker pool managing-app allow app_… --allow-changes     # without the flag: read only
+kelso-broker pool host-list apply                              # the JSON above, on standard input
+kelso-broker pool oauth-app set github --client-id …           # the secret, on standard input
+kelso-broker pool oauth-app allow github --client-id … --managing-app app_…
+kelso-gateway admin managing-apps connect-settings --app app_… --file settings.json
+```
+
+What the product may do is also limited by its [ceiling](#the-ceiling-and-the-stop) at the gateway.
 
 The pool reports these offers through the existing `StateReport.consents`, also before a store has any connection.
 Its optional `sign_ins` message contains `SignInOffers.offers`: one `SignInOffer` per installed connector OAuth
