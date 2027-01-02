@@ -81,7 +81,11 @@ func TestBrokerKeysSeal(t *testing.T) {
 	if identityIn(t, h.dir) {
 		t.Fatal("the identity is sealed although nobody asked for it")
 	}
-	h.ok("", "keys", "seal", "--kms-key", awskmstest.BrokerKey)
+	out := h.ok("", "keys", "seal", "--kms-key", awskmstest.BrokerKey)
+	none, sealed := strings.Index(out, "THERE IS NONE"), strings.Index(out, "is sealed by")
+	if none < 0 || sealed < none || !strings.Contains(out, "Whoever controls it has the credentials") {
+		t.Fatalf("keys seal doesn't say that there is no copy, then what it protects:\n%s", out)
+	}
 	if !sealedIn(t, h.dir) || !identityIn(t, h.dir) {
 		t.Fatal("keys seal left a plain file")
 	}

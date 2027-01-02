@@ -115,7 +115,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 		return fmt.Errorf("%s already holds a joined broker; pass --rejoin to enrol it again (keeps its identity and state)", dir)
 	}
 	if in.KMSKey != "" {
-		if err := sealedFromTheStart(ctx, dir, in.KMSKey); err != nil {
+		if err := sealedFromTheStart(ctx, dir, in.KMSKey, stdout); err != nil {
 			return err
 		}
 	}

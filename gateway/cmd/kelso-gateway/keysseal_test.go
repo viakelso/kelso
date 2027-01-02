@@ -140,8 +140,37 @@ func TestKeysSealAndUnseal(t *testing.T) {
 	if sealedHere(t, dir) {
 		t.Fatal("a refused seal changed the keyring")
 	}
-	if out := cli(t, "keys", "seal", "--kms-key", awskmstest.GatewayKey); !strings.Contains(out, "rotate-root") || !sealedHere(t, dir) {
-		t.Fatalf("keys seal:\n%s", out)
+	says := func(out string, want ...string) {
+		t.Helper()
+		for _, w := range append(want, "Whoever controls it has the keys") {
+			if !strings.Contains(out, w) {
+				t.Fatalf("keys seal doesn't say %q:\n%s", w, out)
+			}
+		}
+	}
+	says(cli(t, "keys", "seal", "--kms-key", awskmstest.GatewayKey), "rotate-root", "THERE IS NONE", "first set a recovery key", "keys export")
+	if !sealedHere(t, dir) {
+		t.Fatal("keys seal left a plain file")
+	}
+	// What it says of the recovery copy follows the exports: one of the keys in use, and one from before they changed.
+	key, err := hpke.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecoveryPub(state{dir: dir}, key.PublicKey().Bytes(), false); err != nil {
+		t.Fatal(err)
+	}
+	cli(t, "keys", "export", "--to-recovery-key", "--out", filepath.Join(t.TempDir(), "keyring.export"))
+	out := cli(t, "keys", "seal", "--kms-key", awskmstest.GatewayKey)
+	says(out, "made on", recoveryFingerprint(key.PublicKey().Bytes()))
+	if strings.Contains(out, "keys export") {
+		t.Fatalf("asks for an export that was made:\n%s", out)
+	}
+	cli(t, "keys", "rotate-root")
+	out = cli(t, "keys", "seal", "--kms-key", awskmstest.GatewayKey)
+	says(out, "DOESN'T HAVE THE KEYS IN USE", "keys export")
+	if strings.Contains(out, "first set a recovery key") {
+		t.Fatalf("asks for a recovery key that is set:\n%s", out)
 	}
 	if err := starts(dir); err != nil {
 		t.Fatal(err)

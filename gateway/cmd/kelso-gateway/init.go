@@ -180,6 +180,12 @@ func cmdInit(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	} else if err := ensureRoot(ctx, kr); err != nil {
 		return err
 	}
+	if *kmsKey != "" {
+		fmt.Fprintf(stderr, "the keyring is sealed by %s.\n%s\n", *kmsKey, sealProtects)
+		if err := sayRecoveryCopy(ctx, st, kr, stderr); err != nil {
+			return err
+		}
+	}
 	res := initResult{GatewayIdentity: gatewayid.Fingerprint(gatewayid.GID(pub)), IdentityCreated: created}
 	// What init did, printed once at the end: sections for people, one JSON object for scripts. Migrations are
 	// progress: on stderr with --json.

@@ -90,7 +90,8 @@ wrapped under a root version the export lacks. Restore an export never older tha
 ([16 Backups in R2](../../../docs/design/16-operations.md#backups-in-r2) has the steps and the order of a restore).
 
 An AWS KMS key can seal `keyring.json`, so that a copy of it doesn't open by itself: `keys seal`, or `--kms-key` at `init` and
-`keys restore`. The gateway then needs KMS to start, and the keyring export still opens without it
+`keys restore`. The gateway then needs KMS to start, and the keyring export still opens without it: `keys seal` says whether one was made of the
+keys in use (`keyring-exported.json` notes it). It protects copies, not a running machine
 ([guide](../../../docs/setup/aws-kms.md)).
 
 ### The root key

@@ -93,7 +93,8 @@ commands:
   keys restore      restore a keyring export into an empty state directory (--from FILE; the key on stdin;
                     --kms-key ARN seals it)
   keys seal         seal the keyring file with an AWS KMS key (--kms-key ARN), so that a copy of it doesn't open without
-                    that key; the gateway then needs KMS to start. keys unseal makes it a plain file again
+                    that key; the gateway then needs KMS to start. It doesn't protect a running machine. keys unseal
+                    makes it a plain file again
   keys rotate-root  rotate the root key and rewrap every workspace's keys under it, with the gateway stopped
                     (--rewrap-only finishes an interrupted run; ADR-0046)
   keys prune-root   retire the old root key versions no stored key and no backup still needs
