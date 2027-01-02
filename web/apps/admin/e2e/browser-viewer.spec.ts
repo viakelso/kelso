@@ -54,7 +54,8 @@ test("the opaque viewer decodes pictures, clears admission and sends phone or de
 
 type InputMessage = { input?: { wheel?: { dx?: number; dy?: number }; key?: { keysym: number; down: boolean }; pointer?: { x: number; y: number; button?: number; down?: boolean } }; ack?: string; secret?: string };
 
-async function openControls(page: import("@playwright/test").Page) {
+/** openControls opens a viewer with control. anyCharacter is what the gateway says of the worker; an older one says nothing. */
+async function openControls(page: import("@playwright/test").Page, anyCharacter?: boolean) {
   const messages: InputMessage[] = [];
   const id = "brv_controlscontrolscontrolsco";
   const jpeg = Buffer.from(readFileSync(new URL("./viewer-picture.txt", import.meta.url), "utf8"), "base64");
@@ -69,7 +70,7 @@ async function openControls(page: import("@playwright/test").Page) {
     socket.onMessage((raw) => {
       const message = JSON.parse(String(raw)) as InputMessage;
       messages.push(message);
-      if (message.secret) { socket.send(JSON.stringify({ control: true, ends_at: "2030-01-01T00:15:00Z" })); draw(); }
+      if (message.secret) { socket.send(JSON.stringify({ control: true, any_character: anyCharacter, ends_at: "2030-01-01T00:15:00Z" })); draw(); }
     });
   });
   await page.goto(`/browser-view/${id}#KELSOCANARY_controls`);
@@ -174,32 +175,100 @@ test("held pointer moves precede later keys, wheels and scroll-button input", as
   }
 });
 
-test("generated text sets Shift only around shifted ASCII and refuses unsupported Unicode without partial input", async ({ page, violations }) => {
+test("generated text sets Shift only around shifted ASCII", async ({ page, violations }) => {
   void violations;
   const { messages } = await openControls(page);
   await page.getByRole("button", { name: "Keyboard", exact: true }).click();
-  for (const sample of ["A!az", "Ж", "ü", "😀", "prefixЖ"]) {
+  const before = messages.length;
+  await page.getByLabel("Type into the browser").fill("A!az");
+  await expect.poll(() => messages.slice(before).filter((m) => m.input?.key).length).toBe(12);
+  expect(written(messages.slice(before).flatMap((m) => m.input?.key ? [m.input.key] : []))).toEqual({ out: "A!az", held: [] });
+});
+
+const older = /The worker of this browser is an older one .* Run kelso browser setup on its machine to update it\.$/;
+
+test("with an older worker, text with other letters is refused whole and the reason says what to do", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  for (const sample of ["Ж", "ü", "😀", "prefixЖ"]) {
     const before = messages.length;
-    await page.getByLabel("Type into the browser").fill(sample);
-    if (/[^\x20-\x7e]/.test(sample)) {
-      await expect(page.getByRole("alert")).toHaveText(/^Left out: .*Check the text in the picture\..*Other letters, accents and emoji/);
-      await expect(page.getByRole("alert")).toContainText(sample);
-      expect(messages.slice(before).some((m) => m.input?.key)).toBe(false);
-    } else {
-      await expect.poll(() => messages.slice(before).filter((m) => m.input?.key).length).toBe(12);
-      let shift = false;
-      let correct = true;
-      for (const m of messages.slice(before)) {
-        const k = m.input?.key;
-        if (!k) continue;
-        if (k.keysym === 65505) shift = k.down;
-        else if (k.down && k.keysym < 256) correct &&= shift === /[A-Z!]/.test(String.fromCodePoint(k.keysym));
-      }
-      expect(correct && !shift).toBe(true);
-    }
+    await page.getByLabel("Type into the browser").evaluate((element, value) => {
+      (element as HTMLTextAreaElement).value = value;
+      element.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true }));
+    }, sample);
+    await expect(page.getByRole("alert")).toHaveText(older);
+    await expect(page.getByRole("alert")).toContainText(`Nothing was typed, because of: ${sample.replace("prefix", "")}.`);
+    expect(messages.slice(before).some((m) => m.input?.key)).toBe(false);
   }
 });
 
+const texts = ["Grüße 5€ ok", "Привет, мир", "Zażółć gęślą jaźń", "Καλημέρα", "日本語テスト", "مرحبا", "a👍🏽b👩🏽‍💻c", "é\u200f\u00a0"];
+
+test("any text goes as one key for each character, in order, from paste, Keyboard and the picture", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page, true);
+  const screen = page.locator("#screen"), field = page.getByLabel("Type into the browser"), notice = page.getByRole("alert");
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  const since = (n: number) => written(messages.slice(n).flatMap((m) => m.input?.key ? [m.input.key] : []));
+  for (const text of texts) {
+    let before = messages.length;
+    await screen.evaluate((canvas, value) => {
+      const data = new DataTransfer(); data.setData("text/plain", value);
+      canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+    await expect.poll(() => since(before), text).toEqual({ out: text, held: [] });
+    before = messages.length;
+    await field.pressSequentially(text);
+    await expect.poll(() => since(before), text).toEqual({ out: text, held: [] });
+    expect(written(await strokes(page, messages, Array.from(text).flatMap((key) => tapOf({ key, code: "" })))), text).toEqual({ out: text, held: [] });
+    await field.focus();
+  }
+  await expect(notice).toBeEmpty();
+});
+
+test("a character that no worker can type is named and the rest of what was typed arrives", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page, true);
+  const notice = page.getByRole("alert"), field = page.getByLabel("Type into the browser");
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  let before = messages.length;
+  const since = () => written(messages.slice(before).flatMap((m) => m.input?.key ? [m.input.key] : [])).out;
+  await field.pressSequentially("ü＠я\u{207ae}");
+  await expect.poll(since).toBe("üя");
+  await expect(notice).toHaveText("Left out: ＠ \u{207ae}. Check the text in the picture. These characters can't be typed here.");
+  before = messages.length;
+  await page.locator("#screen").evaluate((canvas) => {
+    const data = new DataTransfer(); data.setData("text/plain", "a\u0007b\ud83d");
+    canvas.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(notice).toHaveText(/^Nothing was typed, because of: U\+0007 (U\+D83D|\ufffd)\. These/);
+  expect(since()).toBe("");
+});
+
+test("a composition arrives once, when it is finished, whichever event the browser sends last", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page, true);
+  const field = page.getByLabel("Type into the browser");
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  for (const inputLast of [false, true]) {
+    const before = messages.length;
+    await field.evaluate((element, last) => {
+      const text = element as HTMLTextAreaElement;
+      const input = (isComposing: boolean) => text.dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", isComposing, bubbles: true }));
+      text.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      for (const step of ["に", "にほ", "日本"]) { text.value = step; input(true); }
+      text.dispatchEvent(new CompositionEvent("compositionend", { data: "日本", bubbles: true }));
+      if (last) input(false);
+    }, inputLast);
+    await field.press("a");
+    await expect.poll(() => written(messages.slice(before).flatMap((m) => m.input?.key ? [m.input.key] : [])).out).toBe("日本a");
+    await expect(field).toHaveValue("");
+  }
+  await page.locator("#screen").focus();
+  await page.locator("#screen").dispatchEvent("keydown", { key: "Dead", code: "Equal" });
+  await expect(page.getByRole("alert")).toHaveText("If a letter made with several keys is missing, type it in Keyboard.");
+});
 
 test("Windows and lone carriage returns become Enter, and holding a key inside the picture does not release it", async ({ page, violations }) => {
   void violations;
@@ -243,9 +312,10 @@ async function strokes(page: import("@playwright/test").Page, messages: InputMes
 function written(keys: { keysym: number; down: boolean }[]) {
   const held = new Set<number>();
   let out = "";
+  const character = (n: number) => String.fromCodePoint(n > 0x1000000 ? n - 0x1000000 : n);
   for (const k of keys) {
-    if (k.down && k.keysym < 65000 && ![65507, 65513, 65515].some((n) => held.has(n)))
-      out += held.has(65505) === /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(String.fromCodePoint(k.keysym)) ? String.fromCodePoint(k.keysym) : "□";
+    if (k.down && (k.keysym < 65000 || k.keysym > 0x1000000) && ![65507, 65513, 65515].some((n) => held.has(n)))
+      out += held.has(65505) === /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(character(k.keysym)) ? character(k.keysym) : "□";
     if (k.down) held.add(k.keysym); else held.delete(k.keysym);
   }
   return { out, held: [...held] };
@@ -420,12 +490,13 @@ test("a Mac's Option writes characters, elsewhere Alt is a shortcut", async ({ p
   }
 });
 
-test("letters without a US key are sent from the picture with a warning that names them", async ({ page, violations }) => {
+test("letters without a US key are left out and named on the picture of an older worker", async ({ page, violations }) => {
   void violations;
   const { messages } = await openControls(page);
-  const keys = await strokes(page, messages, [...tapOf({ key: "ü", code: "BracketLeft" }), { ...shift, shiftKey: true }, ...tapOf({ key: "Ä", code: "Quote", shiftKey: true }), { ...shift, up: true }, ...tapOf({ key: "a", code: "KeyA" })]);
-  expect(keys.map((k) => `${k.down ? "+" : "-"}${k.keysym}`).join(" ")).toBe("+252 -252 +65505 -65505 +65505 +196 -196 -65505 +97 -97");
-  await expect(page.getByRole("alert")).toHaveText(/^May be missing: ü Ä\. Check the text in the picture\./);
+  const keys = await strokes(page, messages, [...tapOf({ key: "ü", code: "BracketLeft" }), ...tapOf({ key: "Ä", code: "Quote", modifierCapsLock: true }), ...tapOf({ key: "a", code: "KeyA" })]);
+  expect(written(keys)).toEqual({ out: "a", held: [] });
+  await expect(page.getByRole("alert")).toHaveText(/^Left out: ü Ä\. Check the text in the picture\./);
+  await expect(page.getByRole("alert")).toHaveText(older);
 });
 
 test("a word typed into Keyboard names what was left out until the person goes on with something else", async ({ page, violations }) => {

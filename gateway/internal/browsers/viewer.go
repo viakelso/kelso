@@ -109,7 +109,7 @@ func (s *Service) viewer(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	defer timer.Stop()
-	info, _ := json.Marshal(map[string]any{"ends_at": a.endsAt, "control": a.control})
+	info, _ := json.Marshal(map[string]any{"ends_at": a.endsAt, "control": a.control, "any_character": st.anyCharacter})
 	if conn.Write(st.ctx, websocket.MessageText, info) != nil {
 		return
 	}

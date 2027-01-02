@@ -150,3 +150,30 @@ func TestPersonViewerCannotSteerWithoutGatewayControl(t *testing.T) {
 		return ended
 	})
 }
+
+// The page sends letters beyond the US keyboard only to a worker that says it takes them. Without the word of an older one,
+// it would send them and they would be lost.
+func TestViewerHearsWhetherTheWorkerTakesAnyCharacter(t *testing.T) {
+	for _, says := range []bool{true, false} {
+		t.Run(strconv.FormatBool(says), func(t *testing.T) {
+			w, _, con := personWorld(t)
+			beginPerson(w, con)
+			url, client := w.serve()
+			browsertest.FakeBrowser(t, w.clock, url, client, browsertest.AnyCharacter(says))
+			eventuallyPerson(w, "the worker's human browser", func() bool { return w.row(deref(w.wanted(con).SessionID)).State == statePerson })
+			grant, secret := viewerSecret(w, con)
+			c, _, err := websocket.Dial(w.ctx, personWeb(w)+strings.Replace(ViewerSocketPath, "{viewer}", grant.Viewer, 1), nil) //nolint:bodyclose // websocket closes the response
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.CloseNow() }()
+			if err := wsjson.Write(w.ctx, c, map[string]string{"secret": secret}); err != nil {
+				t.Fatal(err)
+			}
+			var status map[string]any
+			if err := wsjson.Read(w.ctx, c, &status); err != nil || status["any_character"] != says {
+				t.Errorf("the worker says %v, the page hears %v, %v", says, status["any_character"], err)
+			}
+		})
+	}
+}

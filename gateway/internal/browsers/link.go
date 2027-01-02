@@ -52,6 +52,8 @@ type conn struct {
 	asks  atomic.Bool     // somebody asks whether its agents still have access
 	again chan struct{}   // look at once whether the host is still let in on it
 	link  []byte          // names it in an Attach
+	// anyCharacter: its browsers take a key for any character. Set as limit is.
+	anyCharacter bool
 
 	// line.mu guards these.
 	last     uint64 // stream id
@@ -491,6 +493,7 @@ func (s *Service) receive(ctx context.Context, l *line, c *conn, host string, st
 		s.cfg.Log.WarnContext(ctx, "browser host: its limits can't be kept", "host", host, "err", err.Error())
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
+	c.anyCharacter = f.GetHello().GetAnyCharacter()
 	if err := func() error {
 		l.turn.Lock()
 		defer l.turn.Unlock()
