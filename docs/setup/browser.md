@@ -54,6 +54,19 @@ and may refuse its certificate.
 No website password or browser address needs copying into kelso's settings. Pictures and typed input are not stored or
 logged at the gateway or worker; the browser's saved profile remains on the worker.
 
+## A website in your own network
+
+A browser doesn't reach private addresses unless you allow the host, so that no website and no agent gets at your devices
+by accident. To use a page in your own network, such as a NAS, allow it in two places:
+
+1. On the worker's machine: `kelso browser setup --private-hosts nas.home.example`, with several hosts or addresses
+   separated by commas. The browsers there can then reach these devices and pages, and so can whoever drives them, an
+   agent too. Running setup ends the browsers that are open. A later setup keeps the hosts; `--private-hosts ""` takes
+   them back.
+2. On the profile's page: choose **Only named hosts** and name the host there, with its port if it isn't 80 or 443.
+
+The worker's own machine stays out of reach, also by name.
+
 ## Pause a profile or a whole worker
 
 **Pause** on a profile's page stops that profile only. **Pause worker** on **Browser profiles** stops every profile on

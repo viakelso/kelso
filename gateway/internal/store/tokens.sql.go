@@ -190,7 +190,12 @@ SELECT
                    AND dpop_jkt IS NOT DISTINCT FROM $2::text
                    AND (dpop_jkt IS NOT NULL OR client_address = $3))::integer AS key_open,
   count(*) FILTER (WHERE created_at > $4 AND dpop_jkt IS NOT DISTINCT FROM $2::text
-                   AND (dpop_jkt IS NOT NULL OR client_address = $3))::integer AS key_recent
+                   AND (dpop_jkt IS NOT NULL OR client_address = $3))::integer AS key_recent,
+  coalesce(min(expires_at) FILTER (WHERE status IN ('pending', 'approved') AND expires_at > $1
+                   AND dpop_jkt IS NOT DISTINCT FROM $2::text
+                   AND (dpop_jkt IS NOT NULL OR client_address = $3)), $1)::timestamptz AS key_open_until,
+  coalesce(min(created_at) FILTER (WHERE created_at > $4 AND dpop_jkt IS NOT DISTINCT FROM $2::text
+                   AND (dpop_jkt IS NOT NULL OR client_address = $3)), $4)::timestamptz AS key_recent_since
 FROM device_authorizations
 WHERE workspace_id = $5
 `
@@ -204,13 +209,16 @@ type CountDeviceAuthorizationsParams struct {
 }
 
 type CountDeviceAuthorizationsRow struct {
-	Open      int32
-	KeyOpen   int32
-	KeyRecent int32
+	Open           int32
+	KeyOpen        int32
+	KeyRecent      int32
+	KeyOpenUntil   time.Time
+	KeyRecentSince time.Time
 }
 
 // Open requests (pending or approved and not expired) of the workspace; and of one DPoP key, or without a key of one
-// client address, the open ones and those started since @since: the start limits.
+// client address, the open ones and those started since @since: the start limits. And when the first of each stops
+// counting: the expiry of an open one (@now if there is none), and the start of a recent one (@since).
 func (q *Queries) CountDeviceAuthorizations(ctx context.Context, arg CountDeviceAuthorizationsParams) (CountDeviceAuthorizationsRow, error) {
 	row := q.db.QueryRow(ctx, countDeviceAuthorizations,
 		arg.Now,
@@ -220,7 +228,13 @@ func (q *Queries) CountDeviceAuthorizations(ctx context.Context, arg CountDevice
 		arg.WorkspaceID,
 	)
 	var i CountDeviceAuthorizationsRow
-	err := row.Scan(&i.Open, &i.KeyOpen, &i.KeyRecent)
+	err := row.Scan(
+		&i.Open,
+		&i.KeyOpen,
+		&i.KeyRecent,
+		&i.KeyOpenUntil,
+		&i.KeyRecentSince,
+	)
 	return i, err
 }
 

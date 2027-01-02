@@ -264,3 +264,12 @@ func TestRateLimitedOAuthError(t *testing.T) {
 		t.Fatalf("user_disabled: %+v", e)
 	}
 }
+
+// Too many unfinished sign-ins: whoever reads it learns what is wrong and when it works again, and a script may repeat it.
+func TestTooManySignIns(t *testing.T) {
+	e := From(&kelso.OAuthError{Status: 400, Code: "slow_down", Description: "too many sign-ins were started here and not finished", RetryAfter: new(570)})
+	if e.Code != "slow_down" || e.Exit != ExitRetry || e.Message != "too many sign-ins were started here and not finished" ||
+		e.Hint != "it works again in 9m30s" || e.RetryAfter == nil {
+		t.Errorf("%+v", e)
+	}
+}

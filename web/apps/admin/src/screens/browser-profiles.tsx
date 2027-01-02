@@ -296,7 +296,7 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
                   </Select>
                 </Field>
                 {!all ? <Field label="Hosts, one per line" htmlFor="profile-hosts"><Textarea id="profile-hosts" value={sites} onChange={(e) => setSites(e.target.value)} placeholder="example.com" /></Field> : null}
-                <p>Sites apply to the next session. All public sites excludes private addresses. An explicit host can reach a private address only if the worker operator permits it, so naming a new host needs a touch. A page allowed all public sites can send what it sees anywhere.</p>
+                <p>Sites apply to the next session. All public sites excludes private addresses. A host in your own network has to be named here, and on the worker&apos;s machine with <code>kelso browser setup --private-hosts HOST</code>. Naming a new host needs a touch for that reason. A page allowed all public sites can send what it sees anywhere.</p>
                 {v.hosts.includes("*") && v.hosts.length > 1 ? <p>Also explicitly named: <PlainText text={v.hosts.filter((h) => h !== "*").join(", ")} />. Saving All public sites removes these extra entries.</p> : null}
                 <Button disabled={action.busy || !all && !sites.trim()} onClick={() => void action.run({ hosts: all ? ["*"] : sites.split(/\s+/).filter(Boolean) })}>Save sites</Button>
               </>

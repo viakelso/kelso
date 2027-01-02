@@ -102,8 +102,9 @@ running session keeps its original site and file limits through changes of contr
 the profile transaction, respecting the approval-before-profile lock order. If withdrawal fails after the profile was
 committed, repeating pause or deletion retries it, including after worker data-deletion confirmation.
 
-All public sites excludes private addresses. An explicitly named host may also resolve privately when the worker
-operator allows private addresses. Therefore changing from all public sites to a newly named host still needs a touch.
+All public sites excludes private addresses. An explicitly named host may also resolve privately when whoever runs
+the worker has named that very host too: `kelso browser setup --private-hosts nas.home.example`
+([Setting up](38-browser-host.md#setting-up)). Therefore changing from all public sites to a newly named host still needs a touch.
 Named sites accept a host or address, optional port, or a subdomain pattern such as `*.example.com`; without a port they
 allow 80 and 443. Ports are 1–65535, the network protocol's range. The existing limit of 100 patterns bounds gateway and
 worker rule processing; the profile manager chooses the patterns, while changing that implementation bound requires a

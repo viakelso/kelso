@@ -176,6 +176,11 @@ const effectText: Record<string, { text: string; why: string }> = {
   security: { text: "changes access", why: "It changes who can access what." },
   outward: { text: "others see it", why: "" },
 };
+/** Opening a browser profile changes nobody's access, but the gateway marks it so: it gives the agent what the profile is signed in to. */
+const effectOf = (a: Approval, e: string) =>
+  e === "security" && a.op?.startsWith("kelso.browser.open@")
+    ? { text: "uses signed-in accounts", why: "The agent can act as whoever is signed in to websites in this browser." }
+    : effectText[e];
 const riskyEffects = ["irreversible", "destructive", "money", "security"];
 
 /** labels lists an approval's passkey floor, taint, confidentiality and effects in plain words, the riskiest first. */
@@ -188,7 +193,7 @@ export function labels(a: Approval): RiskLabel[] {
   const conf = a.context?.conf_max;
   if (conf && conf !== "public") out.push({ text: `read ${conf} data`, tone: "outline", title: `the agent read data labelled ${conf}` });
   if (a.context?.escapes?.length) out.push({ text: "hidden characters", tone: "warning", title: "hidden or look-alike characters were made visible" });
-  for (const e of a.effects) out.push({ text: effectText[e]?.text ?? e, tone: riskyEffects.includes(e) ? "warning" : "outline", title: e });
+  for (const e of a.effects) out.push({ text: effectOf(a, e)?.text ?? e, tone: riskyEffects.includes(e) ? "warning" : "outline", title: e });
   return out;
 }
 
@@ -198,7 +203,7 @@ export function labels(a: Approval): RiskLabel[] {
  */
 export function riskWhy(a: Approval): string {
   const out: string[] = [];
-  for (const e of a.effects) if (riskyEffects.includes(e)) out.push(effectText[e]!.why);
+  for (const e of a.effects) if (riskyEffects.includes(e)) out.push(effectOf(a, e)!.why);
   const taint = a.context?.taint;
   if (taint === "high") out.push("The agent read content that tripped screening just before asking: it may have been steered.");
   else if (taint === "base") out.push("The agent read content from outside just before asking: check that the targets are what you expect.");

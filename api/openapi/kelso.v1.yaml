@@ -12125,7 +12125,7 @@ components:
             agent can connect. active: its agent has connected. person: a person has control. ending: its browser is
             being closed.
         approval: { type: string, description: "The approval it waits for, while it is asked." }
-        waits_for: { type: string, description: "Why it waits longer than for the sessions before it, and who can change that." }
+        waits_for: { type: string, description: "What it waits for, if that is more than a moment: another session that has the profile, or that nobody can tell whether a browser of it still runs. With who can change that." }
         end_reason: { type: string }
         length_s: { type: integer, description: "How long its agent may use it, in seconds. A person's time doesn't count." }
         ends_by:

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"viakelso.com/kelso/api/problem"
 	"viakelso.com/kelso/cli/internal/argv"
@@ -122,6 +123,15 @@ func from(err error, method string) *Error {
 			exit = ExitDenied
 		}
 		e := New(oe.Code, exit, "authorization server: "+oe.Code, hintFor(oe.Code))
+		if oe.Code == "slow_down" { // about starting a sign-in: while one waits, the client slows down by itself
+			e.Exit = ExitRetry
+			if oe.Description != "" {
+				e.Message = oe.Description
+			}
+			if oe.RetryAfter != nil {
+				e.Hint = "it works again in " + (time.Duration(*oe.RetryAfter) * time.Second).String()
+			}
+		}
 		e.RetryAfter = oe.RetryAfter
 		return e
 	case errors.Is(err, context.Canceled):

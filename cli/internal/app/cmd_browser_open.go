@@ -509,6 +509,10 @@ func (inv *invocation) leaveBrowser(ctx context.Context, s *session, id string) 
 	}
 	r, err := s.api().CloseBrowserSessionWithResponse(ctx, id, &api.CloseBrowserSessionParams{OnlyWithoutPerson: new(true)})
 	if err := check(r, err, http.StatusNoContent); err != nil {
+		if clierr.From(err).Code == "unauthenticated" { // a close command would be refused too
+			inv.note("this login has ended, so the command lost its browser: kelso closes the browsers of a login that has ended")
+			return
+		}
 		inv.note("the browser session may still be open (%v): kelso browser close %s", err, id)
 	}
 }

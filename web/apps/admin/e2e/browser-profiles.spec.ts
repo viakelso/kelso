@@ -22,6 +22,7 @@ test("make a profile with one worker, manage it and see unconfirmed deletion", a
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await confirmStepUp(page, "Change browser profile");
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(page.getByText(/A host in your own network has to be named here, and on the worker's machine with kelso browser setup --private-hosts HOST/)).toBeVisible();
   await page.getByLabel("Name", { exact: true }).fill("store");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "store" })).toBeVisible();

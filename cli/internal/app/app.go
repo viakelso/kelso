@@ -171,6 +171,18 @@ func (inv *invocation) run(ctx context.Context) error {
 				return err
 			}
 		}
+		if words, _, _ := leadingWords(args); len(words) > 0 {
+			if words[len(words)-1] == "help" && len(words) > 1 {
+				words = words[:len(words)-1]
+			}
+			group := strings.Join(words, " ")
+			if subs := commandsUnder(group); len(subs) > 0 {
+				return inv.printGroup(group, subs)
+			}
+			if len(words) > 1 && len(commandsUnder(words[0])) > 0 {
+				return clierr.Usage(fmt.Sprintf("unknown command %q; `kelso %s --help` lists the ones under it", output.Clean(strings.Join(words, " ")), words[0]))
+			}
+		}
 		// Not a built-in command: an op command generated from the catalog.
 		return inv.runOpCommand(ctx, args)
 	}
@@ -383,9 +395,24 @@ func register(c *command) { commands = append(commands, c) }
 // findCommand returns the built-in command named by the longest prefix of leading words, and the arguments after it.
 // Global flags before the command words are allowed.
 func findCommand(args []string) (*command, []string) {
-	var words []string
-	var globals []string
-	i := 0
+	words, globals, i := leadingWords(args)
+	for n := len(words); n > 0; n-- {
+		name := strings.Join(words[:n], " ")
+		for _, c := range commands {
+			if c.name == name {
+				rest := append(append([]string(nil), globals...), words[n:]...)
+				return c, append(rest, args[i:]...)
+			}
+		}
+	}
+	if len(words) == 0 {
+		return nil, globals
+	}
+	return nil, args
+}
+
+// leadingWords splits args at i, the first flag that isn't a global one, into the words and the global flags before it.
+func leadingWords(args []string) (words, globals []string, i int) {
 	for ; i < len(args); i++ {
 		a := args[i]
 		if a == "--json" || a == "--help" || a == "-h" || a == "--plain" || a == "--propose" {
@@ -405,19 +432,34 @@ func findCommand(args []string) (*command, []string) {
 		}
 		words = append(words, a)
 	}
-	for n := len(words); n > 0; n-- {
-		name := strings.Join(words[:n], " ")
-		for _, c := range commands {
-			if c.name == name {
-				rest := append(append([]string(nil), globals...), words[n:]...)
-				return c, append(rest, args[i:]...)
-			}
+	return words, globals, i
+}
+
+// commandsUnder are the commands whose names begin with the words of group, by name.
+func commandsUnder(group string) []*command {
+	var subs []*command
+	for _, c := range commands {
+		if strings.HasPrefix(c.name, group+" ") {
+			subs = append(subs, c)
 		}
 	}
-	if len(words) == 0 {
-		return nil, globals
+	sort.Slice(subs, func(i, j int) bool { return subs[i].name < subs[j].name })
+	return subs
+}
+
+func listCommands(group string, subs []*command) string {
+	var b strings.Builder
+	b.WriteString("Commands under kelso " + group + ":\n")
+	for _, c := range subs {
+		fmt.Fprintf(&b, "  %-24s %s\n", c.name, c.summary)
 	}
-	return nil, args
+	return b.String()
+}
+
+// printGroup is the help for words that begin commands and are none themselves (kelso browser).
+func (inv *invocation) printGroup(group string, subs []*command) error {
+	_, err := io.WriteString(inv.env.Stdout, listCommands(group, subs)+"\nkelso "+subs[0].name+" --help shows one of them with its flags.\n")
+	return err
 }
 
 func (inv *invocation) printHelp(cmd *command) error {
@@ -446,20 +488,8 @@ func (inv *invocation) printHelp(cmd *command) error {
 	}
 	// A command that is also the first words of others (kelso mcp: the stdio server; kelso mcp tools, call, pin)
 	// names them, so its help isn't the only way to find them.
-	var subs []*command
-	for _, c := range commands {
-		if strings.HasPrefix(c.name, cmd.name+" ") {
-			subs = append(subs, c)
-		}
-	}
-	if len(subs) > 0 {
-		sort.Slice(subs, func(i, j int) bool { return subs[i].name < subs[j].name })
-		var b strings.Builder
-		b.WriteString("\nCommands under kelso " + cmd.name + ":\n")
-		for _, c := range subs {
-			fmt.Fprintf(&b, "  %-24s %s\n", c.name, c.summary)
-		}
-		help += b.String()
+	if subs := commandsUnder(cmd.name); len(subs) > 0 {
+		help += "\n" + listCommands(cmd.name, subs)
 	}
 	_, err := io.WriteString(w, help)
 	return err

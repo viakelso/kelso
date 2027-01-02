@@ -1062,3 +1062,43 @@ esac
 		t.Fatalf("remove: %d %s %s", r.code, r.out, r.err)
 	}
 }
+
+// Hosts in the person's own network are theirs to open, by name, and off unless asked for. What that means is said before
+// the question. A later setup keeps them, and an empty list takes them back.
+func TestBrowserSetupPrivateHosts(t *testing.T) {
+	h, m, src := setupHarness(t)
+	setup := func(args ...string) (start []string, said string) {
+		t.Helper()
+		m.calls, m.stdin = nil, map[int]string{}
+		r := h.run(append([]string{"browser", "setup", "--source", src, "--yes", "--name", "den"}, args...)...)
+		if r.code != 0 {
+			t.Fatalf("setup: %d %s", r.code, r.err)
+		}
+		start, _ = m.call(t, isRun("-d"))
+		return start, r.err
+	}
+	if start, said := setup(); slices.Contains(start, "-private") || strings.Contains(said, "your own network") {
+		t.Errorf("open without being asked: %v\n%s", start, said)
+	}
+	for _, bad := range []string{"http://nas.example", "nas.example:5000", "*.example", "nas.example/admin"} {
+		if r := h.run("browser", "setup", "--source", src, "--yes", "--name", "den", "--private-hosts", bad); r.code != 2 || !strings.Contains(r.err, "--private-hosts") {
+			t.Errorf("%s: %d %s", bad, r.code, r.err)
+		}
+	}
+	enrolledHere(h, m, gen.BrowserHostStatusActive, true)
+	start, said := setup("--private-hosts", "NAS.example,192.168.1.10")
+	if got := value(start, "-private"); got != "nas.example,192.168.1.10" {
+		t.Errorf("the worker got %q", got)
+	}
+	if !strings.Contains(said, "nas.example, 192.168.1.10. Whoever drives such a browser, an agent too, reaches them then.") {
+		t.Errorf("the plan doesn't say what it opens:\n%s", said)
+	}
+	m.args["kelso-browserd-den"] = []string{"-name", "den", "-private", "nas.example,192.168.1.10"}
+	if start, said = setup(); value(start, "-private") != "nas.example,192.168.1.10" || !strings.Contains(said, "nas.example") {
+		t.Errorf("not kept: %v", start)
+	}
+	m.args["kelso-browserd-den"] = []string{"-name", "den", "-private", "nas.example,192.168.1.10"}
+	if start, said = setup("--private-hosts", ""); slices.Contains(start, "-private") || !strings.Contains(said, "reach no host in your own network any more") {
+		t.Errorf("not taken back: %v\n%s", start, said)
+	}
+}

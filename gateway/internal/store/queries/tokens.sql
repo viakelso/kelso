@@ -385,14 +385,20 @@ DELETE FROM device_authorizations WHERE workspace_id = @workspace_id AND expires
 
 -- name: CountDeviceAuthorizations :one
 -- Open requests (pending or approved and not expired) of the workspace; and of one DPoP key, or without a key of one
--- client address, the open ones and those started since @since: the start limits.
+-- client address, the open ones and those started since @since: the start limits. And when the first of each stops
+-- counting: the expiry of an open one (@now if there is none), and the start of a recent one (@since).
 SELECT
   count(*) FILTER (WHERE status IN ('pending', 'approved') AND expires_at > @now)::integer AS open,
   count(*) FILTER (WHERE status IN ('pending', 'approved') AND expires_at > @now
                    AND dpop_jkt IS NOT DISTINCT FROM sqlc.narg(jkt)::text
                    AND (dpop_jkt IS NOT NULL OR client_address = @client_address))::integer AS key_open,
   count(*) FILTER (WHERE created_at > @since AND dpop_jkt IS NOT DISTINCT FROM sqlc.narg(jkt)::text
-                   AND (dpop_jkt IS NOT NULL OR client_address = @client_address))::integer AS key_recent
+                   AND (dpop_jkt IS NOT NULL OR client_address = @client_address))::integer AS key_recent,
+  coalesce(min(expires_at) FILTER (WHERE status IN ('pending', 'approved') AND expires_at > @now
+                   AND dpop_jkt IS NOT DISTINCT FROM sqlc.narg(jkt)::text
+                   AND (dpop_jkt IS NOT NULL OR client_address = @client_address)), @now)::timestamptz AS key_open_until,
+  coalesce(min(created_at) FILTER (WHERE created_at > @since AND dpop_jkt IS NOT DISTINCT FROM sqlc.narg(jkt)::text
+                   AND (dpop_jkt IS NOT NULL OR client_address = @client_address)), @since)::timestamptz AS key_recent_since
 FROM device_authorizations
 WHERE workspace_id = @workspace_id;
 

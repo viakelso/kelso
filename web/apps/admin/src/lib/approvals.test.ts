@@ -99,6 +99,11 @@ describe("card facts", () => {
       "It deletes or overwrites data. The agent read content from outside just before asking: check that the targets are what you expect.",
     );
     expect(riskWhy(ap("a", { critical: true }))).toBe("Only a person can approve it.");
+    expect(riskWhy(ap("a", { effects: ["security"] }))).toBe("It changes who can access what.");
+    // Opening a browser changes nobody's access.
+    const browser = ap("a", { op: "kelso.browser.open@1", effects: ["security"] });
+    expect(riskWhy(browser)).toBe("The agent can act as whoever is signed in to websites in this browser.");
+    expect(labels(browser).map((l) => l.text)).toEqual(["uses signed-in accounts"]);
     expect(riskWhy(ap("a", { effects: ["outward"] }))).toBe("");
   });
   it("says which requests approve-all leaves out and why", () => {

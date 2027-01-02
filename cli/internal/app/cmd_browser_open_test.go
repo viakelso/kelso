@@ -564,3 +564,21 @@ func TestBrowserLogMasksEveryPrivateAddressPrefix(t *testing.T) {
 		}
 	}
 }
+
+// An agent that is removed loses its browser with its login. The advice to close the browser would be refused like the rest.
+func TestBrowserOpenSaysThatItsLoginHasEnded(t *testing.T) {
+	h := browserHarness(t, shop(gen.BrowserSessionStateReady))
+	dir := t.TempDir()
+	runs, ended := filepath.Join(dir, "runs"), filepath.Join(dir, "ended")
+	go func() {
+		for _, err := os.Stat(runs); err != nil; _, err = os.Stat(runs) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		h.g.RevokeAll()
+		_ = os.WriteFile(ended, nil, 0o600)
+	}()
+	r := h.run("browser", "open", "shop", "--purpose", "look", "--", "sh", "-c", `: > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done`, "sh", runs, ended)
+	if !strings.Contains(r.err, "this login has ended, so the command lost its browser") || strings.Contains(r.err, "kelso browser close") {
+		t.Errorf("%d %s", r.code, r.err)
+	}
+}
