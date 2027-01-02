@@ -80,7 +80,7 @@ func TestConnectWaysAreTheManifests(t *testing.T) {
 				}
 				if m.ID == "mail" {
 					for _, f := range typed {
-						if _, ok := m.ConfigField(f); !ok || len(typed) != 7 {
+						if _, ok := m.ConfigField(f); !ok || len(typed) != 8 {
 							t.Errorf("mail asks for %v", typed)
 						}
 					}
