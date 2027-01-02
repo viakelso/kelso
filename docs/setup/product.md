@@ -272,6 +272,7 @@ services:
     command: ["pool", "run"]
     environment:
       KELSO_BROKER_HOME: /home/nonroot/pool
+      KELSO_COMPOSE: "true"
     volumes:
       - pool:/home/nonroot
 volumes:
@@ -292,8 +293,8 @@ E
 chmod 700 ~/kelso/kelso-pool
 ```
 
-Where kelso prints a command that begins with `kelso-broker pool`, run `~/kelso/kelso-pool` instead, and
-`~/kelso/kelso-gateway` for `kelso-gateway`.
+The commands that the pool prints are for the folder `~/kelso`: `./kelso-pool` there is `~/kelso/kelso-pool` here. Where the
+gateway prints `kelso-broker pool` or `kelso-gateway`, run `~/kelso/kelso-pool` and `~/kelso/kelso-gateway`.
 
 ### 6. Pair the pool with the gateway
 
@@ -308,14 +309,14 @@ where other programs and the shell's history see it. Run this, paste the token a
 read -rs KELSO_JOIN_TOKEN; export KELSO_JOIN_TOKEN
 ```
 
-Then run the printed command without `--token`, with the new beginning, and with `--binding-only` at the end:
+Then run the printed command without `--token` and with the new beginning:
 
 ```sh
 ~/kelso/kelso-pool setup --gateway https://localhost:8443 --gateway-identity … --trust-bundle-hash … --binding-only
 ```
 
 With `--binding-only` the pool recognises the gateway by the identity in the command, not by who issued its certificate.
-Leave it out if your gateway has a public certificate.
+kelso prints it where no public authority signed the gateway's certificate.
 
 The pool shows its id and a code (`SAS`), and waits. In a **second terminal**, approve it with both. Take the code from
 the pool's own terminal, or you may let in somebody else's pool. If `setup` is refused at the first try, somebody else
@@ -392,9 +393,8 @@ repository and the number of an issue that the account can see, and press **Read
 ### If it doesn't work
 
 - **"Your space isn't ready yet":** the workspace waits for its store in the pool. `~/kelso/kelso-pool status` must say
-  `"connected": true` and list your `app_…` id; if the id is missing, run `managing-app allow` of step 7, then restart
-  the pool, or the workspace goes on waiting:
-  `(cd ~/kelso && docker compose -f compose.yaml -f pool.yaml restart pool)`.
+  `"connected": true` and list your `app_…` id; if the id is missing, run `managing-app allow` of step 7. The pool
+  then takes up the workspaces that wait.
 - **"GitHub can't be connected at the moment":** kelso answered `ceiling_denied`, and the product's terminal says why.
   `no_oauth_app`: the host list of step 7 or the OAuth app of step 8 is missing, or was entered for another `app_…`.
   `outside_ceiling` or `turned_off`: `github` is missing in step 3 or 4.

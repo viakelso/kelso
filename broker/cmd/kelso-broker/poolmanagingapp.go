@@ -61,6 +61,8 @@ func changesCap() brokerlocal.Ceiling {
 	return c
 }
 
+const waitedText = "The pool takes up again the workspaces that it refused before."
+
 func poolManagingApp(ctx context.Context, h *poolHost, raw json.RawMessage) (any, error) {
 	var in managingAppArgs
 	if err := decode(raw, &in); err != nil {
@@ -81,11 +83,15 @@ func poolManagingApp(ctx context.Context, h *poolHost, raw json.RawMessage) (any
 	if !in.Allow {
 		return "workspaces of " + in.App + " get no new store in this pool; the stores it has stay", nil
 	}
+	waited := h.pool != nil && h.pool.Allowed(in.App)
 	now := was
 	if limit != nil {
 		now = *limit
 	}
 	out := []string{"workspaces of " + in.App + " get a store in this pool from now on"}
+	if waited {
+		out = append(out, waitedText)
+	}
 	if now.Access == brokerlocal.AccessRead {
 		out = append(out, "Accounts connected there from now on are read only. To let them be changed too, with uploads, requests kelso doesn't recognise and the services' own tools: kelso-broker pool managing-app allow "+in.App+" --allow-changes")
 	} else {

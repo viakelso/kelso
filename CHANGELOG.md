@@ -141,6 +141,14 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - A browser worker's image built from a checkout with a strict umask (such as 077) keeps Chromium's password and card
   prompts off. Before, Chromium could not read its policy and said nothing. Run `kelso browser setup` again to rebuild.
 
+- A running broker pool takes up the workspaces that it refused before as soon as its host allows their app (`pool managing-app
+  allow`) or ordinary workspaces. Before, they waited until the pool was restarted.
+
+- A broker pool with Docker Compose names commands that run there: `./kelso-pool` in the install folder instead of
+  `kelso-broker pool`. For that, a `pool.yaml` made by [the guide](docs/setup/product.md#5-put-a-broker-pool-beside-the-gateway)
+  needs one more line, `KELSO_COMPOSE: "true"`. `kelso-gateway admin broker-pools token` prints `--binding-only` where no public
+  authority signed the gateway's certificate, and `pool status` says how a setup that waits is approved and resumed.
+
 - `kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that a product's customers connect from now on be
   changed, in all its workspaces at once: also with uploads, requests kelso doesn't recognise (raw requests) and the services' own tools.
   Without the flag they stay read only, as before, and the command says so. Accounts that are connected already keep what they may do.

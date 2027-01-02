@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"text/tabwriter"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"viakelso.com/kelso/gateway/internal/core"
 	"viakelso.com/kelso/gateway/internal/core/ids"
 	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/system"
 	"viakelso.com/kelso/gateway/internal/tunnelhub"
 	"viakelso.com/kelso/pkg/termout"
 )
@@ -87,7 +90,22 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 			p.Section("Pair a broker pool")
 			p.Fields("valid until", tok.ExpiresAt.UTC().Format("15:04 MST")+" (single use)")
 			p.Line("")
-			p.Copy("Run on the pool's host:", hostJoinToken{IssuedJoinToken: tok, Gateway: gw, GID: h.gid}.commandOf("pool setup"))
+			command := hostJoinToken{IssuedJoinToken: tok, Gateway: gw, GID: h.gid}.commandOf("pool setup")
+			private, known := ownCertificateOnly(env("KELSO_TLS_CERT", ""), state{dir: *dir}.boundKeys())
+			known = known && *tunnelOrigin == ""
+			if known && private {
+				command += " --binding-only" // no authority's roots would let the pool in
+			}
+			p.Copy("Run on the pool's host:", command)
+			if !known {
+				p.Line("If no public authority signed the certificate that the pool sees at %s, add --binding-only.", gw)
+			}
+			if compose, err := envBool("KELSO_COMPOSE"); err != nil {
+				return err
+			} else if compose {
+				p.Line("If the pool runs beside this gateway with Docker Compose, begin it with ./kelso-pool setup in the install folder\n" +
+					"(docs/setup/product.md makes that script).")
+			}
 			return p.Err()
 		}
 	case "list":
@@ -188,6 +206,28 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 		return err
 	}
 	return deliverAudit(ctx, h, idn, stderr)
+}
+
+// ownCertificateOnly reports whether no public authority vouches for the certificate in file. known is false when people and brokers may
+// see another one: that of a proxy, or a file that serve got in another way.
+func ownCertificateOnly(file string, bound system.BoundKeys) (private, known bool) {
+	if proxy, err := bound.Load(); err != nil || len(proxy) > 0 || file == "" {
+		return false, false
+	}
+	rest, err := os.ReadFile(file) //nolint:gosec // G304: the operator names the gateway's certificate
+	if err != nil {
+		return false, false
+	}
+	var chain [][]byte
+	for {
+		var b *pem.Block
+		if b, rest = pem.Decode(rest); b == nil {
+			return !vouched(chain, nil), len(chain) > 0
+		}
+		if b.Type == "CERTIFICATE" {
+			chain = append(chain, b.Bytes)
+		}
+	}
 }
 
 func printPools(w io.Writer, pools []brokerpools.Pool) error {

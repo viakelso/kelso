@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base32"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -277,6 +279,11 @@ func (c *peer) settled(workspace string) Status {
 	}
 	c.t.Fatal("the lane doesn't end")
 	return Status{}
+}
+
+// wish has the gateway ask for the store of a workspace of any app, "" for an ordinary one.
+func (c *peer) wish(workspace, of string) {
+	c.p.receive(c.l, &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: &brokerv1.EnrolStore{Workspace: workspace, App: of}}})
 }
 
 func (c *peer) enrol(workspace string) {
@@ -901,6 +908,93 @@ func TestAHalfMadeStoreFile(t *testing.T) {
 			t.Errorf("the file is gone, and it may be a good one: %v", err)
 		}
 	})
+}
+
+// The gateway doesn't ask again for what the host refused, so a workspace would wait until the pool connects anew.
+func TestWhatTheHostAllowsLaterGetsItsStore(t *testing.T) {
+	const ordinary = "wsp_cccccccccccccccccccccccccc"
+	c := newRig(t).start()
+	silent := func(why string) {
+		t.Helper()
+		for _, wsp := range []string{workspaceA, workspaceB, ordinary} {
+			c.settled(wsp)
+		}
+		c.l.mu.Lock()
+		defer c.l.mu.Unlock()
+		if len(c.l.queue) > 0 {
+			t.Fatalf("%s: the pool says %v", why, c.l.queue)
+		}
+	}
+	allow := func(of string, allow bool) {
+		t.Helper()
+		if err := c.p.c.Register.AllowApp(of, allow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.wish(workspaceA, app2)
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	c.wish(ordinary, "")
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+
+	if c.p.Allowed(app) {
+		t.Error("another app's permission counts")
+	}
+	silent("another app was allowed")
+	allow(app2, true)
+	if !c.p.Allowed(app2) {
+		t.Error("nobody waited")
+	}
+	if o := c.offered(); o.GetStore().GetWorkspace() != workspaceA || o.GetApp() != app2 {
+		t.Fatalf("an offer for %v of %q", o.GetStore(), o.GetApp())
+	}
+	if c.p.Allowed(app2) {
+		t.Error("a wish that was met still waits")
+	}
+	silent("the wish was met")
+
+	if err := c.p.c.Register.AllowOrdinary(true); err != nil {
+		t.Fatal(err)
+	}
+	c.p.Allowed("")
+	if o := c.offered(); o.GetStore().GetWorkspace() != ordinary || o.GetApp() != "" {
+		t.Fatalf("an offer for %v of %q", o.GetStore(), o.GetApp())
+	}
+
+	allow(app2, false)
+	c.wish(workspaceB, app2)
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	c.p.Allowed(app2) // refused again meanwhile
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	c.p.finish(c.l)
+	if c.p.Allowed(app2) {
+		t.Error("a wish counts while the pool isn't connected")
+	}
+	c.connect()
+	c.next()
+	c.next() // both stores are offered again
+	allow(app2, true)
+	if c.p.Allowed(app2) {
+		t.Error("a wish of the connection before counts: the gateway may have given it up")
+	}
+	silent("the gateway asked for nothing in this connection")
+}
+
+// A gateway can't fill the pool's memory with wishes that the host refuses. Then the pool connects anew and is asked for all of them.
+func TestTooManyRefusedWishesToKeep(t *testing.T) {
+	c := newRig(t).start()
+	for i := range MaxWaiting + 1 {
+		c.wish("wsp_"+strings.ToLower(base32.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%016d", i)))[:26]), app2)
+		c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	}
+	c.p.mu.Lock()
+	kept := len(c.p.refusedWishes)
+	c.p.mu.Unlock()
+	if kept > MaxWaiting {
+		t.Errorf("%d wishes are kept", kept)
+	}
+	if !c.p.Allowed(app2) || !c.l.over() {
+		t.Error("the wishes that weren't kept are forgotten")
+	}
 }
 
 // A store that was made and never caught up holds nothing, so it still goes with its enrolment. There is nothing to adopt either.

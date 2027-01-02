@@ -161,7 +161,11 @@ func (p *Pool) enrol(l *link, t *member, app, after string) {
 			fail(fmt.Errorf("%w: there is a folder for the workspace, but no enrolment (pool store adopt)", ErrConflict))
 			return
 		}
+		p.noteWish(l, t.workspace, wish{app, after})
 		e, err := p.c.Register.Reserve(t.workspace, app, after)
+		if !errors.Is(err, ErrNotAllowed) {
+			p.forgetWish(t.workspace)
+		}
 		if err != nil {
 			fail(err)
 			return

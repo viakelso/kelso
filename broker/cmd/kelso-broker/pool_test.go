@@ -272,7 +272,6 @@ func (h *testPool) want(t *testing.T, f *poolcases.Fake) (workspace string) {
 	t.Helper()
 	workspace, app := f.Want(t, true)
 	h.ok("pool", "managing-app", "allow", app)
-	h.pool.pool.Reconnect() // the gateway asks again
 	h.tunnelOf(t, workspace)
 	return workspace
 }
@@ -323,8 +322,7 @@ func TestPoolOnItsHost(t *testing.T) {
 	if s := h.status(); len(s.Stores) != 0 || !s.Running {
 		t.Fatalf("a store for an app that the host doesn't allow: %+v", s)
 	}
-	h.ok("pool", "managing-app", "allow", app)
-	h.pool.pool.Reconnect()
+	h.ok("pool", "managing-app", "allow", app) // the workspace gets its store without a new connection of the pool
 	h.tunnelOf(t, workspace)
 	eventually(t, "the store in use", func() bool {
 		s := h.status()
