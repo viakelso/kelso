@@ -306,3 +306,32 @@ func TestPersonViewerGrantRechecksTheCallingLogin(t *testing.T) {
 		t.Fatal("a narrowed calling login received a viewer grant")
 	}
 }
+
+// A profile counts as used once a browser ran on it, whoever's and however it ended; a start that no worker took doesn't.
+func TestPersonSignInTellsAUsedProfile(t *testing.T) {
+	w, _, con := personWorld(t)
+	used := func(want bool, when string) {
+		t.Helper()
+		if v, err := w.s().SignInSession(w.ctx, w.owner, con); err != nil || v.Used != want {
+			t.Fatalf("%s: used %v, %v", when, v.Used, err)
+		}
+	}
+	used(false, "new")
+	p := beginPerson(w, con)
+	used(false, "waiting for its worker")
+	f, err := w.s().connected(w.ctx, w.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().reached(w.ctx, f, &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number), SavedSessionId: p.Session}); err != nil {
+		t.Fatal(err)
+	}
+	used(true, "running")
+	if _, err := w.s().EndSignIn(w.ctx, w.owner, con); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s().reached(w.ctx, f, &v1.Reached{ProfileId: con, Number: uint64(w.wanted(con).Number)}); err != nil {
+		t.Fatal(err)
+	}
+	used(true, "ended without a confirmed save")
+}

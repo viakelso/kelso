@@ -21,6 +21,7 @@ type profileAdmin struct {
 	v       browsers.ProfileView
 	made    browsers.Profile
 	changes int
+	ended   bool // the person's last session, otherwise it runs
 	freed   string
 }
 
@@ -190,7 +191,10 @@ func (b *profileAdmin) BeginSignIn(ctx context.Context, _ core.Principal, ref st
 	return browsers.PersonSession{Profile: ref, Session: "brs_person", State: "waiting"}, nil
 }
 func (b *profileAdmin) SignInSession(context.Context, core.Principal, string) (browsers.PersonSession, error) {
-	return browsers.PersonSession{Profile: b.v.ID, Session: "brs_person", State: "person"}, nil
+	if b.ended {
+		return browsers.PersonSession{Profile: b.v.ID, Session: "brs_person", State: "ended", Used: true}, nil
+	}
+	return browsers.PersonSession{Profile: b.v.ID, Session: "brs_person", State: "person", Used: true}, nil
 }
 func (b *profileAdmin) EndSignIn(context.Context, core.Principal, string) (browsers.PersonSession, error) {
 	b.changes++
@@ -222,5 +226,25 @@ func TestBrowserProfileSignInRoutesBindTheStartAndKeepSaveUnconfirmed(t *testing
 		if tc.suffix == "/end" && !strings.Contains(string(r.body), `"saved":false`) {
 			t.Fatalf("unconfirmed save: %s", r.body)
 		}
+	}
+}
+
+// On a used profile a start that doesn't say what happens to the sign-ins is refused, unless it joins the running session.
+func TestBrowserProfileSignInOnAUsedProfileNeedsTheChoice(t *testing.T) {
+	b := &profileAdmin{v: browsers.ProfileView{ID: "con_one", Label: "shop", Scope: "personal", WorkerStatus: "paused", CanManage: true}, ended: true}
+	w, _ := appsWorld(t, func(c *httpapi.Config) { c.Profiles = b })
+	p := w.principal(core.ScopeAdminPersonalConnections)
+	path := "/v1/browser-profiles/shop/sign-in"
+	if r := w.send(p, "POST", path, map[string]any{"length_s": 1200}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusBadRequest || b.changes != 0 {
+		t.Fatalf("without the choice: %d %s", r.code, r.body)
+	}
+	if r := w.send(p, "POST", path, map[string]any{"length_s": 1200, "clean": true}, "Kelso-Step-Up", stepUpHeader()); r.code != http.StatusOK || b.changes != 1 {
+		t.Fatalf("with it: %d %s", r.code, r.body)
+	}
+	if r := w.send(p, "GET", path, nil); !strings.Contains(string(r.body), `"used":true`) {
+		t.Fatalf("status: %s", r.body)
+	}
+	if r := w.send(p, "GET", "/v1/browser-profiles/shop", nil); !strings.Contains(string(r.body), `"worker_status":"paused"`) {
+		t.Fatalf("profile: %s", r.body)
 	}
 }

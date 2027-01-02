@@ -6273,6 +6273,9 @@ type BrowserPersonSession struct {
 	Saved   bool    `json:"saved"`
 	Session *string `json:"session,omitempty"`
 	State   *string `json:"state,omitempty"`
+
+	// Used A browser has run on the profile, a person's or an agent's, so it may hold sign-ins and what an agent left. Starting then needs clean. Absent from a gateway that doesn't tell.
+	Used *bool `json:"used,omitempty"`
 }
 
 // BrowserProfile defines model for BrowserProfile.
@@ -12438,7 +12441,7 @@ type UpdateBrowserProfileParams struct {
 
 // BeginBrowserProfileSignInJSONBody defines body for BeginBrowserProfileSignIn for application/json ContentType.
 type BeginBrowserProfileSignInJSONBody struct {
-	// Clean Start empty instead of keeping the existing sign-ins.
+	// Clean Start empty instead of keeping the existing sign-ins. It may be left out only while the profile is unused (used) or to join your running session; otherwise invalid_input.
 	Clean   *bool `json:"clean,omitempty"`
 	LengthS *int  `json:"length_s,omitempty"`
 }

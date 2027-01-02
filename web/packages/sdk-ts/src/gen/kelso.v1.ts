@@ -8306,6 +8306,8 @@ export interface components {
             saved: boolean;
             /** @description Another browser currently holds the profile. */
             busy: boolean;
+            /** @description A browser has run on the profile, a person's or an agent's, so it may hold sign-ins and what an agent left. Starting then needs clean. Absent from a gateway that doesn't tell. */
+            used?: boolean;
         };
         BrowserViewerGrant: {
             viewer: string;
@@ -13954,7 +13956,7 @@ export interface operations {
                     /** @default 900 */
                     length_s?: number;
                     /**
-                     * @description Start empty instead of keeping the existing sign-ins.
+                     * @description Start empty instead of keeping the existing sign-ins. It may be left out only while the profile is unused (used) or to join your running session; otherwise invalid_input.
                      * @default true
                      */
                     clean?: boolean;

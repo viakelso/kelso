@@ -29,6 +29,7 @@ type PersonSession struct {
 	EndsAt  time.Time `json:"ends_at,omitempty"`
 	Saved   bool      `json:"saved"`
 	Busy    bool      `json:"busy"`
+	Used    bool      `json:"used"` // a browser ran on the profile, so it may hold sign-ins and what an agent left
 }
 
 // ViewerGrant is returned once to the signed-in person. Its address must not be logged or persisted by the client.
@@ -144,7 +145,8 @@ func (p *profile) personView(by core.Principal) (out PersonSession, err error) {
 		out.Session, out.State, out.EndsAt, out.Saved = b.ID, b.State, records[0].EndsAt, records[0].SavedAt != nil
 	}
 	out.Busy = p.cur != nil && p.cur.ID != out.Session
-	return out, nil
+	out.Used, err = p.q.BrowserProfileUsed(p.ctx, p.row.WorkspaceID, p.con.ID)
+	return out, err
 }
 
 // EndSignIn requests a clean stop; the session remains ending until the worker confirms its end.

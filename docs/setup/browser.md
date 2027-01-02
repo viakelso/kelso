@@ -23,13 +23,13 @@ Worker images are not published yet. Setup currently builds from a checkout of k
    "my shop". A single worker is selected automatically; a worker carried by setup stays selected among several. All
    public sites is the default. The profile page can narrow sites later. An owner or admin can choose a shared profile
    when a shared worker exists. A shared machine's recorded operator is shown before you sign in.
-4. Choose **Start sign-in**, review keeping or clearing existing sign-ins and the session length, then open the live
-   browser. Use **Address** to go to the website and sign in. Paste directly on the picture with Ctrl+V or Cmd+V;
-   **Keyboard** also supports typing and pasting, including on a phone. Choose **Finish it** on the profile page and
-   wait for the worker to confirm that the sign-ins are saved. That includes sites that forget you when an ordinary
-   browser is closed. A site can still end a sign-in itself; then sign in again. Closing or losing the live view keeps
-   the session running until the time shown; **Go on with it** opens it again. Agents cannot enter while you are signing
-   in.
+4. Choose the session length and, once a browser has run on the profile, whether to keep its sign-ins. Choose **Start
+   sign-in** and open the live browser. Use **Address** to go to the website and sign in. Paste directly on the picture
+   with Ctrl+V or Cmd+V; **Keyboard** also supports typing and pasting, including on a phone. Choose **Finish it** on
+   the profile page and wait for the worker to confirm that the sign-ins are saved. That includes sites that forget you
+   when an ordinary browser is closed. A site can still end a sign-in itself; then sign in again. Closing or losing the
+   live view keeps the session running until the time shown; **Go on with it** opens it again. Agents cannot enter while
+   you are signing in.
 5. Give your agent access through the existing connection permissions and ask it to open this profile. For a Playwright
    MCP client, for example:
 

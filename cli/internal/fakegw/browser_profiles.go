@@ -158,7 +158,9 @@ func (g *Gateway) GetBrowserProfileSignIn(_ context.Context, r gen.GetBrowserPro
 	defer g.mu.Unlock()
 	if v := g.profile(r.Profile); v != nil {
 		session := g.PersonSignIns[v.Id]
-		session.Profile = v.Id
+		if session.Profile = v.Id; session.Used == nil {
+			session.Used = new(false)
+		}
 		return gen.GetBrowserProfileSignIn200JSONResponse(session), nil
 	}
 	return gen.GetBrowserProfileSignIndefaultApplicationProblemPlusJSONResponse{Body: Prob("not_found", 404, "browser profile"), StatusCode: 404}, nil
@@ -177,7 +179,7 @@ func (g *Gateway) BeginBrowserProfileSignIn(_ context.Context, r gen.BeginBrowse
 		if r.Body.LengthS != nil {
 			length = *r.Body.LengthS
 		}
-		session := gen.BrowserPersonSession{Profile: v.Id, Session: new("brs_person"), State: new("person"), EndsAt: new(g.now().Add(time.Duration(length) * time.Second))}
+		session := gen.BrowserPersonSession{Profile: v.Id, Used: new(true), Session: new("brs_person"), State: new("person"), EndsAt: new(g.now().Add(time.Duration(length) * time.Second))}
 		g.PersonSignIns[v.Id] = session
 		return gen.BeginBrowserProfileSignIn200JSONResponse(session), nil
 	}

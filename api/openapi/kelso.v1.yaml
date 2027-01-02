@@ -4393,7 +4393,7 @@ paths:
               type: object
               properties:
                 length_s: { type: integer, minimum: 1, maximum: 14400, default: 900 }
-                clean: { type: boolean, default: true, description: "Start empty instead of keeping the existing sign-ins." }
+                clean: { type: boolean, default: true, description: "Start empty instead of keeping the existing sign-ins. It may be left out only while the profile is unused (used) or to join your running session; otherwise invalid_input." }
       responses:
         "200":
           description: Session metadata. Saved is true only after the worker confirms its profile write.
@@ -12067,6 +12067,7 @@ components:
         ends_at: { $ref: "#/components/schemas/Time" }
         saved: { type: boolean }
         busy: { type: boolean, description: "Another browser currently holds the profile." }
+        used: { type: boolean, description: "A browser has run on the profile, a person's or an agent's, so it may hold sign-ins and what an agent left. Starting then needs clean. Absent from a gateway that doesn't tell." }
     BrowserViewerGrant:
       type: object
       required: [viewer, address, expires_at]

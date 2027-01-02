@@ -22,7 +22,7 @@ import { Link, p, useRouter } from "../lib/router";
 import { scopeIn, scopeTitleIn } from "../lib/scopes";
 import { useSession } from "../lib/session";
 import { subscriptionsText } from "../lib/subscriptions-i18n";
-import { BackLink, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
+import { BackLink, Choice, Empty, ErrorAlert, Loading, newKey, Page, PageLang, relative, when } from "../lib/ui";
 import { useAction, useLoad } from "../lib/use-async";
 import { watchesText } from "../lib/watches-i18n";
 import { AccessEnd } from "./access-end";
@@ -265,19 +265,6 @@ export function summaryLines(reg: Schemas["AppRegistration"], lang: Lang = "en")
     { label: t.grants, value: reg.grants.map((g) => g.replace("urn:ietf:params:oauth:grant-type:", "")).join(" ") },
     { label: t.redirects, value: reg.redirect_uris.join(" ") },
   ];
-}
-
-function Choice({ name, value, checked, onChange, title, detail, testid }: { name: string; value: string; checked: boolean; onChange: () => void; title: string; detail: string; testid?: string }) {
-  const id = useId();
-  return (
-    <label htmlFor={id} className="flex items-start gap-2 rounded-md border p-2 text-sm" data-testid={testid}>
-      <input id={id} type="radio" name={name} value={value} checked={checked} onChange={onChange} className="mt-1" />
-      <span className="flex flex-col">
-        <span className="font-medium">{title}</span>
-        <span className="text-muted-foreground">{detail}</span>
-      </span>
-    </label>
-  );
 }
 
 function Check({ checked, onChange, title, detail, disabled }: { checked: boolean; onChange: (v: boolean) => void; title: string; detail: string; disabled?: boolean }) {

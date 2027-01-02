@@ -6,6 +6,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Signing in again to a browser profile no longer clears its other sign-ins unasked. Once a browser has run on the profile,
+  the page asks whether to start empty or to keep what is there, says what each does, and waits for the answer. So does
+  `kelso browser profiles sign-in`, which takes `--start-empty` or `--keep-sign-ins` and needs one of them in scripts.
+  In the API, `clean` may be left out only for an unused profile; `used` tells which one is.
+
 - When nobody confirmed the new worker within two minutes after the build, `kelso browser setup` asks whether to ask again
   instead of ending.
 

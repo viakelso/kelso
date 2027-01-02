@@ -6,7 +6,7 @@ import { mayRead } from "../lib/home";
 import { profileName, profileNameRule } from "../lib/profile-name";
 import { Link, p, useRouter } from "../lib/router";
 import { useInstall, useSession } from "../lib/session";
-import { BackLink, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
+import { BackLink, Choice, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
 import { BrowserSetup } from "./browser-setup";
 import { MadeNameField } from "./made-name";
 import { useAction, useLoad, usePoll } from "../lib/use-async";
@@ -328,29 +328,41 @@ function profileState({ status, worker_status: worker }: Profile) {
   return "Not ready to use";
 }
 
+/** startReviews is what the passkey confirms for each start; "" is an unused profile, which has nothing to choose. */
+const startReviews = {
+  "": "None: no browser has run on this profile yet.",
+  clean: "Destroy existing cookies and site storage and start empty.",
+  keep: "Keep existing cookies and site storage. Websites already signed in may identify you as that account. Scripts left by an agent may read what you enter.",
+};
+
 function SignInProfile({ v }: { v: Profile }) {
   const { api } = useSession();
   const stepUp = useStepUp();
   const session = useLoad(() => api.getBrowserProfileSignIn(v.id), [api, v.id]);
-  const [clean, setClean] = useState(true);
+  const [existing, setExisting] = useState<"" | "clean" | "keep">("");
   const [minutes, setMinutes] = useState("15");
   const state = session.data;
-  const waits = v.worker_status && v.worker_status !== "active" ? `${profileState(v)}.` : "";
+  const ask = state?.used !== false;
+  const choice = ask ? existing : "";
+  const waits = !state && !session.error ? "Reading what the profile holds."
+    : v.worker_status && v.worker_status !== "active" ? `${profileState(v)}.`
+    : ask && !choice ? "First choose what happens to the existing sign-ins." : "";
   const running = Boolean(state?.session && state.state !== "ended" && state.state !== "ending");
   usePoll(() => { if (state?.session && state.state !== "ended") session.reload({ background: true }); }, 2_000);
   const start = useAction(async () => {
     try {
-      await api.beginBrowserProfileSignIn(v.id, { length_s: Number(minutes) * 60, clean }, stepUp({
+      await api.beginBrowserProfileSignIn(v.id, { length_s: Number(minutes) * 60, ...(choice ? { clean: choice === "clean" } : {}) }, stepUp({
         title: "Sign in to browser profile",
         lines: [
           { label: "Profile", value: v.label },
           { label: "Worker", value: v.worker_name || v.worker },
           ...(v.operator ? [{ label: "Recorded worker operator", value: v.operator }] : []),
-          { label: "Existing sign-ins", value: clean ? "Destroy existing cookies and site storage and start empty." : "Keep existing cookies and site storage. Websites already signed in may identify you as that account. Scripts left by an agent may read what you enter." },
+          { label: "Existing sign-ins", value: startReviews[choice] },
           { label: "Session length", value: `${minutes} minutes` },
           { label: "Access", value: "Sign-ins stay on this worker. Agents allowed to open this profile can act as you." },
       ],
       }));
+      setExisting("");
     } finally {
       session.reload();
     }
@@ -385,11 +397,11 @@ function SignInProfile({ v }: { v: Profile }) {
         </> : null}
       </> : <>
         {state?.state === "ended" ? <p role="status">{state.saved ? "The worker confirmed your sign-ins are saved. Agents with access can use them." : "The session ended without confirmation that your sign-ins were saved. Open it again to check before relying on them."}</p> : null}
-        <Field label="Existing sign-ins" htmlFor="sign-in-clean">
-          <Select id="sign-in-clean" value={clean ? "clean" : "keep"} onChange={(e) => setClean(e.target.value === "clean")}>
-            <option value="clean">Start empty</option><option value="keep">Keep current sign-ins</option>
-          </Select>
-        </Field>
+        {state && ask || session.error ? <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">Existing sign-ins</legend>
+          <Choice name="sign-in-existing" value="clean" checked={existing === "clean"} onChange={() => setExisting("clean")} title="Start empty" detail="Ends the saved sign-ins for all sites." />
+          <Choice name="sign-in-existing" value="keep" checked={existing === "keep"} onChange={() => setExisting("keep")} title="Keep current sign-ins" detail="What an agent left behind in the browser stays too, and may read what you type." />
+        </fieldset> : null}
         <Field label="Session length (minutes)" htmlFor="sign-in-minutes">
           <Input id="sign-in-minutes" type="number" min="1" max="240" value={minutes} onChange={(e) => setMinutes(e.target.value)} />
         </Field>

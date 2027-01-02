@@ -671,8 +671,10 @@ provider allows.
 Signing in has a session of its own. Only the profile's owner, or an owner or admin for a shared profile, may start it.
 It waits until the previous browser is confirmed gone; no agent receives its address or may join it. The profile page
 offers sign-in immediately after creation and identifies the recorded operator when somebody else runs a shared worker.
-It warns that the worker's operator can read the saved sign-ins. A clean profile is the default when replacing sign-ins;
-keeping the existing profile requires the warning about scripts an agent may have left behind. The clean/keep choice
+It warns that the worker's operator can read the saved sign-ins. An unused profile starts clean without a question. Once a
+browser has run on it, a person's or an agent's, nothing is preselected, on the page or in the CLI: starting clean ends the
+saved sign-ins for all sites, and keeping them also keeps scripts that an agent may have left behind. Each choice says so,
+and a start that names none is refused. The gateway can't see cookies, so it asks also where no sign-in is left. The choice
 and requested length are immutable for that session: an equal repeat joins it, and a different start is refused with
 instructions to finish the running sign-in first. The page offers Go on with it and Finish it after a racing refusal.
 
@@ -744,10 +746,10 @@ merging changes to the worker, image or viewer; it is not part of every pull req
 
 | | What happens | What it costs |
 |---|---|---|
-| **A clean profile** (default, recommended) | the person signs in to an empty browser that no agent has used. It replaces the old profile once they are done | every other site in the profile is signed out too |
+| **A clean profile** (recommended) | the person signs in to an empty browser that no agent has used. It replaces the old profile once they are done | every other site in the profile is signed out too |
 | **The same profile** | the person signs in where the agents have worked | a page or setting that an agent or a site left there can read what they type |
 
-The choice is shown at that moment, with these words, and its default is a setting of the profile.
+The choice is shown at that moment and has no default: each way costs something that only the person can weigh.
 
 ### Who signs in
 
@@ -768,7 +770,7 @@ Everything that protects only the owner from themselves can be changed.
 | Without a sign of life ([later](#while-it-runs)) | 10 minutes | another time, or none | the same |
 | Sites | every public one | a list, where the provider enforces it | with "every", a page can send what it sees anywhere |
 | After an unclear start | the profile is free again [by itself](#when-an-unclear-start-frees-the-profile) | wait until a person frees it. Also for the whole workspace | by itself: nothing, if the provider keeps what it guarantees. With both, an agent that works alone can stay locked out |
-| After an expired sign-in | a clean profile | the same profile | [above](#when-a-sign-in-has-expired) |
+| After an expired sign-in | none: the person chooses | a clean profile, the same profile | [above](#when-a-sign-in-has-expired) |
 | Who may sign in | a person | also agents | the agent knows what it types |
 | The provider's recording | off, where it can be switched off | on | the provider keeps what was on the screen |
 
@@ -823,7 +825,7 @@ with what [the adapter](#the-adapter) lists, the sign of life and the other sett
 | A start is carried out late | attempts are stored first and sent once, the search for forgotten browsers, the choice to wait for a person | if a person released the profile before: two browsers in it until the late one has ended, and newer sign-ins can be replaced |
 | A stolen live view address | one session, as short-lived as the provider allows | the thief sees the picture, and at some providers can type |
 | The agent copies cookies | accounts with few rights, a list of sites where there is one | they work elsewhere until the service ends them |
-| A page or agent waits for a person to type | sign-in in a session of its own, a clean profile as the default | whoever types a secret into a used browser may lose it |
+| A page or agent waits for a person to type | sign-in in a session of its own; before a used profile is kept, the page says what an agent may have left in it | whoever types a secret into a used browser may lose it |
 | The provider can't be reached | the profile stays blocked, its absolute time limit | without such a limit, a browser runs on until the provider answers |
 | kelso is down | the provider's absolute time limit | the same |
 | A compromised gateway | the broker's ceiling; for kelso's own worker, the worker's own limits | it can open every profile the ceiling allows, and use session addresses. With kelso's own worker it can also read and change what passes through it, including what people type ([annex](38-browser-host.md#threats)) |

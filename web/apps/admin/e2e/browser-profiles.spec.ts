@@ -151,7 +151,7 @@ test("sign in immediately after creating a profile, review destruction once and 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Session length (minutes)").fill("20");
   await page.getByRole("button", { name: "Start sign-in", exact: true }).click();
-  await expect(page.getByTestId("step-up-review")).toContainText("Destroy existing cookies and site storage");
+  await expect(page.getByTestId("step-up-review")).toContainText("None: no browser has run on this profile yet.");
   await confirmStepUp(page, "Sign in to browser profile");
   await expect(page.getByRole("button", { name: "Go on with it", exact: true })).toBeVisible();
   await expect(page.getByText(/Closing the live view does not end it/)).toBeVisible();
@@ -162,6 +162,50 @@ test("sign in immediately after creating a profile, review destruction once and 
   await page.getByRole("button", { name: "Finish it", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "The worker confirmed your sign-ins are saved" })).toBeVisible();
   expect((await mockLog()).stepUps).toHaveLength(touches);
+});
+
+test("once a browser ran on the profile, nothing is preselected and sign-in waits for the choice", async ({ signedIn: page, mockLog }) => {
+  await go(page, "/browser-profiles");
+  await page.getByLabel("Name", { exact: true }).fill("personal");
+  await page.getByRole("button", { name: "Create profile", exact: true }).click();
+  await confirmStepUp(page, "Create a browser profile");
+  const start = page.getByRole("button", { name: "Start sign-in", exact: true });
+  const empty = page.getByRole("radio", { name: /Start empty/ });
+  const keep = page.getByRole("radio", { name: /Keep current sign-ins/ });
+  await expect(start).toBeEnabled();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  const sent = async () => JSON.parse((await mockLog()).log.filter((r) => r.method === "POST" && r.path.endsWith("/sign-in") && r.status === 200).at(-1)!.requestBody);
+  const finish = async () => {
+    await confirmStepUp(page, "Sign in to browser profile");
+    await page.getByRole("button", { name: "Finish it", exact: true }).click();
+  };
+  await start.click();
+  await finish();
+  expect(await sent()).toEqual({ length_s: 900 });
+
+  await expect(page.getByRole("status").filter({ hasText: "sign-ins are saved" })).toBeVisible();
+  await page.reload();
+  await expect(empty).not.toBeChecked();
+  await expect(keep).not.toBeChecked();
+  await expect(page.getByText("Ends the saved sign-ins for all sites.")).toBeVisible();
+  await expect(page.getByText("What an agent left behind in the browser stays too, and may read what you type.")).toBeVisible();
+  await expect(start).toBeDisabled();
+  await expect(start).toHaveAccessibleDescription("First choose what happens to the existing sign-ins.");
+  await axe(page, "sign-in choice");
+  await keep.check();
+  await expect(page.getByText("First choose what happens")).toHaveCount(0);
+  await start.click();
+  await expect(page.getByTestId("step-up-review")).toContainText("Keep existing cookies and site storage");
+  await finish();
+  expect(await sent()).toEqual({ length_s: 900, clean: false });
+
+  // The choice before isn't the default of the next.
+  await expect(start).toBeDisabled();
+  await empty.check();
+  await start.click();
+  await expect(page.getByTestId("step-up-review")).toContainText("Destroy existing cookies and site storage");
+  await finish();
+  expect(await sent()).toEqual({ length_s: 900, clean: true });
 });
 
 test("a changed start racing another page offers continuing or finishing the running sign-in", async ({ signedIn: page }) => {

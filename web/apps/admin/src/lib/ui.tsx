@@ -1,7 +1,7 @@
 // Small pieces the screens share.
 
 import { Alert, Button, cn, Code, Spinner } from "@kelso/ui";
-import { createContext, type ReactNode, useContext, useState } from "react";
+import { createContext, type ReactNode, useContext, useId, useState } from "react";
 
 import { changeSetsText } from "./changesets-i18n";
 import { describe } from "./errors";
@@ -202,4 +202,18 @@ export function relative(t: string, now = Date.now(), lang: Lang = "en"): string
 /** newKey returns a fresh Idempotency-Key. */
 export function newKey(): string {
   return crypto.randomUUID();
+}
+
+/** Choice is one of several radio buttons with a line that says what it does. */
+export function Choice({ name, value, checked, onChange, title, detail, testid }: { name: string; value: string; checked: boolean; onChange: () => void; title: string; detail: string; testid?: string }) {
+  const id = useId();
+  return (
+    <label htmlFor={id} className="flex items-start gap-2 rounded-md border p-2 text-sm" data-testid={testid}>
+      <input id={id} type="radio" name={name} value={value} checked={checked} onChange={onChange} className="mt-1" />
+      <span className="flex flex-col">
+        <span className="font-medium">{title}</span>
+        <span className="text-muted-foreground">{detail}</span>
+      </span>
+    </label>
+  );
 }

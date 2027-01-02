@@ -29,12 +29,14 @@ export function browserProfileRoutes(w: BrowserProfilesWorld, user: () => string
   };
   route("GET", "/v1/browser-profiles/{profile}/sign-in", {}, (c) => {
     const v = get(c.params.profile!);
-    return w.signIns.get(v.id) ?? { profile: v.id, busy: false, saved: false };
+    return w.signIns.get(v.id) ?? { profile: v.id, busy: false, saved: false, used: false };
   });
   route("POST", "/v1/browser-profiles/{profile}/sign-in", { stepUp: true }, (c) => {
     const v = get(c.params.profile!);
-    const b = c.body as { length_s?: number };
-    const s: Schemas["BrowserPersonSession"] = { profile: v.id, session: "brs_person", state: "person", ends_at: new Date(Date.now() + (b.length_s ?? 900) * 1000).toISOString(), busy: false, saved: false };
+    const b = c.body as { length_s?: number; clean?: boolean };
+    const before = w.signIns.get(v.id);
+    if (b.clean === undefined && before?.used && (!before.state || before.state === "ended")) throw new MockError(400, "invalid_input", "clean");
+    const s: Schemas["BrowserPersonSession"] = { profile: v.id, session: "brs_person", state: "person", ends_at: new Date(Date.now() + (b.length_s ?? 900) * 1000).toISOString(), busy: false, saved: false, used: true };
     w.signIns.set(v.id, s);
     return s;
   });

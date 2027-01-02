@@ -227,7 +227,7 @@ func profileSharedScope(ctx context.Context, b BrowserProfiles, p core.Principal
 }
 
 func genPersonSession(v browsers.PersonSession) gen.BrowserPersonSession {
-	out := gen.BrowserPersonSession{Profile: v.Profile, Session: nonEmpty(v.Session), State: nonEmpty(v.State), Saved: v.Saved, Busy: v.Busy}
+	out := gen.BrowserPersonSession{Profile: v.Profile, Session: nonEmpty(v.Session), State: nonEmpty(v.State), Saved: v.Saved, Busy: v.Busy, Used: &v.Used}
 	if !v.EndsAt.IsZero() {
 		out.EndsAt = &v.EndsAt
 	}
@@ -257,6 +257,15 @@ func (s *Server) BeginBrowserProfileSignIn(ctx context.Context, r gen.BeginBrows
 	var length time.Duration
 	if r.Body.LengthS != nil {
 		length = time.Duration(*r.Body.LengthS) * time.Second
+	}
+	if r.Body.Clean == nil {
+		now, err := b.SignInSession(ctx, p, id)
+		if err != nil {
+			return nil, err
+		}
+		if now.Used && (now.State == "" || now.State == "ended") {
+			return nil, kelso.New(problem.InvalidInput, "clean: a browser has run on this profile; say whether to start empty or to keep what is there")
+		}
 	}
 	v, err := b.BeginSignIn(ctx, p, id, length, r.Body.Clean == nil || *r.Body.Clean)
 	if err != nil {
