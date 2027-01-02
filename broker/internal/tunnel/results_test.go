@@ -3,7 +3,6 @@ package tunnel_test
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -415,22 +414,50 @@ func TestAResultCutOffOnItsWayIsNotCalledSent(t *testing.T) {
 			t.Fatal("a cancelled result was called sent: ", got)
 		}
 	}
-	for i := range 8 { // the end of the session and the notice come together, in either order
-		id := "slow 2"
-		if i > 0 {
-			id = fmt.Sprint("slow again ", i)
-			s.Pause()
-			get(t, s, id)
-			waitQueued(t, b, 1)
+	s.Drop()
+	if got := next(); got != "slow 2 unknown" {
+		t.Fatal("a result cut off was called known: ", got)
+	}
+	s = gw.Session(t)
+	end := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetHealth().GetServiceQuestionEnd() != nil }).GetHealth().GetServiceQuestionEnd()
+	if end.GetContinuation() != "slow 2" {
+		t.Fatal("wrong notice", end)
+	}
+}
+
+// A session may take a notice just as it ends. It is not lost with it: the next session sends it, once.
+func TestANoticeTakenByAnEndedSessionGoesOutOnTheNext(t *testing.T) {
+	gw := tunneltest.Start(t)
+	clients := make(chan *tunnel.Client, 1)
+	b := newBroker(t, gw, func(c *tunnel.Config) {
+		c.Permit = func(context.Context) ([]byte, error) {
+			select {
+			case cl := <-clients:
+				if tunnel.TakeQuestionEnd(cl, &brokerv1.ServiceQuestionEnd{Continuation: "late", Reason: brokerv1.ServiceQuestionEnd_SESSION_GONE}) {
+					t.Error("an ended session sent a notice")
+				}
+			default: // the first session
+			}
+			return nil, nil
 		}
-		s.Drop()
-		if got := next(); got != id+" unknown" {
-			t.Fatal("a result cut off was called known: ", got)
+	})
+	s := gw.Session(t)
+	clients <- b.client
+	s.Drop()
+	s = gw.Session(t)
+	isNotice := func(f *brokerv1.BrokerFrame) bool { return f.GetHealth().GetServiceQuestionEnd() != nil }
+	if end := s.Next(t, isNotice).GetHealth().GetServiceQuestionEnd(); end.GetContinuation() != "late" {
+		t.Fatal("wrong notice", end)
+	}
+	get(t, s, "after")
+	s.Result(t, "after")
+	n := 0
+	for _, f := range s.Frames() {
+		if isNotice(f) {
+			n++
 		}
-		s = gw.Session(t)
-		end := s.Next(t, func(f *brokerv1.BrokerFrame) bool { return f.GetHealth().GetServiceQuestionEnd() != nil }).GetHealth().GetServiceQuestionEnd()
-		if end.GetContinuation() != id {
-			t.Fatal("wrong notice", end)
-		}
+	}
+	if n != 1 {
+		t.Fatal("the notice went out more than once", n)
 	}
 }
