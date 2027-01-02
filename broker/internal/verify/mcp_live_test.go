@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -396,22 +397,302 @@ func TestALiveResultIsScannedForTheOriginalRequestsSecrets(t *testing.T) {
 // askLive makes the fake's tool ask on a response that stays open. asked runs while the call is on its way.
 func askLive(t *testing.T, w *mcpWorld, asked func()) {
 	t.Helper()
-	reader, writer := io.Pipe()
-	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+	streamLive(t, w, func(writer *io.PipeWriter, _ string) { asked(); go func() { _, _ = io.WriteString(writer, liveAsk) }() })
+}
+
+const liveAsk = `data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Allow this?","requestedSchema":{"type":"object","properties":{"choice":{"type":"string","enum":["ONCE","SAVED"]}},"required":["choice"]}}}` + "\n\n"
+
+// streamLive leaves the response of every tools/call to called, which gets the call's request id.
+func streamLive(t *testing.T, w *mcpWorld, called func(writer *io.PipeWriter, id string)) {
+	t.Helper()
 	next := w.out.answer
 	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
 		var req struct {
-			Method string `json:"method"`
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
 		}
 		if _ = json.Unmarshal(c.Body, &req); req.Method != "tools/call" {
 			return next(c, secret)
 		}
-		asked()
-		go func() {
-			_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Allow this?","requestedSchema":{"type":"object"}}}`+"\n\n")
-		}()
+		reader, writer := io.Pipe()
+		t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+		called(writer, string(req.ID))
 		return &verify.Response{Status: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, BodyStream: reader, Injected: [][]byte{bytes.Clone(secret)}}, nil
 	}
+}
+
+func liveWorld(t *testing.T) (w *mcpWorld, con, tool, args string, pin []byte) {
+	w = newMCPWorld(t, nil)
+	w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 24*time.Hour)
+	t.Cleanup(w.harness.exec.CloseServiceQuestions)
+	return w, w.cons["allow"], fakes.MCPToolWrite, `{"title":"synthetic"}`, w.toolHash(fakes.MCPToolWrite)
+}
+
+func liveResult(writer io.Writer, id, text string) {
+	_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":`+id+`,"result":{"content":[{"type":"text","text":"`+text+`"}]}}`+"\n\n")
+}
+
+func (w *mcpWorld) keptQuestions(con string) int {
+	w.t.Helper()
+	n, err := w.st.MCPContinuations(con)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+func (w *mcpWorld) noNotice() {
+	w.t.Helper()
+	select {
+	case end := <-w.harness.exec.ServiceQuestionEnds():
+		w.t.Fatal("unexpected end notice", end.GetReason())
+	default:
+	}
+}
+
+// waitClosed writes until the broker no longer reads the response.
+func waitClosed(t *testing.T, writer *io.PipeWriter) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			if _, err := io.WriteString(writer, ": still here\n\n"); err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the broker kept the service's response open")
+	}
+}
+
+// What the service asks beyond a choice gets a protocol error in the running call, and the tool goes on: it did before
+// elicitation was declared.
+func TestAQuestionNobodyCanBeShownDoesNotEndTheCall(t *testing.T) {
+	w, con, tool, args, pin := liveWorld(t)
+	var out *io.PipeWriter
+	var call string
+	streamLive(t, w, func(writer *io.PipeWriter, id string) {
+		out, call = writer, id
+		go func() {
+			_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Your name?","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}}}}}`+"\n\n")
+		}()
+	})
+	next, refused := w.out.answer, 0
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		var req struct {
+			ID    json.RawMessage `json:"id"`
+			Error struct {
+				Code int `json:"code"`
+			} `json:"error"`
+		}
+		if _ = json.Unmarshal(c.Body, &req); req.Error.Code == 0 {
+			return next(c, secret)
+		}
+		if refused++; req.Error.Code != -32602 || string(req.ID) != `"q"` || c.Header.Get("Mcp-Session-Id") == "" {
+			t.Error("wrong refusal", req.Error.Code, string(req.ID))
+		}
+		go liveResult(out, call, "done")
+		return &verify.Response{Status: http.StatusAccepted}, nil
+	}
+	result := w.exec(con, tool, manifest.KindWrite, pin, args)
+	expectStatus(t, result, brokerv1.ExecResult_OK, "")
+	if refused != 1 || !bytes.Contains(result.Frame.GetMcp().GetResult(), []byte("done")) {
+		t.Fatal("the tool's result was lost", refused)
+	}
+}
+
+// The deadline ends what wasn't sent. An answer given just before it has the time every call has.
+func TestAnAnswerSentBeforeTheDeadlineMayTakeLonger(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stateless", true: "live session"}[live], func(t *testing.T) {
+			w, con, tool, args, pin := liveWorld(t)
+			if live {
+				var out *io.PipeWriter
+				var call string
+				streamLive(t, w, func(writer *io.PipeWriter, id string) {
+					out, call = writer, id
+					go func() { _, _ = io.WriteString(writer, liveAsk) }()
+				})
+				next := w.out.answer
+				w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+					if bytes.Contains(c.Body, []byte(`"action"`)) {
+						go liveResult(out, call, "done")
+						return &verify.Response{Status: http.StatusAccepted}, nil
+					}
+					return next(c, secret)
+				}
+			} else {
+				questionService(t, w, "Allow this?", nil)
+				pin = w.toolHash(tool)
+			}
+			pending := heldQuestion(t, w, con, tool, manifest.KindWrite, pin, args)
+			const left = 300 * time.Millisecond
+			w.clock.Advance(time.UnixMilli(pending.Deadline).Sub(w.clock.Now()) - left)
+			w.out.onWire = func(ctx context.Context, c verify.Call) error {
+				if !bytes.Contains(c.Body, []byte(`"action"`)) {
+					return nil
+				}
+				select { // the service works past the deadline
+				case <-ctx.Done():
+					return &verify.OutboundError{Code: grant.RefusalUpstreamError, Sent: true, Err: ctx.Err()}
+				case <-time.After(2 * left):
+					return nil
+				}
+			}
+			expectStatus(t, w.answerQuestion(con, tool, manifest.KindWrite, pin, args, selected(pending, false), nil), brokerv1.ExecResult_OK, "")
+		})
+	}
+}
+
+// A service that stops waiting in the same breath leaves nobody with a dead question: either the call just ends, or the
+// notice follows the question.
+func TestAQuestionTakenBackAtOnceIsNotLeftToAPerson(t *testing.T) {
+	const cancelled = `data: {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"q"}}` + "\n\n"
+	t.Run("one breath", func(t *testing.T) {
+		w, con, tool, args, pin := liveWorld(t)
+		w.undelivered = true
+		var out *io.PipeWriter
+		streamLive(t, w, func(writer *io.PipeWriter, _ string) {
+			out = writer
+			go func() { _, _ = io.WriteString(writer, liveAsk+cancelled) }()
+		})
+		result := w.exec(con, tool, manifest.KindWrite, pin, args)
+		waitClosed(t, out)
+		w.harness.exec.CloseServiceQuestions() // the watcher is done
+		w.noNotice()
+		if result.Sent == nil {
+			if result.Frame.GetStatus() != brokerv1.ExecResult_UNKNOWN_OUTCOME || result.Frame.GetRefusal() != grant.RefusalServiceQuestionClosed || w.keptQuestions(con) != 0 {
+				t.Fatal("wrong end", result.Frame.GetStatus(), result.Frame.GetRefusal())
+			}
+			return
+		}
+		result.Sent(true)
+		if end := <-w.harness.exec.ServiceQuestionEnds(); end.GetReason() != brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED {
+			t.Fatal("wrong notice", end.GetReason())
+		}
+	})
+	t.Run("before the question is sent", func(t *testing.T) {
+		w, con, tool, args, pin := liveWorld(t)
+		w.undelivered = true
+		var out *io.PipeWriter
+		streamLive(t, w, func(writer *io.PipeWriter, _ string) {
+			out = writer
+			go func() { _, _ = io.WriteString(writer, liveAsk) }()
+		})
+		result := w.exec(con, tool, manifest.KindWrite, pin, args)
+		pending, err := mcpwire.ReadPending(result.Frame.GetMcp().GetResult())
+		if err != nil || result.Sent == nil {
+			t.Fatal("no question", err)
+		}
+		_, _ = io.WriteString(out, cancelled)
+		waitClosed(t, out)
+		w.harness.exec.CloseServiceQuestions()
+		w.noNotice()
+		result.Sent(true)
+		select {
+		case end := <-w.harness.exec.ServiceQuestionEnds():
+			if end.GetContinuation() != pending.Continuation || end.GetReason() != brokerv1.ServiceQuestionEnd_SERVICE_CANCELLED {
+				t.Fatal("wrong notice", end.GetReason())
+			}
+		default:
+			t.Fatal("the question's end was forgotten")
+		}
+	})
+}
+
+// Given up or never delivered, a question frees its place, its stream and its record at once, and nothing is reported.
+func TestAQuestionNobodyWillAnswerFreesItsPlace(t *testing.T) {
+	for _, way := range []string{"dropped", "not delivered"} {
+		t.Run(way, func(t *testing.T) {
+			w, con, tool, args, pin := liveWorld(t)
+			w.undelivered = true
+			var out *io.PipeWriter
+			streamLive(t, w, func(writer *io.PipeWriter, _ string) {
+				out = writer
+				go func() { _, _ = io.WriteString(writer, liveAsk) }()
+			})
+			var pending *mcpwire.Pending
+			for range 17 { // one more than a connection may hold
+				result := w.exec(con, tool, manifest.KindWrite, pin, args)
+				var err error
+				if pending, err = mcpwire.ReadPending(result.Frame.GetMcp().GetResult()); err != nil || result.Sent == nil {
+					t.Fatal("no place for another question", result.Frame.GetStatus(), err)
+				}
+				if way == "dropped" {
+					result.Sent(true)
+					w.harness.exec.DropServiceQuestion("00000000000000000000000000000000")
+					if w.keptQuestions(con) != 1 {
+						t.Fatal("an unknown id dropped a question")
+					}
+					w.harness.exec.DropServiceQuestion(pending.Continuation)
+				} else {
+					result.Sent(false)
+				}
+				if n := w.keptQuestions(con); n != 0 {
+					t.Fatal("the record stayed", n)
+				}
+				waitClosed(t, out)
+			}
+			w.noNotice()
+			result := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, selected(pending, false), nil)
+			if result.Frame.GetStatus() == brokerv1.ExecResult_OK {
+				t.Fatal("a dropped question took an answer")
+			}
+		})
+	}
+}
+
+// The answer's own allowance counts for what is delivered, which can be larger than what the service sent: each of these
+// characters is escaped.
+func TestALiveResultRespectsTheAnswersAllowance(t *testing.T) {
+	w, con, tool, args, pin := liveWorld(t)
+	var out *io.PipeWriter
+	var call string
+	streamLive(t, w, func(writer *io.PipeWriter, id string) {
+		out, call = writer, id
+		go func() { _, _ = io.WriteString(writer, liveAsk) }()
+	})
+	next := w.out.answer
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		if bytes.Contains(c.Body, []byte(`"action"`)) {
+			go liveResult(out, call, strings.Repeat("<", 60<<10))
+			return &verify.Response{Status: http.StatusAccepted}, nil
+		}
+		return next(c, secret)
+	}
+	pending := heldQuestion(t, w, con, tool, manifest.KindWrite, pin, args)
+	result := w.answerQuestion(con, tool, manifest.KindWrite, pin, args, selected(pending, false), func(g *grant.Grant, _ *brokerv1.McpCall) {
+		limit := uint64(100 << 10)
+		g.Lim = &grant.Limits{MaxB: &limit}
+	})
+	expectStatus(t, result, brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalResponseTooLarge)
+}
+
+// A question also needs a sealed record. Without room for one the service isn't told that it may ask.
+func TestElicitationNeedsRoomForItsRecord(t *testing.T) {
+	w, con, tool, args, pin := liveWorld(t)
+	lineage, _, err := w.st.MCPLineage(w.ctx, con, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := store.MCPBinding{Connection: con, Slot: "default", Server: "github", Endpoint: mcpURL, Protocol: "2026-07-28", Tool: tool, Requester: "agent", Consumer: "app", Use: "agent", Round: 1, Definition: [32]byte{1}, Arguments: [32]byte{2}, Question: [32]byte{3}, Lineage: lineage}
+	for range 64 {
+		if _, err := w.st.PutMCPContinuation(w.ctx, binding, []byte(`{}`), w.clock.Now().Add(time.Hour), 2<<20, 64, 24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := w.out.answer
+	w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) {
+		if c.ProtocolStream || bytes.Contains(c.Body, []byte(`"initialize"`)) && bytes.Contains(c.Body, []byte(`"elicitation"`)) {
+			t.Error("elicitation was offered without room for a question")
+		}
+		return next(c, secret)
+	}
+	expectStatus(t, w.exec(con, tool, manifest.KindWrite, pin, args), brokerv1.ExecResult_OK, "")
 }
 
 func TestARemovedConnectionEndsItsLiveQuestion(t *testing.T) {

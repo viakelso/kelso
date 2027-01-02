@@ -159,6 +159,7 @@ message GatewayFrame {
     ApproverOffer approver_offer = 15; // 26: the answer to an ApproversRequest
     RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
     EntryNumberRequest entry_number_request = 17; // before a person's client seals a credential
+    ServiceQuestionDrop service_question_drop = 18; // a live question nobody will answer
   }
   reserved 9; // ApprovalOffer (broker-verified approvals, later)
   reserved "approval_offer";
@@ -346,6 +347,12 @@ message ServiceQuestionEnd {
     SESSION_GONE = 3;
   }
   Reason reason = 2;
+}
+
+// A live question this session's broker run asked and the gateway gave up. Best effort, sent once; the broker frees what
+// it holds for it and sends no ServiceQuestionEnd. One that isn't waiting changes nothing.
+message ServiceQuestionDrop {
+  string continuation = 1;
 }
 
 message KeysetRequest {

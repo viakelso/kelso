@@ -53,7 +53,15 @@ type liveSession struct {
 	stream       io.Closer
 	secrets      [][]byte        // what earlier requests carried: the rest of the original response is scanned for it
 	ending       context.Context // done once the service no longer waits
+	sent         func(bool)      // Result.Sent of the question now held
+	handout      *handout
 	stopWatching context.CancelFunc
+}
+
+// handout orders a question's end notice after the question itself. Guarded by liveSessions.mu.
+type handout struct {
+	sent bool
+	owed *brokerv1.ServiceQuestionEnd
 }
 
 // release ends the original request. The caller has already taken the entry out of the waiting ones.
@@ -94,8 +102,13 @@ func (l *liveSessions) full(con string) bool {
 // liveRoom is asked before elicitation is advertised: a service that can't be given an answer should not ask.
 func (e *Executor) liveRoom(con string) bool {
 	e.live.mu.Lock()
-	defer e.live.mu.Unlock()
-	return !e.live.full(con)
+	full := e.live.full(con)
+	e.live.mu.Unlock()
+	if full || e.c.State == nil {
+		return !full
+	}
+	kept, err := e.c.State.Store().MCPContinuations(con)
+	return err == nil && kept < mcpContinuationsPerConnection
 }
 
 // ServiceQuestionEnds is a bounded, best-effort report channel. A dropped notice is never retried as a response.
@@ -116,15 +129,17 @@ func (e *Executor) holdLive(id string, entry *liveSession, deadline time.Time) e
 	watching, stop := context.WithCancel(entry.life.ctx)
 	entry.stopWatching, entry.retained = stop, true
 	e.live.entries[id] = entry
+	h := &handout{}
+	entry.handout, entry.sent = h, func(left bool) { e.questionSent(id, entry, h, left) }
 	ending, wait := entry.ending, max(deadline.Sub(e.c.Now()), 0)
 	e.live.watching.Go(func() {
 		expired := time.NewTimer(wait)
 		defer expired.Stop()
-		reason := brokerv1.ServiceQuestionEnd_SESSION_GONE
+		reason := brokerv1.ServiceQuestionEnd_REASON_UNSPECIFIED
 		select {
 		case <-watching.Done():
 			return
-		case <-expired.C:
+		case <-expired.C: // the gateway has the same deadline
 		case <-ending.Done():
 			reason = brokerv1.ServiceQuestionEnd_STREAM_LOST
 			if errors.Is(context.Cause(ending), mcpclient.ErrServiceCancelled) {
@@ -147,14 +162,72 @@ func (e *Executor) dropLive(id string, expected *liveSession) bool {
 	return true
 }
 
+// questionSent tells of a question's way to the gateway. One that didn't get there asks nobody and keeps no place.
+func (e *Executor) questionSent(id string, entry *liveSession, h *handout, left bool) {
+	e.live.mu.Lock()
+	h.sent = true
+	owed := h.owed
+	e.live.mu.Unlock()
+	if !left {
+		e.forgetLive(id, entry)
+	} else if owed != nil {
+		e.reportEnd(owed)
+	}
+}
+
+func (e *Executor) reportEnd(end *brokerv1.ServiceQuestionEnd) {
+	select {
+	case e.questionEnds <- end:
+	default:
+	}
+}
+
+// DropServiceQuestion ends the live question id, which the gateway gave up. No notice goes back. An id that isn't
+// waiting, an answer being sent included, changes nothing.
+func (e *Executor) DropServiceQuestion(id string) {
+	e.live.mu.Lock()
+	entry := e.live.entries[id]
+	e.live.mu.Unlock()
+	if entry != nil {
+		e.forgetLive(id, entry)
+	}
+}
+
+// forgetLive ends a waiting question with its sealed record: no answer and no lookup will come for it.
+func (e *Executor) forgetLive(id string, entry *liveSession) {
+	if !e.dropLive(id, entry) {
+		return
+	}
+	entry.release()
+	e.dropLiveRecord(entry.connection, id)
+}
+
+func (e *Executor) dropLiveRecord(connection, id string) {
+	if e.c.State == nil {
+		return
+	}
+	if err := e.c.State.Store().DropMCPContinuation(connection, id); err != nil {
+		e.c.Log.Warn("an MCP question nobody can answer could not be removed")
+	}
+}
+
+// endLive ends a question the service no longer waits for. Without a reason, at the deadline, it goes unreported.
 func (e *Executor) endLive(id string, entry *liveSession, reason brokerv1.ServiceQuestionEnd_Reason) {
 	if !e.dropLive(id, entry) {
 		return
 	}
 	entry.release()
-	select {
-	case e.questionEnds <- &brokerv1.ServiceQuestionEnd{Continuation: id, Reason: reason}:
-	default:
+	if reason != brokerv1.ServiceQuestionEnd_REASON_UNSPECIFIED {
+		end := &brokerv1.ServiceQuestionEnd{Continuation: id, Reason: reason}
+		e.live.mu.Lock()
+		sent := entry.handout.sent
+		if !sent {
+			entry.handout.owed = end
+		}
+		e.live.mu.Unlock()
+		if sent {
+			e.reportEnd(end)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
 	defer cancel()

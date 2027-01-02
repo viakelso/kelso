@@ -76,11 +76,20 @@ type spyOutbound struct {
 	st     *store.Store
 	answer func(c verify.Call, secret []byte) (*verify.Response, error)
 	before func(context.Context, verify.Call) error
+	onWire func(context.Context, verify.Call) error // once the request has its connection
 }
 
 func (o *spyOutbound) Do(ctx context.Context, c verify.Call) (*verify.Response, error) {
 	if o.before != nil {
 		if err := o.before(ctx, c); err != nil {
+			return nil, err
+		}
+	}
+	if c.OnWire != nil {
+		c.OnWire()
+	}
+	if o.onWire != nil {
+		if err := o.onWire(ctx, c); err != nil {
 			return nil, err
 		}
 	}

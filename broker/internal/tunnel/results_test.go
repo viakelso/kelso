@@ -2,6 +2,8 @@ package tunnel_test
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
 	"viakelso.com/kelso/broker/internal/tunnel"
 	"viakelso.com/kelso/broker/internal/tunnel/tunneltest"
+	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/tunnelwire"
 )
@@ -315,4 +318,62 @@ func TestBrokerRequestCeiling(t *testing.T) {
 			t.Fatalf("over the size: %v", r)
 		}
 	}
+}
+
+// questionExec answers each execution with a result whose delivery is reported.
+type questionExec struct {
+	hold map[string]chan struct{} // the executions that end when told
+	sent chan string
+	body []byte
+}
+
+func (e *questionExec) Exec(_ context.Context, req *brokerv1.ExecRequest, _ []byte) verify.Result {
+	id := req.GetExecId()
+	if gate := e.hold[id]; gate != nil {
+		<-gate
+	}
+	r := verify.Result{Frame: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK}}
+	if id == "large" {
+		r.Body = e.body
+	}
+	r.Sent = func(left bool) { e.sent <- fmt.Sprint(id, " ", left) }
+	return r
+}
+
+// A live question is over when nobody was sent it: cancelled, replaced by an error, or without a session.
+func TestAnExecutorLearnsWhetherItsResultWasSent(t *testing.T) {
+	const maxr = 1 << 20
+	gw := tunneltest.Start(t)
+	gw.MaxResponseBody = maxr
+	ex := &questionExec{hold: map[string]chan struct{}{"cancelled": make(chan struct{}), "late": make(chan struct{})}, sent: make(chan string, 1), body: make([]byte, maxr+1)}
+	newBroker(t, gw, func(c *tunnel.Config) { c.Exec = ex })
+	s := gw.Session(t)
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case got := <-ex.sent:
+			if got != want {
+				t.Fatalf("%q, want %q", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no report, want %q", want)
+		}
+	}
+	get(t, s, "plain")
+	expect("plain true")
+	get(t, s, "large")
+	expect("large false")
+	get(t, s, "cancelled")
+	cancel(t, s, "cancelled")
+	get(t, s, "after") // the broker reads its frames in order: it has seen the Cancel
+	expect("after true")
+	close(ex.hold["cancelled"])
+	expect("cancelled false")
+	get(t, s, "late")
+	get(t, s, "last")
+	expect("last true")
+	s.Drop()
+	gw.Session(t) // the broker is on its next session
+	close(ex.hold["late"])
+	expect("late false")
 }

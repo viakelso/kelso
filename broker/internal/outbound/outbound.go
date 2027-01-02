@@ -188,6 +188,7 @@ var errNoPermits = errors.New("outbound: nobody decides about the use of credent
 func (o *Outbound) CloseIdle() {
 	o.transport.CloseIdleConnections()
 	o.streams.hold.CloseIdleConnections()
+	o.streams.live.CloseIdleConnections()
 }
 
 func fail(code string, sent bool, cause string) *verify.OutboundError {
@@ -306,6 +307,9 @@ func (o *Outbound) sameServers(rec brokerlocal.ConnectionRecord, slot string) er
 
 // Do performs steps 10 and 11 for a call that passed steps 1–9.
 func (o *Outbound) Do(ctx context.Context, c verify.Call) (*verify.Response, error) {
+	if c.ProtocolStream {
+		return o.do(ctx, c, o.streams.live)
+	}
 	return o.do(ctx, c, o.transport)
 }
 
@@ -483,7 +487,12 @@ func (o *Outbound) send(ctx context.Context, c verify.Call, t netguard.Target, c
 		})(r, via)
 	}}
 	var sent atomic.Bool
-	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }}
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+		sent.Store(true)
+		if c.OnWire != nil {
+			c.OnWire()
+		}
+	}}
 	req = req.WithContext(httptrace.WithClientTrace(ctx, trace))
 	resp, err := client.Do(req)
 	if err != nil {

@@ -182,6 +182,8 @@ func New(c Config) (*Executor, error) {
 type Result struct {
 	Frame *brokerv1.ExecResult
 	Body  []byte
+	// Sent is set for a question on a live session: who sends Frame calls it once, with whether the gateway was sent it.
+	Sent func(bool)
 	// Stream is set for a file step whose Frame has stream set: the body follows from it, and it must be finished
 	// (files.go).
 	Stream StreamBody

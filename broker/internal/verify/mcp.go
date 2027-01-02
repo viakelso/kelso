@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -200,11 +201,6 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		e.sign(ctx, frame, ck, t0, 0, delivered, 0, acct)
 		return Result{Frame: frame}
 	}
-	if q != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, max(time.UnixMilli(q.record.Deadline).Sub(e.c.Now()), 0))
-		defer cancel()
-	}
 	live := &liveSession{connection: ck.g.Con}
 	if prepareErr == nil && q != nil && q.record.Binding.Protocol != mcpclient.StatelessVersion {
 		live, prepareErr = e.takeLive(ctx, q.record.ID, ck.g.Con)
@@ -240,6 +236,11 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		if q != nil {
 			expected = q.record.Binding.Lineage
 		}
+		var onWire func()
+		late := func() bool { return false }
+		if q != nil && r.Call {
+			ctx, onWire, late = untilOnWire(ctx, time.UnixMilli(q.record.Deadline).Sub(e.c.Now()))
+		}
 		do := func() (*Response, error) {
 			requestContext := ctx
 			if r.Stream {
@@ -250,7 +251,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			}
 			return e.c.Outbound.Do(requestContext, Call{RateGroup: ck.group, Grant: ck.g, Record: ck.rec, Manifest: ck.m, Scopes: scopes, Slot: slot,
 				Method: method, URL: srv.URL, Header: r.Header, Body: r.Body, Write: r.Write,
-				MaxResponseBytes: limit, ExpectedMCPLineage: expected, TrackMCPLineage: e.serviceQuestions.Load() && r.Call, NoRetry: q != nil && r.Call, ProtocolStream: r.Stream, Protocol: true, Inject: srv.Header, Variants: variants,
+				MaxResponseBytes: limit, ExpectedMCPLineage: expected, TrackMCPLineage: e.serviceQuestions.Load() && r.Call, NoRetry: q != nil && r.Call, ProtocolStream: r.Stream, OnWire: onWire, Protocol: true, Inject: srv.Header, Variants: variants,
 				KeepResponse: append([]string{"Retry-After"}, mcpclient.ResponseHeaders...)})
 		}
 		resp, err := do()
@@ -261,6 +262,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		}
 		first = false
 		var oe *OutboundError
+		if late() && errors.As(err, &oe) && !oe.Sent {
+			return nil, questionRefusal(grant.RefusalServiceQuestionExpired)
+		}
 		if err == nil || !errors.As(err, &oe) || oe.Sent || oe.Repeated {
 			frame.CredentialSlot = slot
 		}
@@ -314,6 +318,10 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	err := prepareErr
 	if err == nil {
 		out, err = e.runRemoteMCP(ctx, transport, c, ck, srv, func() string { return slot }, clean, q, func() ([32]byte, uint64) { return usedLineage, usedGeneration }, func() [][]byte { return injected }, live)
+	}
+	var handedOut func(bool)
+	if live.retained {
+		handedOut = live.sent
 	}
 	if err == nil && live.session != nil && !live.retained && int64(len(out)) > maxb { // the stream kept the first request's bound
 		err = &OutboundError{Code: grant.RefusalResponseTooLarge, Sent: true}
@@ -374,6 +382,9 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 		}
 		e.sign(ctx, frame, ck, t0, status, nil, 0, acct)
 		e.keepQuestionResult(ctx, q, frame)
+		if handedOut != nil {
+			handedOut(false)
+		}
 		return Result{Frame: frame}
 	}
 	// Step 12 for tool answers: the leak scan over every secret of the connection.
@@ -381,7 +392,18 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 	frame.Status, frame.Mcp = brokerv1.ExecResult_OK, &brokerv1.McpResult{Result: out}
 	e.sign(ctx, frame, ck, t0, status, out, uint(max(scrub, 0)), acct)
 	e.keepQuestionResult(ctx, q, frame)
-	return Result{Frame: frame}
+	return Result{Frame: frame, Sent: handedOut}
+}
+
+// untilOnWire is ctx that ends after left, a question's deadline, unless its answer is on the wire by then: an answer
+// given in time has the call's ordinary time to finish. late reports whether the deadline came first.
+func untilOnWire(ctx context.Context, left time.Duration) (_ context.Context, onWire func(), late func() bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	var first sync.Once
+	expired := false
+	timer := time.AfterFunc(left, func() { first.Do(func() { expired = true; cancel() }) })
+	onWire = func() { first.Do(func() {}) }
+	return ctx, onWire, func() bool { timer.Stop(); onWire(); cancel(); return expired }
 }
 
 // timesSent is how many requests of one Outbound.Do reached the service, or may have.
@@ -486,6 +508,11 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 			if readErr != nil {
 				return nil, readErr
 			}
+			// Nobody is asked what the service no longer waits for: the call ends as it ended there.
+			if ended, overtaken, endErr := sess.Overtaken(ctx); overtaken {
+				e.dropLiveRecord(ck.g.Con, pending.Continuation)
+				return ended.Result, endErr
+			}
 			if live.session == nil {
 				live.session = sess
 				live.stream = sess.LiveCloser()
@@ -496,7 +523,7 @@ func (e *Executor) runRemoteMCP(ctx context.Context, t mcpclient.Transport, c *b
 				live.secrets = append(live.secrets, bytes.Clone(secret))
 			}
 			if err = e.holdLive(pending.Continuation, live, time.UnixMilli(pending.Deadline)); err != nil {
-				e.endLiveRecord(ctx, ck.g.Con, pending.Continuation, e.questionKeep())
+				e.dropLiveRecord(ck.g.Con, pending.Continuation)
 				return nil, err
 			}
 		}

@@ -221,7 +221,7 @@ func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error
 		}
 		s.id = id
 	}
-	if err := s.notify(ctx, "notifications/initialized"); err != nil {
+	if err := s.notify(ctx, "notifications/initialized", nil); err != nil {
 		return nil, Info{}, err
 	}
 	return s, Info{ProtocolVersion: s.version, ServerName: res.ServerInfo.Name}, nil
@@ -234,6 +234,9 @@ func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error
 func (s *Session) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
+	}
+	if s.held != nil { // the tool still runs: a server may keep on after the stream is gone
+		_ = s.notify(ctx, "notifications/cancelled", map[string]any{"requestId": s.held.request})
 	}
 	s.dropLive()
 	if s.id == "" {
@@ -383,7 +386,7 @@ func (s *Session) request(ctx context.Context, method string, params map[string]
 			_ = resp.BodyStream.Close()
 			return nil, nil, &Error{Sent: true, Reason: "unexpected response stream"}
 		}
-		m, err := s.startLive(resp, id)
+		m, err := s.startLive(ctx, resp, id)
 		return m, resp.Header, err
 	}
 	refused := &Error{Sent: true, Status: resp.Status, Reason: method + " answered"}
@@ -418,8 +421,12 @@ func (s *Session) request(ctx context.Context, method string, params map[string]
 	return m, resp.Header, nil
 }
 
-func (s *Session) notify(ctx context.Context, method string) error {
-	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method})
+func (s *Session) notify(ctx context.Context, method string, params map[string]any) error {
+	m := map[string]any{"jsonrpc": "2.0", "method": method}
+	if params != nil {
+		m["params"] = params
+	}
+	body, err := json.Marshal(m)
 	if err != nil {
 		return &Error{Reason: "notification"}
 	}
@@ -427,10 +434,16 @@ func (s *Session) notify(ctx context.Context, method string) error {
 	if err != nil {
 		return err
 	}
-	if resp.Status != http.StatusAccepted && resp.Status != http.StatusOK && resp.Status != http.StatusNoContent {
+	if !accepted(resp.Status) {
 		return &Error{Sent: true, Status: resp.Status, Reason: method + " answered"}
 	}
 	return nil
+}
+
+// accepted reports whether a status acknowledges a notification or an answer. The transport asks for 202; servers also
+// send 200 and 204, and some a body.
+func accepted(status int) bool {
+	return status == http.StatusAccepted || status == http.StatusOK || status == http.StatusNoContent
 }
 
 // answer finds the answer to request id in a response: one JSON message, or a server-sent event stream whose events

@@ -388,6 +388,36 @@ func (s *Store) changeMCPContinuation(ctx context.Context, current *MCPContinuat
 	})
 }
 
+// MCPContinuations is how many rounds of a connection are kept, as PutMCPContinuation counts them.
+func (s *Store) MCPContinuations(con string) (n int, err error) {
+	err = s.View(func(tx *Tx) error {
+		prefix := []byte(con + "\x00")
+		cursor := tx.tx.Bucket(bucketMCPContinuations).Cursor()
+		for key, _ := cursor.Seek(prefix); bytes.HasPrefix(key, prefix); key, _ = cursor.Next() {
+			n++
+		}
+		return nil
+	})
+	return n, err
+}
+
+// DropMCPContinuation removes a round nobody will answer or ask about. One that was answered stays.
+func (s *Store) DropMCPContinuation(con, id string) error {
+	return s.Update(func(tx *Tx) error {
+		bucket, key := tx.tx.Bucket(bucketMCPContinuations), mcpContinuationKey(con, id)
+		raw := bucket.Get(key)
+		if raw == nil {
+			return nil
+		}
+		row, err := decodeMCPContinuation(raw, con, id)
+		if err != nil || row.Meta.Stage != MCPPending {
+			return err
+		}
+		tx.unsummed = tx.s.managed
+		return bucket.Delete(key)
+	})
+}
+
 // SweepMCPContinuations removes material after its retention deadline, never making a round available to send again.
 func (s *Store) SweepMCPContinuations() error {
 	return s.Update(func(tx *Tx) error { return tx.sweepMCPContinuations(s.now()) })

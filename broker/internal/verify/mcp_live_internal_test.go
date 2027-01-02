@@ -142,3 +142,39 @@ func TestOneConnectionCannotTakeEveryWaitingPlace(t *testing.T) {
 		t.Fatal("a busy connection starved another", err)
 	}
 }
+
+// The gateway has the same deadline and shows the question as expired: a notice would call it lost.
+func TestADeadlineIsNotReported(t *testing.T) {
+	e := &Executor{c: Config{Now: time.Now}, questionEnds: make(chan *brokerv1.ServiceQuestionEnd, 1)}
+	entry := &liveSession{connection: "connection", life: newLiveLifetime(context.Background()), ending: context.Background()}
+	if err := e.holdLive("question", entry, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	entry.sent(true)
+	select {
+	case <-entry.life.ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the deadline left the original request alive")
+	}
+	e.CloseServiceQuestions() // waits for the watcher
+	if len(e.questionEnds) != 0 {
+		t.Fatal("the deadline was reported as an ending")
+	}
+}
+
+func TestADroppedQuestionWhoseAnswerIsOnItsWayGoesOn(t *testing.T) {
+	e := &Executor{c: Config{Now: time.Now}}
+	defer e.CloseServiceQuestions()
+	entry := &liveSession{connection: "connection", life: newLiveLifetime(context.Background()), ending: context.Background()}
+	if err := e.holdLive("question", entry, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.takeLive(context.Background(), "question", "connection"); err != nil {
+		t.Fatal(err)
+	}
+	e.DropServiceQuestion("question")
+	if entry.life.ctx.Err() != nil {
+		t.Fatal("dropping ended an answer that was on its way")
+	}
+	entry.life.end()
+}

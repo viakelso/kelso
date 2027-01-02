@@ -111,7 +111,7 @@ func TestALiveQuestionAnswersTheServerAndNeverRepeatsTheTool(t *testing.T) {
 
 func TestALiveQuestionStreamFailureIsNotAnExecutionFailure(t *testing.T) {
 	session := &Session{live: true, confirmation: &confirmationBounds, Budget: 512}
-	_, err := session.startLive(&Response{BodyStream: io.NopCloser(strings.NewReader(": only a heartbeat\n\n"))}, 7)
+	_, err := session.startLive(context.Background(), &Response{BodyStream: io.NopCloser(strings.NewReader(": only a heartbeat\n\n"))}, 7)
 	var protocol *Error
 	if !errors.As(err, &protocol) || !protocol.Sent || session.held != nil {
 		t.Fatal("lost stream did not report an already-sent call")
@@ -127,7 +127,7 @@ func TestALiveStreamCannotResetItsBudgetBetweenQuestions(t *testing.T) {
 			defer writer.Close()
 			session := &Session{live: true, confirmation: &confirmationBounds, Budget: limit}
 			go func() { _, _ = io.WriteString(writer, question) }()
-			raw, err := session.startLive(&Response{BodyStream: reader}, 7)
+			raw, err := session.startLive(context.Background(), &Response{BodyStream: reader}, 7)
 			if limit < int64(len(question)) {
 				var refusal *Error
 				if !errors.As(err, &refusal) || !refusal.ResponseLimit {
@@ -163,19 +163,127 @@ func TestALiveStreamCannotResetItsBudgetBetweenQuestions(t *testing.T) {
 	}
 }
 
-func TestALiveQuestionRejectsUnsupportedAndAmbiguousMessages(t *testing.T) {
-	for _, request := range []string{
-		`{"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"mode":"url","message":"Open it","url":"https://example.org/"}}`,
-		`{"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Enter it","requestedSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}}`,
-		`{"jsonrpc":"2.0","id":"q","method":"other","method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`,
-		`{"jsonrpc":"2.0","id":null,"method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`,
+// A server that asks for more than a person can be shown learns it, and its tool goes on. Before elicitation was declared
+// it never asked, and the call worked.
+func TestAnUnsupportedLiveQuestionIsRefusedAndTheToolGoesOn(t *testing.T) {
+	const ask = `{"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":`
+	for name, request := range map[string]string{
+		"url":         ask + `{"mode":"url","message":"Open it","url":"https://example.org/"}}`,
+		"text":        ask + `{"message":"Enter it","requestedSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}}`,
+		"number":      ask + `{"message":"How many?","requestedSchema":{"type":"object","properties":{"n":{"type":"integer"}}}}}`,
+		"two fields":  ask + `{"message":"Which?","requestedSchema":{"type":"object","properties":{"a":{"type":"boolean"},"b":{"type":"boolean"}}}}}`,
+		"ambiguous":   `{"jsonrpc":"2.0","id":"q","method":"other","method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`,
+		"without id":  `{"jsonrpc":"2.0","id":null,"method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`,
+		"large":       ask + `{"message":"` + strings.Repeat("x", confirmationBounds.Bytes) + `","requestedSchema":{"type":"object"}}}`,
+		"later fails": ask + `{"mode":"url","message":"Open it"}}`,
 	} {
-		session := &Session{live: true, confirmation: &confirmationBounds, Budget: 4096}
-		_, err := session.startLive(&Response{BodyStream: io.NopCloser(strings.NewReader("data: " + request + "\n\n"))}, 7)
-		var refusal *Error
-		if !errors.As(err, &refusal) || !refusal.Confirmation || !refusal.Sent || session.HeldLive() {
-			t.Fatal("unsupported live question passed", err)
+		t.Run(name, func(t *testing.T) {
+			var refusals []string
+			session := &Session{live: true, confirmation: &confirmationBounds, Budget: 4 << 20, id: "session"}
+			session.t = func(_ context.Context, r Request) (*Response, error) {
+				if r.Call || r.Header.Get(HeaderSession) != "session" {
+					t.Error("the refusal counted as a person's answer, or left the session")
+				}
+				refusals = append(refusals, string(r.Body))
+				if name == "later fails" {
+					return nil, errors.New("not delivered")
+				}
+				return &Response{Status: http.StatusAccepted}, nil
+			}
+			stream := "data: " + request + "\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[]}}\n\n"
+			got, err := session.startLive(context.Background(), &Response{BodyStream: io.NopCloser(strings.NewReader(stream))}, 7)
+			if err != nil || got.asked || string(got.Result) != `{"content":[]}` {
+				t.Fatal("an unsupported question ended a call that works", err)
+			}
+			if name == "without id" {
+				if len(refusals) != 0 {
+					t.Fatal("answered a request without an id")
+				}
+				return
+			}
+			if len(refusals) != 1 || !strings.Contains(refusals[0], `"code":-32602`) || !strings.Contains(refusals[0], `"id":"q"`) || strings.Contains(refusals[0], "result") {
+				t.Fatal("the service wasn't told", refusals)
+			}
+		})
+	}
+}
+
+func TestAServiceCannotMakeTheBrokerRefuseForEver(t *testing.T) {
+	sent := 0
+	session := &Session{live: true, confirmation: &confirmationBounds, Budget: 4 << 20, t: func(context.Context, Request) (*Response, error) {
+		sent++
+		return &Response{Status: http.StatusAccepted}, nil
+	}}
+	stream := strings.Repeat(`data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"mode":"url"}}`+"\n\n", maxRefusedQuestions+1)
+	_, err := session.startLive(context.Background(), &Response{BodyStream: io.NopCloser(strings.NewReader(stream))}, 7)
+	var refusal *Error
+	if !errors.As(err, &refusal) || !refusal.Confirmation || sent != maxRefusedQuestions {
+		t.Fatal("unbounded refusals", sent, err)
+	}
+}
+
+// The answer was delivered: another acknowledgement than an empty 202 must not throw its result away.
+func TestAnAnswersAcknowledgementIsReadLikeANotifications(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		ok     bool
+	}{{200, `{}`, true}, {202, "accepted", true}, {204, "", true}, {400, "", false}, {404, "", false}} {
+		session, pending, say := heldLive(t, 4096)
+		session.t = func(context.Context, Request) (*Response, error) {
+			say(`{"jsonrpc":"2.0","id":7,"result":{}}`)
+			return &Response{Status: tc.status, Body: []byte(tc.body)}, nil
 		}
+		_, err := session.ContinueTool(context.Background(), "read", nil, false, pending, map[string]ConfirmationAnswer{"elicitation": {Action: "accept"}})
+		if (err == nil) != tc.ok {
+			t.Error(tc.status, err)
+		}
+	}
+}
+
+// What ended before anybody was asked is the call's end, also when that is the tool's own result.
+func TestAQuestionTheServiceOvertookIsTheCallsEnd(t *testing.T) {
+	session, _, _ := heldLive(t, 4096)
+	if _, over, err := session.Overtaken(context.Background()); over || err != nil {
+		t.Fatal("a waiting question was taken for an ended one", err)
+	}
+	for _, line := range []string{`{"jsonrpc":"2.0","id":7,"result":{"content":[]}}`, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"q"}}`} {
+		session, _, say := heldLive(t, 4096)
+		say(line)
+		select {
+		case <-session.LiveEnding().Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("the end was not noticed")
+		}
+		got, over, err := session.Overtaken(context.Background())
+		var ended *Error
+		if result := strings.Contains(line, "result"); !over || result && (err != nil || string(got.Result) != `{"result":{"content":[]}}`) || !result && (!errors.As(err, &ended) || !ended.LiveEnded) {
+			t.Fatal("wrong end", line, over, err)
+		}
+	}
+}
+
+// A stream keeps the smaller bound: the transport's own one counts although the session's budget is larger.
+func TestALiveStreamKeepsTheTransportsBound(t *testing.T) {
+	session := &Session{live: true, confirmation: &confirmationBounds, Budget: 1 << 20}
+	_, err := session.startLive(context.Background(), &Response{StreamBytes: 64, BodyStream: io.NopCloser(strings.NewReader(
+		`data: {"jsonrpc":"2.0","id":7,"result":{"text":"` + strings.Repeat("x", 100) + `"}}` + "\n\n"))}, 7)
+	var refusal *Error
+	if !errors.As(err, &refusal) || !refusal.ResponseLimit {
+		t.Fatal("the transport's bound was ignored", err)
+	}
+}
+
+// A session that ends while its tool still runs says so: a server may go on after the stream is gone.
+func TestClosingAnUnansweredCallCancelsIt(t *testing.T) {
+	session, _, _ := heldLive(t, 4096)
+	var sent []string
+	session.t = func(_ context.Context, r Request) (*Response, error) {
+		sent = append(sent, string(r.Body))
+		return &Response{Status: http.StatusAccepted}, nil
+	}
+	if err := session.Close(context.Background()); err != nil || len(sent) != 1 || !strings.Contains(sent[0], "notifications/cancelled") || !strings.Contains(sent[0], `"requestId":7`) {
+		t.Fatal("the running tool was not cancelled", err, sent)
 	}
 }
 
@@ -189,7 +297,7 @@ func TestAKnownServiceCancellationOrLostStreamSendsNoLateAnswer(t *testing.T) {
 			go func() {
 				_, _ = io.WriteString(writer, "data: {\"jsonrpc\":\"2.0\",\"id\":\"q\",\"method\":\"elicitation/create\",\"params\":{\"message\":\"Allow?\",\"requestedSchema\":{\"type\":\"object\"}}}\n\n")
 			}()
-			raw, err := session.startLive(&Response{BodyStream: reader}, 7)
+			raw, err := session.startLive(context.Background(), &Response{BodyStream: reader}, 7)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -235,7 +343,7 @@ func TestAServerCancellationStopsAnAnswerStillWaitingToSend(t *testing.T) {
 	go func() {
 		_, _ = io.WriteString(writer, `data: {"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"message":"Allow?","requestedSchema":{"type":"object"}}}`+"\n\n")
 	}()
-	raw, err := session.startLive(&Response{BodyStream: reader}, 7)
+	raw, err := session.startLive(context.Background(), &Response{BodyStream: reader}, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +449,7 @@ func heldLive(t *testing.T, budget int64, before ...string) (*Session, *Confirma
 		lines <- line
 	}
 	session := &Session{live: true, confirmation: &confirmationBounds, Budget: budget}
-	raw, err := session.startLive(&Response{BodyStream: reader}, 7)
+	raw, err := session.startLive(context.Background(), &Response{BodyStream: reader}, 7)
 	if err != nil {
 		t.Fatal(err)
 	}

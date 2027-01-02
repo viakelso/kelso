@@ -94,6 +94,8 @@ type Config struct {
 	// ServiceQuestions is enabled only by a gateway with the complete person-answering path.
 	ServiceQuestions    func(version uint32, retention time.Duration)
 	ServiceQuestionEnds <-chan *brokerv1.ServiceQuestionEnd
+	// DropServiceQuestion, when set, is told of a live question the gateway gave up.
+	DropServiceQuestion func(continuation string)
 	// OAuthCallback, when set, is told the Welcome.oauth_callback of every session that names one: the gateway's
 	// OAuth callback URL, the redirect URI its connectors' OAuth apps register.
 	OAuthCallback func(u string)
@@ -814,6 +816,10 @@ func (s *session) handle(ctx context.Context, f *brokerv1.GatewayFrame) *time.Du
 	case *brokerv1.GatewayFrame_Change:
 		s.cl.c.State.Apply(ctx, fr.Change)
 		s.report()
+	case *brokerv1.GatewayFrame_ServiceQuestionDrop:
+		if drop := s.cl.c.DropServiceQuestion; drop != nil {
+			drop(fr.ServiceQuestionDrop.GetContinuation())
+		}
 	case *brokerv1.GatewayFrame_WatchAck:
 		if w := s.cl.c.Watch; w != nil {
 			w.Ack(fr.WatchAck)
@@ -991,7 +997,11 @@ func (s *session) dispatch(ctx context.Context, req *brokerv1.ExecRequest, body 
 		if res.Stream != nil {
 			s.pump(ctx, req.GetExecId(), res) // stream.go
 		} else {
-			s.sendResult(req.GetExecId(), resultFrames(req.GetExecId(), res, s.mcpBody.Load(), s.maxResponse.Load()))
+			frames := resultFrames(req.GetExecId(), res, s.mcpBody.Load(), s.maxResponse.Load())
+			sent := s.sendResult(req.GetExecId(), frames)
+			if res.Sent != nil {
+				res.Sent(sent && frames[0].GetResult().GetStatus() == brokerv1.ExecResult_OK) // one too large left without the question
+			}
 		}
 		if req.GetCredential() != nil {
 			s.report() // a slot may have been filled or renewed: the gateway shows it

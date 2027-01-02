@@ -34,7 +34,15 @@ func (w *mcpWorld) answerQuestion(con, tool, kind string, pin []byte, args strin
 	if edit != nil {
 		edit(&g, c)
 	}
-	return w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "answer", Grant: w.sign(w.gk, g), Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil)
+	return w.deliver(w.harness.exec.Exec(w.ctx, &brokerv1.ExecRequest{ExecId: "answer", Grant: w.sign(w.gk, g), Action: &brokerv1.ExecRequest_Mcp{Mcp: c}}, nil))
+}
+
+// deliver is the tunnel sending r.
+func (w *mcpWorld) deliver(r verify.Result) verify.Result {
+	if r.Sent != nil && !w.undelivered {
+		r.Sent(true)
+	}
+	return r
 }
 
 // A fake service's finite question has a private state and two equal-looking labels. Only the exact original

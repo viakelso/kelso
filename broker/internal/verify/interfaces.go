@@ -68,10 +68,12 @@ type Call struct {
 	TrackMCPLineage    bool
 	NoRetry            bool
 	ProtocolStream     bool // retain a legacy MCP tool SSE body for a person's nested answer
-	Protocol           bool
-	Inject             *manifest.HeaderAuth
-	Variants           []string
-	KeepResponse       []string
+	// OnWire, when set, is called once the request has its connection to the service: from then on it may arrive.
+	OnWire       func()
+	Protocol     bool
+	Inject       *manifest.HeaderAuth
+	Variants     []string
+	KeepResponse []string
 }
 
 // Asks is whom the request is for and what its operation uses the credential for, for state.Permit.

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 
 	"viakelso.com/kelso/pkg/grant"
 )
@@ -24,6 +23,7 @@ type liveCall struct {
 	request   int
 	serverID  json.RawMessage
 	digest    []byte
+	refused   int // questions answered with an error, because no person could
 	accounted int64
 	watch     chan liveEvent
 	over      context.Context // done when the question can no longer be answered; its cause says why
@@ -55,7 +55,10 @@ func (s *Session) Rebind(t Transport, budget int64) error {
 	return nil
 }
 
-func (s *Session) startLive(resp *Response, id int) (*message, error) {
+// maxRefusedQuestions bounds the requests one call makes the broker send to refuse what a service asks.
+const maxRefusedQuestions = 32
+
+func (s *Session) startLive(ctx context.Context, resp *Response, id int) (*message, error) {
 	if s.held != nil {
 		_ = resp.BodyStream.Close()
 		return nil, &Error{Sent: true, Reason: "another live tool response"}
@@ -71,10 +74,11 @@ func (s *Session) startLive(resp *Response, id int) (*message, error) {
 	}
 	over, end := context.WithCancelCause(context.Background())
 	s.held = &liveCall{events: events, request: id, over: over, end: end}
-	return s.readLive()
+	return s.readLive(ctx)
 }
 
-func (s *Session) readLive() (_ *message, err error) {
+// readLive reads on to the tool's result or the next question a person can answer.
+func (s *Session) readLive(ctx context.Context) (_ *message, err error) {
 	h := s.held
 	s.chargeLive()
 	h.events.limit.Store(min(h.events.limit.Load(), h.events.read.Load()+max(s.Budget-s.used, 0)))
@@ -110,11 +114,8 @@ func (s *Session) readLive() (_ *message, err error) {
 			s.dropLive()
 			return &m, nil
 		}
-		if !isQuestion(&m) {
+		if !isQuestion(&m) || !requestID(m.ID) { // without an id it takes no answer
 			continue
-		}
-		if !requestID(m.ID) {
-			return nil, confirmationError("live question id is invalid")
 		}
 		raw, e := json.Marshal(map[string]any{"resultType": resultInputRequired, "inputRequests": map[string]json.RawMessage{"elicitation": data}})
 		if e != nil {
@@ -122,7 +123,11 @@ func (s *Session) readLive() (_ *message, err error) {
 		}
 		round, e := ReadConfirmation(raw, *s.confirmation)
 		if e != nil {
-			return nil, e
+			if h.refused++; h.refused > maxRefusedQuestions {
+				return nil, e
+			}
+			s.refuseQuestion(ctx, m.ID)
+			continue
 		}
 		h.digest = bytes.Clone(round.Digest)
 		round.ClearState()
@@ -130,6 +135,38 @@ func (s *Session) readLive() (_ *message, err error) {
 		h.watchQuestion(s.confirmation.Bytes)
 		return &message{Result: raw, asked: true}, nil
 	}
+}
+
+// refuseQuestion tells the service that its question can't be shown, so that its tool goes on without the answer. It
+// decides nothing for a person. A service that doesn't take it is waited for within the call's own limits.
+func (s *Session) refuseQuestion(ctx context.Context, id json.RawMessage) {
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
+		"code": -32602, "message": "this client shows a person only a choice between given answers"}})
+	if err != nil {
+		return
+	}
+	resp, err := s.t(ctx, Request{Body: body, Header: s.header()})
+	if err != nil {
+		return
+	}
+	s.used += int64(len(resp.Body))
+	if resp.BodyStream != nil {
+		_ = resp.BodyStream.Close()
+	}
+}
+
+// Overtaken reports whether the service already stopped waiting for the question just asked, and how the call ended.
+func (s *Session) Overtaken(ctx context.Context) (ConfirmationResult, bool, error) {
+	if !s.HeldLive() || s.held.over.Err() == nil {
+		return ConfirmationResult{}, false, nil
+	}
+	s.held.serverID = nil
+	raw, err := s.readLive(ctx)
+	if err != nil {
+		return ConfirmationResult{}, true, err
+	}
+	result, err := s.confirmationResult(raw)
+	return result, true, err
 }
 
 func requestID(raw json.RawMessage) bool {
@@ -204,10 +241,10 @@ func (s *Session) continueLive(ctx context.Context, previous *ConfirmationRound,
 	if s.used > s.Budget {
 		return ConfirmationResult{}, streamLimit()
 	}
-	if resp.Status != http.StatusAccepted || len(resp.Body) != 0 {
+	if !accepted(resp.Status) {
 		return ConfirmationResult{}, &Error{Sent: true, Status: resp.Status, Reason: "live answer not accepted"}
 	}
-	raw, err := s.readLive()
+	raw, err := s.readLive(ctx)
 	if err != nil {
 		return ConfirmationResult{}, err
 	}

@@ -533,6 +533,7 @@ func (a *app) run(ctx context.Context) error {
 		OAuthCallback:       a.gatewayOAuthCallback,
 		ServiceQuestions:    a.exec.SetServiceQuestions,
 		ServiceQuestionEnds: a.exec.ServiceQuestionEnds(),
+		DropServiceQuestion: a.exec.DropServiceQuestion,
 		MaxResponse:         a.exec.SetMaxResponse, // the response size bounds every call's answer
 		RequestLimits:       a.exec.SetRequestLimits,
 		MaxResponseCeiling:  a.opts.maxResponse,

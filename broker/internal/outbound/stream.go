@@ -39,7 +39,12 @@ const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 type streamTransports struct {
 	hold    *http.Transport
 	upgrade *http.Transport
+	live    *http.Transport
 }
+
+// liveWindow is how much of one response a service can send ahead while nobody reads. The ordinary HTTP/2 window of
+// 4 MiB would let every tool call that waits for a person hold that much.
+const liveWindow = 256 << 10
 
 func newStreamTransports(c Config) streamTransports {
 	hold := transport(c)
@@ -50,7 +55,9 @@ func newStreamTransports(c Config) streamTransports {
 	up.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
 	up.DisableCompression = true
 	up.DisableKeepAlives = true
-	return streamTransports{hold: hold, upgrade: up}
+	live := transport(c)
+	live.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: liveWindow}
+	return streamTransports{hold: hold, upgrade: up, live: live}
 }
 
 // Hold performs a long-poll request: Do, but the service may hold the answer up to wait (at most MaxHold). The
