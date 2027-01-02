@@ -16,7 +16,7 @@ test("approve a device code with step-up, arriving from the verification URI", a
   await axe(page, "device confirm");
   await req.getByRole("button", { name: "Approve with passkey" }).click();
   await confirmStepUp(page, "Sign in a device");
-  await expect(req).toContainText("This request is approved.");
+  await expect(req).toContainText("Approved. Go back to your terminal");
   const { stepUps } = await mockLog();
   expect(stepUps[0]?.summary).toContain("Code: WDJB-MJHT");
 });
@@ -44,7 +44,7 @@ test("narrow the scopes before approving; the step-up and the grant carry only w
   await req.getByRole("checkbox", { name: /Wait for its own approvals/ }).uncheck();
   await req.getByRole("button", { name: "Approve narrowed access" }).click();
   await confirmStepUp(page, "Sign in a device");
-  await expect(req).toContainText("This request is approved.");
+  await expect(req).toContainText("Approved. Go back to your terminal");
   await expect(req).toContainText("Granted access");
   await expect(req).not.toContainText("ops:write");
   const { stepUps, log } = await mockLog();
@@ -71,7 +71,10 @@ for (const reach of ["personal", "connection", "all"] as const) {
     if (reach === "all") await req.getByRole("radio", { name: /Include workspace accounts/ }).check();
     await req.getByRole("button", { name: /Pair this agent/ }).click();
     await confirmStepUp(page, "Give this agent its own login", ["Key fingerprint: pairing-key-fingerprint", reach === "personal" ? "Accounts: all of your own accounts, later ones too; no workspace accounts or other people's accounts" : reach === "all" ? "Accounts: every account you can use, including workspace accounts and other people's accounts, later ones too" : "Account: only this account"]);
-    await expect(req).toContainText("This request is approved.");
+    await expect(req).toContainText("Approved. Go back to your terminal: the command finishes there, and asks about Claude Code and codex");
+    // The code's end is no end of the login, and the client that carried the request is not its heading.
+    await expect(req).not.toContainText("expires");
+    await expect(req).not.toContainText("kelso-cli");
     const { log } = await mockLog();
     const decision = log.filter((e) => e.path.endsWith("/decision") && e.status === 200).at(-1);
     expect(JSON.parse(decision!.requestBody).pairing).toEqual({ reach });

@@ -55,12 +55,22 @@ export function Home() {
     return { own: devices.items.length, total: devices.items.length + (apps?.items.length ?? 0) };
   }, [api, may("apps")]);
   const [hidden, setHidden] = useSetupHidden();
-  // Only before the first active connection does it matter whether somebody chose what agents may do.
-  const unused = !hidden && may("policy") && health.data !== undefined && !health.data.items.some((r) => r.state !== "inactive" && !waitingForAdoption(r));
-  const perms = useLoad(() => (unused ? api.getPermissions(lang) : Promise.resolve(undefined)), [api, lang, unused]);
+  // Whether somebody chose what agents may do matters only while the first run is on: its other steps open, or no
+  // connection active yet.
+  const counted = clients.data !== undefined ? { clients: clients.data.total } : {};
+  const firstRun = !hidden && may("policy") && brokers.data !== undefined && health.data !== undefined && !setupSteps(brokerSummary(brokers.data.items), health.data.items, counted).done;
+  const perms = useLoad(() => (firstRun ? api.getPermissions(lang) : Promise.resolve(undefined)), [api, lang, firstRun]);
   const all = [approvals, health, brokers, watches, audit];
   const reload = (background: boolean) => [...all, clients, perms].forEach((l) => l.reload({ background }));
   usePoll(() => reload(true), 30_000);
+  // The installer approves and starts its broker within seconds of the enrolment: while none is there yet, look often,
+  // for two minutes. A broker that stays away is for the ordinary refresh.
+  const joining = brokers.data !== undefined && !brokers.data.items.some((b) => b.connected && b.status === "active") && health.data?.items.length === 0;
+  const looks = useRef(0);
+  usePoll(() => {
+    looks.current = joining ? looks.current + 1 : 0;
+    if (joining && looks.current <= 40 && !brokers.busy()) brokers.reload({ background: true });
+  }, 3_000);
 
   const pending = approvals.data ? pendingSummary(approvals.data.items, approvals.data.complete) : undefined;
   const hs = health.data ? healthSummary(health.data.items) : undefined;
@@ -72,11 +82,9 @@ export function Home() {
   const loaded = all.every((l) => l.data !== undefined || l.error !== undefined);
   // First run: until its steps are done, or the owner hides them, the home leads with them; the verdict joins once a
   // connection works.
-  const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...(clients.data !== undefined ? { clients: clients.data.total } : {}) }) : undefined;
+  const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...counted }) : undefined;
   const steps = setup && !setup.done && !hidden ? setup : undefined;
   const firstAccount = owner && !hidden && (bs?.online.length ?? 0) > 0 && health.data?.items.length === 0 && clients.data?.total === 0;
-  // The shortcut in force is named only on its own step, when that step is next.
-  const nameShortcut = steps?.steps.find((x) => x.state !== "done")?.id === "permissions";
   const ht = healthText[lang].home;
   const t = homeText[lang];
   return (
@@ -120,7 +128,7 @@ export function Home() {
       <RecoveryKeyPrompt lang={lang} working={health.data?.items.some((r) => r.state === "ok" && !waitingForAdoption(r)) ?? false} />
       <EndingSoon lang={lang} />
       <Ended lang={lang} />
-      {steps && !firstAccount ? <GetStarted s={steps} lang={lang} shortcut={nameShortcut ? perms.data?.data.shortcut : undefined} onHide={() => setHidden(true)} /> : null}
+      {steps && !firstAccount ? <GetStarted s={steps} lang={lang} shortcut={perms.data?.data.shortcut} onHide={() => setHidden(true)} /> : null}
       {loaded && (!setup || setup.core) ? <Verdict needs={needs} t={t} /> : null}
       <div role="group" aria-label={t.glance} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <Tile to="/approvals" label={t.tiles.approvals} value={pending ? `${pending.count}${pending.more ? "+" : ""}` : undefined} tone={pending?.count ? "warn" : "ok"} hidden={forbidden(approvals.error)} />
@@ -215,7 +223,7 @@ function Verdict({ needs, t }: { needs: number; t: HomeText }) {
 type StepText = { title: string; todo: string; waiting?: string; action: string; waitingAction?: string };
 
 /** The first run's words, in the languages the permission settings page speaks (langOf picks one). */
-const setupText: Record<Lang, { title: string; description: (n: number, done: number) => string; hide: string; show: string; done: string; current: (name: string) => string; custom: string; steps: Record<SetupStep["id"], StepText> }> = {
+const setupText: Record<Lang, { title: string; description: (n: number, done: number) => string; hide: string; show: string; done: string; current: (name: string) => string; preset: (name: string) => string; change: string; custom: string; steps: Record<SetupStep["id"], StepText> }> = {
   en: {
     title: "Set up kelso",
     description: (n, done) => `${done} of ${n} steps done. Each one opens the page where it is done.`,
@@ -223,14 +231,16 @@ const setupText: Record<Lang, { title: string; description: (n: number, done: nu
     show: "Show the setup steps",
     done: "done",
     current: (name) => `Now: ${name}.`,
+    preset: (name) => `Nobody chose yet. Now: ${name}.`,
+    change: "Change",
     custom: "your own settings",
     steps: {
       broker: {
         title: "Join a broker",
         todo: "A broker is a small program on a machine you control (a laptop, a home server) that holds your credentials and makes the calls. Create a join token, then run the command it shows on that machine.",
-        waiting: "A broker registered. Compare the code it printed on its host with this broker, then approve it.",
+        waiting: "The installer approves the broker on this computer by itself; this page then goes on. For a broker on another computer, compare the code it printed there, then approve it.",
         action: "Join a broker",
-        waitingAction: "Compare the code and approve",
+        waitingAction: "Open the broker",
       },
       connection: {
         title: "Add a connection",
@@ -286,7 +296,7 @@ function useSetupHidden(): [boolean, (v: boolean) => void] {
  */
 function GetStarted({ s, lang, shortcut, onHide }: { s: Setup; lang: Lang; shortcut: string | undefined; onHide: () => void }) {
   const t = setupText[lang];
-  const current = s.steps.findIndex((x) => x.state !== "done");
+  const current = s.steps.findIndex((x) => x.state !== "done" && x.state !== "preset");
   const doneCount = s.steps.filter((x) => x.state === "done").length;
   const names = permText[lang].shortcut as Record<string, string>;
   return (
@@ -335,6 +345,14 @@ function GetStarted({ s, lang, shortcut, onHide }: { s: Setup; lang: Lang; short
                         </Button>
                       </div>
                     </>
+                  ) : null}
+                  {x.state === "preset" ? (
+                    <p className="text-sm text-muted-foreground">
+                      {shortcut ? `${t.preset(names[shortcut] ?? t.custom)} ` : null}
+                      <Link to={x.to} className="font-medium text-foreground underline underline-offset-2">
+                        {t.change}
+                      </Link>
+                    </p>
                   ) : null}
                 </div>
               </li>

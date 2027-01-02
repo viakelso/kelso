@@ -9,6 +9,7 @@ const en = {
   home: "kelso home",
   main: "Main",
   nav: {
+    "/": "Home",
     "/approvals": "Approvals",
     "/connections": "Connections",
     "/health": "Health",

@@ -16,9 +16,8 @@ async function appPage(page: import("@playwright/test").Page) {
 
 /** connect stores a token on the connection whose page is open. */
 async function connect(page: import("@playwright/test").Page) {
-  const paste = page.getByTestId("paste-token");
-  await page.getByText("Or paste a token instead").click();
-  await paste.getByLabel("Token").fill(githubPAT("link"));
+  const paste = page.locator("#credential");
+  await paste.getByLabel("Token", { exact: true }).fill(githubPAT("link"));
   await paste.getByRole("button", { name: "Seal and store with passkey" }).click();
   await confirmStepUp(page, /Rotate a credential|Store a credential/);
 }

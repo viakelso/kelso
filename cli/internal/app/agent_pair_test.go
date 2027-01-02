@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,10 @@ func TestAgentPairingResumesWithoutAPersonalLogin(t *testing.T) {
 	first := h.run(args...)
 	if first.code == 0 {
 		t.Fatal("interrupted pairing succeeded")
+	}
+	// The address is alone on its line, so it can be copied or clicked without a full stop.
+	if !regexp.MustCompile(`(?m)^ *` + regexp.QuoteMeta(h.g.URL()) + `/\S*[^.\s]$`).MatchString(first.err) {
+		t.Fatalf("the pairing address is not alone on its line:\n%s", first.err)
 	}
 	target := config.Store{Dir: dir}
 	pending, err := target.LoadPairing()

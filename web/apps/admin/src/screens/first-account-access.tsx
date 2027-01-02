@@ -1,7 +1,7 @@
 import { Alert, Button, useStepUp } from "@kelso/ui";
 import { useState } from "react";
 
-import { actionChanges, applyShortcut, normalise, same, serviceNames, stepUpLines, text, type Shortcut } from "../lib/permissions";
+import { actionChanges, applyShortcut, normalise, same, serviceNames, stepUpLines, stillStopped, text, type Shortcut } from "../lib/permissions";
 import { Link } from "../lib/router";
 import { useSession } from "../lib/session";
 import { ErrorAlert, Loading } from "../lib/ui";
@@ -24,10 +24,14 @@ export function useFirstAccountAccess(enabled: boolean, onChange: () => void) {
     if (!enabled || !mayEdit) return;
     if (!view || !base || !draft) throw new Error("Permission settings have not loaded. Try again when they are available.");
     if (!changed) return;
-    const [before, after] = await Promise.all([api.previewPermissions(base, "en"), api.previewPermissions(draft, "en")]);
+    const [before, after, brokers] = await Promise.all([
+      api.previewPermissions(base, "en"),
+      api.previewPermissions(draft, "en"),
+      me?.scopes.includes("admin:brokers") ? api.listBrokers().then((r) => r.items, () => undefined) : undefined,
+    ]);
     const t = text.en;
     const names = Object.fromEntries(after.categories.map((c) => [c.category, c.name]));
-    const lines = [...stepUpLines(t, names, base, draft, actionChanges(before, after), after.summary, serviceNames(after)), ...(after.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.keeps_settings) }] : []), { label: "Applies to", value: "This workspace's defaults, including later connections. Existing connection settings and policy refusals still apply." }];
+    const lines = [...stepUpLines(t, names, base, draft, actionChanges(before, after), after.summary, serviceNames(after), stillStopped(t, brokers)), ...(after.keeps_settings?.length ? [{ label: t.keepsLabel, value: t.keeps(after.keeps_settings) }] : []), { label: "Applies to", value: "This workspace's defaults, including later connections. Existing connection settings and policy refusals still apply." }];
     const result = await api.putPermissions(draft, view.etag ?? "", "en", after.widening ? stepUp({ title: t.stepUpTitle, words: t.stepUp, locale: "en", lines }) : undefined);
     setSaved(result);
   };

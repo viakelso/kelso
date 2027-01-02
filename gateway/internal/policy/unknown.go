@@ -352,7 +352,9 @@ func unknownWideningReasons(pp, np *Permissions, prev, next *Document, labels []
 			was = pp.unknown(l)
 		}
 		if unknownLooseness(np.unknown(l)) > unknownLooseness(was) {
-			out = append(out, fmt.Sprintf("permissions for %s: unknown requests are looser", l))
+			own := pp.Services[l].Unknown != "" || np.Services[l].Unknown != ""
+			out = append(out, fmt.Sprintf("permissions for %s: unknown requests are looser", l)+
+				ownStep(own, was, np.unknown(l), pp.unknown(""), np.unknown(""), func(v string) int { return -unknownLooseness(v) }))
 		}
 		out = append(out, classificationReasons(pp, np, existed, l)...)
 	}

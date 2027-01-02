@@ -39,23 +39,28 @@ kelso-release 1
 version v1.2.3
 file <name> <os|any> <arch|any> <sha256 hex> <path relative to the release URL>
 image <name> <registry/repository@sha256:<digest>>
+image <name> sha256:<id>                                 (only make local-release, for this machine's Docker)
 ```
 
 `file` lines name `kelso-gateway`, `kelso-broker` and `kelso` per platform, and `compose.yaml` and
 `10-kelso-roles.sh` (`any any`). Every downloaded file is checked against its SHA-256 before use; a path that is
 absolute, a URL or climbs with `..` is refused. `image` lines name `kelso-gateway` and `kelso-broker`; a reference
-that isn't pinned by digest is refused. The latest release is at `<base>/latest`, a given one (`--version v1.2.3`)
+that isn't pinned by digest is refused. An image's bare id, which is the SHA-256 of its content too, is taken only from a
+release on this machine with `--insecure-skip-verify`, and only if this Docker has that image: a signed or downloaded
+release can't name one. The latest release is at `<base>/latest`, a given one (`--version v1.2.3`)
 at `<base>/v1.2.3`, and its manifest must name that version.
 
 ## Building a release from source
 
 No kelso release is published yet. The installer's default release URL, `$KELSO_RELEASE_BASE/latest` with the base
-`https://get.viakelso.com/releases`, is a placeholder for the release workflow and serves nothing. `make dist` (in
-the repository root) writes a local, unsigned release to `dist/release`: the manifest, static binaries for linux and
-darwin with the web admin embedded, the compose files and `SHA256SUMS`. Install it with
-`--release-url file://$PWD/dist/release --insecure-skip-verify`. For compose mode the images must be in a registry
-you run: `KELSO_DIST_REGISTRY=localhost:5001 make dist` builds and pushes them and pins them by digest in the
-manifest (`scripts/dist.sh` lists the variables). The installer also reads the release URL from `KELSO_RELEASE_URL`,
+`https://get.viakelso.com/releases`, is a placeholder for the release workflow and serves nothing. `make local-release`
+(in the repository root) writes what an installation on this machine needs to `dist/release`, unsigned: the manifest,
+static binaries for this machine with the web admin embedded, the compose files and `SHA256SUMS`. While Docker
+runs it also builds the two images there and names them in the manifest by their ids, so compose mode needs no
+registry. Install it with `--release-url file://$PWD/dist/release --insecure-skip-verify`. `make dist` builds the
+binaries of every platform instead, for other machines; for compose mode there the images must be in a registry
+you run: `KELSO_DIST_REGISTRY=localhost:5001 make dist` pushes them and pins them by digest (`scripts/dist.sh`
+lists the variables). The installer also reads the release URL from `KELSO_RELEASE_URL`,
 and a mirror can set `KELSO_RELEASE_BASE` (with `--version`, the release is `<base>/<version>`).
 
 ## Installer tests

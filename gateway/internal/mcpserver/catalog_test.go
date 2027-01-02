@@ -149,6 +149,10 @@ func TestLargeCatalogsSwitchToDiscovery(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools %v", names)
 	}
+	// True for every policy: one that allows critical ops runs them without asking anybody.
+	if d := toolNamed(t, tools, mcpserver.ToolOpCritical).Description; strings.Contains(d, "always") || !strings.Contains(d, "may run the call, hold it for approval or refuse it") {
+		t.Errorf("the critical tool promises more than the policy does: %q", d)
+	}
 	if a := toolNamed(t, tools, mcpserver.ToolOpCritical).Annotations; a.DestructiveHint == nil || !*a.DestructiveHint {
 		t.Fatalf("critical annotations %+v", a)
 	}

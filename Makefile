@@ -15,6 +15,8 @@
 #   make check-secrets  gitleaks over the full history and the working tree (part of check)
 #   make webadmin   build the web admin and copy it into the gateway, which embeds it (before building a release)
 #   make build      the three binaries for this machine, with the web admin, into dist/bin (try kelso from source)
+#   make local-release  everything an installation on this machine from source needs, in dist/release: no registry, no
+#                   other build step before it
 #   make dist       a local, unsigned release in dist/release that deploy/install.sh installs (scripts/dist.sh)
 #   make e2e-real   the web admin's Playwright suite against a real `kelso-gateway serve` (part of check)
 #   make mcp-conformance  the official MCP conformance suite against /mcp and `kelso mcp`, offline (part of check)
@@ -65,7 +67,7 @@ export PATH := $(GOROOT_SELECTED)/bin:$(PATH)
         check check-part check-prelude check-lane-leaks check-lane-go check-lane-test check-lane-web check-lane-stack \
         fmt vet lint test test-packages test-hooks test-timing vuln brokerdeps buf-lint gencheck gencheck-always nobinaries notenant ci-guard docker-seccomp check-names check-secrets web web-static web-e2e web-install webadmin webadmin-always \
         e2e-real sdk-ts-dev check-changed links \
-        pg-up pg-down pg-clean clean build dist mcp-conformance release-dry verify-release e2e-install \
+        pg-up pg-down pg-clean clean build dist local-release mcp-conformance release-dry verify-release e2e-install \
         actionlint notices release-tool e2e-latency milestone-gate release-gate
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -433,6 +435,16 @@ build: webadmin
 # (install with --insecure-skip-verify); KELSO_DIST_REGISTRY=<your registry> also pushes images for --mode compose.
 dist: webadmin
 	scripts/dist.sh dist/release $(VERSION)
+
+# What an installation on this machine needs and nothing else: this machine's binaries, the CLI among them, and, when
+# Docker runs here, the two images for --mode compose, which stay in this Docker.
+local-release: webadmin
+	@arch=$$(go env GOARCH); host=$$(go env GOOS)/$$arch; platforms="linux/$$arch"; images=local; \
+	if [ "$$host" != "$$platforms" ]; then platforms="$$platforms $$host"; fi; \
+	if ! docker info >/dev/null 2>&1; then \
+	  images=; echo "Docker doesn't answer here, so this release has no images: only --mode binary can install it."; \
+	fi; \
+	KELSO_DIST_REGISTRY= KELSO_DIST_IMAGES=$$images KELSO_DIST_PLATFORMS="$$platforms" scripts/dist.sh dist/release $(VERSION)
 
 # The official MCP conformance suite (pinned with its lockfile in tools/mcp-conformance) against the gateway's /mcp
 # and `kelso mcp`, at both revisions kelso serves, offline, with conformance/mcp/expected-failures.json as the

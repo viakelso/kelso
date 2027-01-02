@@ -10,7 +10,7 @@ import { Fragment, type ReactNode, type Ref, useEffect, useMemo, useRef, useStat
 import { allConnections, showNames } from "../lib/connection-names";
 import { opTitle, serviceName, withinCeiling } from "../lib/actions";
 import { accessBelow, looksNarrowing, noChanges, notOpen, opened, type Reach, sameCeiling, tierBelow } from "../lib/ceiling";
-import { type ConfigField, configBody, fenceFields, fillFence, needed, statement, valueValid, wellKnown } from "../lib/connconfig";
+import { advanced, type ConfigField, configBody, fenceFields, fillFence, needed, statement, valueValid, wellKnown } from "../lib/connconfig";
 import { guideHref } from "../lib/guide-links";
 import { mayRead } from "../lib/home";
 import { confirmed, describeOutcome, flowOutcome, isMessage, newChannel, type OAuthOutcome, openSignIn, outcomeOf, type Pending, pendingFor, savePending, clearPending } from "../lib/oauth";
@@ -230,6 +230,7 @@ export function NewConnection() {
   const scope = mayShare ? (scopeChoice ?? defaultScope) : "personal";
   const [preset, setPreset] = useState<PresetChoice>("");
   const [config, setConfig] = useState<Record<string, string>>({});
+  const [moreOpen, setMoreOpen] = useState(false);
   // A statement the owner is about to confirm (26 Owner-confirmed connections), decoded here from its own bytes.
   const [confirming, setConfirming] = useState<{ prep: Schemas["ConnectionConfirmation"]; st: connstatement.ConnectionStatement; body: Schemas["ConnectionCreate"]; revision: number } | null>(null);
   const revision = useRef(0);
@@ -251,12 +252,14 @@ export function NewConnection() {
   }, [catalog.data, g]);
   // A service asked for that isn't offered here is said, never replaced by another one.
   const missing = asked !== "" && connectors.length > 0 && !connectors.some(([id]) => id === asked);
-  const c = connector || (missing ? "" : asked && connectors.length ? asked : (connectors[0]?.[0] ?? ""));
-  const label = labelChoice ?? (forAgent && c ? `${c}-account` : "");
+  // Nothing is chosen for the person, unless there is one service only.
+  const c = connector || (missing ? "" : asked && connectors.length ? asked : connectors.length === 1 ? connectors[0]![0] : "");
+  const label = labelChoice ?? (c ? freeLabel(`${c}-account`, existing.data ?? []) : "");
   const item = catalog.data?.items.find((x) => x.broker_group === g && x.connector === c);
   const fields = item?.config ?? [];
   const templates = item?.fence ?? [];
   const values = Object.fromEntries(fields.map((f) => [f.name, config[f.name] ?? ""]));
+  const folded = fields.filter((f) => advanced(f, templates));
   const sent = configBody(values);
   const configOK = fields.every((f) => valueValid(f, values[f.name] ?? ""));
   // A connector may declare settings no fence template uses (Google's sizes): they are asked for, with their
@@ -306,6 +309,42 @@ export function NewConnection() {
   const reset = (f: () => void) => {
     invalidate();
     f();
+  };
+  const setting = (f: ConfigField) => {
+    const v = values[f.name] ?? "";
+    if (statement(f)) {
+      return (
+        <div key={f.name} className="flex flex-col gap-1">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={v === "yes"}
+              onChange={(e) => reset(() => setConfig({ ...config, [f.name]: e.target.checked ? "yes" : "" }))}
+              aria-describedby={`nc-config-${f.name}-hint`}
+            />
+            {f.name}
+          </label>
+          <p id={`nc-config-${f.name}-hint`} className="text-xs text-muted-foreground">
+            {f.description}
+          </p>
+        </div>
+      );
+    }
+    return (
+      <Field key={f.name} label={f.name === "host" ? tc.host : f.name} htmlFor={`nc-config-${f.name}`} hint={configHint(f, tc)}>
+        <Input
+          id={`nc-config-${f.name}`}
+          value={v}
+          placeholder={f.default}
+          onChange={(e) => reset(() => setConfig({ ...config, [f.name]: e.target.value.trim() }))}
+          required={needed(f)}
+          autoCapitalize="off"
+          spellCheck={false}
+          aria-invalid={v !== "" && !valueValid(f, v)}
+        />
+      </Field>
+    );
   };
   return (
     <PageLang value={lang}>
@@ -371,42 +410,7 @@ export function NewConnection() {
                 ))}
               </Select>
             </Field>
-            {fields.map((f) => {
-              const v = values[f.name] ?? "";
-              if (statement(f)) {
-                return (
-                  <div key={f.name} className="flex flex-col gap-1">
-                    <label className="flex items-center gap-2 text-sm font-medium">
-                      <input
-                        type="checkbox"
-                        className="size-4 accent-primary"
-                        checked={v === "yes"}
-                        onChange={(e) => reset(() => setConfig({ ...config, [f.name]: e.target.checked ? "yes" : "" }))}
-                        aria-describedby={`nc-config-${f.name}-hint`}
-                      />
-                      {f.name}
-                    </label>
-                    <p id={`nc-config-${f.name}-hint`} className="text-xs text-muted-foreground">
-                      {f.description}
-                    </p>
-                  </div>
-                );
-              }
-              return (
-                <Field key={f.name} label={f.name === "host" ? tc.host : f.name} htmlFor={`nc-config-${f.name}`} hint={configHint(f, tc)}>
-                  <Input
-                    id={`nc-config-${f.name}`}
-                    value={v}
-                    placeholder={f.default}
-                    onChange={(e) => reset(() => setConfig({ ...config, [f.name]: e.target.value.trim() }))}
-                    required={needed(f)}
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    aria-invalid={v !== "" && !valueValid(f, v)}
-                  />
-                </Field>
-              );
-            })}
+            {fields.filter((f) => !advanced(f, templates)).map(setting)}
             {takes ? <SendsTo urls={fillFence(templates, values, fields)} provider={provider} ready={configOK} t={tc} /> : null}
             {confirmOnly ? (
               <p className="text-sm text-muted-foreground" data-testid="confirm-only">
@@ -446,7 +450,17 @@ export function NewConnection() {
                 </Select>
               </Field>
             )}
-            {forAgent ? null : <PresetField id="nc-preset" value={preset} onChange={(x) => reset(() => setPreset(x))} connector={c} ops={item?.ops} workspace={catalog.data?.workspace_permissions} />}
+            {forAgent || !c ? null : <PresetField id="nc-preset" value={preset} onChange={(x) => reset(() => setPreset(x))} connector={c} ops={item?.ops} workspace={catalog.data?.workspace_permissions} />}
+            {folded.length ? (
+              // A value that can't be right opens it: the button below waits for that field.
+              <details open={moreOpen || folded.some((f) => !valueValid(f, values[f.name] ?? ""))} onToggle={(e) => setMoreOpen(e.currentTarget.open)} className="rounded-md border px-3 py-2" data-testid="advanced-settings">
+                <summary className="cursor-pointer text-sm font-medium marker:text-muted-foreground">
+                  {tc.advanced}
+                  <span className="block truncate text-xs font-normal text-muted-foreground">{tc.advancedHint(folded.map((f) => f.name).join(", "))}</span>
+                </summary>
+                <div className="flex flex-col gap-3 pt-3 pb-1">{folded.map(setting)}</div>
+              </details>
+            ) : null}
             <ErrorAlert error={create.error} />
           </CardContent>
           <CardFooter>
@@ -463,6 +477,15 @@ export function NewConnection() {
     </div>
     </PageLang>
   );
+}
+
+/** freeLabel is name, or name with the first number that no connection has yet. */
+function freeLabel(name: string, existing: readonly Pick<Connection, "label" | "status">[]): string {
+  const taken = new Set(existing.filter((x) => x.status !== "removed").map((x) => x.label));
+  for (let n = 1; ; n++) {
+    const l = n === 1 ? name : `${name}-${n}`;
+    if (!taken.has(l)) return l;
+  }
 }
 
 /** configHint is a config field's description, then what an empty value means: its default, or nothing (optional). */
@@ -562,15 +585,18 @@ export function StatementDetails({ st, broker }: { st: connstatement.ConnectionS
 
 /** ConfirmedCeiling lists the whole ceiling the owner confirms, from the statement: what the connection may do. */
 function ConfirmedCeiling({ c }: { c: connstatement.ConfirmedCeiling }) {
-  const s = useText().t.statement;
+  const { me } = useSession();
+  const { t } = useText();
+  const s = t.statement;
+  const tier = (v: string) => t.ceiling.tierNames[v as keyof typeof t.ceiling.tierNames] ?? v;
   // [test id, label, value]: the ids stay English whatever the page's language.
   const rows: [string, string, string][] = [
-    ["operations", s.ops, c.ops.length ? c.ops.join(", ") : s.none],
-    ["raw-http", s.raw, c.raw],
-    ["mcp", s.mcp, c.mcp],
+    ["operations", s.ops, c.ops.length === 1 && c.ops[0] === "*" ? s.allOps : c.ops.length ? c.ops.join(", ") : s.none],
+    ["raw-http", s.raw, tier(c.raw)],
+    ["mcp", s.mcp, tier(c.mcp)],
     ["rate", s.rate, s.rateValue(c.rate.rps, c.rate.burst, c.rate.concurrency)],
   ];
-  if (c.rootPrincipals.length) rows.push(["root-principals", s.roots, c.rootPrincipals.join(", ")]);
+  if (c.rootPrincipals.length) rows.push(["root-principals", s.roots, c.rootPrincipals.map((x) => (x === me?.principal ? s.you(x) : x)).join(", ")]);
   if (c.files !== undefined) rows.push(["files", s.files, c.maxFileBytes === undefined ? c.files : s.upTo(c.files, c.maxFileBytes)]);
   return (
     <>
@@ -1550,10 +1576,14 @@ export function hostKeepsCredential(c: Pick<Connection, "lock" | "management_mod
   return !!c.lock?.full || (c.management_mode === "local" && !c.account_id);
 }
 
+/** takesToken is a slot somebody puts a token into: an app slot takes the OAuth app in its own form, and "oauth" only
+ * names where the sign-in's token endpoint is. */
+const takesToken = (slot: string) => !hpke.isAppSlot(slot) && slot !== "oauth";
+
 /** Locked explains a connection whose credential the broker host keeps: a full lock, or a local broker's first
  * credential. The gateway may still narrow or disable it. */
 function Locked({ c }: { c: Connection }) {
-  const slots = (c.credential_slots ?? ["default"]).filter((x) => !hpke.isAppSlot(x));
+  const slots = (c.credential_slots ?? ["default"]).filter(takesToken);
   const full = !!c.lock?.full;
   const t = useText().t.lock;
   return (
@@ -1926,9 +1956,10 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   const stepUp = useStepUp();
   const origin = useGatewayOrigin();
   const secret = useRef<SecretFieldHandle>(null);
-  // The connector's slots for a pasted token: the manifest's, without app (the OAuth app secret is host-only).
-  const tokenSlots = (c.credential_slots ?? []).filter((x) => !hpke.isAppSlot(x));
+  // The connector's slots for a pasted token.
+  const tokenSlots = (c.credential_slots ?? []).filter(takesToken);
   const hasApp = c.credential_slots === undefined || c.credential_slots.includes("app");
+  const [signInOpen, setSignInOpen] = useState(false);
   const [slot, setSlot] = useState(tokenSlots[0] ?? "default");
   const [filled, setFilled] = useState(false);
   const [stored, setStored] = useState<Schemas["CredentialMetadata"] | null>(null);
@@ -1985,13 +2016,97 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
   const { begin, redirect, waiting } = signIn;
   // A sign-in that went wrong (or worked with a catch) opens it too, so the wizard can show where to fix it.
   const trouble = signIn.outcome !== null && !(signIn.outcome.result === "connected" && !signIn.outcome.reason);
+  // A token is one step, an OAuth app of one's own three: where the service takes both, the token leads, unless the app is
+  // there already or a sign-in is what the person is in the middle of.
+  // Once the person opened the sign-in there, it stays where it is.
+  const signInLeads = c.app_client_id !== undefined || (c.credentials ?? []).some((x) => x.slot === "default" && x.kind === "oauth2") || trouble || redirect !== null || waiting || signIn.choosing;
+  const tokenFirst = tokenGuides.length > 0 && wizard.length > 0 && (signInOpen || !signInLeads);
   // A credential the service refused opens it too: replacing it is the one thing to do.
   const open = !c.account_id || redirect !== null || waiting || signIn.choosing || (replacing ?? (trouble || reconnect));
+  const signInWay = wizard.length ? (
+    <OAuthAppWizard
+      variants={wizard}
+      service={serviceName(c.connector)}
+      {...(c.app_client_id !== undefined ? { appClientId: c.app_client_id } : {})}
+      connected={!!c.account_id}
+      {...(c.account_label ? { accountLabel: <PlainText escaped={c.account_label} /> } : {})}
+      value={(v, show) => (show === "app_secret_command" ? <Command label={g.appSecretHost} command={appCredentialCommand(c)} /> : guideValue(v, show))}
+      appForm={<AppCredentialForm c={c} onDone={onDone} />}
+      signIn={signIn.slot ? { ...signIn, redirect: null, waiting: false, begin: { ...signIn.begin, error: undefined } } : signIn}
+      errorAlert={(e) => <ErrorAlert error={e} />}
+    />
+  ) : (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold">{t.signInTitle}</h3>
+      <p className="text-sm text-muted-foreground">{t.signInBody}</p>
+      {oauthGuide ? <SetupGuide v={oauthGuide} c={c} slot={slot} onDone={onDone} /> : null}
+      <div>
+        <Button variant="outline" onClick={() => signIn.again()} disabled={begin.busy}>
+          {t.startSignIn}
+        </Button>
+      </div>
+      {signIn.slot ? null : <ErrorAlert error={begin.error} />}
+      {signIn.slot ? null : <SignInProgress signIn={signIn} />}
+      {oauthGuide ? null : (
+        <>
+          <Command label={t.registerCallback} command={oauthCallback(origin)} />
+          {hasApp ? (
+            <>
+              <AppCredentialForm c={c} onDone={onDone} />
+              <Command label={t.appHost} command={appCredentialCommand(c)} />
+            </>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+  const tokenWay = (
+    <PasteDisclosure folded={wizard.length > 0 && !tokenFirst}>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void put.run();
+        }}
+      >
+        {wizard.length && !tokenFirst ? null : <h3 className="text-sm font-semibold">{tokenFirst ? t.pasteFirst : t.pasteTitle}</h3>}
+        <Alert variant="warning">{t.sealWarning}</Alert>
+        {tokenGuides.length ? (
+          tokenGuides.map((v) => <SetupGuide key={v.variant} v={v} c={c} slot={slot} onDone={onDone} />)
+        ) : (
+          <Command label={t.hostInstead} command={credentialCommand(c, slot || "default")} />
+        )}
+        {/* One place for a token is nothing to choose. */}
+        {tokenSlots.length === 1 ? null : (
+          <Field label={t.tokenFor} htmlFor="cred-slot">
+            {tokenSlots.length ? (
+              <Select id="cred-slot" value={slot} onChange={(e) => setSlot(e.target.value)} required>
+                {tokenSlots.map((x) => (
+                  <option key={x} value={x}>
+                    {t.slotNames[x] ? `${t.slotNames[x]} (${x})` : x}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <Input id="cred-slot" value={slot} onChange={(e) => setSlot(e.target.value.trim())} pattern="[a-z][a-z0-9_\-]{0,31}" required />
+            )}
+          </Field>
+        )}
+        {lacksSlot(c, slot) ? <UpdateFirst /> : <SealedSecret sealing={sealing} slot={slot} ref={secret} name="secret" label={t.token} hint={t.tokenHint} onFilledChange={setFilled} />}
+        <ErrorAlert error={put.error} />
+        <div>
+          <Button type="submit" disabled={put.busy || !filled}>
+            {t.submit}
+          </Button>
+        </div>
+      </form>
+    </PasteDisclosure>
+  );
   return (
     <Card id="credential" aria-labelledby="credential-h" className="scroll-mt-20">
       <CardHeader>
         <CardTitle id="credential-h">{t.title}</CardTitle>
-        <CardDescription>{reconnect ? t.refused : c.account_id ? t.held : t.none}</CardDescription>
+        <CardDescription>{reconnect ? t.refused : c.account_id ? t.held : tokenFirst ? t.twoWays : t.none}</CardDescription>
         {stored && !open ? (
           <Alert role="status" data-testid="credential-stored">
             {stored.account_label ? <PlainText text={t.storedFor(stored.account_label)} /> : t.stored}
@@ -2015,80 +2130,23 @@ function Credential({ c, onDone, signIn, reconnect }: { c: Connection; onDone: (
       </CardHeader>
       {open ? (
         <CardContent className="flex flex-col gap-4">
-          {wizard.length ? (
-            <OAuthAppWizard
-              variants={wizard}
-              service={serviceName(c.connector)}
-              {...(c.app_client_id !== undefined ? { appClientId: c.app_client_id } : {})}
-              connected={!!c.account_id}
-              {...(c.account_label ? { accountLabel: <PlainText escaped={c.account_label} /> } : {})}
-              value={(v, show) => (show === "app_secret_command" ? <Command label={g.appSecretHost} command={appCredentialCommand(c)} /> : guideValue(v, show))}
-              appForm={<AppCredentialForm c={c} onDone={onDone} />}
-              signIn={signIn.slot ? { ...signIn, redirect: null, waiting: false, begin: { ...signIn.begin, error: undefined } } : signIn}
-              errorAlert={(e) => <ErrorAlert error={e} />}
-            />
+          {tokenFirst ? (
+            <>
+              {tokenWay}
+              <details open={signInOpen} onToggle={(e) => setSignInOpen(e.currentTarget.open)} className="border-t pt-4" data-testid="sign-in-way">
+                <summary className="cursor-pointer text-sm font-semibold marker:text-muted-foreground">
+                  {t.appInstead(serviceName(c.connector))}
+                  <span className="block text-xs font-normal text-muted-foreground">{t.appInsteadHint}</span>
+                </summary>
+                <div className="mt-3">{signInWay}</div>
+              </details>
+            </>
           ) : (
-            <section className="flex flex-col gap-2">
-              <h3 className="text-sm font-semibold">{t.signInTitle}</h3>
-              <p className="text-sm text-muted-foreground">{t.signInBody}</p>
-              {oauthGuide ? <SetupGuide v={oauthGuide} c={c} slot={slot} onDone={onDone} /> : null}
-              <div>
-                <Button variant="outline" onClick={() => signIn.again()} disabled={begin.busy}>
-                  {t.startSignIn}
-                </Button>
-              </div>
-              {signIn.slot ? null : <ErrorAlert error={begin.error} />}
-              {signIn.slot ? null : <SignInProgress signIn={signIn} />}
-              {oauthGuide ? null : (
-                <>
-                  <Command label={t.registerCallback} command={oauthCallback(origin)} />
-                  {hasApp ? (
-                    <>
-                      <AppCredentialForm c={c} onDone={onDone} />
-                      <Command label={t.appHost} command={appCredentialCommand(c)} />
-                    </>
-                  ) : null}
-                </>
-              )}
-            </section>
+            <>
+              {signInWay}
+              {tokenWay}
+            </>
           )}
-          <PasteDisclosure folded={wizard.length > 0}>
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void put.run();
-              }}
-            >
-              {wizard.length ? null : <h3 className="text-sm font-semibold">{t.pasteTitle}</h3>}
-              <Alert variant="warning">{t.sealWarning}</Alert>
-              {tokenGuides.length ? (
-                tokenGuides.map((v) => <SetupGuide key={v.variant} v={v} c={c} slot={slot} onDone={onDone} />)
-              ) : (
-                <Command label={t.hostInstead} command={credentialCommand(c, slot || "default")} />
-              )}
-              <Field label={all.fields.slot} htmlFor="cred-slot">
-                {tokenSlots.length ? (
-                  <Select id="cred-slot" value={slot} onChange={(e) => setSlot(e.target.value)} required>
-                    {tokenSlots.map((x) => (
-                      <option key={x} value={x}>
-                        {x}
-                      </option>
-                    ))}
-                  </Select>
-                ) : (
-                  <Input id="cred-slot" value={slot} onChange={(e) => setSlot(e.target.value.trim())} pattern="[a-z][a-z0-9_\-]{0,31}" required />
-                )}
-              </Field>
-              {lacksSlot(c, slot) ? <UpdateFirst /> : <SealedSecret sealing={sealing} slot={slot} ref={secret} name="secret" label={t.token} hint={t.tokenHint} onFilledChange={setFilled} />}
-              <ErrorAlert error={put.error} />
-              <div>
-                <Button type="submit" disabled={put.busy || !filled}>
-                  {t.submit}
-                </Button>
-              </div>
-            </form>
-          </PasteDisclosure>
         </CardContent>
       ) : null}
     </Card>

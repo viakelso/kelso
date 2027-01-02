@@ -46,7 +46,7 @@ const en = {
     description: "Where credentials live and calls run.",
     link: "Open Brokers",
     none: ["No broker yet. A broker holds the credentials; ", "add one", " before connecting services."] as [string, string, string],
-    asksToJoin: (rel: string) => ` asks to join, registered ${rel}.`,
+    asksToJoin: (rel: string) => ` asks to join, registered ${rel}. The installer approves its own broker by itself; approve one on another computer here.`,
     approve: "Compare the code and approve",
     list: "Brokers",
     online: "online",

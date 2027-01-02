@@ -39,6 +39,11 @@ function byIdentity(origin: string, install: Install | undefined): string {
   return install?.private_ca && origin.startsWith("https:") ? " --tls-binding-only" : "";
 }
 
+/** pairCommand is the line that gives an agent its own login; directory is shell text, as the other commands use it. */
+export function pairCommand(o: { origin: string; identity: string; name: string; directory: string; connection?: string }, install: Install | undefined): string {
+  return `kelso agent pair --out ${o.directory} --gateway ${shellArgument(o.origin)} --gateway-identity ${shellArgument(o.identity)}${byIdentity(o.origin, install)}${o.connection ? ` --connection ${shellArgument(o.connection)}` : ""} -- ${shellArgument(o.name)}`;
+}
+
 /** onlyThisComputer reports whether an address leads every computer to itself. */
 export function onlyThisComputer(hostname: string): boolean {
   const h = hostname.toLowerCase();
