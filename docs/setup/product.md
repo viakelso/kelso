@@ -301,6 +301,10 @@ chmod 700 ~/kelso/kelso-pool
 The commands that the pool prints are for the folder `~/kelso`: `./kelso-pool` there is `~/kelso/kelso-pool` here. Where the
 gateway prints `kelso-broker pool` or `kelso-gateway`, run `~/kelso/kelso-pool` and `~/kelso/kelso-gateway`.
 
+A pool from before, whose `pool.yaml` has no line `KELSO_COMPOSE: "true"`, prints `kelso-broker pool` too: run
+`~/kelso/kelso-pool` for it. To have it print the right commands, add the line and make the container anew with
+`(cd ~/kelso && docker compose -f compose.yaml -f pool.yaml up -d pool)`. Its volume stays.
+
 ### 6. Pair the pool with the gateway
 
 ```sh

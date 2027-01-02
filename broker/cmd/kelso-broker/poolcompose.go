@@ -20,6 +20,10 @@ var (
 		`oauth-app (?:set|allow|refuse|forget-previous|remove|list)|limits (?:show|set)|store (?:accept|adopt|reset|remove-credential)|repin)\b`)
 )
 
+// readsJSONRE matches a command in the pool's container that reads JSON from standard input. Docker gives it a terminal unless -T is
+// there, and then refuses a pipe. With -T the JSON can still be typed.
+var readsJSONRE = regexp.MustCompile(`exec pool( /usr/local/bin/kelso --state-dir \S+ (?:ceiling apply --connection ID|settings apply))([,.]|\s*$|\n)`)
+
 // fitCompose is a message with the commands for Docker Compose. dir is the pool's folder in its container.
 func fitCompose(text, dir string) string {
 	text = strings.NewReplacer(
@@ -29,7 +33,9 @@ func fitCompose(text, dir string) string {
 		"kelso-broker --state-dir <pool folder>/", composeFile+"exec pool /usr/local/bin/kelso --state-dir "+dir+"/",
 		"\nkelso-gateway admin ", "\n./kelso-gateway admin ",
 		"(kelso-gateway admin ", "(./kelso-gateway admin ",
+		"(see pool status)", "(see ./kelso-pool status)",
 	).Replace(text)
+	text = readsJSONRE.ReplaceAllString(text, "exec -T pool$1$2")
 	text = poolCommandRE.ReplaceAllString(text, "./kelso-pool$1")
 	return poolShortRE.ReplaceAllString(text, "$1./kelso-pool $2")
 }

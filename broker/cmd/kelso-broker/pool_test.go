@@ -289,6 +289,20 @@ func (h *testPool) tunnelOf(t *testing.T, workspace string) {
 	})
 }
 
+// Ordinary workspaces that the running pool refused get their store as soon as the host allows them, as an app's do.
+func TestOrdinaryWorkspacesThatWaitedGetAStore(t *testing.T) {
+	f, h := newPool(t)
+	var logs syncBuffer
+	h.opts.log = slog.New(slog.NewTextHandler(&logs, nil))
+	h.start(t)
+	workspace, _ := f.Want(t, false)
+	eventually(t, "the refusal of an ordinary workspace", func() bool { return bytes.Contains(logs.Bytes(), []byte(workspace)) })
+	if out := h.ok("pool", "ordinary", "allow"); !strings.Contains(out, waitedText) {
+		t.Errorf("it doesn't say that workspaces waited: %s", out)
+	}
+	h.tunnelOf(t, workspace)
+}
+
 func TestPoolOnItsHost(t *testing.T) {
 	f, h := newPool(t)
 	if s := h.status(); s.Running || s.Ordinary || len(s.ManagingApps) != 0 || len(s.Stores) != 0 {

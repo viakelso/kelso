@@ -153,6 +153,27 @@ func TestPoolSetupCommandFitsTheInstall(t *testing.T) {
 	}
 }
 
+// A pool checks a public certificate by its authority, and isn't told to leave that out.
+func TestPoolSetupCommandWithAPublicCertificate(t *testing.T) {
+	file := ownCertificate(t)
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := x509.NewCertPool()
+	public.AppendCertsFromPEM(b)
+	bound := state{dir: t.TempDir()}.boundKeys()
+	for _, tc := range []struct {
+		name  string
+		roots *x509.CertPool
+		want  string
+	}{{"public", public, "setup"}, {"private", x509.NewCertPool(), "setup --binding-only"}} {
+		if got, known := forCertificate("setup", file, "", bound, tc.roots); got != tc.want || !known {
+			t.Errorf("%s: %q, known %v", tc.name, got, known)
+		}
+	}
+}
+
 // ownCertificate writes a certificate that no authority vouches for, and returns its file.
 func ownCertificate(t *testing.T) string {
 	t.Helper()

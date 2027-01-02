@@ -188,6 +188,9 @@ type poolHost struct {
 
 // openPool opens the register alone. It is errDaemonRunning when the pool runs.
 func openPool(ctx context.Context, dir string, opts options) (*poolHost, error) {
+	if !exists(filepath.Join(dir, configFile)) && !exists(filepath.Join(dir, storeEnrolment)) {
+		return nil, fmt.Errorf("%s: %w", dir, errNoPool)
+	}
 	cfg, id, err := loadBroker(dir)
 	if err != nil {
 		return nil, err

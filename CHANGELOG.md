@@ -82,8 +82,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   recorded, locks the table of decisions while it runs. A page that had such a question open builds its statement again.
 
 - Questions of a service end when nobody can answer them any more: when the agent or its person loses access, when the person
-  is removed from a managed workspace, or when the use of the account is no longer agreed to. Before, they stayed in Approvals until their deadline and kept their place at the
-  broker. A right or a connection that is taken away ends none: it may be given back in time.
+  is removed from a managed workspace, or when the use of the account is no longer agreed to. That happens within about
+  a minute, and later while a managed workspace is suspended or its app stopped. Before, they stayed in Approvals until their
+  deadline and kept their place at the broker. A right or a connection that is taken away ends none: it may be given back in time.
 
 - An agent whose service question got no answer now reads why in a sentence, and that no answer was sent; the problem has
   `unanswered: true`. Before, it read a code, and that the service may have received the request. `service_code` is empty
@@ -199,7 +200,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 - A broker pool with Docker Compose names commands that run there: `./kelso-pool` in the install folder instead of
   `kelso-broker pool`. For that, a `pool.yaml` made by [the guide](docs/setup/product.md#5-put-a-broker-pool-beside-the-gateway)
-  needs one more line, `KELSO_COMPOSE: "true"`. `kelso-gateway admin broker-pools token` prints `--binding-only` where no public
+  needs one more line, `KELSO_COMPOSE: "true"`, and then a new container: `docker compose -f compose.yaml -f pool.yaml up -d pool` in
+  the install folder. Without the line everything works as before, and the messages say `kelso-broker pool`. `kelso-gateway admin broker-pools token` prints `--binding-only` where no public
   authority signed the gateway's certificate, and `pool status` says how a setup that waits is approved and resumed.
 
 - `kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that a product's customers connect from now on be

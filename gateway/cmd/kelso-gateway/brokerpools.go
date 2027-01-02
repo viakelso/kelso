@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -91,11 +92,7 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 			p.Fields("valid until", tok.ExpiresAt.UTC().Format("15:04 MST")+" (single use)")
 			p.Line("")
 			command := hostJoinToken{IssuedJoinToken: tok, Gateway: gw, GID: h.gid}.commandOf("pool setup")
-			private, known := ownCertificateOnly(env("KELSO_TLS_CERT", ""), state{dir: *dir}.boundKeys())
-			known = known && *tunnelOrigin == ""
-			if known && private {
-				command += " --binding-only" // no authority's roots would let the pool in
-			}
+			command, known := forCertificate(command, env("KELSO_TLS_CERT", ""), *tunnelOrigin, state{dir: *dir}.boundKeys(), nil)
 			p.Copy("Run on the pool's host:", command)
 			if !known {
 				p.Line("If no public authority signed the certificate that the pool sees at %s, add --binding-only.", gw)
@@ -208,9 +205,19 @@ func cmdBrokerPools(ctx context.Context, args []string, stdout, stderr io.Writer
 	return deliverAudit(ctx, h, idn, stderr)
 }
 
+// forCertificate is the setup command with --binding-only where no authority of roots (nil: the system's) vouches for the gateway's
+// certificate. known is false where the certificate that the pool sees isn't known here.
+func forCertificate(command, file, tunnelOrigin string, bound system.BoundKeys, roots *x509.CertPool) (_ string, known bool) {
+	private, known := ownCertificateOnly(file, bound, roots)
+	if known = known && tunnelOrigin == ""; known && private {
+		command += " --binding-only"
+	}
+	return command, known
+}
+
 // ownCertificateOnly reports whether no public authority vouches for the certificate in file. known is false when people and brokers may
 // see another one: that of a proxy, or a file that serve got in another way.
-func ownCertificateOnly(file string, bound system.BoundKeys) (private, known bool) {
+func ownCertificateOnly(file string, bound system.BoundKeys, roots *x509.CertPool) (private, known bool) {
 	if proxy, err := bound.Load(); err != nil || len(proxy) > 0 || file == "" {
 		return false, false
 	}
@@ -222,7 +229,7 @@ func ownCertificateOnly(file string, bound system.BoundKeys) (private, known boo
 	for {
 		var b *pem.Block
 		if b, rest = pem.Decode(rest); b == nil {
-			return !vouched(chain, nil), len(chain) > 0
+			return !vouched(chain, roots), len(chain) > 0
 		}
 		if b.Type == "CERTIFICATE" {
 			chain = append(chain, b.Bytes)
