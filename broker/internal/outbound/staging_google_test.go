@@ -245,6 +245,44 @@ func TestGoogleStagingReconnectGoesByTheSub(t *testing.T) {
 	}
 }
 
+// A product's session proposes a connection of its own and names the one to reconnect. Whoever chooses another account at the service
+// hears that, not that the access ended, also when that account is connected already.
+func TestGoogleReconnectFromAProposalNamesTheOtherAccount(t *testing.T) {
+	w := googleStagingWorld(t)
+	as := func(sub string) func() {
+		return func() {
+			w.env.Inject(fakes.HostUserinfo, fakes.Fault{Status: http.StatusOK, Body: `{"sub":"` + sub + `","email":"` + sub + `@example.com","email_verified":true}`})
+		}
+	}
+	connect := func(session, sub, reconnect string) (*brokerv1.CredentialAction, *brokerv1.ExecResult) {
+		a := w.googleAction("oauth_app", session)
+		a.StagingBegin.Reconnect = reconnect
+		return a, w.exchange(a, as(sub))
+	}
+	first, r := connect("cse_google_first", "1100000000001", "")
+	stagedResult(t, r, "staged")
+	w.activated(first)
+	second, r := connect("cse_google_second", "1100000000002", "")
+	stagedResult(t, r, "staged")
+	w.activated(second)
+	con := first.Staging.Connection
+	for name, sub := range map[string]string{"new": "1100000000003", "connected": "1100000000002"} {
+		if _, r := connect("cse_google_"+name, sub, con); stagedResult(t, r, "dropped").Code != "other_account" {
+			t.Errorf("another account, %s: %s", name, r.GetStaging().GetCode())
+		}
+	}
+	live, _ := stored(t, w.world, con)
+	defer live.Secret.Clear()
+	if live.Identity.ID != "1100000000001" {
+		t.Error("a refused reconnection replaced the account")
+	}
+	same, r := connect("cse_google_same", "1100000000001", con)
+	stagedResult(t, r, "staged")
+	if done := w.activated(same); done.Connection != con || !done.Reconnected {
+		t.Error("the same account wasn't reconnected")
+	}
+}
+
 // At Google a person can untick single rights. What was granted is what the account says and can do; the rest is Google's plain
 // refusal, and nobody is asked a second time.
 func TestGoogleStagingKeepsOnlyTheTickedRights(t *testing.T) {
