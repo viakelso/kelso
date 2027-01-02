@@ -1033,7 +1033,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Compose: compose, PrivateCA: g.privateCA, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
-		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, BackupDays: f.backupDays,
+		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, Connect: g.connect, ConnectSessionOf: adm.ConnectSessionOf, BackupDays: f.backupDays,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -1148,6 +1148,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	mux.Handle("GET "+browsers.AgentPath, openapi.WorkspaceHome, g.browsers.AgentHandler())
 	mux.Handle(browsers.ViewerPagePath, openapi.WorkspaceHome, g.browsers.ViewerPageHandler())
 	mux.Handle(browsers.ViewerSocketPath, openapi.WorkspaceHome, g.browsers.ViewerHandler())
+	// Not the whole of /connect/: a pattern for it would redirect the web admin's page /connect.
+	connect := srv.ConnectPage()
+	mux.Handle(httpapi.ConnectPagePath, openapi.WorkspaceCredential, connect)
+	mux.Handle(httpapi.ConnectLinkPath, openapi.WorkspaceCredential, connect)
 	mux.Handle(mcpserver.Path, openapi.WorkspaceHome, srv.WithView(g.mcp.Handler()))
 	admin, err := webadmin.Handler()
 	if err != nil {
@@ -1168,7 +1172,7 @@ func (g *gateway) apiServer(l requestLimits) *http.Server {
 	if g.browsers != nil {
 		h = g.browsers.ProtectViewer(h)
 	}
-	srv := g.server(h, l)
+	srv := g.server(httpapi.ProtectConnectPage(h), l)
 	if g.tunnelHandler == nil {
 		browsers.Windows(srv)
 	}

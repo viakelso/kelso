@@ -1511,6 +1511,7 @@ const (
 	KelsoError         ConnectSessionFailedReason = "kelso_error"
 	OtherAccount       ConnectSessionFailedReason = "other_account"
 	OtherPerson        ConnectSessionFailedReason = "other_person"
+	RefreshRequired    ConnectSessionFailedReason = "refresh_required"
 	ServiceRefused     ConnectSessionFailedReason = "service_refused"
 	ServiceUnavailable ConnectSessionFailedReason = "service_unavailable"
 	SetupError         ConnectSessionFailedReason = "setup_error"
@@ -1532,6 +1533,8 @@ func (e ConnectSessionFailedReason) Valid() bool {
 	case OtherAccount:
 		return true
 	case OtherPerson:
+		return true
+	case RefreshRequired:
 		return true
 	case ServiceRefused:
 		return true
@@ -3205,6 +3208,7 @@ func (e ManagedConnectionState) Valid() bool {
 
 // Defines values for ManagedConnectorNotOffered.
 const (
+	NeedsOperator  ManagedConnectorNotOffered = "needs_operator"
 	NoOauthApp     ManagedConnectorNotOffered = "no_oauth_app"
 	OutsideCeiling ManagedConnectorNotOffered = "outside_ceiling"
 	TurnedOff      ManagedConnectorNotOffered = "turned_off"
@@ -3214,6 +3218,8 @@ const (
 // Valid indicates whether the value is a known member of the ManagedConnectorNotOffered enum.
 func (e ManagedConnectorNotOffered) Valid() bool {
 	switch e {
+	case NeedsOperator:
+		return true
 	case NoOauthApp:
 		return true
 	case OutsideCeiling:
@@ -7071,6 +7077,8 @@ type ConnectSessionFailed struct {
 	// person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
 	// the session for another user than the one it was made for. service_refused, an administrator must approve
 	// first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+	// refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
+	// person has to connect again and agree to lasting access.
 	// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 	// kelso.
 	Reason ConnectSessionFailedReason `json:"reason"`
@@ -7087,6 +7095,8 @@ type ConnectSessionFailed struct {
 // person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
 // the session for another user than the one it was made for. service_refused, an administrator must approve
 // first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+// refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
+// person has to connect again and agree to lasting access.
 // setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 // kelso.
 type ConnectSessionFailedReason string
@@ -8918,25 +8928,27 @@ type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
 type ManagedConnector struct {
-	// AsksFor When offered: what the service will ask the person for, in English words for people.
+	// AsksFor When offered: what the service will ask the person for, in English words for people. Absent where kelso has no words for it.
 	AsksFor *[]string `json:"asks_for,omitempty"`
 
-	// AsksToWrite When offered: whether that includes writing.
+	// AsksToWrite Beside asks_for: whether that includes writing.
 	AsksToWrite *bool  `json:"asks_to_write,omitempty"`
 	Connector   string `json:"connector"`
 
 	// Name The service's name for people.
 	Name string `json:"name"`
 
-	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
+	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
 	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
 
 	// OauthApp When offered: whose OAuth app the service's page will name.
 	OauthApp *ManagedConnectorOauthApp `json:"oauth_app,omitempty"`
-	Offered  bool                      `json:"offered"`
+
+	// Offered Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later.
+	Offered *bool `json:"offered,omitempty"`
 }
 
-// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
+// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
 type ManagedConnectorNotOffered string
 
 // ManagedConnectorOauthApp When offered: whose OAuth app the service's page will name.
@@ -12567,6 +12579,12 @@ type ListManagedWorkspacesParams struct {
 	Cursor     *Cursor                `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// ListManagedConnectorsParams defines parameters for ListManagedConnectors.
+type ListManagedConnectorsParams struct {
+	// Workspace One of the app's workspaces.
+	Workspace *string `form:"workspace,omitempty" json:"workspace,omitempty"`
+}
+
 // DeleteManagedWorkspaceParams defines parameters for DeleteManagedWorkspace.
 type DeleteManagedWorkspaceParams struct {
 	// Grace none: no grace period, so nothing can be restored. What follows the grace period begins at once: calls that still run may end, scheduled drafts are deleted at their services, and then the credentials are destroyed, about 8 days later in the worst case; credentials_destroyed_at says when. Refused with ceiling_denied, detail grace, unless the operator allows it for the app. Absent: the grace period.
@@ -12580,6 +12598,15 @@ type DeleteManagedWorkspaceParamsGrace string
 type UpdateManagedWorkspaceJSONBody struct {
 	// Policy The four permissions of a managed workspace (30 Categories), each within the ceiling. A shortcut sets the ones left out, and nothing but these four. They count for every call, an agent's or any other with a derived token included.
 	Policy ManagedPolicy `json:"policy"`
+}
+
+// CompleteConnectSessionJSONBody defines body for CompleteConnectSession for application/json ContentType.
+type CompleteConnectSessionJSONBody struct {
+	// Code The code the browser brought back.
+	Code *string `json:"code,omitempty"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
 }
 
 // ListManagedConnectionsParams defines parameters for ListManagedConnections.
@@ -13078,6 +13105,12 @@ type CreateManagedWorkspaceJSONRequestBody = ManagedWorkspaceCreate
 
 // UpdateManagedWorkspaceJSONRequestBody defines body for UpdateManagedWorkspace for application/json ContentType.
 type UpdateManagedWorkspaceJSONRequestBody UpdateManagedWorkspaceJSONBody
+
+// CreateConnectSessionJSONRequestBody defines body for CreateConnectSession for application/json ContentType.
+type CreateConnectSessionJSONRequestBody = ConnectSessionCreate
+
+// CompleteConnectSessionJSONRequestBody defines body for CompleteConnectSession for application/json ContentType.
+type CompleteConnectSessionJSONRequestBody CompleteConnectSessionJSONBody
 
 // CreateAccessBundleJSONRequestBody defines body for CreateAccessBundle for application/json ContentType.
 type CreateAccessBundleJSONRequestBody = AccessBundleCreate

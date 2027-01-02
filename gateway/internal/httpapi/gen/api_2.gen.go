@@ -313,6 +313,7 @@ func (e LoginReach) Valid() bool {
 
 // Defines values for ManagedConnectorNotOffered.
 const (
+	NeedsOperator  ManagedConnectorNotOffered = "needs_operator"
 	NoOauthApp     ManagedConnectorNotOffered = "no_oauth_app"
 	OutsideCeiling ManagedConnectorNotOffered = "outside_ceiling"
 	TurnedOff      ManagedConnectorNotOffered = "turned_off"
@@ -322,6 +323,8 @@ const (
 // Valid indicates whether the value is a known member of the ManagedConnectorNotOffered enum.
 func (e ManagedConnectorNotOffered) Valid() bool {
 	switch e {
+	case NeedsOperator:
+		return true
 	case NoOauthApp:
 		return true
 	case OutsideCeiling:
@@ -1021,25 +1024,27 @@ type MCPToolList struct {
 
 // ManagedConnector defines model for ManagedConnector.
 type ManagedConnector struct {
-	// AsksFor When offered: what the service will ask the person for, in English words for people.
+	// AsksFor When offered: what the service will ask the person for, in English words for people. Absent where kelso has no words for it.
 	AsksFor *[]string `json:"asks_for,omitempty"`
 
-	// AsksToWrite When offered: whether that includes writing.
+	// AsksToWrite Beside asks_for: whether that includes writing.
 	AsksToWrite *bool  `json:"asks_to_write,omitempty"`
 	Connector   string `json:"connector"`
 
 	// Name The service's name for people.
 	Name string `json:"name"`
 
-	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
+	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
 	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
 
 	// OauthApp When offered: whose OAuth app the service's page will name.
 	OauthApp *ManagedConnectorOauthApp `json:"oauth_app,omitempty"`
-	Offered  bool                      `json:"offered"`
+
+	// Offered Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later.
+	Offered *bool `json:"offered,omitempty"`
 }
 
-// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
+// ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
 type ManagedConnectorNotOffered string
 
 // ManagedPolicyView The permissions as set. The ceiling as it is now still counts at every decision, when it is stricter.
@@ -2354,6 +2359,9 @@ type ServerInterface interface {
 	// CreateManagedWorkspace Create a workspace for one customer of the app.
 	// (POST /v1/managed-workspaces)
 	CreateManagedWorkspace(w http.ResponseWriter, r *http.Request)
+	// ListManagedConnectors The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+	// (GET /v1/managed-workspaces/connectors)
+	ListManagedConnectors(w http.ResponseWriter, r *http.Request, params ListManagedConnectorsParams)
 	// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.
 	// (DELETE /v1/managed-workspaces/{ws})
 	DeleteManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params DeleteManagedWorkspaceParams)
@@ -2363,6 +2371,18 @@ type ServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// CreateConnectSession Start connecting, or reconnecting, one account of a user.
+	// (POST /v1/managed-workspaces/{ws}/connect-sessions)
+	CreateConnectSession(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath)
+	// CancelConnectSession Cancel a connect session.
+	// (DELETE /v1/managed-workspaces/{ws}/connect-sessions/{session})
+	CancelConnectSession(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, session ConnectSessionPath)
+	// GetConnectSession A connect session; it never gives the code.
+	// (GET /v1/managed-workspaces/{ws}/connect-sessions/{session})
+	GetConnectSession(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, session ConnectSessionPath)
+	// CompleteConnectSession Finish a connect session for the user signed in to the product.
+	// (POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete)
+	CompleteConnectSession(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, session ConnectSessionPath)
 	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
 	// (GET /v1/managed-workspaces/{ws}/connections)
 	ListManagedConnections(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, params ListManagedConnectionsParams)
@@ -4768,6 +4788,33 @@ type GetManagedWorkspaceResponseObject interface {
 }
 
 type UpdateManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
+
+func (response CreateConnectSession201JSONResponse) VisitCreateConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelConnectSessionResponseObject interface {
+	VisitCancelConnectSessionResponse(w http.ResponseWriter) error
+}
+
+type GetConnectSessionRequestObject struct {
+	Ws      ManagedWorkspacePath `json:"ws"`
+	Session ConnectSessionPath   `json:"session"`
+}
+
+func (t CompleteConnectSession200JSONResponse) MarshalJSON() ([]byte, error) {
+	return ConnectSessionFinal(t).MarshalJSON()
+}
+
+type CompleteConnectSession202JSONResponse ConnectSessionCompleting
 
 type GetManagedOutcomedefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem

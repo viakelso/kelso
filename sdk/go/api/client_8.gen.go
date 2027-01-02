@@ -3880,6 +3880,24 @@ func (r UpdateManagedWorkspaceResponse) Status() string {
 	return http.StatusText(0)
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetConnectSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CompleteConnectSessionResponse) GetJSON200() *ConnectSessionFinal {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CompleteConnectSessionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListManagedConnectionsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
@@ -4973,6 +4991,22 @@ func (c *ClientWithResponses) InviteRegisterWithResponse(ctx context.Context, bo
 	return ParseInviteRegisterResponse(rsp)
 }
 
+// CancelConnectSessionWithResponse Cancel a connect session.
+//
+// A final state stays as it is. A session that is completing may still end completed: the broker decides which came
+// first, and the answer is 202 until it has.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/managed-workspaces/{ws}/connect-sessions/{session} (the `CancelConnectSession` operationId).
+func (c *ClientWithResponses) CancelConnectSessionWithResponse(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, reqEditors ...RequestEditorFn) (*CancelConnectSessionResponse, error) {
+	rsp, err := c.CancelConnectSession(ctx, ws, session, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCancelConnectSessionResponse(rsp)
+}
+
 // RestoreManagedWorkspaceWithResponse Take back the app's own deletion within its grace period.
 //
 // The workspace returns to the state it had before, with its connections and scheduled drafts as they were; only what was
@@ -5752,6 +5786,46 @@ func ParseInviteRegisterResponse(rsp *http.Response) (*InviteRegisterResponse, e
 			headers.SetCookie = &value
 		}
 		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseCancelConnectSessionResponse parses an HTTP response from a CancelConnectSessionWithResponse call
+func ParseCancelConnectSessionResponse(rsp *http.Response) (*CancelConnectSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CancelConnectSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ConnectSessionFinal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ConnectSessionCompleting
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
 	}
 
 	return response, nil

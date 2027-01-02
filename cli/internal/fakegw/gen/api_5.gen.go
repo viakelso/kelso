@@ -4612,6 +4612,22 @@ func (response ListManagedWorkspacesdefaultApplicationProblemPlusJSONResponse) V
 	return err
 }
 
+type ListManagedConnectorsRequestObject struct {
+	Params ListManagedConnectorsParams
+}
+
+func (response ListManagedConnectorsdefaultApplicationProblemPlusJSONResponse) VisitListManagedConnectorsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 func (response DeleteManagedWorkspace200JSONResponse) VisitDeleteManagedWorkspaceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -4627,6 +4643,49 @@ func (response DeleteManagedWorkspace200JSONResponse) VisitDeleteManagedWorkspac
 type GetManagedWorkspace200JSONResponse ManagedWorkspaceAnswer
 
 func (response UpdateManagedWorkspace200JSONResponse) VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateConnectSessiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+type CancelConnectSession200JSONResponse ConnectSessionFinal
+
+func (response CancelConnectSession202JSONResponse) VisitCancelConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response CancelConnectSessiondefaultApplicationProblemPlusJSONResponse) VisitCancelConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (response CompleteConnectSession200JSONResponse) VisitCompleteConnectSessionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {

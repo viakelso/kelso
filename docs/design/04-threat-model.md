@@ -333,7 +333,7 @@ stream buffers and refused deliveries create neither mark.
 
 Partly built ([37](37-managed-workspaces.md), [ADR-0061](../adr/0061-managed-workspaces.md)). An outside product runs
 workspaces for customers who have no kelso account. Management, the user assertion grant and client-signed approvals
-work; connecting accounts is not served yet. Assertions use only registered act keys, the exact issuer, strict profile claims,
+work, and people connect accounts on the gateway's [own page](37-managed-workspaces.md#the-page-and-its-routes). Assertions use only registered act keys, the exact issuer, strict profile claims,
 app-wide durable replay records and DPoP. Ownership precedes state, user and ceiling checks; an hourly user place is taken
 before issuing a token. New assertions keep separate reader and agent work and never clear accumulated taint or marks.
 A copied database backup still forgets later replay records and state. Before serving outside products again, the
@@ -368,10 +368,9 @@ The pool store separates staged ciphertext from live credentials. Calls, checks,
 the live bucket. Stage and activation check ownership and account limits in their committing transactions; cancellation,
 expiry and numbered destruction retire an attempt, and key cleanup covers staged ciphertext too. Durable retry outcomes
 hold no account metadata. A committed activation remains the decision after replacement or destruction, with current
-access reported separately. The staged OAuth/tunnel handler is built for managed pool stores; the public Connect
-routes remain closed.
+access reported separately. The staged OAuth/tunnel handler is built for managed pool stores.
 
-The gateway's durable session engine is built behind the closed Connect routes. It binds a one-use link to one
+The gateway's durable session engine binds a one-use link to one
 browser cookie, checks the broker's exact OAuth state, and accepts a completion code only with the named person.
 Links, cookies and completion codes are stored as hashes; private callback inputs and account metadata are encrypted
 under workspace data keys. Disposable callback and unaccepted account data have a separate envelope, erased at every
@@ -393,7 +392,18 @@ only for the stored user and manager, keeps proposed accounts private until acce
 retirement for a late activation. Policy initialization checks the locked connection row in its own transaction;
 ended rows add no entry. Keeper reconciliation removes an abandoned unpublished proposal's entry and default locks
 from the latest locked policy, independently of session retention, without changing published accounts or owners'
-separate permission entries. Browser HTTP protections must be in place before the Connect routes open.
+separate permission entries.
+
+The page is reached by people who were sent a link, so it trusts nothing but its own form and cookie. Opening a link
+changes nothing, which makes previews and scanners harmless. Only a form from the page's own origin starts a session, and
+it ties the session to this browser: a passed-on link that was used shows a stranger nothing of the session, and a
+callback without the cookie changes nothing, whatever `state` it brings. The return goes only to the registered address
+kept with the session, never to one from the request. It brings no reason and no account data, and the code is made once by
+the callback's own navigation. What the service or the product chose as text is escaped; the page has no script, loads
+nothing from elsewhere and can't be framed. Two limits remain. The content policy lets forms lead to any https address,
+because browsers apply it to redirects too; the page's forms have fixed targets. And a victim who presses "Start" on an
+attacker's unused link and signs in has done so in their own browser: only the product's check of who returns stops
+that, as the table says.
 
 The operator limits all of this with the app's ceiling, its cap on the pool host, and `admin managing-apps stop`. With
 `admin managed-workspaces` they suspend or delete a single workspace, and the app can't take that back. Both need the
@@ -847,7 +857,7 @@ cannot consume a staged authorization. An exchange-start marker is committed bef
 broker: losing its in-memory state requires a new attempt, never an uncertain second exchange. Private identity
 metadata is sealed with its credential, not retained in retry outcomes, and responses are checked against the values
 the exchange injected. Read-only retries after record removal cannot activate access; a drop still retires its bound
-generation. Neither handler opens public Connect routes or accepts a product/app/account selector from a request.
+generation. Neither handler accepts a product/app/account selector from a request.
 
 Sealed staged inputs use a separate advertised capability and entry-number namespace; ordinary put/rotate remains
 closed on a managed pool store. The signed digest binds the try, configuration, number and ciphertext. Before an
@@ -857,7 +867,8 @@ the same durable session prepare another. TLS/transport/refusal codes contain no
 remains with the encrypted credential. Staged product consent without an OAuth app is restricted to that generation
 and identity. Telegram's probe proves a bot identity, not human ownership, and sends no message or webhook. Browser
 sealing excludes plaintext from the normal gateway handler, not malicious gateway-served JavaScript; a stronger
-guarantee requires a separately trusted client/origin and broker identity. Public Connect routes remain closed.
+guarantee requires a separately trusted client/origin and broker identity. The Connect page offers no
+sealed inputs yet, only sign-ins at the service.
 
 Mail's staged form is bound per try, including its resolved destination, and its private candidate cannot change a
 live connection before activation. A reconnect keeps the canonical server/login/TLS pin and other local settings.

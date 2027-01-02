@@ -1,0 +1,98 @@
+package admin_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"viakelso.com/kelso/conformance/testkit/canary"
+	"viakelso.com/kelso/gateway/internal/admin"
+	"viakelso.com/kelso/gateway/internal/core"
+	"viakelso.com/kelso/gateway/internal/core/ids"
+	"viakelso.com/kelso/gateway/internal/managed"
+	"viakelso.com/kelso/gateway/internal/store"
+	"viakelso.com/kelso/gateway/internal/store/storetest"
+	"viakelso.com/kelso/pkg/brokerlocal"
+	"viakelso.com/kelso/pkg/grant"
+
+	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+)
+
+// Slack adds what a person granted the app before to every new token, so a choice to read only is kept by the ceiling.
+func TestConnectPortKeepsAReadOnlyChoice(t *testing.T) {
+	for _, c := range []struct {
+		authorization, access string
+		granted               []string
+		wider                 bool
+	}{
+		{"oauth_user_read", brokerlocal.AccessRead, []string{"im:read"}, false},
+		{"oauth_user_read", brokerlocal.AccessRead, []string{"im:read", "chat:write"}, true},
+		{"oauth_user", brokerlocal.AccessReadWrite, []string{"im:read", "chat:write"}, false},
+	} {
+		w := newPortWorldFor(t, "slack", c.authorization)
+		var ceiling struct{ Access string }
+		w.q(func(q *store.Queries) error {
+			rows, err := q.ConnectionGet(w.ctx, string(w.wsp), string(w.binding.Connection))
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("%d connections: %v", len(rows), err)
+			}
+			return json.Unmarshal(rows[0].RequestedCeiling, &ceiling)
+		})
+		if ceiling.Access != c.access {
+			t.Errorf("%s: the session is created with %q access, want %q", c.authorization, ceiling.Access, c.access)
+		}
+		if err := storetest.Exec(t, w.db, `UPDATE connect_sessions SET state = 'started', action = 'stage', generation = '1' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), w.binding.Session); err != nil {
+			t.Fatal(err)
+		}
+		w.broker.result = &brokerv1.StagingResult{Session: w.binding.Session, Generation: 1, Status: "staged", Connection: string(w.binding.Connection),
+			Account: &brokerv1.StagingAccount{Id: "U1", Label: "Ann\u202e", Scopes: c.granted}}
+		got, err := w.port.Action(w.ctx, w.wsp, managed.StagingAction{Op: grant.OpStagingStage, Binding: w.binding, Generation: 1, State: "s", Code: "c"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Wider != c.wider {
+			t.Errorf("%s with %v: wider rights reported: %v", c.authorization, c.granted, got.Wider)
+		}
+		if got.Account.Label != "Ann" {
+			t.Errorf("the account's name keeps characters that change how the page reads: %q", got.Account.Label)
+		}
+	}
+}
+
+func TestConnectPortNamesTheService(t *testing.T) {
+	w := newPortWorld(t)
+	for connector, want := range map[string]string{"github": "GitHub", "slack": "Slack", "google": "Google", "another": "another"} {
+		if got := w.port.Service(connector); got != want {
+			t.Errorf("%s is called %q, want %q", connector, got, want)
+		}
+	}
+}
+
+// A callback arrives on the gateway's one public address: the state alone leads to the workspace and its session.
+func TestConnectSessionOfAState(t *testing.T) {
+	w := newPortWorld(t)
+	secret := canary.New("connect-session-state")
+	state := func(connection core.ConnectionID) string {
+		return string(w.binding.Broker) + "." + string(connection) + "." + secret
+	}
+	cfg := w.cfg
+	cfg.Workspace = core.WorkspaceID(ids.New(ids.PrefixWorkspace))
+	cfg.OAuthWorkspace = func(context.Context, core.BrokerID) (core.WorkspaceID, error) { return w.wsp, nil }
+	home, err := admin.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, a := range map[string]*admin.Admin{"its own workspace": w.admin, "the home workspace": home} {
+		wsp, id, err := a.ConnectSessionOf(w.ctx, state(w.binding.Connection))
+		if err != nil || wsp != w.wsp || id != w.binding.Session {
+			t.Errorf("from %s: %s %s %v", what, wsp, id, err)
+		}
+	}
+	ordinary := w.create("work", "read-only", nil)
+	for what, st := range map[string]string{"no state": "", "not one of kelso's": "abc", "an unknown connection": state(core.ConnectionID(ids.New(ids.PrefixConnection))),
+		"an ordinary connection": state(core.ConnectionID(ordinary.Id))} {
+		if _, id, err := w.admin.ConnectSessionOf(w.ctx, st); err != nil || id != "" {
+			t.Errorf("%s: session %q, %v", what, id, err)
+		}
+	}
+}

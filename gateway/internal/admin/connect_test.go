@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 	"viakelso.com/kelso/conformance/testkit/canary"
@@ -85,7 +86,7 @@ type portWorld struct {
 
 func newPortWorld(t *testing.T) *portWorld { return newPortWorldFor(t, "github") }
 
-func newPortWorldFor(t *testing.T, connector string) *portWorld {
+func newPortWorldFor(t *testing.T, connector string, authorization ...string) *portWorld {
 	t.Helper()
 	w := newWorld(t)
 	storetest.ManagingApp(t, w.db, "app_product")
@@ -99,7 +100,7 @@ func newPortWorldFor(t *testing.T, connector string) *portWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := managed.StagingBinding{Session: ids.New(ids.PrefixConnectSession), Connection: core.ConnectionID(ids.New(ids.PrefixConnection)), Slot: "default", Owner: core.UserID(w.owner), Connector: connector, Major: 1, Scopes: []string{}}
+	b := managed.StagingBinding{Session: ids.New(ids.PrefixConnectSession), Connection: core.ConnectionID(ids.New(ids.PrefixConnection)), Slot: "default", Owner: core.UserID(w.owner), Authorization: strings.Join(authorization, ""), Connector: connector, Major: 1, Scopes: []string{}}
 	p := a.ConnectPort()
 	w.q(func(q *store.Queries) error {
 		if err := q.StoreStandingAdd(w.ctx, string(w.wsp), string(w.broker.brk), false); err != nil {

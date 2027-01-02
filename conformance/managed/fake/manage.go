@@ -496,11 +496,19 @@ func (g *Gateway) notOffered(a *app, id string) string {
 }
 
 func (g *Gateway) connectors(c *call) (int, any, *refusal) {
+	id := c.r.URL.Query().Get("workspace")
+	if id != "" {
+		if _, bad := g.owned(c.a, id); bad != nil {
+			return 0, nil, bad
+		}
+	}
 	items := []any{}
 	for _, k := range catalog {
 		m := map[string]any{"connector": k.id, "name": k.name, "offered": true}
 		if not := g.notOffered(c.a, k.id); not != "" {
 			m["offered"], m["not_offered"] = false, not
+		} else if id == "" {
+			delete(m, "offered") // which OAuth apps there are is known in a workspace only
 		} else {
 			m["oauth_app"], m["asks_to_write"] = "own", true
 			m["asks_for"] = []string{"Read and write all your repositories, private ones included"}

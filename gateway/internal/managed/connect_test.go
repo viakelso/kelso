@@ -2,6 +2,8 @@ package managed_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -36,6 +38,7 @@ type stagedConnect struct {
 // connectPool is a durable-outcome stand-in: an answer may be lost after the effect, while a repeat reads that effect.
 // Prepare and Activated use the workspace transaction; Action runs with no transaction open.
 type connectPool struct {
+	unreported         int // activations answered before the record's report
 	group              string
 	mu                 sync.Mutex
 	clock              *fakes.Clock
@@ -57,6 +60,7 @@ func (p *connectPool) Offers(context.Context, core.WorkspaceID) ([]managed.SignI
 	defer p.mu.Unlock()
 	return slices.Clone(p.offers), p.known, nil
 }
+func (p *connectPool) Service(connector string) string { return strings.ToUpper(connector) }
 func (p *connectPool) Prepare(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b *managed.StagingBinding) error {
 	b.Broker = core.BrokerID(ids.New(ids.PrefixBroker))
 	owner := string(b.Owner)
@@ -67,7 +71,12 @@ func (p *connectPool) Prepare(ctx context.Context, q *store.Queries, wsp core.Wo
 func (p *connectPool) Activated(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b managed.StagingBinding, v managed.StagingResult) error {
 	p.mu.Lock()
 	p.published++
+	unreported := p.unreported > 0
+	p.unreported--
 	p.mu.Unlock()
+	if unreported {
+		return managed.ErrUnreported
+	}
 	return q.ConnectionSetStatus(ctx, "active", p.clock.Now(), string(wsp), string(v.Connection))
 }
 func (p *connectPool) RetireActivated(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, _ managed.StagingBinding, v managed.StagingResult) error {
@@ -103,7 +112,7 @@ func (p *connectPool) Action(ctx context.Context, _ core.WorkspaceID, a managed.
 			return managed.StagingResult{}, errors.New("no reservation")
 		}
 		p.next++
-		f = &stagedConnect{binding: a.Binding, generation: p.next, phase: "begun", state: canary.New("oauth_state"), deadline: p.clock.Now().Add(10 * time.Minute)}
+		f = &stagedConnect{binding: a.Binding, generation: p.next, phase: "begun", state: canary.New("oauth_state") + "-" + a.Binding.Session, deadline: p.clock.Now().Add(10 * time.Minute)}
 		p.sessions[a.Binding.Session] = f
 	}
 	one, _ := json.Marshal(f.binding)
@@ -218,15 +227,22 @@ func (w *connectWorld) get(id string) managed.ConnectSession {
 func (w *connectWorld) start(s managed.ConnectSession) (cookie, state string) {
 	w.Helper()
 	link := s.URL[strings.LastIndex(s.URL, "/")+1:]
-	page, err := w.engine.Start(w.Context(), w.workspace.ID, s.ID, link)
-	if err != nil {
+	cookie = browserCookie()
+	if err := w.engine.Start(w.Context(), w.workspace.ID, s.ID, link, cookie); err != nil {
 		w.Fatal(err)
 	}
 	w.run(s.ID)
 	w.pool.mu.Lock()
 	state = w.pool.sessions[s.ID].state
 	w.pool.mu.Unlock()
-	return page.Cookie, state
+	return cookie, state
+}
+
+// browserCookie is a browser's own secret, as the page's adapter makes it.
+func browserCookie() string {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 func (w *connectWorld) stage(s managed.ConnectSession, cookie, state string) string {
 	w.Helper()
@@ -268,8 +284,11 @@ func TestConnectBrowserSecretsAndCompletion(t *testing.T) {
 		t.Fatal("preview consumed the link or a read returned it")
 	}
 	cookie, state := w.start(s)
-	if _, err := w.engine.Start(ctx, w.workspace.ID, s.ID, link); err == nil {
-		t.Fatal("link consumed twice")
+	if err := w.engine.Start(ctx, w.workspace.ID, s.ID, link, browserCookie()); err == nil {
+		t.Fatal("another browser took the session over with the used link")
+	}
+	if err := w.engine.Start(ctx, w.workspace.ID, s.ID, link, cookie); err != nil {
+		t.Fatal("the same browser couldn't repeat Start")
 	}
 	if err := w.engine.Callback(ctx, w.workspace.ID, s.ID, "wrong", state, "code", "", ""); err == nil {
 		t.Fatal("callback without cookie")
@@ -603,16 +622,16 @@ func TestConnectWaitsForCreatingWorkspace(t *testing.T) {
 	if err != nil || !page.Waiting {
 		t.Fatal("creating page didn't wait")
 	}
-	_, err = w.engine.Start(t.Context(), w.workspace.ID, s.ID, link)
+	err = w.engine.Start(t.Context(), w.workspace.ID, s.ID, link, browserCookie())
 	want(t, err, problem.WorkspaceCreating)
 	w.fix.Exec(`UPDATE `+w.fix.Ident("managed_workspaces")+` SET state = 'active' WHERE workspace_id = $1`, string(w.workspace.ID))
-	_, err = w.engine.Start(t.Context(), w.workspace.ID, s.ID, link)
+	err = w.engine.Start(t.Context(), w.workspace.ID, s.ID, link, browserCookie())
 	want(t, err, problem.CheckUnavailable)
 	if w.get(s.ID).State != "created" {
 		t.Fatal("unknown offering consumed the link")
 	}
 	w.pool.known = true
-	if _, err = w.engine.Start(t.Context(), w.workspace.ID, s.ID, link); err != nil {
+	if err = w.engine.Start(t.Context(), w.workspace.ID, s.ID, link, browserCookie()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -622,7 +641,7 @@ func TestConnectLostBeginIsDroppedAfterCancellation(t *testing.T) {
 	w := newConnectWorld(t)
 	s := w.create()
 	link := s.URL[strings.LastIndex(s.URL, "/")+1:]
-	if _, err := w.engine.Start(t.Context(), w.workspace.ID, s.ID, link); err != nil {
+	if err := w.engine.Start(t.Context(), w.workspace.ID, s.ID, link, browserCookie()); err != nil {
 		t.Fatal(err)
 	}
 	w.pool.lose = "staging.begin"

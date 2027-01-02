@@ -58,13 +58,7 @@ info:
     tunnel (api/proto). Design routes written `/{id}:verb` are `/{id}/verb` here, because Go's ServeMux matches
     whole path segments.
 
-    Not built yet: an operation with `x-kelso-not-built: true` is contract only. This gateway answers it with 501
-    `not_implemented` without signing anybody in, looking anything up or interpreting the body, and leaves its part out of
-    `features` in `/.well-known/kelso`. What it checks on every request comes first: a malformed `Kelso-View` header or a
-    body that is too large, for example, gets 400. The form of such an operation may still change.
-
-    Managed workspaces (37, ADR-0061; built so far: the token for the management routes and those for the app's own keys): a
-    product that the operator made a managing app runs a workspace for
+    Managed workspaces (37, ADR-0061): a product that the operator made a managing app runs a workspace for
     each of its customers. Its management routes (tag `managed`) take a DPoP-bound client_credentials token with the scope
     `workspaces:manage`, authenticated with a key of the app's manage set. Everything else, such as calls, watches, events
     and approvals, is the existing API with a user's token, which the app gets for a signed assertion (grant
@@ -110,9 +104,7 @@ tags:
   - name: team
     description: Users, invites, roles, connection members and personal connections.
   - name: managed
-    description: Workspaces a managing app runs for its customers (docs/design/37-managed-workspaces.md). Not all built yet.
-  - name: not-built
-    description: Contract only (x-kelso-not-built). No server or client code is generated for these operations.
+    description: Workspaces a managing app runs for its customers (docs/design/37-managed-workspaces.md).
 security:
   - dpop: []
   - bearer: []
@@ -6903,8 +6895,7 @@ paths:
               schema: { $ref: "#/components/schemas/PersonalPolicy" }
         default: { $ref: "#/components/responses/Problem" }
   # -------------------------------------------------------------------------------------------------------------
-  # Managed workspaces (37, ADR-0061). Not built yet: every operation with x-kelso-not-built answers 501
-  # not_implemented without signing anybody in, looking anything up or interpreting the body.
+  # Managed workspaces (37, ADR-0061).
   # -------------------------------------------------------------------------------------------------------------
   /v1/managed-workspaces:
     post:
@@ -6967,14 +6958,19 @@ paths:
         default: { $ref: "#/components/responses/Problem" }
   /v1/managed-workspaces/connectors:
     get:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: listManagedConnectors
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
       security: [{ dpop: [] }]
       summary: The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+      description: |
+        Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
+        the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
+        unless the ceiling or the operator's settings already leave the connector out.
+      parameters:
+        - { name: workspace, in: query, required: false, description: "One of the app's workspaces.", schema: { type: string, maxLength: 64 } }
       responses:
         "200":
           description: Connectors.
@@ -7242,9 +7238,8 @@ paths:
     parameters:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: createConnectSession
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -7281,9 +7276,8 @@ paths:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
       - $ref: "#/components/parameters/ConnectSessionPath"
     get:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: getConnectSession
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -7298,9 +7292,8 @@ paths:
               schema: { $ref: "#/components/schemas/ConnectSession" }
         default: { $ref: "#/components/responses/Problem" }
     delete:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: cancelConnectSession
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -7326,9 +7319,8 @@ paths:
       - $ref: "#/components/parameters/ManagedWorkspacePath"
       - $ref: "#/components/parameters/ConnectSessionPath"
     post:
-      tags: [managed, not-built]
+      tags: [managed]
       operationId: completeConnectSession
-      x-kelso-not-built: true
       x-kelso-stability: alpha
       x-kelso-workspace: home
       x-kelso-scopes: [workspaces:manage]
@@ -13302,7 +13294,7 @@ components:
           items: { type: string }
           description: What else loosened, for this connection as for every other; the owner may set rules of their own.
 
-    # Managed workspaces (37). Not built yet.
+    # Managed workspaces (37).
     ManagedExternalId:
       type: string
       description: >-
@@ -13447,20 +13439,21 @@ components:
             history: { $ref: "#/components/schemas/HistoryId" }
     ManagedConnector:
       type: object
-      required: [connector, name, offered]
+      required: [connector, name]
       properties:
         connector: { type: string }
         name: { type: string, description: The service's name for people. }
-        offered: { type: boolean }
+        offered: { type: boolean, description: "Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later." }
         not_offered:
           type: string
-          enum: [outside_ceiling, turned_off, no_oauth_app, unsupported]
+          enum: [outside_ceiling, turned_off, no_oauth_app, needs_operator, unsupported]
           description: >-
             Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on.
-            no_oauth_app, neither the app nor the host has one. unsupported, kelso can't serve it from a pool yet.
+            no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its
+            secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
         oauth_app: { type: string, enum: [own, host], description: "When offered: whose OAuth app the service's page will name." }
-        asks_for: { type: array, items: { type: string }, description: "When offered: what the service will ask the person for, in English words for people." }
-        asks_to_write: { type: boolean, description: "When offered: whether that includes writing." }
+        asks_for: { type: array, items: { type: string }, description: "When offered: what the service will ask the person for, in English words for people. Absent where kelso has no words for it." }
+        asks_to_write: { type: boolean, description: "Beside asks_for: whether that includes writing." }
     ConnectSessionCreate:
       type: object
       required: [user, connector, return_url, state]
@@ -13617,7 +13610,7 @@ components:
         connector: { type: string }
         reason:
           type: string
-          enum: [declined, other_account, already_connected, account_busy, account_limited, other_person, service_refused, service_unavailable, setup_error, kelso_error]
+          enum: [declined, other_account, already_connected, account_busy, account_limited, other_person, service_refused, service_unavailable, refresh_required, setup_error, kelso_error]
           description: |
             declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
             already_connected, the account belongs to another user's connection in this workspace; neither is named.
@@ -13626,6 +13619,8 @@ components:
             person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
             the session for another user than the one it was made for. service_refused, an administrator must approve
             first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+            refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
+            person has to connect again and agree to lasting access.
             setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
             kelso.
     ConnectSessionExpired:

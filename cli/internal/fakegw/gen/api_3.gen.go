@@ -300,6 +300,7 @@ const (
 	KelsoError         ConnectSessionFailedReason = "kelso_error"
 	OtherAccount       ConnectSessionFailedReason = "other_account"
 	OtherPerson        ConnectSessionFailedReason = "other_person"
+	RefreshRequired    ConnectSessionFailedReason = "refresh_required"
 	ServiceRefused     ConnectSessionFailedReason = "service_refused"
 	ServiceUnavailable ConnectSessionFailedReason = "service_unavailable"
 	SetupError         ConnectSessionFailedReason = "setup_error"
@@ -867,6 +868,8 @@ type ConnectSessionCancelled struct {
 // person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
 // the session for another user than the one it was made for. service_refused, an administrator must approve
 // first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+// refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
+// person has to connect again and agree to lasting access.
 // setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 // kelso.
 type ConnectSessionFailedReason string
@@ -1649,6 +1652,15 @@ type DeleteManagedWorkspaceParams struct {
 // DeleteManagedWorkspaceParamsGrace defines parameters for DeleteManagedWorkspace.
 type DeleteManagedWorkspaceParamsGrace string
 
+// CompleteConnectSessionJSONBody defines body for CompleteConnectSession for application/json ContentType.
+type CompleteConnectSessionJSONBody struct {
+	// Code The code the browser brought back.
+	Code *string `json:"code,omitempty"`
+
+	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
+	User ManagedExternalId `json:"user"`
+}
+
 // DeleteAccessBundleParams defines parameters for DeleteAccessBundle.
 type DeleteAccessBundleParams struct {
 	// Followers The ids in `followers` of the bundle as the person was shown it. Without it, nobody.
@@ -1715,6 +1727,9 @@ type SignInJSONRequestBody = WebAuthnAssertion
 
 // BeginUpstreamJSONRequestBody defines body for BeginUpstream for application/json ContentType.
 type BeginUpstreamJSONRequestBody = UpstreamBeginRequest
+
+// CreateConnectSessionJSONRequestBody defines body for CreateConnectSession for application/json ContentType.
+type CreateConnectSessionJSONRequestBody = ConnectSessionCreate
 
 // CreateAccessBundleJSONRequestBody defines body for CreateAccessBundle for application/json ContentType.
 type CreateAccessBundleJSONRequestBody = AccessBundleCreate
@@ -2896,6 +2911,41 @@ func (siw *ServerInterfaceWrapper) GetConnection(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetConnection(w, r, connection)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelConnectSession operation middleware
+func (siw *ServerInterfaceWrapper) CancelConnectSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ws" -------------
+	var ws ManagedWorkspacePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ws", r.PathValue("ws"), &ws, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ws", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "session" -------------
+	var session ConnectSessionPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session", r.PathValue("session"), &session, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelConnectSession(w, r, ws, session)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5073,6 +5123,10 @@ type InviteRegisterOptionsdefaultApplicationProblemPlusJSONResponse struct {
 	StatusCode int
 }
 
+type ListManagedConnectorsResponseObject interface {
+	VisitListManagedConnectorsResponse(w http.ResponseWriter) error
+}
+
 type DeleteManagedWorkspaceRequestObject struct {
 	Ws     ManagedWorkspacePath `json:"ws"`
 	Params DeleteManagedWorkspaceParams
@@ -5115,6 +5169,59 @@ func (response UpdateManagedWorkspacedefaultApplicationProblemPlusJSONResponse) 
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+func (t CancelConnectSession200JSONResponse) MarshalJSON() ([]byte, error) {
+	return ConnectSessionFinal(t).MarshalJSON()
+}
+
+func (response CancelConnectSession200JSONResponse) VisitCancelConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelConnectSession202JSONResponse ConnectSessionCompleting
+
+type CancelConnectSessiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetConnectSession200JSONResponse) VisitGetConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteConnectSessionRequestObject struct {
+	Ws      ManagedWorkspacePath `json:"ws"`
+	Session ConnectSessionPath   `json:"session"`
+	Body    *CompleteConnectSessionJSONRequestBody
+}
+
+func (response CompleteConnectSession202JSONResponse) VisitCompleteConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -6485,6 +6592,33 @@ func (sh *strictHandler) GetConnection(w http.ResponseWriter, r *http.Request, c
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetConnectionResponseObject); ok {
 		if err := validResponse.VisitGetConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelConnectSession operation middleware
+func (sh *strictHandler) CancelConnectSession(w http.ResponseWriter, r *http.Request, ws ManagedWorkspacePath, session ConnectSessionPath) {
+	var request CancelConnectSessionRequestObject
+
+	request.Ws = ws
+	request.Session = session
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CancelConnectSession(ctx, request.(CancelConnectSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelConnectSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelConnectSessionResponseObject); ok {
+		if err := validResponse.VisitCancelConnectSessionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

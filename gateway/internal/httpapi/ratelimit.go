@@ -32,6 +32,13 @@ var DefaultCallbackLimit = RateLimit{Burst: 10, Every: 6 * time.Second}
 // budget: whoever floods the callback can't keep the people who come back from a provider out.
 var DefaultCallbackGlobalLimit = RateLimit{Burst: 60, Every: time.Second}
 
+// DefaultConnectMissLimit bounds, per client address, the requests to the connect page that find no session: each costs
+// database transactions, and anybody can send them. Only such requests use it up, so an office or a mobile network full of
+// people with valid links never does. Its strangers and its old links can, and then everybody at that address waits. That
+// is why it is far above what people with old links need, while two misses a second are nothing to the database. Links
+// are 256 random bits, so no limit has to keep anybody from guessing one.
+var DefaultConnectMissLimit = RateLimit{Burst: 120, Every: 500 * time.Millisecond}
+
 // maxKeys bounds the limiter's memory; when full, the oldest buckets are dropped.
 const maxKeys = 10000
 
@@ -67,12 +74,55 @@ func (l *limiter) allow(addr netip.Addr, now time.Time) (bool, time.Duration) {
 	return l.buckets.allow(core.AddrGroup(addr), now)
 }
 
+// left is allow without taking a token; spend takes it, once the request turned out to be one that counts.
+func (l *limiter) left(addr netip.Addr, now time.Time) (bool, time.Duration) {
+	return l.buckets.left(core.AddrGroup(addr), now)
+}
+
+func (l *limiter) spend(addr netip.Addr, now time.Time) { l.buckets.spend(core.AddrGroup(addr), now) }
+
 // allow takes a token for k; it reports false and how long to wait when there is none.
 func (l *buckets[K]) allow(k K, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b, ok := l.keys[k]
-	if !ok {
+	b := l.bucket(k, now)
+	ok, wait := l.has(b)
+	if ok {
+		b.tokens--
+	}
+	return ok, wait
+}
+
+// left reports whether k has a token, and how long to wait when it has none. It keeps nothing for a key it doesn't know.
+func (l *buckets[K]) left(k K, now time.Time) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.keys[k] == nil {
+		return true, 0
+	}
+	return l.has(l.bucket(k, now))
+}
+
+// spend takes a token of k even when none is left: requests sent all at once pass left together, and pay for it with a
+// longer wait, of at most one more Burst.
+func (l *buckets[K]) spend(k K, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.bucket(k, now)
+	b.tokens = max(b.tokens-1, -float64(l.l.Burst))
+}
+
+func (l *buckets[K]) has(b *bucket) (bool, time.Duration) {
+	if b.tokens < 1 {
+		return false, time.Duration((1 - b.tokens) * float64(l.l.Every))
+	}
+	return true, 0
+}
+
+// bucket is k's bucket as of now, a full one for a new key.
+func (l *buckets[K]) bucket(k K, now time.Time) *bucket {
+	b := l.keys[k]
+	if b == nil {
 		if len(l.keys) >= maxKeys {
 			l.evict(now)
 		}
@@ -83,11 +133,7 @@ func (l *buckets[K]) allow(k K, now time.Time) (bool, time.Duration) {
 		b.tokens = min(float64(l.l.Burst), b.tokens+float64(el)/float64(l.l.Every))
 		b.at = now
 	}
-	if b.tokens < 1 {
-		return false, time.Duration((1 - b.tokens) * float64(l.l.Every))
-	}
-	b.tokens--
-	return true, 0
+	return b
 }
 
 // evict drops full buckets (they are as good as new) and, if still full, half of the rest.

@@ -25,9 +25,8 @@ type Op struct {
 	spec *openapi3.Operation
 }
 
-// NeedsCaller reports whether the operation needs an authenticated caller. One that isn't built looks at nobody: it
-// answers not_implemented to all alike, and counts here from the day it loses its mark.
-func (o Op) NeedsCaller() bool { return o.HasScopes && !o.NotBuilt }
+// NeedsCaller reports whether the operation needs an authenticated caller.
+func (o Op) NeedsCaller() bool { return o.HasScopes }
 
 // Operations returns every operation of the document.
 func Operations(t testing.TB) []Op {
