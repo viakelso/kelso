@@ -26,6 +26,7 @@ type ProfileView struct {
 	Owner               *string     `json:"owner,omitempty"`
 	Worker              string      `json:"worker"`
 	WorkerName          string      `json:"worker_name"`
+	WorkerStatus        string      `json:"worker_status,omitempty"`
 	Operator            *string     `json:"operator,omitempty"`
 	Status              string      `json:"status"`
 	Hosts               []string    `json:"hosts"`
@@ -162,7 +163,7 @@ func (s *Service) GetProfile(ctx context.Context, by core.Principal, ref string)
 				return err
 			}
 			if len(hosts) == 1 {
-				out.WorkerName = hosts[0].Name
+				out.WorkerName, out.WorkerStatus = hosts[0].Name, hosts[0].Status
 				operator := hosts[0].OwnerUserID
 				if operator == nil {
 					operator = hosts[0].ApprovedBy

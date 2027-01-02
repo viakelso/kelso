@@ -54,7 +54,7 @@ export function BrowserProfiles({ website = false }: { website?: boolean }) {
       <ul className="flex flex-col gap-3">
         {profiles.data?.items.map((v) => (
           <li key={v.id}>
-            <Link to={p`/browser-profiles/${v.id}` + (website ? "?website=1" : "")}>{v.label}</Link> · {profileState(v.status, knownWorkers.find((w) => w.id === v.worker)?.status)}
+            <Link to={p`/browser-profiles/${v.id}` + (website ? "?website=1" : "")}>{v.label}</Link> · {profileState(v)}
             {v.deletion_requested_at && !v.deleted_at ? " · data deletion unconfirmed" : ""}
           </li>
         ))}
@@ -255,7 +255,8 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   return (
     <>
       <ErrorAlert error={action.error ?? remove.error ?? release.error} />
-      <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v.status)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
+      <p>{v.scope === "personal" ? v.owner === me?.principal ? "Yours." : "A personal profile." : "Shared with your workspace."} {profileState(v)}. {v.worker ? `Runs on ${v.worker_name || v.worker}.` : "Stored with its provider."}</p>
+      {v.status === "active" && v.worker_status === "paused" ? <p>Nobody can open it or sign in until the worker is resumed on <Link to="/browser-profiles" className="underline underline-offset-2">Browser profiles</Link>. Its saved sign-ins stay.</p> : null}
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
       {v.can_manage && v.status === "active" && v.worker ? <SignInProfile v={v} /> : null}
       {v.status !== "removed" ? <Command label="Open a browser for a Playwright MCP client:" command={`kelso browser open ${v.label} --purpose browse -- npx @playwright/mcp`} /> : null}
@@ -316,9 +317,11 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   );
 }
 
-/** profileState is what a person can do with a profile; worker is the state of the machine it is on, where they may see that. */
-function profileState(status: string, worker?: string) {
+/** profileState is what a person can do with a profile, which also depends on the worker it is on. */
+function profileState({ status, worker_status: worker }: Profile) {
   if (status === "active" && worker === "paused") return "Its worker is paused";
+  if (status === "active" && worker === "pending") return "Its worker waits for enrolment";
+  if (status === "active" && worker && worker !== "active") return "Its worker was withdrawn";
   if (status === "active") return "Ready to use";
   if (status === "disabled") return "Paused";
   if (status === "removed") return "Removed";
@@ -332,6 +335,7 @@ function SignInProfile({ v }: { v: Profile }) {
   const [clean, setClean] = useState(true);
   const [minutes, setMinutes] = useState("15");
   const state = session.data;
+  const waits = v.worker_status && v.worker_status !== "active" ? `${profileState(v)}.` : "";
   const running = Boolean(state?.session && state.state !== "ended" && state.state !== "ending");
   usePoll(() => { if (state?.session && state.state !== "ended") session.reload({ background: true }); }, 2_000);
   const start = useAction(async () => {
@@ -390,7 +394,8 @@ function SignInProfile({ v }: { v: Profile }) {
           <Input id="sign-in-minutes" type="number" min="1" max="240" value={minutes} onChange={(e) => setMinutes(e.target.value)} />
         </Field>
         {state?.busy ? <p>A browser already holds this profile. End it before signing in.</p> : null}
-        <Button disabled={start.busy || state?.busy || !Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 240} onClick={() => void start.run()}>Start sign-in</Button>
+        {waits ? <p id="sign-in-waits">{waits}</p> : null}
+        <Button aria-describedby={waits ? "sign-in-waits" : undefined} disabled={start.busy || !!waits || state?.busy || !Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 240} onClick={() => void start.run()}>Start sign-in</Button>
       </>}
     </CardContent>
   </Card>;

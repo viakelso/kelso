@@ -59,7 +59,7 @@ test("an ordinary name becomes a usable one that shows before the passkey, when 
   expect((await mockLog()).log.filter((r) => r.path.startsWith("/v1/browser-profiles") && r.status >= 400)).toHaveLength(0);
 });
 
-test("the list says when a profile's worker is paused", async ({ signedIn: page }) => {
+test("the list and the profile's page say when its worker is paused", async ({ signedIn: page }) => {
   const profile = { scope: "personal", worker_name: "home", status: "active", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, uncertain: [] };
   await page.request.post("/__mock/browser-profiles", { data: { items: [
     { ...profile, id: "con_shopshopshopshopshopshopsh", label: "shop", worker: "brh_homehomehomehomehomehomeho" },
@@ -71,6 +71,15 @@ test("the list says when a profile's worker is paused", async ({ signedIn: page 
   await go(page, "/browser-profiles");
   await expect(page.getByRole("listitem").filter({ hasText: "shop" })).toHaveText("shop · Its worker is paused");
   await expect(page.getByRole("listitem").filter({ hasText: "bank" })).toHaveText("bank · Ready to use");
+  await page.getByRole("link", { name: "shop", exact: true }).click();
+  await expect(page.getByText(/Yours|A personal profile/)).toContainText("Its worker is paused. Runs on home.");
+  await expect(page.getByText(/Ready to use/)).toHaveCount(0);
+  await expect(page.getByText(/until the worker is resumed on Browser profiles/)).toBeVisible();
+  const start = page.getByRole("button", { name: "Start sign-in", exact: true });
+  await expect(start).toBeDisabled();
+  await expect(start).toHaveAccessibleDescription("Its worker is paused.");
+  await go(page, "/browser-profiles/con_bankbankbankbankbankbankba");
+  await expect(page.getByText(/Ready to use/)).toBeVisible();
 });
 
 test("an absent worker names the setup that exists and makes nothing", async ({ signedIn: page, mockLog }) => {

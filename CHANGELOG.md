@@ -17,8 +17,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - `kelso agent import` works on a machine without a kelso sign-in. For a gateway with a local or self-signed certificate it
   has `--tls-binding-only`, as `kelso login` does, and the page puts it into the command.
 
-- When a browser worker is paused or withdrawn, `kelso browser open`, the sign-in page and the profile list say so and what
-  helps. Before, an agent was told to resume the profile, which changed nothing.
+- When a browser worker is paused or withdrawn, `kelso browser open`, the sign-in page, the profile list and the
+  profile's own page say so and what helps. Before, an agent was told to resume the profile, which changed nothing.
 
 - A website account or browser profile can be given any name: the page makes a usable one from it ("my shop" becomes
   `my-shop`) and shows it, with the rule, before your passkey.

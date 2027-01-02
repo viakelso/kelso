@@ -8277,6 +8277,8 @@ export interface components {
             owner?: string;
             worker: string;
             worker_name: string;
+            /** @description The state of its worker; the profile opens only while that is active. Absent for a provider. */
+            worker_status?: components["schemas"]["BrowserHostStatus"];
             /** @description The other person who approved a shared worker, when known. */
             operator?: string;
             status: string;

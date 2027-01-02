@@ -12032,6 +12032,9 @@ components:
         owner: { type: string }
         worker: { type: string }
         worker_name: { type: string }
+        worker_status:
+          $ref: "#/components/schemas/BrowserHostStatus"
+          description: The state of its worker; the profile opens only while that is active. Absent for a provider.
         operator: { type: string, description: "The other person who approved a shared worker, when known." }
         status: { type: string }
         hosts: { type: array, items: { type: string } }
