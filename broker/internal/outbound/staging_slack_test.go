@@ -13,6 +13,7 @@ import (
 	"viakelso.com/kelso/broker/internal/outbound"
 	"viakelso.com/kelso/broker/internal/state"
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/conformance/fakes"
 	pooltest "viakelso.com/kelso/conformance/pool"
 	"viakelso.com/kelso/conformance/testkit/canary"
@@ -319,4 +320,35 @@ func TestSlackStagedBotAndPersonTokensRotateThroughGeneralRenewal(t *testing.T) 
 			}
 		})
 	}
+}
+
+// Signed in again only to read, an account that could write before can't any more, though its connection keeps its ceiling and
+// Slack's token keeps the earlier rights.
+func TestSlackSignedInAgainOnlyToReadStopsWriting(t *testing.T) {
+	client := fakes.SlackUserClient
+	client.HeldUserScopes = []string{"chat:write"}
+	w := slackStagingWorld(t, client)
+	first := w.slackAction(t, "oauth_user", "cse_slack_writes", false)
+	w.stage(first)
+	stagedResult(t, w.stagingCall(nextStageAction(first, grant.OpStagingActivate)), "activated")
+	con := first.Staging.Connection
+	post := func() verify.Result {
+		return w.call(con, "slack.message.post@1", httpReq{method: "POST", url: "https://slack.com/api/chat.postMessage", body: []byte(`{"channel":"C0KELSOGEN","text":"test"}`)}, "write", grant.EffectOutward)
+	}
+	expect(t, post(), brokerv1.ExecResult_OK, "")
+
+	again := w.slackAction(t, "oauth_user_read", "cse_slack_reads", true)
+	again.StagingBegin.Reconnect = con
+	if staged := w.stage(again); !slices.Contains(staged.Account.Scopes, "chat:write") {
+		t.Fatal("the test needs the earlier right in the new token")
+	}
+	if got := stagedResult(t, w.stagingCall(nextStageAction(again, grant.OpStagingActivate)), "activated"); got.Connection != con || !got.Reconnected {
+		t.Fatalf("not the same connection: %s", got)
+	}
+	n := len(w.env.Requests(fakes.HostSlack))
+	expect(t, post(), brokerv1.ExecResult_REFUSED, grant.RefusalUseNotPermitted)
+	if len(w.env.Requests(fakes.HostSlack)) != n {
+		t.Fatal("the write reached Slack")
+	}
+	expect(t, w.call(con, "slack.channel.list@1", httpReq{method: "POST", url: "https://slack.com/api/conversations.list"}, "read"), brokerv1.ExecResult_OK, "")
 }

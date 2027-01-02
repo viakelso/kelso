@@ -278,6 +278,41 @@ order '{"do": "log"}'
 - `sign_in` is for whoever comes to the fake service next, not for a person you name. Two people at once can get each
   other's account: prepare one answer and let it be used before you prepare the next.
 - Without `sign_in` the fake service shows a page with a button for each way a sign-in can end.
+- `new_accounts` is what the pool's host lets accounts do that are connected from then on, in every workspace.
+
+## Let people choose how they sign in
+
+GitHub has one way to sign in. Slack has four, with the ids, the texts and the rules of a real gateway: `oauth_app`, the app's bot and
+the default; `oauth_user_read`, the person, only to read; `oauth_user` and `oauth_user_no_search`, the person, also to write.
+`listManagedConnectors` names them, and `createConnectSession` takes one as `sign_in`. The app may use both
+services, unless an order or `-ceiling` takes one away.
+
+On a connection to Slack, `slack.channel.list` reads and `slack.message.post` writes. Sending asks for an approval, unless the app's ceiling (the
+order `ceiling`, or `check -ceiling`) and the workspace's policy have `"outward": "allow"`.
+
+| To see | Do |
+|---|---|
+| the bot connected (`signs_in_as: bot`) | connect `slack` without `sign_in` or with `oauth_app`, and press "Allow the app's bot". It is the same bot whoever signs in |
+| `bot_already_connected` | then connect it for another user of the same workspace. kelso's page says it, and its button leads back to the product |
+| the person instead of the bot | for that other user, `sign_in: "oauth_user"` |
+| the person, only reading | `sign_in: "oauth_user_read"`. A write is then refused with `policy_denied` |
+| the service gives more than was chosen | the same, with the last "Sign in" button, or the order `sign_in` with `"wider": true`. kelso's page says it first, and only reading is allowed all the same |
+| an account that stays read only, `limited: true` | connect it first with `oauth_user_read` and then again, also after disconnecting it, with `oauth_user`. In this workspace nothing lifts that at the fake |
+| a working account that is only read for a while | connect it with `oauth_user`, and sign in to this `connection` again with `oauth_user_read`. A write is refused with `use_not_permitted`, reason `signed_in_to_read`, or `scopes_not_agreed` if the service gave more than was chosen, until the person signs in with `oauth_user` again |
+| a connection that keeps its way | sign in to a `connection` again without `sign_in`: the session names the way |
+| a connection without a way to keep: `invalid_input`, detail `sign_in` | the order `paste_token` with its `account`, as if the pool's host had pasted a token there. Then sign in to this `connection` again without `sign_in` |
+| a host that lets new accounts only be read | the order `new_accounts` with `read_only`; `changes_allowed` ends it. It also holds for GitHub |
+| a pool that doesn't say what new accounts may do | the same order with `not_known`: `new_accounts` is absent. New accounts are then read only, so that a product which takes silence for a permission notices |
+| `invalid_input` | a `sign_in` that the service doesn't have |
+| `ceiling_denied` for a way, or `check_unavailable` for a connection whose way kelso can't tell now | prepare the answer, as below |
+
+```sh
+order '{"do": "new_accounts", "new_accounts": "read_only"}'
+order '{"do": "paste_token", "account": "T0FAKE:U0OCTOCAT"}'
+order '{"do": "sign_in", "sign_in": {"result": "ok", "account": "T0FAKE:U0OCTOCAT", "label": "octocat", "wider": true}}'
+order '{"do": "answer", "answer": {"operation": "createConnectSession", "code": "ceiling_denied", "detail": "slack oauth_user"}}'
+order '{"do": "answer", "answer": {"operation": "createConnectSession", "code": "check_unavailable"}}'
+```
 
 ## Test a gateway
 
@@ -286,7 +321,9 @@ under test; it needs two registered apps and the gateway for itself.
 
 ## What the fake leaves out
 
-It knows GitHub only, so no connection has an `account_host`. It has four GitHub operations, one of each risk, and lists them in the catalog without their input schemas. It names one
+It knows GitHub and Slack only. It has four GitHub operations, one of each risk, and two of Slack, and lists them in the catalog without
+their input schemas. Only kelso's page for the two cases above is shown before the browser goes back; a real gateway shows one for some
+other endings too. It names one
 kind of watch, but takes no watches: the order `event` brings an event. It has no approvals API (order `approve` or
 `deny`), no server-sent events and no derived tokens, and answers those with `501 not_implemented`. It keeps nothing
 after it ends, and checks no rate except the two hourly limits. It says nothing about a gateway's own safety: it is a

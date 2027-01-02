@@ -3,6 +3,7 @@ package managed
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -53,7 +54,7 @@ var GatewayCases = []Case{
 	{"assertion", caseAssertion}, {"token expiry", caseExpiry}, {"ownership", caseOwnership}, {"stop", caseStop},
 	{"no live check", caseBlind}, {"creating", caseCreating}, {"suspending", caseSuspending}, {"deleting", caseDeleting},
 	{"deleting at once", caseWithoutGrace}, {"users", caseUsers}, {"ceiling", caseCeiling}, {"policy", casePolicy},
-	{"hourly limits", caseLimits}, {"a call and its outcome", caseCall}, {"events", caseEvents}, {"connecting", caseConnecting}, {"own accounts and identity", caseAccountReads},
+	{"hourly limits", caseLimits}, {"a call and its outcome", caseCall}, {"events", caseEvents}, {"connecting", caseConnecting}, {"choosing how to sign in", caseSignInChoice}, {"own accounts and identity", caseAccountReads},
 	{"the link", caseLink}, {"a stranger's browser", caseStranger}, {"another person completes", caseOtherPerson},
 	{"the code's deadline", caseCodeDeadline}, {"a sign-in that fails", caseSignInFails}, {"reconnecting", caseReconnecting},
 	{"an account the operator limits", caseLimitedAccount},
@@ -624,6 +625,50 @@ func caseConnecting(r *run) {
 	r.refused(r.manage(get, "/"+ws+"/connect-sessions/cse_"+strings.Repeat("a", 26), nil), "not_found", "")
 	r.order(Order{Do: Advance, Seconds: 8 * day})
 	r.refused(r.manage(get, "/"+ws+"/connect-sessions/"+id, nil), "not_found", "")
+}
+
+func caseSignInChoice(r *run) {
+	ws := r.workspace()
+	list := r.is(r.manage(get, "/connectors?workspace="+ws, nil), http.StatusOK)
+	create := object{"user": "u1", "connector": "github", "return_url": r.ReturnURL, "state": sessionState}
+	with := func(way string) object { o := maps.Clone(create); o["sign_in"] = way; return o }
+	path := "/" + ws + "/connect-sessions"
+	found := false
+	for _, k := range list.items() {
+		ways, _ := k["sign_ins"].([]any)
+		r.check((len(ways) > 0) == (k["offered"] == true), "%v is offered: %v, with %d ways to sign in", k["connector"], k["offered"], len(ways))
+		defaults := 0
+		for _, v := range ways {
+			way, _ := v.(map[string]any)
+			if way["default"] == true {
+				defaults++
+			}
+			if id, _ := way["id"].(string); k["connector"] == "github" {
+				found = true
+				a := r.is(r.manage(post, path, with(id)), http.StatusCreated)
+				r.check(a.text("sign_in") == id, "the session has sign_in %q, chosen was %q", a.text("sign_in"), id)
+				r.check(r.read(ws, a.text("id")).text("sign_in") == id, "reading the session doesn't give the chosen sign_in")
+			}
+		}
+		r.check(defaults <= 1, "%v has %d defaults", k["connector"], defaults)
+	}
+	r.check(found, "GitHub has no way to sign in")
+	for _, k := range r.is(r.manage(get, "/connectors", nil), http.StatusOK).items() {
+		ways, _ := k["sign_ins"].([]any)
+		r.check(k["connector"] != "github" || len(ways) > 0, "without a workspace nobody learns what GitHub asks for")
+	}
+	a := r.is(r.manage(post, path, create), http.StatusCreated)
+	r.check(a.body["sign_in"] == nil, "a session without a choice names one")
+	r.check(a.text("new_accounts") == list.text("new_accounts"), "the session says new_accounts %q, the list %q", a.text("new_accounts"), list.text("new_accounts"))
+	r.refusedInput(r.manage(post, path, with("no_such_way")))
+
+	// A pasted token has no way to keep, and waiting gives it none.
+	again := maps.Clone(create)
+	again["connection"] = r.connected(ws, "u1", octocat)
+	r.order(Order{Do: PasteToken, Account: octocat.Account})
+	r.refusedInput(r.manage(post, path, again))
+	again["sign_in"] = "oauth_app"
+	r.is(r.manage(post, path, again), http.StatusCreated)
 }
 
 func (r *run) codeRefused(a answer) { r.refused(a, "connect_code_invalid", "") }

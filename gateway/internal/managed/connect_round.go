@@ -276,7 +276,7 @@ func (s *ConnectSessions) result(ctx context.Context, q *store.Queries, wsp core
 		return nil
 	}
 	if v.Code != "" && v.Code != "cancelled" && v.Code != "expired" {
-		state, reason := connectFailure(v)
+		state, reason := connectFailure(a.Binding, v)
 		connectEnd(r, state, reason, s.now())
 		r.Action = ""
 		p.Account = nil
@@ -345,11 +345,17 @@ func earlierConnectDeadline(current, reported, bound time.Time) time.Time {
 	}
 	return bound
 }
-func connectFailure(v StagingResult) (state, reason string) {
+func connectFailure(b StagingBinding, v StagingResult) (state, reason string) {
 	switch v.Code {
+	case "already_connected":
+		// The same person can still connect an account of their own, so the product has to know that it was the bot's.
+		if way, _ := ConnectWay(b.Connector, b.Authorization); way.Bot {
+			return "failed", NoticeBotTaken
+		}
+		return "failed", v.Code
 	case "superseded", "access_ended":
 		return "cancelled", v.Code
-	case "other_account", "already_connected", "account_busy", "account_limited", "refresh_required":
+	case "other_account", "account_busy", "account_limited", "refresh_required":
 		return "failed", v.Code
 	case "oauth_failed", "probe_failed":
 		switch v.FailureClass {

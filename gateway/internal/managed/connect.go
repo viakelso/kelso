@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"viakelso.com/kelso/api/problem"
@@ -42,11 +43,26 @@ type SignInOffer struct {
 	Reason        string
 }
 
+// SignInOffers is what a pool has said of the sign-ins in one workspace.
+type SignInOffers struct {
+	Known       bool // without it nobody can tell yet, and the rest is empty
+	List        []SignInOffer
+	NewAccounts string // what the pool's host lets a new account do: NewAccountsReadOnly, NewAccountsChanges or "", not known
+}
+
+// What the pool's host lets an account do that is connected from now on. It tells people beforehand and decides nothing: the
+// broker does, when the account is connected.
+const (
+	NewAccountsReadOnly = "read_only"
+	NewAccountsChanges  = "changes_allowed"
+)
+
 // ErrUnreported is a ConnectPort's answer while the broker's report of a record it has activated is still on its way. Without
 // waiting for it the person would wait for the lease.
 var ErrUnreported = errors.New("managed: the activated connection isn't reported yet")
 
-// StagingBinding keeps the original values of begin on every action, including after a default was resolved.
+// StagingBinding keeps the original values of begin on every action, including after a default was resolved. Authorization is the
+// chosen way to sign in, and empty where nobody chose: then the broker takes the connector's default.
 type StagingBinding struct {
 	Session       string            `json:"session"`
 	Connection    core.ConnectionID `json:"connection"`
@@ -95,7 +111,7 @@ type StagingResult struct {
 // Activated stores the first live account metadata in the same transaction as the final session state.
 // Offers uses ConsentReport.number and Hello.run ordering; absence, not an empty optimistic snapshot, means unknown.
 type ConnectPort interface {
-	Offers(context.Context, core.WorkspaceID) (offers []SignInOffer, known bool, err error)
+	Offers(context.Context, core.WorkspaceID) (SignInOffers, error)
 	// Service is the connector's name for people.
 	Service(connector string) string
 	Prepare(context.Context, *store.Queries, core.WorkspaceID, *StagingBinding) error
@@ -116,7 +132,10 @@ type ConnectConfig struct {
 }
 
 // ConnectSessions keeps durable sessions and repeatable broker orders. It has no provider credentials.
-type ConnectSessions struct{ cfg ConnectConfig }
+type ConnectSessions struct {
+	cfg     ConnectConfig
+	running sync.WaitGroup // the orders of Settle
+}
 
 func NewConnectSessions(cfg ConnectConfig) (*ConnectSessions, error) {
 	u, err := url.Parse(cfg.Origin)
@@ -125,7 +144,7 @@ func NewConnectSessions(cfg ConnectConfig) (*ConnectSessions, error) {
 		return nil, errors.New("managed: connect requires workspaces, keys, standings, port, audit and an HTTPS origin")
 	}
 	cfg.Origin = strings.TrimSuffix(cfg.Origin, "/")
-	return &ConnectSessions{cfg}, nil
+	return &ConnectSessions{cfg: cfg}, nil
 }
 
 // ConnectSession is the public allow-list; private state, account data before completion and the code have no field here.
@@ -134,6 +153,8 @@ type ConnectSession struct {
 	State       string             `json:"state"`
 	User        string             `json:"user"`
 	Connector   string             `json:"connector"`
+	SignIn      string             `json:"sign_in,omitempty"`
+	NewAccounts string             `json:"new_accounts,omitempty"` // only from Create, for a new account
 	Deadline    *time.Time         `json:"deadline,omitempty"`
 	URL         string             `json:"url,omitempty"`
 	Reason      string             `json:"reason,omitempty"`
@@ -152,6 +173,7 @@ type ConnectConnection struct {
 
 type ConnectCreate struct {
 	User, Connector, ReturnURL, State string
+	SignIn                            string // the way to sign in, as Connectors names it; empty: the connection's own, or else the default
 	Connection                        core.ConnectionID
 }
 
@@ -205,6 +227,9 @@ func connectBinding(r store.ConnectSession) (b StagingBinding, err error) {
 
 func (s *ConnectSessions) view(r store.ConnectSession, p connectPrivate) ConnectSession {
 	v := ConnectSession{ID: r.ID, State: r.State, User: r.ExternalUser, Connector: r.Connector}
+	if b, err := connectBinding(r); err == nil {
+		v.SignIn = b.Authorization
+	}
 	switch r.State {
 	case "created", "started", "awaiting_completion":
 		v.Deadline = &r.Deadline
@@ -243,18 +268,16 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 	if st.App != by.App || st.Ceiling == nil || !slices.Contains(st.Ceiling.Connectors, in.Connector) || !slices.Contains(settings.Connectors, in.Connector) {
 		return out, kelso.New(problem.CeilingDenied, in.Connector)
 	}
-	offers, known, err := s.cfg.Port.Offers(ctx, wsp)
+	if _, ok := ConnectWay(in.Connector, in.SignIn); in.SignIn != "" && !ok {
+		return out, invalid("connect session: sign_in")
+	}
+	offers, err := s.cfg.Port.Offers(ctx, wsp)
 	if err != nil {
 		return out, err
 	}
-	offer := connectOffer(offers, in.Connector)
 	// Before the pool's first report nobody can say that it offers nothing. The link waits, and Start asks again.
-	if known && offer == nil {
+	if offers.Known && connectOffer(offers.List, in.Connector, "") == nil {
 		return out, kelso.New(problem.CeilingDenied, in.Connector)
-	}
-	var major uint32
-	if offer != nil {
-		major = offer.Major
 	}
 	user, err := w.User(ctx, by, wsp, in.User)
 	if err != nil {
@@ -274,6 +297,22 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 		if c.User != in.User || c.Connector != in.Connector || c.State != core.ManagedActive {
 			return out, kelso.New(problem.NotFound, "")
 		}
+		// A person's account isn't the bot's: signing in again in another way than before would end with other_account.
+		if in.SignIn == "" {
+			if c.SignIn == "" && !c.SignInReported { // the pool hasn't said it since this process started, or isn't connected here
+				return out, core.CheckUnavailable(errors.New("managed: how the connection is signed in to isn't known here"))
+			}
+			if _, ok := ConnectWay(in.Connector, c.SignIn); !ok || c.SignIn == "" {
+				return out, kelso.New(problem.InvalidInput, "sign_in")
+			}
+			in.SignIn = c.SignIn
+		}
+	}
+	var major uint32
+	if offer := connectOffer(offers.List, in.Connector, in.SignIn); offer != nil {
+		major = offer.Major
+	} else if offers.Known {
+		return out, kelso.New(problem.CeilingDenied, in.Connector+" "+in.SignIn)
 	}
 	id := ids.New(ids.PrefixConnectSession)
 	link, err := connectSecret()
@@ -281,7 +320,7 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 		return out, err
 	}
 	binding := StagingBinding{Session: id, Connection: core.ConnectionID(ids.New(ids.PrefixConnection)), Slot: "default", Owner: user.ID,
-		Reconnect: in.Connection, Connector: in.Connector, Major: major, Scopes: []string{}}
+		Reconnect: in.Connection, Authorization: in.SignIn, Connector: in.Connector, Major: major, Scopes: []string{}}
 	raw, _ := json.Marshal(binding)
 	now := s.now()
 	r := store.ConnectSession{WorkspaceID: string(wsp), ID: id, AppID: string(by.App), UserID: string(user.ID), ExternalUser: in.User,
@@ -309,6 +348,9 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 	})
 	if err == nil {
 		out = s.view(r, p)
+		if in.Connection == "" { // an account that is connected keeps what it may do
+			out.NewAccounts = offers.NewAccounts
+		}
 		out.URL = s.cfg.Origin + "/connect/" + string(wsp) + "/" + id + "/" + link
 	}
 	return out, err
@@ -409,9 +451,10 @@ func (s *ConnectSessions) audit(ctx context.Context, q *store.Queries, r store.C
 		Fields: map[string]any{"session": r.ID, "app": r.AppID, "state": r.State, "reason": r.Reason, "generation": r.Generation}})
 }
 
-func connectOffer(offers []SignInOffer, connector string) *SignInOffer {
+// connectOffer is the pool's offer of a way to sign in, or of any with an empty one; nil when it offers none.
+func connectOffer(offers []SignInOffer, connector, way string) *SignInOffer {
 	for _, o := range offers {
-		if o.Connector == connector && o.Reason == "" && (o.App == "product" || o.App == "shared") {
+		if o.Connector == connector && (way == "" || o.Authorization == way) && o.Reason == "" && (o.App == "product" || o.App == "shared") {
 			copy := o
 			return &copy
 		}

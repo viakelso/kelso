@@ -23,4 +23,9 @@ func TestSignInOffersAffectTheReportedCredentialDigest(t *testing.T) {
 	if credentialsDigest(nil, offered) == before {
 		t.Fatal("app withdrawal did not change the report digest")
 	}
+	before = credentialsDigest(nil, offered)
+	offered.SignIns.NewAccounts = "read_only"
+	if credentialsDigest(nil, offered) == before {
+		t.Fatal("a change of what new accounts may do isn't reported")
+	}
 }

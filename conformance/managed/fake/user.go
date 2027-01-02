@@ -23,6 +23,8 @@ var ops = map[string]struct {
 	"github.issue.update": {"write", "ops:write", "Change an issue", 2},
 	"github.issue.create": {"outward", "ops:write", "Open an issue", 3},
 	"github.pull.merge":   {"high_risk", "ops:write", "Merge a pull request", 4},
+	"slack.channel.list":  {"read", "ops:read", "List channels", 1},
+	"slack.message.post":  {"outward", "ops:write", "Send a message", 3},
 }
 
 // request is what became of a call.
@@ -106,7 +108,7 @@ func (g *Gateway) connectionView(c *call, k *connection) map[string]any {
 	if k.State != "active" {
 		m["status"], m["state"] = "removed", "removed"
 	}
-	g.sayIDSteady(m)
+	g.sayAccount(m, k.Connector, k.Account)
 	return m
 }
 
@@ -134,7 +136,11 @@ func (g *Gateway) catalog(c *call) (int, any, *refusal) {
 		for _, k := range c.w.Connections {
 			connector, _, _ := strings.Cut(name, ".")
 			if k.UserID == c.u.ID && k.State == "active" && k.Connector == connector && slices.Contains(c.a.Ceiling.Connectors, connector) {
-				on = append(on, map[string]any{"connection": k.ID, "label": k.Label, "outcome": outcome})
+				can := outcome
+				if op.category != "read" && k.ReadOnly { // what the sign-in takes away only the broker knows
+					can = "deny"
+				}
+				on = append(on, map[string]any{"connection": k.ID, "label": k.Label, "outcome": can})
 			}
 		}
 		if len(on) == 0 {
@@ -157,6 +163,9 @@ func (g *Gateway) watchKinds(c *call) (int, any, *refusal) {
 	if k == nil || k.UserID != c.u.ID || k.State != "active" {
 		return 0, nil, no(problem.NotFound, "")
 	}
+	if k.Connector != "github" {
+		return http.StatusOK, map[string]any{"items": []any{}}, nil
+	}
 	return http.StatusOK, map[string]any{"items": []any{map[string]any{"kind": "github.issue.changed", "op": "github.issue.list@1",
 		"events": map[string]any{"issue.updated": map[string]any{"class": "comment", "cap_s": 300}}, "cadence": map[string]any{"min_s": 60, "max_s": 900}}}}, nil
 }
@@ -176,7 +185,7 @@ func (g *Gateway) call(c *call) (int, any, *refusal) {
 	name, _, _ := strings.Cut(c.params["op"], "@")
 	op, known := ops[name]
 	k := c.w.connection(c.params["connection"])
-	if !known || k == nil || k.UserID != c.u.ID || k.State != "active" {
+	if connector, _, _ := strings.Cut(name, "."); !known || k == nil || k.UserID != c.u.ID || k.State != "active" || k.Connector != connector {
 		return 0, nil, no(problem.NotFound, "")
 	}
 	if !slices.Contains(c.t.Scopes, op.scope) {
@@ -198,6 +207,11 @@ func (g *Gateway) call(c *call) (int, any, *refusal) {
 		c.header.Set("Idempotent-Replayed", "true")
 		return g.replay(c, old)
 	}
+	if op.category != "read" {
+		if bad := g.mayWrite(k); bad != nil {
+			return 0, nil, bad
+		}
+	}
 	r := &request{UserID: c.u.ID, User: c.u.ExternalID, Key: key, Fingerprint: print, Connection: k.ID, Op: name, Call: "call_" + managed.Random(26)}
 	switch g.permission(c, op.category) {
 	case "deny":
@@ -211,7 +225,14 @@ func (g *Gateway) call(c *call) (int, any, *refusal) {
 	c.w.Requests = append(c.w.Requests, r)
 	c.e.Ran = name
 	m := g.result(c, r)
-	m["data"] = map[string]any{"number": 7, "title": "An issue of the fake", "state": "open"}
+	switch name {
+	case "slack.channel.list":
+		m["data"] = map[string]any{"items": []any{map[string]any{"id": "C0FAKE", "name": "general"}}}
+	case "slack.message.post":
+		m["data"] = map[string]any{"channel": "C0FAKE", "ts": "1700000000.000100"}
+	default:
+		m["data"] = map[string]any{"number": 7, "title": "An issue of the fake", "state": "open"}
+	}
 	return http.StatusOK, m, nil
 }
 

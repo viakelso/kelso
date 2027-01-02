@@ -400,17 +400,21 @@ func (g *Gateway) outcome(c *call) (int, any, *refusal) {
 	return http.StatusOK, m, nil
 }
 
-// sayIDSteady adds that an account id is the account's own: a GitHub account's always is.
-func (g *Gateway) sayIDSteady(m map[string]any) {
+// sayAccount adds the account's server and that its id is the account's own, as it always is at GitHub and, for a person, at Slack.
+// A bot's belongs to its app.
+func (g *Gateway) sayAccount(m map[string]any, connector, account string) {
+	if connector == "slack" {
+		m["account_host"] = "slack.com"
+	}
 	if g.has("account id steady") {
-		m["account_id_steady"] = true
+		m["account_id_steady"] = account != theBot.Account
 	}
 }
 
 func (g *Gateway) viewConnection(k *connection) map[string]any {
 	m := map[string]any{"id": k.ID, "user": k.User, "connector": k.Connector, "state": k.State, "account_id": k.Account,
-		"account_label": k.Label, "limited": false, "created_at": stamp(k.Created)}
-	g.sayIDSteady(m)
+		"account_label": k.Label, "limited": k.limited(), "created_at": stamp(k.Created)}
+	g.sayAccount(m, k.Connector, k.Account)
 	switch k.State {
 	case "active":
 		m["health"] = "ok"
@@ -477,10 +481,10 @@ func (g *Gateway) disconnect(c *call) (int, any, *refusal) {
 	return http.StatusOK, g.viewConnection(k), nil
 }
 
-// catalog is what the fake has: one connector that works and the reasons for the others.
+// catalog is what the fake has: two connectors that work and the reasons for the others.
 var catalog = []struct{ id, name, not string }{
 	{"github", "GitHub", ""}, {"gitlab", "GitLab", "no_oauth_app"}, {"linear", "Linear", "turned_off"},
-	{"google", "Google", "unsupported"}, {"notion", "Notion", "unsupported"}, {"slack", "Slack", "unsupported"},
+	{"google", "Google", "unsupported"}, {"notion", "Notion", "unsupported"}, {"slack", "Slack", ""},
 }
 
 func (g *Gateway) notOffered(a *app, id string) string {
@@ -510,12 +514,18 @@ func (g *Gateway) connectors(c *call) (int, any, *refusal) {
 		} else if id == "" {
 			delete(m, "offered") // which OAuth apps there are is known in a workspace only
 		} else {
-			m["oauth_app"], m["asks_to_write"] = "own", true
-			m["asks_for"] = []string{"Read and write all your repositories, private ones included"}
+			m["oauth_app"] = "own"
+		}
+		if m["offered"] != false && (id != "" || g.has("sign-ins without a workspace")) {
+			m["sign_ins"] = viewWays(k.id)
 		}
 		items = append(items, m)
 	}
-	return http.StatusOK, map[string]any{"items": items}, nil
+	m := map[string]any{"items": items}
+	if id != "" {
+		g.sayNewAccounts(m)
+	}
+	return http.StatusOK, m, nil
 }
 
 func (a *app) viewKey(set string, k managed.JWK) map[string]any {

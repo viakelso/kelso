@@ -15,6 +15,7 @@ import (
 
 type session struct {
 	ID, User, Connector, ReturnURL, State string // User is the external_id, State the product's own value
+	SignIn                                string // the chosen way to sign in
 	Wanted                                string // the connection to sign in to again
 	Phase, Reason                         string // Phase is the session's state
 	Deadline, Ended                       time.Time
@@ -26,7 +27,8 @@ type session struct {
 	Waited                                bool // its activation waited for the broker
 	AcceptedUser                          string
 	Connection                            string
-	Reconnected                           bool
+	Reconnected, Limited                  bool
+	Wider                                 bool // the service gave more than the chosen way asked for
 }
 
 type connection struct {
@@ -36,6 +38,9 @@ type connection struct {
 	Generation, Newest          int       // of the sign-in in use, and the newest ever staged for it
 	Created, Destroyed          time.Time // Destroyed: the first confirmation
 	Repeated                    bool      // ordered destroyed again since, and not confirmed yet
+	SignIn                      string    // the way of the sign-in in use; empty: a pasted token
+	Wider                       bool      // the service gave that sign-in more than was chosen
+	ReadOnly                    bool      // no sign-in makes it write
 	Unended                     string    // why nothing ended the access at the service, as ManagedServiceAccess.reason
 }
 
@@ -83,9 +88,10 @@ func (g *Gateway) activate(w *workspace, s *session) {
 			return
 		}
 	}
+	signedIn, _ := wayOf(s.Connector, s.SignIn)
 	switch {
 	case c != nil && c.State == "active":
-		s.Connection, s.Reconnected, c.Generation = c.ID, true, s.Generation
+		s.Connection, s.Reconnected, c.Generation, c.SignIn, c.Wider = c.ID, true, s.Generation, signedIn.id, s.Wider
 	case s.Wanted != "" && g.has("named connection"):
 		g.end(s, "cancelled", "access_ended")
 		return
@@ -95,7 +101,7 @@ func (g *Gateway) activate(w *workspace, s *session) {
 			id = u.ID
 		}
 		n := &connection{ID: "con_" + managed.Random(26), UserID: id, User: s.User, Connector: s.Connector, State: "active",
-			Account: s.Account, Label: s.Label, Generation: s.Generation, Newest: s.Generation, Created: g.now()}
+			Account: s.Account, Label: s.Label, Generation: s.Generation, Newest: s.Generation, Created: g.now(), SignIn: signedIn.id, Wider: s.Wider, ReadOnly: g.startsReadOnly(w, s)}
 		for _, o := range w.Sessions { // what is staged for the account already counts as staged for the connection
 			waits := o.staged() && o.Account == s.Account && g.has("waiting sign-in taken over")
 			clicked := o.Phase == "started" && !g.has("click not taken over")
@@ -104,8 +110,9 @@ func (g *Gateway) activate(w *workspace, s *session) {
 			}
 		}
 		w.Connections = append(w.Connections, n)
-		s.Connection = n.ID
+		c, s.Connection = n, n.ID
 	}
+	s.Limited = c.limited()
 	g.end(s, "completed", "")
 }
 
@@ -122,6 +129,9 @@ func (g *Gateway) holder(w *workspace, s *session, account string, limits bool) 
 		switch {
 		case k.User != s.User:
 			if g.has("other user's account") {
+				if chosen, _ := wayOf(s.Connector, s.SignIn); chosen.bot && g.has("bot told apart") {
+					return nil, "failed", botTaken
+				}
 				return nil, "failed", "already_connected"
 			}
 		case k.State != "active":
@@ -227,19 +237,25 @@ func (g *Gateway) destroy(c *connection) {
 
 func (g *Gateway) viewSession(w *workspace, s *session, withURL bool) map[string]any {
 	m := map[string]any{"id": s.ID, "state": s.Phase, "user": s.User, "connector": s.Connector}
+	if s.SignIn != "" && g.has("chosen sign-in") {
+		m["sign_in"] = s.SignIn
+	}
 	if slices.Contains([]string{"created", "started", "awaiting_completion"}, s.Phase) {
 		m["deadline"] = stamp(s.Deadline)
 	}
 	if withURL {
 		m["url"] = g.origin + "/connect/" + s.Link
+		if s.Wanted == "" {
+			g.sayNewAccounts(m)
+		}
 	}
 	if s.Reason != "" {
 		m["reason"] = s.Reason
 	}
 	if s.Phase == "completed" {
 		m["reconnected"] = s.Reconnected
-		m["connection"] = map[string]any{"id": s.Connection, "account_id": s.Account, "account_label": s.Label, "limited": false}
-		g.sayIDSteady(m["connection"].(map[string]any))
+		m["connection"] = map[string]any{"id": s.Connection, "account_id": s.Account, "account_label": s.Label, "limited": s.Limited}
+		g.sayAccount(m["connection"].(map[string]any), s.Connector, s.Account)
 	}
 	if s.Phase == "awaiting_completion" && !g.has("account hidden") {
 		m["account_label"] = s.Label
@@ -264,14 +280,25 @@ func (g *Gateway) createSession(c *call) (int, any, *refusal) {
 	if !slices.Contains(c.a.ReturnURLs, c.text("return_url")) && g.has("return address") {
 		return 0, nil, no(problem.InvalidInput, "return_url")
 	}
+	chosen := c.text("sign_in")
+	if _, given := c.body["sign_in"]; given && g.has("unknown sign-in") {
+		if _, known := wayOf(c.text("connector"), chosen); !known || chosen == "" {
+			return 0, nil, no(problem.InvalidInput, "sign_in")
+		}
+	}
 	if id := c.text("connection"); id != "" {
 		k := c.w.connection(id)
 		if k == nil || k.User != c.text("user") || k.Connector != c.text("connector") || k.State != "active" {
 			return 0, nil, no(problem.NotFound, "connection")
 		}
+		if chosen == "" && g.has("way kept") {
+			if chosen = k.SignIn; chosen == "" && g.has("no way to keep") {
+				return 0, nil, no(problem.InvalidInput, "sign_in")
+			}
+		}
 	}
 	s := &session{ID: "cse_" + managed.Random(26), User: c.text("user"), Connector: c.text("connector"), ReturnURL: c.text("return_url"),
-		State: c.text("state"), Wanted: c.text("connection"), Phase: "created", Deadline: g.now().Add(10 * time.Minute), Link: managed.Random(52)}
+		State: c.text("state"), SignIn: chosen, Wanted: c.text("connection"), Phase: "created", Deadline: g.now().Add(10 * time.Minute), Link: managed.Random(52)}
 	c.w.Sessions, c.e.Session = append(c.w.Sessions, s), s.ID
 	return http.StatusCreated, g.viewSession(c.w, s, true), nil
 }
@@ -337,8 +364,8 @@ func (g *Gateway) cancel(c *call) (int, any, *refusal) {
 // --- The browser's side ---------------------------------------------------------------------------------------------
 
 var pages = template.Must(template.New("").Parse(`
-{{define "top"}}<!doctype html><meta charset="utf-8"><title>{{.Title}}</title><h1>{{.Title}}</h1><p>{{.Text}}</p>{{end}}
-{{define "page"}}{{template "top" .}}{{range .Buttons}}<form method="post" action="{{.Action}}">
+{{define "page"}}<!doctype html><meta charset="utf-8"><title>{{.Title}}</title><h1>{{.Title}}</h1>{{range .Text}}<p>{{.}}</p>{{end}}
+{{if .List}}<ul>{{range .List}}<li>{{.}}</li>{{end}}</ul>{{end}}{{range .Buttons}}<form method="post" action="{{.Action}}">
 {{range $k, $v := .Fields}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}<button name="do" value="{{.Do}}">{{.Label}}</button></form>
 {{end}}<p>Fake gateway for tests. Secured by nothing.</p>{{end}}`))
 
@@ -347,14 +374,24 @@ type button struct {
 	Fields            map[string]string
 }
 
-func page(w http.ResponseWriter, status int, title, text string, buttons ...button) {
+type shown struct {
+	Title      string
+	Text, List []string
+	Buttons    []button
+}
+
+func page(w http.ResponseWriter, status int, title, text string) {
+	show(w, status, shown{Title: title, Text: []string{text}})
+}
+
+func show(w http.ResponseWriter, status int, p shown) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
-	_ = pages.ExecuteTemplate(w, "page", map[string]any{"Title": title, "Text": text, "Buttons": buttons})
+	_ = pages.ExecuteTemplate(w, "page", p)
 }
 
 // bySession finds what a browser came with.
@@ -413,8 +450,7 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request, form url.Value
 		return
 	}
 	if r.Method != http.MethodPost {
-		page(w, http.StatusOK, "Connect "+s.Connector, "The account will be used by the person who started this in the app.",
-			button{Action: r.URL.Path, Do: "start", Label: "Continue"}, button{Action: r.URL.Path, Do: "back", Label: "Back"})
+		show(w, http.StatusOK, g.firstPage(s, r.URL.Path))
 		return
 	}
 	if !g.ownPage(r) {
@@ -437,12 +473,23 @@ func (g *Gateway) connect(w http.ResponseWriter, r *http.Request, form url.Value
 // service plays the service's sign-in: a page with a button for each way it can end, or at once what NextSignIn said.
 func (g *Gateway) service(w http.ResponseWriter, r *http.Request, form url.Values) {
 	state := r.URL.Query().Get("state")
+	_, s := g.bySession(func(s *session) bool { return s.OAuthState != "" && s.OAuthState == state })
+	if s == nil {
+		page(w, http.StatusNotFound, "Fake service", "Nobody was sent here with this address.")
+		return
+	}
 	callback := func(in managed.SignIn) {
+		if chosen, _ := wayOf(s.Connector, s.SignIn); chosen.bot && in.Result == "ok" {
+			in = theBot
+		}
 		q := url.Values{"state": {state}, "result": {in.Result}, "account": {in.Account}, "label": {in.Label}}
+		if in.Wider {
+			q.Set("wider", "yes")
+		}
 		http.Redirect(w, r, "/connect-callback?"+q.Encode(), http.StatusSeeOther)
 	}
 	if r.Method == http.MethodPost {
-		callback(managed.SignIn{Result: form.Get("do"), Account: form.Get("account"), Label: form.Get("label")})
+		callback(managed.SignIn{Result: form.Get("do"), Account: form.Get("account"), Label: form.Get("label"), Wider: form.Get("wider") != ""})
 		return
 	}
 	if len(g.signIns) > 0 {
@@ -451,16 +498,11 @@ func (g *Gateway) service(w http.ResponseWriter, r *http.Request, form url.Value
 		callback(in)
 		return
 	}
-	choice := func(do, label, account, name string) button {
-		return button{Action: r.URL.RequestURI(), Do: do, Label: label, Fields: map[string]string{"account": account, "label": name}}
-	}
-	page(w, http.StatusOK, "Fake service", "Who are you here, and what happens?",
-		choice("ok", "Sign in as octocat", "583231", "octocat"), choice("ok", "Sign in as hubot", "480938", "hubot"),
-		choice("declined", "Decline", "", ""), choice("service_refused", "An administrator must approve first", "", ""),
-		choice("service_unavailable", "The service fails", "", ""), choice("refresh_required", "Give access that ends soon", "", ""), choice("setup_error", "The OAuth app is set up wrongly", "", ""))
+	show(w, http.StatusOK, shown{Title: "Fake service", Text: []string{"Who are you here, and what happens?"}, Buttons: serviceButtons(s, r.URL.RequestURI())})
 }
 
-// callback takes the service's answer, from the browser that clicked and only once.
+// callback takes the service's answer, from the browser that clicked and only once. Where it shows a page first, that page's button
+// comes back here.
 func (g *Gateway) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	ws, s := g.bySession(func(s *session) bool { return s.OAuthState != "" && s.OAuthState == q.Get("state") })
@@ -468,8 +510,16 @@ func (g *Gateway) callback(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusForbidden, "This doesn't belong to this browser", "Go back to the app and start again.")
 		return
 	}
+	if r.Method == http.MethodPost {
+		if !g.ownPage(r) {
+			page(w, http.StatusForbidden, "Refused", "The request didn't come from this page.")
+			return
+		}
+		back(w, r, s, s.Phase == "awaiting_completion" && s.Wider)
+		return
+	}
 	if s.Phase != "started" {
-		back(w, r, s, false)
+		g.leave(w, r, s, false)
 		return
 	}
 	if result := q.Get("result"); result != "ok" {
@@ -482,10 +532,12 @@ func (g *Gateway) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if phase, reason := g.stage(ws, s, q.Get("account"), q.Get("label")); phase != "" {
 		g.end(s, phase, reason)
-		back(w, r, s, false)
+		g.leave(w, r, s, false)
 		return
 	}
-	back(w, r, s, true)
+	chosen, _ := wayOf(s.Connector, s.SignIn)
+	s.Wider = q.Get("wider") != "" && !chosen.writes
+	g.leave(w, r, s, true)
 }
 
 // stage keeps the account until the product completes the session. It returns how the session ends when it can't.

@@ -5096,8 +5096,12 @@ func (x *ConsentReport) GetSignIns() *SignInOffers {
 }
 
 type SignInOffers struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Offers        []*SignInOffer         `protobuf:"bytes,1,rep,name=offers,proto3" json:"offers,omitempty"` // a complete snapshot, ordered by ConsentReport.number and Hello.run
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Offers []*SignInOffer         `protobuf:"bytes,1,rep,name=offers,proto3" json:"offers,omitempty"` // a complete snapshot, ordered by ConsentReport.number and Hello.run
+	// What the host lets an account do that is connected from now on (37 The creation cap of an app): "read_only" or
+	// "changes_allowed". It only tells people beforehand: the broker decides when an account is connected, whatever this said.
+	// Empty: not known, as from a broker before this field, and never to be taken for "changes_allowed".
+	NewAccounts   string `protobuf:"bytes,2,opt,name=new_accounts,json=newAccounts,proto3" json:"new_accounts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5137,6 +5141,13 @@ func (x *SignInOffers) GetOffers() []*SignInOffer {
 		return x.Offers
 	}
 	return nil
+}
+
+func (x *SignInOffers) GetNewAccounts() string {
+	if x != nil {
+		return x.NewAccounts
+	}
+	return ""
 }
 
 type SignInOffer struct {
@@ -6958,9 +6969,10 @@ const file_kelso_broker_v1_tunnel_proto_rawDesc = "" +
 	"\rConsentReport\x12\x16\n" +
 	"\x06number\x18\x01 \x01(\x04R\x06number\x123\n" +
 	"\x05slots\x18\x02 \x03(\v2\x1d.kelso.broker.v1.SlotConsentsR\x05slots\x128\n" +
-	"\bsign_ins\x18\x03 \x01(\v2\x1d.kelso.broker.v1.SignInOffersR\asignIns\"D\n" +
+	"\bsign_ins\x18\x03 \x01(\v2\x1d.kelso.broker.v1.SignInOffersR\asignIns\"g\n" +
 	"\fSignInOffers\x124\n" +
-	"\x06offers\x18\x01 \x03(\v2\x1c.kelso.broker.v1.SignInOfferR\x06offers\"\xf7\x01\n" +
+	"\x06offers\x18\x01 \x03(\v2\x1c.kelso.broker.v1.SignInOfferR\x06offers\x12!\n" +
+	"\fnew_accounts\x18\x02 \x01(\tR\vnewAccounts\"\xf7\x01\n" +
 	"\vSignInOffer\x12\x1c\n" +
 	"\tconnector\x18\x01 \x01(\tR\tconnector\x12\x14\n" +
 	"\x05major\x18\x02 \x01(\rR\x05major\x12$\n" +

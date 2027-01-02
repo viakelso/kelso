@@ -46,15 +46,16 @@ type Gateway struct {
 	s      state
 	backup []byte
 	// What no backup brings back.
-	pasts   []string // earlier histories, oldest first
-	ahead   time.Duration
-	blind   bool
-	hold    bool
-	offline bool
-	signIns []managed.SignIn
-	answers Script
-	log     []managed.Entry
-	nonce   string
+	pasts       []string // earlier histories, oldest first
+	ahead       time.Duration
+	blind       bool
+	hold        bool
+	offline     bool
+	newAccounts string // what the pool's host lets a new account do
+	signIns     []managed.SignIn
+	answers     Script
+	log         []managed.Entry
+	nonce       string
 }
 
 // state is what a backup holds. It is copied through JSON.
@@ -123,7 +124,8 @@ var Checks = []string{
 	"assertion type", "assertion signature", "assertion key set", "assertion issuer", "assertion audience",
 	"assertion unknown claim", "assertion lifetime", "assertion clock", "assertion replay", "scope beside",
 	"token expiry", "ownership", "ownership first", "stop", "blind", "workspace state", "user removed", "user disabled",
-	"ceiling scope", "ceiling connector", "ceiling policy", "policy", "grace", "limit users", "limit from the last token", "limit destructions",
+	"ceiling scope", "ceiling connector", "unknown sign-in", "chosen sign-in", "sign-ins without a workspace", "way kept", "no way to keep", "bot told apart",
+	"read-only way", "read-only way lasts", "new accounts only read", "account keeps its limit", "ceiling policy", "policy", "grace", "limit users", "limit from the last token", "limit destructions",
 	"operator suspension", "operator deletion", "history", "new history", "tokens after a restore",
 	"link once", "link deadline", "cookie", "origin", "return address", "code hidden", "code", "code deadline", "other person",
 	"accepted user", "final state", "account hidden", "account id steady", "other account", "other user's account", "limited account", "limited account at activation", "limited account first", "same account", "superseded",
@@ -139,7 +141,7 @@ func New(o Options) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &Gateway{real: time.Now, origin: strings.TrimSuffix(o.Origin, "/"), contract: c, without: map[string]bool{}, nonce: managed.Random(20)}
+	g := &Gateway{real: time.Now, origin: strings.TrimSuffix(o.Origin, "/"), contract: c, without: map[string]bool{}, nonce: managed.Random(20), newAccounts: changes}
 	for _, w := range o.Without {
 		if !slices.Contains(Checks, w) {
 			return nil, fmt.Errorf("no check %q", w)
@@ -155,7 +157,7 @@ func New(o Options) (*Gateway, error) {
 
 // DefaultCeiling is the ceiling an app starts with.
 func DefaultCeiling() managed.Ceiling {
-	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read"}, Connectors: []string{"github"},
+	return managed.Ceiling{Scopes: []string{"catalog:read", "ops:read", "ops:write", "events:read", "events:watch", "approvals:read"}, Connectors: []string{"github", "slack"},
 		Permissions: map[string]string{"read": "allow", "write": "allow", "outward": "ask", "high_risk": "ask"}}
 }
 
@@ -262,12 +264,29 @@ func (g *Gateway) do(o managed.Order) (managed.Reply, error) {
 		if o.Do == managed.Limit {
 			g.s.Limited = append(g.s.Limited, o.Account)
 		}
+	case managed.PasteToken:
+		found := false
+		for _, w := range g.s.Workspaces {
+			for _, k := range w.Connections {
+				if k.State == "active" && k.Account == o.Account {
+					k.SignIn, k.Wider, found = "", false, true
+				}
+			}
+		}
+		if err := needs("account", found); err != nil {
+			return r, err
+		}
 	case managed.Blind, managed.See:
 		g.blind = o.Do == managed.Blind
 	case managed.Hold, managed.Release:
 		g.hold = o.Do == managed.Hold
 	case managed.BrokerOff, managed.BrokerOn:
 		g.offline = o.Do == managed.BrokerOff
+	case managed.NewAccounts:
+		if !slices.Contains([]string{readOnly, changes, notKnown}, o.NewAccounts) {
+			return r, fmt.Errorf("new_accounts is %s, %s or %s", readOnly, changes, notKnown)
+		}
+		g.newAccounts = o.NewAccounts
 	case managed.Advance:
 		g.ahead += time.Duration(o.Seconds) * time.Second
 	case managed.Backup:
@@ -454,6 +473,7 @@ type refusal struct {
 	retry   int
 	nonce   bool // not a refusal of the caller: the proof lacks the server's nonce
 	oauth   string
+	reason  string
 }
 
 func (r *refusal) Error() string { return string(r.code) + " " + r.detail }
@@ -490,7 +510,7 @@ func (r *refusal) members() map[string]any {
 	if r.canPass != nil {
 		m["can_pass"] = *r.canPass
 	}
-	for k, v := range map[string]string{"detail": r.detail, "history": r.history, "code": string(r.code)} {
+	for k, v := range map[string]string{"detail": r.detail, "history": r.history, "reason": r.reason, "code": string(r.code)} {
 		if v != "" {
 			m[k] = v
 		}

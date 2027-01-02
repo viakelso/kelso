@@ -20,6 +20,13 @@
 {{- range .Text}}
 <p>{{.}}</p>
 {{- end}}
+{{- if .List}}
+<ul>
+{{- range .List}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+{{- end}}
 </div>
 {{- if .Link}}
 <a class="button primary" href="{{.Link}}">{{.LinkLabel}}</a>

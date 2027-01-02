@@ -1510,17 +1510,18 @@ func (e ConnectSessionExpiredState) Valid() bool {
 
 // Defines values for ConnectSessionFailedReason.
 const (
-	AccountBusy        ConnectSessionFailedReason = "account_busy"
-	AccountLimited     ConnectSessionFailedReason = "account_limited"
-	AlreadyConnected   ConnectSessionFailedReason = "already_connected"
-	Declined           ConnectSessionFailedReason = "declined"
-	KelsoError         ConnectSessionFailedReason = "kelso_error"
-	OtherAccount       ConnectSessionFailedReason = "other_account"
-	OtherPerson        ConnectSessionFailedReason = "other_person"
-	RefreshRequired    ConnectSessionFailedReason = "refresh_required"
-	ServiceRefused     ConnectSessionFailedReason = "service_refused"
-	ServiceUnavailable ConnectSessionFailedReason = "service_unavailable"
-	SetupError         ConnectSessionFailedReason = "setup_error"
+	AccountBusy         ConnectSessionFailedReason = "account_busy"
+	AccountLimited      ConnectSessionFailedReason = "account_limited"
+	AlreadyConnected    ConnectSessionFailedReason = "already_connected"
+	BotAlreadyConnected ConnectSessionFailedReason = "bot_already_connected"
+	Declined            ConnectSessionFailedReason = "declined"
+	KelsoError          ConnectSessionFailedReason = "kelso_error"
+	OtherAccount        ConnectSessionFailedReason = "other_account"
+	OtherPerson         ConnectSessionFailedReason = "other_person"
+	RefreshRequired     ConnectSessionFailedReason = "refresh_required"
+	ServiceRefused      ConnectSessionFailedReason = "service_refused"
+	ServiceUnavailable  ConnectSessionFailedReason = "service_unavailable"
+	SetupError          ConnectSessionFailedReason = "setup_error"
 )
 
 // Valid indicates whether the value is a known member of the ConnectSessionFailedReason enum.
@@ -1531,6 +1532,8 @@ func (e ConnectSessionFailedReason) Valid() bool {
 	case AccountLimited:
 		return true
 	case AlreadyConnected:
+		return true
+	case BotAlreadyConnected:
 		return true
 	case Declined:
 		return true
@@ -3257,6 +3260,24 @@ func (e ManagedConnectorOauthApp) Valid() bool {
 	}
 }
 
+// Defines values for ManagedNewAccounts.
+const (
+	ManagedNewAccountsChangesAllowed ManagedNewAccounts = "changes_allowed"
+	ManagedNewAccountsReadOnly       ManagedNewAccounts = "read_only"
+)
+
+// Valid indicates whether the value is a known member of the ManagedNewAccounts enum.
+func (e ManagedNewAccounts) Valid() bool {
+	switch e {
+	case ManagedNewAccountsChangesAllowed:
+		return true
+	case ManagedNewAccountsReadOnly:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedOutcomeReachedService.
 const (
 	ManagedOutcomeReachedServiceNo      ManagedOutcomeReachedService = "no"
@@ -3350,6 +3371,24 @@ func (e ManagedServiceAccessState) Valid() bool {
 	case ManagedServiceAccessStateNotEnded:
 		return true
 	case ManagedServiceAccessStateNotKnown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedSignInSignsInAs.
+const (
+	ManagedSignInSignsInAsBot    ManagedSignInSignsInAs = "bot"
+	ManagedSignInSignsInAsPerson ManagedSignInSignsInAs = "person"
+)
+
+// Valid indicates whether the value is a known member of the ManagedSignInSignsInAs enum.
+func (e ManagedSignInSignsInAs) Valid() bool {
+	switch e {
+	case ManagedSignInSignsInAsBot:
+		return true
+	case ManagedSignInSignsInAsPerson:
 		return true
 	default:
 		return false
@@ -7011,7 +7050,10 @@ type ConnectSessionCancelled struct {
 	// to the same account took its place, also when the newer one was completed first or has ended since. access_ended, the
 	// workspace, the user or the app no longer allows it, or the account was disconnected meanwhile.
 	Reason ConnectSessionCancelledReason `json:"reason"`
-	State  ConnectSessionCancelledState  `json:"state"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                      `json:"sign_in,omitempty"`
+	State  ConnectSessionCancelledState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -7035,8 +7077,11 @@ type ConnectSessionCompleted struct {
 	Id string `json:"id"`
 
 	// Reconnected The account belonged to a connection of this user when the session was completed; that connection kept its id. Also when another session made it a moment before.
-	Reconnected bool                         `json:"reconnected"`
-	State       ConnectSessionCompletedState `json:"state"`
+	Reconnected bool `json:"reconnected"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                      `json:"sign_in,omitempty"`
+	State  ConnectSessionCompletedState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -7050,8 +7095,11 @@ type ConnectSessionCompleting struct {
 	Connector string `json:"connector"`
 
 	// Id No secret, and proves nothing.
-	Id    string                        `json:"id"`
-	State ConnectSessionCompletingState `json:"state"`
+	Id string `json:"id"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                       `json:"sign_in,omitempty"`
+	State  ConnectSessionCompletingState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -7062,12 +7110,15 @@ type ConnectSessionCompletingState string
 
 // ConnectSessionCreate defines model for ConnectSessionCreate.
 type ConnectSessionCreate struct {
-	// Connection The connection to sign in to again. Another account then ends the session with other_account. Absent: any account; one this user has connected already is reconnected.
+	// Connection The connection to sign in to again. Another account then ends the session with other_account. Absent: any account; one this user has connected already is reconnected, and its way to sign in isn't kept.
 	Connection *string `json:"connection,omitempty"`
 	Connector  string  `json:"connector"`
 
 	// ReturnUrl One of the app's registered return addresses
 	ReturnUrl string `json:"return_url"`
+
+	// SignIn How the person signs in: the id of one of the connector's sign_ins. An id it never has is invalid_input, one that isn't offered in this workspace ceiling_denied. Absent: with connection, the way that connection is signed in, and a refusal where there is none or kelso can't tell it; without connection, the default, also for an account that is connected already.
+	SignIn *string `json:"sign_in,omitempty"`
 
 	// State The product's own random value for this browser, given back in the return address and nowhere else. Not the session's state.
 	State string `json:"state"`
@@ -7081,8 +7132,11 @@ type ConnectSessionExpired struct {
 	Connector string `json:"connector"`
 
 	// Id No secret, and proves nothing.
-	Id    string                     `json:"id"`
-	State ConnectSessionExpiredState `json:"state"`
+	Id string `json:"id"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                    `json:"sign_in,omitempty"`
+	State  ConnectSessionExpiredState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -7100,7 +7154,8 @@ type ConnectSessionFailed struct {
 
 	// Reason declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
 	// already_connected, the account belongs to another user's connection in this workspace; neither is named.
-	// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
+	// bot_already_connected, the same for the app's bot: another user can't connect it, but an account of their own, if the
+	// connector has a way with signs_in_as person. account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
 	// account_limited, the operator has blocked or limited this account. Trying again doesn't help; show the
 	// person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
 	// the session for another user than the one it was made for. service_refused, an administrator must approve
@@ -7110,7 +7165,10 @@ type ConnectSessionFailed struct {
 	// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 	// kelso.
 	Reason ConnectSessionFailedReason `json:"reason"`
-	State  ConnectSessionFailedState  `json:"state"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                   `json:"sign_in,omitempty"`
+	State  ConnectSessionFailedState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -7118,7 +7176,8 @@ type ConnectSessionFailed struct {
 
 // ConnectSessionFailedReason declined, the person said no at the service. other_account, reconnecting, but another account was chosen.
 // already_connected, the account belongs to another user's connection in this workspace; neither is named.
-// account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
+// bot_already_connected, the same for the app's bot: another user can't connect it, but an account of their own, if the
+// connector has a way with signs_in_as person. account_busy, the account's old credential couldn't be destroyed yet; trying again later can work.
 // account_limited, the operator has blocked or limited this account. Trying again doesn't help; show the
 // person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
 // the session for another user than the one it was made for. service_refused, an administrator must approve
@@ -7145,8 +7204,14 @@ type ConnectSessionNew struct {
 	Deadline Time `json:"deadline"`
 
 	// Id No secret, and proves nothing.
-	Id    string                 `json:"id"`
-	State ConnectSessionNewState `json:"state"`
+	Id string `json:"id"`
+
+	// NewAccounts As in the list of connectors, at this moment. Absent also with connection: an account that is connected keeps what it may do.
+	NewAccounts *ManagedNewAccounts `json:"new_accounts,omitempty"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                `json:"sign_in,omitempty"`
+	State  ConnectSessionNewState `json:"state"`
 
 	// Url The link for the browser. A secret until it is used.
 	Url string `json:"url"`
@@ -7166,8 +7231,11 @@ type ConnectSessionOpen struct {
 	Deadline Time `json:"deadline"`
 
 	// Id No secret, and proves nothing.
-	Id    string                  `json:"id"`
-	State ConnectSessionOpenState `json:"state"`
+	Id string `json:"id"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                 `json:"sign_in,omitempty"`
+	State  ConnectSessionOpenState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -8970,12 +9038,7 @@ type ManagedConnectionState string
 
 // ManagedConnector defines model for ManagedConnector.
 type ManagedConnector struct {
-	// AsksFor When offered: what the service will ask the person for, in English words for people. Absent where kelso has no words for it.
-	AsksFor *[]string `json:"asks_for,omitempty"`
-
-	// AsksToWrite Beside asks_for: whether that includes writing.
-	AsksToWrite *bool  `json:"asks_to_write,omitempty"`
-	Connector   string `json:"connector"`
+	Connector string `json:"connector"`
 
 	// Name The service's name for people.
 	Name string `json:"name"`
@@ -8988,6 +9051,9 @@ type ManagedConnector struct {
 
 	// Offered Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later.
 	Offered *bool `json:"offered,omitempty"`
+
+	// SignIns The ways in which the person can sign in, one or more. createConnectSession takes the id of one. While offered is absent, all that the connector has: a workspace may offer fewer. Absent when it isn't offered.
+	SignIns *[]ManagedSignIn `json:"sign_ins,omitempty"`
 }
 
 // ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
@@ -8998,6 +9064,9 @@ type ManagedConnectorOauthApp string
 
 // ManagedExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 type ManagedExternalId = string
+
+// ManagedNewAccounts What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.
+type ManagedNewAccounts string
 
 // ManagedOutcome defines model for ManagedOutcome.
 type ManagedOutcome struct {
@@ -9090,6 +9159,30 @@ type ManagedServiceAccess struct {
 
 // ManagedServiceAccessState not_attempted: no service ending was tried; ending: retries continue; ended: the service confirmed the end; not_ended: access was not ended; not_known: no conclusive service answer. Today it is always not_attempted.
 type ManagedServiceAccessState string
+
+// ManagedSignIn One way to sign in at a service. The texts are English words for people and may change; the id doesn't.
+type ManagedSignIn struct {
+	// AsksFor What the service will ask the person to allow, in kelso's words. The service words its own page.
+	AsksFor []string `json:"asks_for"`
+
+	// AsksToWrite Whether that includes writing. With false kelso only reads, whatever the service grants. An account that is first connected so stays read only in its workspace, also when it signs in again in another way, until the pool's host opens it.
+	AsksToWrite bool `json:"asks_to_write"`
+
+	// Default The way a session without a choice takes.
+	Default bool `json:"default"`
+
+	// Description In a few words, such as "As yourself, only to read".
+	Description string `json:"description"`
+
+	// Id What createConnectSession takes as sign_in. It belongs to this connector.
+	Id string `json:"id"`
+
+	// SignsInAs Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+	SignsInAs ManagedSignInSignsInAs `json:"signs_in_as"`
+}
+
+// ManagedSignInSignsInAs Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+type ManagedSignInSignsInAs string
 
 // ManagedUser defines model for ManagedUser.
 type ManagedUser struct {
@@ -10142,7 +10235,7 @@ type Problem struct {
 	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, one refused before its Idempotency-Key was looked at or for its DPoP proof, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
 
-	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
+	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated, app_not_authorized or signed_in_to_read, the person signed in only to read. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
 	Reason *string `json:"reason,omitempty"`
 
 	// Refusal The broker refusal code

@@ -139,8 +139,8 @@ var whoChanges = map[appuse.Reason]string{
 		"whoever may reconnect the account can agree again by signing in, or by entering its token again, or connect the account " +
 		"separately for this use; if neither helps, whoever runs kelso has to look at it",
 	appuse.ScopesNotAgreed: "the service gave this connection more rights than were agreed to for this use, as it does after an earlier " +
-		"sign-in, and this needs them or doesn't say what it needs; signing in again doesn't change that, but operations " +
-		"within what was agreed to work",
+		"sign-in, and this needs them or doesn't say what it needs; signing in again in the same way doesn't change that, but one " +
+		"that asks for them does, and operations within what was agreed to work",
 	appuse.SharedAppOutsideProduct: "the app behind this connection is shared, and this use of it isn't permitted; whoever runs kelso can permit it",
 	appuse.AppOfAnotherProduct: "the app behind this connection belongs to another product; whoever runs kelso may permit it, " +
 		"or the account is connected through another app",
@@ -154,6 +154,8 @@ var whoChanges = map[appuse.Reason]string{
 		"same works today on an installation of your own",
 	appuse.OwnAppOutsideProduct: "reading a whole history for an outside product needs the service's permission for that product, also through your own app; " +
 		"this version has no setting to enable it",
+	appuse.SignedInToRead: "whoever connected this account signed in only to read, and this changes something; " +
+		"signing in again in a way that also writes allows it",
 }
 
 // Refusal is the answer to who may not use a connection's credential. A reason that this gateway doesn't know isn't passed on:

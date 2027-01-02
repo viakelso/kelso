@@ -550,6 +550,12 @@ const (
 	MCPToolPinUnpinned MCPToolPin = "unpinned"
 )
 
+// Defines values for ManagedNewAccounts.
+const (
+	ManagedNewAccountsChangesAllowed ManagedNewAccounts = "changes_allowed"
+	ManagedNewAccountsReadOnly       ManagedNewAccounts = "read_only"
+)
+
 // Defines values for ManagedOutcomeStatus.
 const (
 	ManagedOutcomeStatusCancelled ManagedOutcomeStatus = "cancelled"
@@ -1075,8 +1081,11 @@ type ConnectSessionCompleted struct {
 	Id string `json:"id"`
 
 	// Reconnected The account belonged to a connection of this user when the session was completed; that connection kept its id. Also when another session made it a moment before.
-	Reconnected bool                         `json:"reconnected"`
-	State       ConnectSessionCompletedState `json:"state"`
+	Reconnected bool `json:"reconnected"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                      `json:"sign_in,omitempty"`
+	State  ConnectSessionCompletedState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`
@@ -1224,6 +1233,9 @@ type KeptSettings struct {
 // MCPToolPin Whether the owner pinned this definition, pinned an earlier one (calls are refused unless the connection's tool_definitions is any), or none.
 type MCPToolPin string
 
+// ManagedNewAccounts What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.
+type ManagedNewAccounts string
+
 // ManagedOutcomeStatus With state done. ok and tool_error: the call ran (CallResult.status). failed: it ended with the problem
 // `code`; a request may have been sent. denied, expired, cancelled: its approval ended so, and nothing
 // was sent.
@@ -1324,7 +1336,7 @@ type Problem struct {
 	// ReachedService Whether a request of the refused call may have reached the service. no: certainly not; kelso's own reads to check or preview the call don't count. unknown: one may have, so a write may have happened; look at the service before sending it again. Absent when the problem doesn't say (one of no call, one refused before its Idempotency-Key was looked at or for its DPoP proof, or an older gateway), which means unknown. It is about this call only, and no value says that a retry is safe or would succeed. Read any other value as unknown.
 	ReachedService *ProblemReachedService `json:"reached_service,omitempty"`
 
-	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated or app_not_authorized. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
+	// Reason use_not_permitted: why the connection's credential may not be used (40 Where it is decided): not_authorized_for_consumer, scopes_not_agreed, shared_app_outside_product, app_of_another_product, app_not_verified, own_app_not_stated, app_not_authorized or signed_in_to_read, the person signed in only to read. The detail says who can change it. Absent when the gateway doesn't know the reason. Values may be added.
 	Reason *string `json:"reason,omitempty"`
 
 	// Refusal The broker refusal code

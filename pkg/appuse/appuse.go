@@ -28,7 +28,7 @@ const (
 
 	NotAuthorizedForConsumer Reason = "not_authorized_for_consumer" // the person didn't agree to this consumer or use
 	// ScopesNotAgreed: the service gave the credential more than its person agreed to for this consumer, and the use needs that or
-	// doesn't say what it needs. Signing in again brings the same.
+	// doesn't say what it needs. Signing in again in the same way brings the same.
 	ScopesNotAgreed         Reason = "scopes_not_agreed"
 	SharedAppOutsideProduct Reason = "shared_app_outside_product" // the host hasn't permitted this use of the shared app
 	AppOfAnotherProduct     Reason = "app_of_another_product"
@@ -38,6 +38,8 @@ const (
 	OwnAppNotEnabled Reason = "own_app_not_enabled"
 	// OwnAppOutsideProduct: on a hosted install an outside product asks through an app that isn't its own. Nothing permits it yet.
 	OwnAppOutsideProduct Reason = "own_app_outside_product"
+	// SignedInToRead: the person signed in only to read, and the use writes. Signing in again in a way that writes changes that.
+	SignedInToRead Reason = "signed_in_to_read"
 )
 
 // Kinds of a Consumer.

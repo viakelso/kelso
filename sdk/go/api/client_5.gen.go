@@ -759,7 +759,7 @@ func (c *Client) InviteRegister(ctx context.Context, body InviteRegisterJSONRequ
 // CancelConnectSession Cancel a connect session.
 //
 // A final state stays as it is. A session that is completing may still end completed: the broker decides which came
-// first, and the answer is 202 until it has.
+// first, and the answer is 202 until it has. It waits for that for 5 seconds at most.
 //
 // Corresponds with DELETE /v1/managed-workspaces/{ws}/connect-sessions/{session} (the `CancelConnectSession` operationId).
 func (c *Client) CancelConnectSession(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, reqEditors ...RequestEditorFn) (*http.Response, error) {

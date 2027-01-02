@@ -25,7 +25,7 @@ func TestSignInOffersFollowTheBrokerRunAndReport(t *testing.T) {
 	}
 	one := run(brk, "first")
 	run(other, "other")
-	offered := &brokerv1.SignInOffers{Offers: []*brokerv1.SignInOffer{{Connector: "github", Major: 1, App: "shared", Method: "oauth2"}}}
+	offered := &brokerv1.SignInOffers{NewAccounts: "read_only", Offers: []*brokerv1.SignInOffer{{Connector: "github", Major: 1, App: "shared", Method: "oauth2"}}}
 	report := func(brk core.BrokerID, run int64, number uint64, offers *brokerv1.SignInOffers) {
 		t.Helper()
 		_, err := sendReport(state, w.ctx, w.wsp, brk, run, &brokerv1.StateReport{Consents: &brokerv1.ConsentReport{Number: number, SignIns: offers}})
@@ -47,10 +47,14 @@ func TestSignInOffersFollowTheBrokerRunAndReport(t *testing.T) {
 			}
 			if gotKnown {
 				var snap struct {
-					Offers []json.RawMessage `json:"offers"`
+					Offers      []json.RawMessage `json:"offers"`
+					NewAccounts string            `json:"newAccounts"`
 				}
 				if err := json.Unmarshal(rows[0], &snap); err != nil {
 					return err
+				}
+				if (snap.NewAccounts == "read_only") != (count > 0) {
+					t.Fatalf("new accounts = %q with %d offers", snap.NewAccounts, count)
 				}
 				if len(snap.Offers) != count {
 					t.Fatalf("offers = %d, want %d", len(snap.Offers), count)

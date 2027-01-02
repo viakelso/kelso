@@ -69,6 +69,28 @@ func (s *State) settingsNow(tx *store.Tx) (h heldSettings, ok bool, err error) {
 	return h, true, err
 }
 
+// What the gateway is told that an account may do which is connected from now on (SignInOffers.new_accounts).
+const (
+	newAccountsReadOnly = "read_only"
+	newAccountsChanges  = "changes_allowed"
+)
+
+// newAccounts is what the creation cap, as it counts now, lets a new account do, and empty when that can't be told. Nothing is
+// decided by it: an account that signs in is cut to the cap of that moment (withinCap).
+func (s *State) newAccounts() (may string) {
+	_ = s.st.View(func(tx *store.Tx) error {
+		switch h, ok, err := s.settingsNow(tx); {
+		case err != nil || !ok:
+		case h.CreationCap.Access == brokerlocal.AccessReadWrite:
+			may = newAccountsChanges
+		default:
+			may = newAccountsReadOnly
+		}
+		return nil
+	})
+	return may
+}
+
 // capChoice is what the host says about whose cap a store goes by from now on.
 type capChoice int
 

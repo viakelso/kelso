@@ -69,7 +69,7 @@ func (g *Gateway) createWatch(c *call) (int, any, *refusal) {
 	if g.permission(c, "read") != "allow" {
 		return 0, nil, no(problem.PolicyDenied, "")
 	}
-	if c.text("kind") != "github.issue.changed" {
+	if c.text("kind") != "github.issue.changed" || con.Connector != "github" {
 		return 0, nil, no(problem.NotFound, "")
 	}
 	args, ok := c.body["args"].(map[string]any)

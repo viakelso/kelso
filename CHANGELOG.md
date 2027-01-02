@@ -181,6 +181,34 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   connector operations answer, and discovery names `connect_sessions`. `listManagedConnectors` takes an optional `workspace`;
   without it `offered` is absent where only a workspace's pool knows. A session can fail with `refresh_required`.
 
+- A product can choose how its customer signs in: at Slack as the person, only to read or also to write, or as the app's bot; at
+  GitLab and Linear only to read; at Google narrower sets. `listManagedConnectors` names the offered ways in `sign_ins`, and
+  `createConnectSession` takes one as `sign_in`. Without it the default is used, as before; signing in to a connection again keeps
+  its way. kelso's page says what was chosen. An account that is first connected only to read stays so in that workspace until the
+  pool's host opens it.
+
+- `listManagedConnectors` says for every way to sign in what the service asks the person for, also at Slack, GitLab, Linear, Notion
+  and Google, and without a `workspace` too, so that a product can explain it to somebody new.
+
+- In a managed workspace, an account that is signed in to again only to read isn't changed any more while that sign-in is in use, at every service and for
+  operations, raw requests, GraphQL, MCP tools and files: `use_not_permitted`, with the new reason `signed_in_to_read` or, if the service gave more than was chosen, `scopes_not_agreed`. Signing in again
+  to a named `connection` without naming a way never asks for more than before: where kelso can't tell how the connection is signed in
+  to, it refuses with `check_unavailable`, and with `invalid_input` where there is no way to keep, as with a pasted token. The broker refuses too.
+  A session that names no `connection` takes the default, also for an account that is connected already.
+
+- The fake gateway for products (`kelso-fake-managed`) offers Slack beside GitHub, with the bot and the person, also only to read, and
+  can play a host that lets new accounts only be read. Its README says how to reach each case.
+
+- Completing or cancelling a connect session answers after about 5 seconds at most, with 202 when the broker hasn't decided yet.
+  Before, it could take 20, and callers that gave up earlier never saw the 202. The work goes on, and repeating the call is safe.
+
+- A product and its customer learn before connecting that the pool's host allows new accounts only to be read: `new_accounts` in
+  the list of connectors and in a new connect session, and a sentence on kelso's page. Absent means not known, as with a broker
+  that doesn't report it yet.
+
+- Changed contract: `asks_for` and `asks_to_write` of `listManagedConnectors` are now in each entry of `sign_ins`. A connect session
+  for an app's bot that another user has connected fails with `bot_already_connected` instead of `already_connected`.
+
 - A managed user's token and its derived agents can read their identity and their own accepted personal accounts
   in the authenticated workspace, without what concerns only the operator. Reads follow token constraints and the host's
   connector ceiling; ordinary apps keep their existing consent checks.

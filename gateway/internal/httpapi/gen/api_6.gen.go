@@ -3046,6 +3046,9 @@ type InviteRegisterOptionsRequestObject struct {
 
 type ListManagedConnectors200JSONResponse struct {
 	Items []ManagedConnector `json:"items"`
+
+	// NewAccounts What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.
+	NewAccounts *ManagedNewAccounts `json:"new_accounts,omitempty"`
 }
 
 type DeleteManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {

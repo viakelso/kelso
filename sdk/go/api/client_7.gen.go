@@ -923,8 +923,11 @@ func (c *Client) GetManagedWorkspace(ctx context.Context, ws ManagedWorkspacePat
 // at once (37 What each side must do).
 //
 // A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
-// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
-// is given once, so a lost answer means a new session.
+// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
+// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
+// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+// a lost answer means a new session.
 //
 // What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 // given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
@@ -954,8 +957,11 @@ func (c *Client) CreateConnectSessionWithBody(ctx context.Context, ws ManagedWor
 // at once (37 What each side must do).
 //
 // A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
-// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
-// is given once, so a lost answer means a new session.
+// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
+// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
+// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+// a lost answer means a new session.
 //
 // What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 // given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
@@ -4742,7 +4748,7 @@ func (c *ClientWithResponses) AcceptInviteWithBodyWithResponse(ctx context.Conte
 	return ParseAcceptInviteResponse(rsp)
 }
 
-// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, the ways to sign in and what each asks the person for.
 //
 // Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
 // the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
@@ -4798,6 +4804,9 @@ func (c *ClientWithResponses) DeleteManagedWorkspaceWithResponse(ctx context.Con
 // user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
 // right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 // and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+//
+// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

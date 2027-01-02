@@ -41,6 +41,21 @@ func (m *Manager) presentKind(mf manifest.Manifest, con, slot string, scopes []s
 	return kind, nil
 }
 
+// kindAgain is the variant for signing in again to con when nobody named one: the one it is signed in with now. Without a known one
+// it refuses, because the manifest's first may ask for more than the person agreed to. presentKind can't tell that: the connection
+// proposed for a staged sign-in has no credential.
+func (m *Manager) kindAgain(con, slot string) (string, error) {
+	_, mf, err := m.record(con, slot)
+	if err != nil {
+		return "", err
+	}
+	kind, err := m.presentKind(mf.Manifest, con, slot, nil)
+	if err == nil && kind == "" {
+		err = refusal(grant.RefusalRequestMismatch, "which kind of sign-in this connection has now isn't known")
+	}
+	return kind, err
+}
+
 // recordedKind is the variant to record for a sign-in that ran variant and asked for scopes: another one when these are
 // exactly its scopes, so that a full kind asked only to read counts as the read-only kind when it is repeated.
 func recordedKind(mf manifest.Manifest, variant string, scopes []string) string {

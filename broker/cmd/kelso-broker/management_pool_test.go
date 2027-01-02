@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -95,6 +96,62 @@ func TestAllowChangesNamesTheAccountsLimits(t *testing.T) {
 	}
 	if got := open(); !strings.Contains(got, note) {
 		t.Errorf("the account allows one action: %q", got)
+	}
+}
+
+// A sign-in only to read isn't a limit of the account nor part of the ceiling: both answers say it beside, and what `ceiling show`
+// prints can be applied again without making it permanent.
+func TestTheHostSeesThatASignInOnlyReads(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := newPoolState(t)
+	s.SetGatewayFileProtocol(grant.FileProtocol)
+	a := &app{state: s}
+	rec, err := s.LocalAddConnection(ctx, state.LocalConnection{Connector: "linear", Major: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := s.LocalEditConnection(ctx, rec.ID, state.LocalEdit{AllowChanges: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const note, limits = "signed in only to read", "has limits of its own"
+	for version, variant := range []string{"oauth_app", "oauth_app_read"} {
+		n, err := st.NewGeneration()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CommitRotated(ctx, store.Credential{Connection: rec.ID, Slot: brokerlocal.SlotDefault, Kind: store.KindOAuth2,
+			Variant: variant, Secret: store.NewSecret([]byte("x")), Generation: n}, uint32(version)); err != nil {
+			t.Fatal(err)
+		}
+		reads := variant == "oauth_app_read"
+		if got := changesAllowed(a, opened).Notice; strings.Contains(got, note) != reads || strings.Contains(got, limits) {
+			t.Errorf("%s, opened: %q", variant, got)
+		}
+		raw, err := json.Marshal(connectionArgs{Connection: rec.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := ceilingShow(ctx, a, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown, _ := v.(ceilingShownJSON)
+		if shown.Ceiling.Access != brokerlocal.AccessReadWrite || strings.Contains(shown.Notice, note) != reads {
+			t.Errorf("%s, shown: %+v", variant, shown)
+		}
+		var out, beside bytes.Buffer
+		result, err := json.Marshal(shown)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := (&env{stdout: &out, stderr: &beside}).printCeiling(controlResponse{OK: true, Result: result}); err != nil {
+			t.Fatal(err)
+		}
+		var again ceilingJSON
+		if err := readJSONInput("", &env{stdin: &out}, &again); err != nil || again.Access != brokerlocal.AccessReadWrite || strings.Contains(beside.String(), note) != reads {
+			t.Errorf("%s, printed: %+v, %v, beside it %q", variant, again, err, beside.String())
+		}
 	}
 }
 

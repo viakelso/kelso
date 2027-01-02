@@ -957,8 +957,11 @@ type ConnectSessionOpen struct {
 	Deadline Time `json:"deadline"`
 
 	// Id No secret, and proves nothing.
-	Id    string                  `json:"id"`
-	State ConnectSessionOpenState `json:"state"`
+	Id string `json:"id"`
+
+	// SignIn The way to sign in that this session is bound to. Absent: the connector's default, since none was chosen.
+	SignIn *string                 `json:"sign_in,omitempty"`
+	State  ConnectSessionOpenState `json:"state"`
 
 	// User The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
 	User ManagedExternalId `json:"user"`

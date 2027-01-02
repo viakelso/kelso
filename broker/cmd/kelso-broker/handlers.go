@@ -301,19 +301,26 @@ type connectionArgs struct {
 	Connection string `json:"connection"`
 }
 
+// ceilingShownJSON is the answer to ceiling.show. The ceiling alone is what `ceiling apply` takes, so the notice is kept apart.
+type ceilingShownJSON struct {
+	Ceiling ceilingJSON `json:"ceiling"`
+	Notice  string      `json:"notice,omitempty"`
+}
+
+// ceilingShow leaves out what the present sign-in takes away: applied again, that would become permanent.
 func ceilingShow(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 	var in connectionArgs
 	if err := decode(raw, &in); err != nil {
 		return nil, err
 	}
-	rec, ok, err := a.state.Record(in.Connection)
+	rec, ok, err := a.state.RecordForAnySignIn(in.Connection)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, fmt.Errorf("no connection %s", in.Connection)
 	}
-	return ceilingOut(rec.Ceiling), nil
+	return ceilingShownJSON{Ceiling: ceilingOut(rec.Ceiling), Notice: signInNote(a, rec)}, nil
 }
 
 type ceilingApplyArgs struct {

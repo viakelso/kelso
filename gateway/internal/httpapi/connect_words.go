@@ -15,6 +15,7 @@ type connectPage struct {
 	Style           template.CSS
 	Title, Note     string
 	Text            []string
+	List            []string // after Text
 	Link, LinkLabel string
 	Buttons         []connectButton
 	Wait            bool
@@ -67,6 +68,20 @@ func connectFirst(p managed.ConnectPage, note string) connectPage {
 		"You'll sign in at " + p.Service + " and allow access there. Then you come back to " + name + ".",
 		"Only continue if you came here from " + name + " yourself.",
 	}
+	switch way := p.Chosen; {
+	case way != nil && !way.Writes:
+		out.Text = append(out.Text, "kelso lets "+name+" only read this account, not change anything in it.")
+	case p.ReadsOnly:
+		out.Text = append(out.Text, "kelso lets "+name+" only read a newly connected account, even if "+p.Service+" asks for more.")
+	}
+	if way := p.Chosen; way != nil {
+		if way.Bot {
+			out.Title = "Connect " + p.Service
+			out.Text = append(out.Text, "This connects the app's bot, not your own account.")
+		}
+		out.Text = append(out.Text, "The way to sign in: "+way.Description+". "+p.Service+" will ask you to allow this:")
+		out.List = way.AsksFor
+	}
 	out.Buttons = []connectButton{{"start", "Continue to " + p.Service, true}, {"back", "Back to " + name, false}}
 	return out
 }
@@ -111,7 +126,8 @@ func connectStatus(p managed.ConnectPage) connectShown {
 	case managed.NoticeWiderRights:
 		out.Note = p.Service + " gave more than you chose; kelso uses only reading."
 	case managed.NoticeBotTaken:
-		out.Text = []string{"This " + p.Service + " bot is already connected by somebody else in this workspace.", again}
+		out.Text = []string{"This " + p.Service + " bot is already connected by somebody else in this workspace.",
+			"If " + name + " lets you choose, sign in as yourself instead.", again}
 	}
 	if p.CanReturn {
 		out.Buttons = []connectButton{{"return", "Back to " + name, true}}

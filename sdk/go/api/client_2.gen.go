@@ -585,6 +585,9 @@ func (c *Client) AcceptInvite(ctx context.Context, body AcceptInviteJSONRequestB
 // right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 // and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
 //
+// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
@@ -5689,7 +5692,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/managed-workspaces (the `CreateManagedWorkspace` operationId).
 	CreateManagedWorkspaceWithResponse(ctx context.Context, body CreateManagedWorkspaceJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateManagedWorkspaceResponse, error)
 
-	// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+	// ListManagedConnectorsWithResponse The connectors the app can offer, with whose OAuth app, the ways to sign in and what each asks the person for.
 	//
 	// Ask with the workspace in which an account is to be connected: whether a service can be connected there depends on
 	// the OAuth apps its broker pool has for it. Without one, and while the pool hasn't said yet, `offered` is absent
@@ -5757,8 +5760,11 @@ type ClientWithResponsesInterface interface {
 	// at once (37 What each side must do).
 	//
 	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
-	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
-	// is given once, so a lost answer means a new session.
+	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
+	// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
+	// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+	// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+	// a lost answer means a new session.
 	//
 	// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 	// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
@@ -5778,8 +5784,11 @@ type ClientWithResponsesInterface interface {
 	// at once (37 What each side must do).
 	//
 	// A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
-	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
-	// is given once, so a lost answer means a new session.
+	// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
+	// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
+	// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+	// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+	// a lost answer means a new session.
 	//
 	// What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 	// given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
@@ -5796,7 +5805,7 @@ type ClientWithResponsesInterface interface {
 	// CancelConnectSessionWithResponse Cancel a connect session.
 	//
 	// A final state stays as it is. A session that is completing may still end completed: the broker decides which came
-	// first, and the answer is 202 until it has.
+	// first, and the answer is 202 until it has. It waits for that for 5 seconds at most.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -5822,6 +5831,9 @@ type ClientWithResponsesInterface interface {
 	// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 	// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
 	//
+	// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+	// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
@@ -5836,6 +5848,9 @@ type ClientWithResponsesInterface interface {
 	// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
 	// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
 	// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+	//
+	// The answer comes after 5 seconds at most, and a moment for kelso's own work: 202 when the broker hasn't decided by
+	// then. The work goes on. Read the session until it is final, or repeat the call, which is safe.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -7937,6 +7952,9 @@ func (r InviteRegisterOptionsResponse) ContentType() string {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListManagedConnectorsResponse) GetJSON200() *struct {
 	Items []ManagedConnector `json:"items"`
+
+	// NewAccounts What the host of the workspace's broker pool lets an account do that is connected from now on. read_only, it can only be read, whatever the service asks the person for. changes_allowed, the host allows changes too; the sign-in, the ceiling, the policy and a limit of the account can still allow less. It is information for the person, and can change until the account is connected: the connection's own limited says what came of it. Absent: not known, which is no permission.
+	NewAccounts *ManagedNewAccounts `json:"new_accounts,omitempty"`
 } {
 	return r.JSON200
 }
@@ -9127,8 +9145,11 @@ func (c *ClientWithResponses) GetManagedWorkspaceWithResponse(ctx context.Contex
 // at once (37 What each side must do).
 //
 // A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
-// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
-// is given once, so a lost answer means a new session.
+// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
+// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
+// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+// a lost answer means a new session.
 //
 // What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 // given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never
@@ -9154,8 +9175,11 @@ func (c *ClientWithResponses) CreateConnectSessionWithBodyWithResponse(ctx conte
 // at once (37 What each side must do).
 //
 // A connector that isn't offered is refused with ceiling_denied, detail the connector; a return_url that isn't
-// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. The link
-// is given once, so a lost answer means a new session.
+// registered with invalid_input; a `connection` that isn't this user's and this connector's with not_found. With a
+// `connection` and without `sign_in`, check_unavailable says that kelso can't tell now how the connection is signed
+// in to: try again, or name the way. invalid_input with detail sign_in says that trying again doesn't help, because it was made
+// without a sign-in, as with a pasted token, or in a way that its pool can't tell: name the way. The link is given once, so
+// a lost answer means a new session.
 //
 // What the browser brings back to `return_url`, as query parameters: `session` (this session's id) and `state` (as
 // given here), always, after a success, a refusal, an error or "Back" alike; and `code`, only after a success. Never

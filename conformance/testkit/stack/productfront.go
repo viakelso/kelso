@@ -365,8 +365,18 @@ func (f *ProductFront) historyNow() (string, error) {
 // OfferGitHub lets app connect GitHub accounts: its own branding and return address at the gateway, and an OAuth app at the
 // pool, which is the app's own or the host's.
 func (s *Stack) OfferGitHub(ctx context.Context, pool *PoolHost, t managed.Target, client fakes.Client, own bool) error {
+	return s.offer(ctx, pool, t, client, own, "github")
+}
+
+// OfferSlack lets app connect Slack accounts too, with an OAuth app of the host's.
+func (s *Stack) OfferSlack(ctx context.Context, pool *PoolHost, t managed.Target, client fakes.Client) error {
+	return s.offer(ctx, pool, t, client, false, "slack", "github")
+}
+
+// offer lets app connect the connectors, and sets the OAuth app of the first.
+func (s *Stack) offer(ctx context.Context, pool *PoolHost, t managed.Target, client fakes.Client, own bool, connectors ...string) error {
 	s.Fakes.OAuth.Register(client)
-	settings, err := json.Marshal(map[string]any{"name": "Product", "return_urls": []string{t.ReturnURL}, "connectors": []string{"github"}, "accent": "#0055aa"})
+	settings, err := json.Marshal(map[string]any{"name": "Product", "return_urls": []string{t.ReturnURL}, "connectors": connectors, "accent": "#0055aa"})
 	if err != nil {
 		return err
 	}
@@ -385,7 +395,7 @@ func (s *Stack) OfferGitHub(ctx context.Context, pool *PoolHost, t managed.Targe
 	if _, err := pool.Cmd(ctx, string(list), "pool", "host-list", "apply"); err != nil {
 		return err
 	}
-	set := []string{"pool", "oauth-app", "set", "github", "--client-id", client.ID}
+	set := []string{"pool", "oauth-app", "set", connectors[0], "--client-id", client.ID}
 	if own {
 		_, err := pool.Cmd(ctx, client.Secret, append(set, "--owner", t.App.ClientID)...)
 		return err
@@ -393,6 +403,6 @@ func (s *Stack) OfferGitHub(ctx context.Context, pool *PoolHost, t managed.Targe
 	if _, err := pool.Cmd(ctx, client.Secret, set...); err != nil {
 		return err
 	}
-	_, err = pool.Cmd(ctx, "", "pool", "oauth-app", "allow", "github", "--client-id", client.ID, "--managing-app", t.App.ClientID)
+	_, err = pool.Cmd(ctx, "", "pool", "oauth-app", "allow", connectors[0], "--client-id", client.ID, "--managing-app", t.App.ClientID)
 	return err
 }

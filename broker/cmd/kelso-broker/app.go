@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -286,9 +287,10 @@ func (a *app) wire(ctx context.Context) error {
 		oauthApp = a.in.host.reg.OAuthApp
 		if app := a.st.ManagingApp(); app != "" {
 			// The app is the enrolment's, which nothing changes: no message of the gateway chooses whose cap counts.
+			var said atomic.Bool // the regular reports read the cap too: one error is said once
 			appCap = func() brokerlocal.Ceiling {
 				c, err := a.in.host.reg.CreationCap(app)
-				if err != nil {
+				if was := said.Swap(err != nil); err != nil && !was {
 					a.log.Error("new connections are read only", "err", err)
 				}
 				return c

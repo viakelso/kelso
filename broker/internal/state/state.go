@@ -364,8 +364,18 @@ func (s *State) Store() *store.Store { return s.st }
 // Manifests returns the manifests the broker enforces.
 func (s *State) Manifests() *Manifests { return s.ms }
 
-// Record returns a connection record to act on: in a broker pool, with its ceiling within its account's limits.
+// Record returns a connection record to act on: in a broker pool, with its ceiling within its account's limits, and only reading
+// while the person's present sign-in is one only to read.
 func (s *State) Record(id string) (brokerlocal.ConnectionRecord, bool, error) {
+	return s.actOn(id, true)
+}
+
+// RecordForAnySignIn is Record without what the present sign-in takes away, for whoever has to say why something is refused.
+func (s *State) RecordForAnySignIn(id string) (brokerlocal.ConnectionRecord, bool, error) {
+	return s.actOn(id, false)
+}
+
+func (s *State) actOn(id string, signedIn bool) (brokerlocal.ConnectionRecord, bool, error) {
 	var r brokerlocal.ConnectionRecord
 	var ok bool
 	err := s.st.View(func(tx *store.Tx) error {
@@ -373,7 +383,13 @@ func (s *State) Record(id string) (brokerlocal.ConnectionRecord, bool, error) {
 		if r, ok, err = tx.Record(id); err != nil || !ok {
 			return err
 		}
-		r, err = s.effective(tx, r)
+		if r, err = s.effective(tx, r); err != nil || !signedIn {
+			return err
+		}
+		only, err := s.signedInToRead(tx, r)
+		if only {
+			r.Ceiling.Access = brokerlocal.AccessRead
+		}
 		return err
 	})
 	return r, ok, err
