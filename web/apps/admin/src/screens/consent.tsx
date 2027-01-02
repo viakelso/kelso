@@ -214,7 +214,15 @@ export function Consent() {
             <CardTitle>
               <PlainText text={found.client_name ?? found.client_id} />
             </CardTitle>
-            <CardDescription>Only continue if you started this yourself, just now, on a machine you control.</CardDescription>
+            <CardDescription>
+              {found.client_id === "kelso-cli" ? (
+                <>
+                  Only continue if you ran <code>{found.top_session ? "kelso login --admin" : "kelso login"}</code> or <code>kelso browser setup</code> yourself, just now, on a machine you control.
+                </>
+              ) : (
+                "Only continue if you started this yourself, just now, on a machine you control."
+              )}
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             {found.error ? (

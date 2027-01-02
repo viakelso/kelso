@@ -113,6 +113,10 @@ func rerr(code problem.Code, msg string, choices ...kelso.Choice) *resolve.Error
 	return &resolve.Error{Code: code, Message: msg, Choices: choices}
 }
 
+// ErrNoProfile is Resolve's answer where nobody has signed in yet and nothing names a profile. A command that only looks
+// whether there is a sign-in goes on with it.
+var ErrNoProfile = rerr(problem.Unauthenticated, "no profile yet: run `kelso login --gateway https://…`")
+
 func profileChoices(names []string) []kelso.Choice {
 	out := make([]kelso.Choice, 0, len(names))
 	for _, n := range names {
@@ -324,7 +328,7 @@ func chooseProfile(f *File, entry *Entry, explicit string, rule resolve.Rule) (n
 		return n, "", nil
 	}
 	if len(f.Profile) == 0 {
-		return "", "", rerr(problem.Unauthenticated, "no profile yet: run `kelso login --gateway https://…`")
+		return "", "", ErrNoProfile
 	}
 	return "", "", rerr(problem.ProfileAmbiguous, fmt.Sprintf("%d profiles and no folder entry or default_profile applies; pass --profile or set KELSO_PROFILE",
 		len(f.Profile)), profileChoices(f.Names())...)

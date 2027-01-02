@@ -1,0 +1,1 @@
+{"error":{"code":"conflict","message":"conflict","hint":"the worker that this profile runs on waits until a person approves it in kelso; ask the worker's owner or a workspace owner or admin","status":409,"detail":"the browser profile's worker waits for approval","exit":1}}

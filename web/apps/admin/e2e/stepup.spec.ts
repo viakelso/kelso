@@ -60,7 +60,7 @@ test("an activation over a version that is no longer active is flagged", async (
 test("a request from a kelso login --admin sign-in is not flagged", async ({ signedIn: page }) => {
   const id = await cliStepUp(page, false, { requested_by: { principal: "usr_eeeeeeeeeeeeeeeeeeeeeeeeee", kind: "user", via: "cli" } });
   await go(page, `/step-up/${id}`);
-  await expect(page.getByTestId("step-up-hand-off")).toContainText("CLI admin sign-in");
+  await expect(page.getByTestId("step-up-hand-off")).toContainText("CLI admin sign-in, from kelso login --admin or kelso browser setup");
   await expect(page.getByTestId("step-up-requester")).toHaveCount(0);
 });
 

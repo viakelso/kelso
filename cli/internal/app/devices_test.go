@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"viakelso.com/kelso/cli/internal/config"
 	"viakelso.com/kelso/cli/internal/fakegw/gen"
+	"viakelso.com/kelso/cli/internal/profile"
 	kelso "viakelso.com/kelso/sdk/go"
 	"viakelso.com/kelso/sdk/go/dpop"
 )
@@ -316,6 +318,11 @@ func TestDevicesWithoutAgent(t *testing.T) {
 
 func loginFileFor(t *testing.T, h *harness, identity string, refresh map[string]string) string {
 	t.Helper()
+	return loginFileAt(t, h.g.URL(), identity, refresh)
+}
+
+func loginFileAt(t *testing.T, gateway, identity string, refresh map[string]string) string {
+	t.Helper()
 	k, err := dpop.Generate()
 	if err != nil {
 		t.Fatal(err)
@@ -324,7 +331,7 @@ func loginFileFor(t *testing.T, h *harness, identity string, refresh map[string]
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := map[string]any{"format": agentLoginFormat, "gateway": h.g.URL(), "agent": map[string]string{"id": "agt_dddddddddddddddddddddddddd", "name": "triage"},
+	f := map[string]any{"format": agentLoginFormat, "gateway": gateway, "agent": map[string]string{"id": "agt_dddddddddddddddddddddddddd", "name": "triage"},
 		"key": base64.RawURLEncoding.EncodeToString(der), "refresh_tokens": refresh, "scopes": []string{"ops:read"},
 		"expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}
 	if identity != "" {
@@ -393,6 +400,70 @@ func TestAgentImport(t *testing.T) {
 	}
 	if r := h.run("agent", "import", writeFile(t, "x.json", `{"format":"other"}`), "--out", filepath.Join(t.TempDir(), "d")); r.code != 2 {
 		t.Fatalf("wrong format: %d %s", r.code, r.err)
+	}
+}
+
+// withoutASignIn gives the commands an empty home directory, where nobody has signed in, and makes it the working directory.
+func (h *harness) withoutASignIn() (string, profile.Paths) {
+	h.t.Helper()
+	home := h.t.TempDir()
+	h.envs = map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, ".config"), "KELSO_CONFIG_DIR": ""}
+	if err := os.Chmod(home, 0o700); err != nil { //nolint:gosec // G302: a directory, private to its user
+		h.t.Fatal(err)
+	}
+	h.t.Chdir(home)
+	paths, err := profile.PathsFor(func(k string) string { return h.envs[k] })
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return home, paths
+}
+
+// The machine where an agent runs often has no kelso sign-in, and the page says to import the login there.
+func TestAgentImportWithoutASignIn(t *testing.T) {
+	h := newHarness(t)
+	home, paths := h.withoutASignIn()
+	refresh := map[string]string{"/v1": "kelso_rt_api", "/mcp": "kelso_rt_mcp"}
+	file := loginFileFor(t, h, h.g.Fingerprint(), refresh)
+	// The working directory is no sign-in's own directory either.
+	if r := h.run("agent", "import", file, "--out", home); r.code != 0 {
+		t.Fatalf("import: %d %s", r.code, r.err)
+	}
+	cfg, err := config.Store{Dir: home}.Load()
+	if err != nil || cfg.GatewayIdentity != h.g.Fingerprint() || cfg.TLSBindingOnly {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	if _, err := os.Stat(paths.Config); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the import made a profile: %v", err)
+	}
+	// Without another sign-in to copy it from, the trust in a private CA's gateway comes from the flag, and needs the identity.
+	plain := loginFileAt(t, "http://127.0.0.1:1", h.g.Fingerprint(), refresh)
+	if r := h.run("agent", "import", plain, "--out", filepath.Join(home, "plain"), "--tls-binding-only"); r.code != 2 {
+		t.Fatalf("the flag on an http gateway: %d %s", r.code, r.err)
+	}
+	const private = "https://kelso.example.test"
+	out := filepath.Join(home, "private")
+	if r := h.run("agent", "import", loginFileAt(t, private, h.g.Fingerprint(), refresh), "--out", out, "--tls-binding-only"); r.code != 0 {
+		t.Fatalf("a private CA: %d %s", r.code, r.err)
+	}
+	if cfg, err := (config.Store{Dir: out}).Load(); err != nil || !cfg.TLSBindingOnly || cfg.GatewayIdentity != h.g.Fingerprint() {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	if r := h.run("agent", "import", loginFileAt(t, private, "", refresh), "--out", filepath.Join(home, "bare"), "--tls-binding-only"); r.code != 2 {
+		t.Fatalf("the flag without an identity: %d %s", r.code, r.err)
+	}
+	if r := h.run("agent", "import", file, "--out", filepath.Join(paths.UserDir, "x")); r.code != 2 {
+		t.Fatalf("inside the user's config: %d %s", r.code, r.err)
+	}
+	// Other problems with the configuration still stop it.
+	if err := os.MkdirAll(paths.UserDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.Config, []byte("nonsense ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.run("agent", "import", file, "--out", filepath.Join(home, "broken")); r.code == 0 {
+		t.Fatal("imported beside a configuration that can't be read")
 	}
 }
 

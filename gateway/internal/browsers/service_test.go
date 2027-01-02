@@ -1619,3 +1619,31 @@ func TestSealWaitsForTheHost(t *testing.T) {
 		w.seals()
 	})
 }
+
+// Resuming the profile doesn't help when its worker is paused, so each says what is off, to an agent and to the person.
+func TestOpeningSaysWhetherTheProfileOrItsWorkerIsOff(t *testing.T) {
+	for _, c := range []struct{ sql, want, worker string }{
+		{"UPDATE browser_hosts SET status = 'paused'", "the browser profile's worker is paused", "paused"},
+		{"UPDATE browser_hosts SET status = 'removed'", "the browser profile's worker was withdrawn", "removed"},
+		{"UPDATE browser_hosts SET status = 'gone'", "the browser profile's worker was withdrawn", "gone"},
+		{"UPDATE browser_hosts SET status = 'pending'", "the browser profile's worker waits for approval", "pending"},
+		{"UPDATE connections SET status = 'disabled' WHERE connector = 'browser'", "the browser profile is off", "active"},
+		{"UPDATE connections SET status = 'disabled' WHERE connector = 'browser'; UPDATE browser_hosts SET status = 'paused'", "the browser profile is off", "paused"},
+	} {
+		t.Run(c.want, func(t *testing.T) {
+			w, _, con := personWorld(t)
+			w.exec("%s", c.sql)
+			_, err := w.s().Request(w.ctx, w.agent(w.owner.ID), request("personal"))
+			if kelso.CodeOf(err) != problem.Conflict || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("an agent: %v", err)
+			}
+			_, err = w.s().BeginSignIn(core.WithStepUp(w.ctx), w.owner, con, time.Minute, new(false))
+			if kelso.CodeOf(err) != problem.Conflict || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("a person: %v", err)
+			}
+			if v, err := w.s().GetProfile(w.ctx, w.owner, con); err != nil || v.WorkerStatus != c.worker {
+				t.Errorf("the profile's view says %q of its worker: %v", v.WorkerStatus, err)
+			}
+		})
+	}
+}

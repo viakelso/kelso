@@ -162,6 +162,19 @@ func (q *Queries) BrowserPersonSessionSaved(ctx context.Context, now time.Time, 
 	return err
 }
 
+const browserProfileUsed = `-- name: BrowserProfileUsed :one
+SELECT EXISTS (SELECT 1 FROM browser_sessions s
+WHERE s.workspace_id = $1 AND s.connection_id = $2 AND s.turn_at IS NOT NULL)::boolean
+`
+
+// Whether a browser ever ran on the profile: its host confirmed one for a session.
+func (q *Queries) BrowserProfileUsed(ctx context.Context, workspaceID string, connectionID string) (bool, error) {
+	row := q.db.QueryRow(ctx, browserProfileUsed, workspaceID, connectionID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const browserViewerEnd = `-- name: BrowserViewerEnd :exec
 UPDATE browser_viewers SET ended_at = coalesce(ended_at, $1::timestamptz)
 WHERE workspace_id = $2 AND id = $3

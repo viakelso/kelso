@@ -313,6 +313,8 @@ type Querier interface {
 	BrowserProfileSet(ctx context.Context, arg BrowserProfileSetParams) error
 	BrowserProfileSettings(ctx context.Context, hosts []string, maxFileBytes int64, workspaceID string, connectionID string) error
 	BrowserProfileStatus(ctx context.Context, status string, now time.Time, workspaceID string, iD string) error
+	// Whether a browser ever ran on the profile: its host confirmed one for a session.
+	BrowserProfileUsed(ctx context.Context, workspaceID string, connectionID string) (bool, error)
 	// A personal worker never holds another person's profile, or a shared profile.
 	BrowserProfileWorkers(ctx context.Context, workspaceID string, owner string, personal bool) ([]BrowserProfileWorkersRow, error)
 	BrowserProfilesAtProviders(ctx context.Context, workspaceID string) ([]string, error)

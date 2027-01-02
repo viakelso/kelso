@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,6 +68,58 @@ func TestAgentPairingResumesWithoutAPersonalLogin(t *testing.T) {
 	afterTokens, _ := target.Tokens().Load(t.Context())
 	if before.Refresh != afterTokens.Refresh {
 		t.Fatal("an existing login was changed")
+	}
+}
+
+// The page gives the command for a machine where nobody has signed in, also for a gateway whose certificate no CA there vouches for.
+func TestAgentPairWithoutASignIn(t *testing.T) {
+	for name, private := range map[string]bool{"a trusted certificate": false, "a private certificate": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.g.AgentAccess = &gen.AccessEnd{}
+			home, paths := h.withoutASignIn()
+			dir := filepath.Join(home, "agent")
+			pair := func(out string, more ...string) result {
+				return h.run(append([]string{"agent", "pair", "triage", "--out", out, "--gateway", h.g.URL(), "--no-prompts"}, more...)...)
+			}
+			identity := []string{"--gateway-identity", h.g.Fingerprint()}
+			if private {
+				h.client = &http.Client{}
+				if r := pair(filepath.Join(home, "unsaid"), identity...); r.code == 0 {
+					t.Fatal("paired over a certificate that nobody vouches for")
+				}
+				identity = append(identity, "--tls-binding-only")
+			}
+			if r := pair(filepath.Join(home, "bare")); r.code != 2 || !strings.Contains(r.err, "--gateway-identity") {
+				t.Fatalf("without an identity: %d %s", r.code, r.err)
+			}
+			if r := pair(filepath.Join(paths.UserDir, "x"), identity...); r.code != 2 {
+				t.Fatalf("inside the user's config: %d %s", r.code, r.err)
+			}
+			if r := pair(dir, identity...); r.code != 0 {
+				t.Fatalf("pair: %d %s", r.code, r.err)
+			}
+			cfg, err := config.Store{Dir: dir}.Load()
+			if err != nil || cfg.GatewayIdentity != h.g.Fingerprint() || cfg.TLSBindingOnly != private {
+				t.Fatalf("%+v %v", cfg, err)
+			}
+			if r := h.runAgent(agentRun{env: map[string]string{"KELSO_CONFIG_DIR": dir}}, "whoami"); r.code != 0 {
+				t.Fatalf("whoami: %d %s", r.code, r.err)
+			}
+			if _, err := os.Stat(paths.Config); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("pairing made a profile: %v", err)
+			}
+			// Other problems with the configuration still stop it.
+			if err := os.MkdirAll(paths.UserDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(paths.Config, []byte("nonsense ["), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if r := pair(filepath.Join(home, "broken"), identity...); r.code == 0 {
+				t.Fatal("paired beside a configuration that can't be read")
+			}
+		})
 	}
 }
 

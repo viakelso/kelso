@@ -2,4 +2,4 @@
 ARG IMAGE
 FROM ${IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends curl iproute2 procps socat && rm -rf /var/lib/apt/lists/*
-COPY start-doors /usr/local/bin/
+COPY --chmod=0555 start-doors /usr/local/bin/

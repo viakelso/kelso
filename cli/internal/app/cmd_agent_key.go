@@ -26,11 +26,13 @@ func init() {
 		examples: []string{
 			"kelso agent key agt_… --out ~/.config/kelso-agent-triage",
 			"kelso agent key agt_… --out ~/.config/kelso-agent-triage --gateway https://… --gateway-identity kelso-gw:…",
+			"kelso agent key agt_… --out ~/.config/kelso-agent-triage --gateway https://… --gateway-identity kelso-gw:… --tls-binding-only",
 		},
 		spec: argv.Spec{Args: []argv.Arg{{Name: "agent", Required: true}}, Flags: []argv.Flag{
 			{Name: "out", Kind: argv.String, Required: true, Help: "the agent's config directory: the one it had, whose old login is replaced, or a new one"},
 			{Name: "gateway", Kind: argv.String, Help: "gateway base URL, when the directory is new"},
 			{Name: "gateway-identity", Kind: argv.String, Help: "the gateway identity (kelso-gw:…) to pin, when the directory is new"},
+			{Name: "tls-binding-only", Kind: argv.Bool, Help: "trust a self-signed or private-CA gateway through its pinned identity, as in kelso login"},
 		}},
 		run: runAgentKey,
 	})
@@ -42,21 +44,22 @@ func runAgentKey(ctx context.Context, inv *invocation) error {
 	if err != nil {
 		return clierr.Usage("--out: " + err.Error())
 	}
-	st, err := inv.configStore()
+	own, ownDir, err := inv.ownConfig(ctx)
 	if err != nil {
 		return err
 	}
-	if own, _ := filepath.Abs(st.Dir); own == dir {
+	if abs, _ := filepath.Abs(ownDir); ownDir != "" && abs == dir {
 		return clierr.Usage("--out is this CLI's own config directory; give the agent a directory of its own")
 	}
 	if err := inv.outsideUserConfig(dir); err != nil {
 		return err
 	}
 	out := config.Store{Dir: dir}
-	cfg, err := inv.agentGateway(st, out)
+	cfg, err := inv.agentGateway(own, out)
 	if err != nil {
 		return err
 	}
+	cfg.TLSBindingOnly = cfg.TLSBindingOnly || inv.flag("tls_binding_only")
 	unlock, err := lockLogin(ctx, out)
 	if err != nil {
 		return err
@@ -114,14 +117,10 @@ func runAgentKey(ctx context.Context, inv *invocation) error {
 	return inv.print(res, nil)
 }
 
-// agentGateway is the configuration of the agent's directory out: what it has, else the flags, with what this CLI (st) knows of the
+// agentGateway is the configuration of the agent's directory out: what it has, else the flags, with what this CLI (own) knows of the
 // same gateway. A code is only ever sent to a gateway whose identity somebody named.
-func (inv *invocation) agentGateway(st, out config.Store) (*config.Config, error) {
+func (inv *invocation) agentGateway(own *config.Config, out config.Store) (*config.Config, error) {
 	cfg, err := out.Load()
-	if err != nil {
-		return nil, configError(err)
-	}
-	own, err := st.Load()
 	if err != nil {
 		return nil, configError(err)
 	}

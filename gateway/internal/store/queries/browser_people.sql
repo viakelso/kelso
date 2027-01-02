@@ -38,6 +38,11 @@ SELECT s.* FROM browser_sessions s
 WHERE s.workspace_id = @workspace_id AND s.connection_id = @connection_id AND s.person_id = @person_id::text
 ORDER BY s.created_at DESC, s.place DESC LIMIT 1;
 
+-- name: BrowserProfileUsed :one
+-- Whether a browser ever ran on the profile: its host confirmed one for a session.
+SELECT EXISTS (SELECT 1 FROM browser_sessions s
+WHERE s.workspace_id = @workspace_id AND s.connection_id = @connection_id AND s.turn_at IS NOT NULL)::boolean;
+
 -- name: BrowserViewerEnd :exec
 UPDATE browser_viewers SET ended_at = coalesce(ended_at, @now::timestamptz)
 WHERE workspace_id = @workspace_id AND id = @id;

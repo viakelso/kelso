@@ -2,7 +2,7 @@
 
 - Status: proposed; not built. Revised on 2026-12-31: kelso's own worker is the first provider
   ([#279](https://github.com/viakelso/kelso/issues/279))
-- Date: 2026-12-31
+- Date: 2026-12-31; amended 2027-01-02 (§11, no default)
 - Deciders: owner, maintainers
 - Related: [38 Browser sessions](../design/38-browser-sessions.md) (the design),
   [38, annex: An own browser host](../design/38-browser-host.md), [08 Approvals](../design/08-approvals.md),
@@ -52,7 +52,8 @@ browser, both on Linux and arm64.
    one:** it only reads, and finds only the namespace of its own workspace, which is computed and so survives a restore.
 9. **What a provider can't enforce isn't offered.**
 10. **Limits that protect only the owner have a switch.** Those that protect others or the system don't.
-11. **A clean profile is the default after an expired sign-in,** the same one a choice. A person signs in by default, an agent
+11. ~~**A clean profile is the default after an expired sign-in,** the same one a choice.~~ (Amended: on a used profile the
+    person chooses, and nothing is preselected. Each choice says what it costs.) A person signs in by default, an agent
     may if the owner allows it, and a sign-in that hides credentials from the agent stays possible.
 12. **A workspace brings its own account** at a provider.
 

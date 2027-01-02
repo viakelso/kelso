@@ -101,7 +101,7 @@ export function SignIn() {
               <Input id="enrol-code" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" autoCapitalize="off" spellCheck={false} required />
             </Field>
             <Field label="Your name (optional)" htmlFor="enrol-name">
-              <Input id="enrol-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" maxLength={100} />
+              <Input id="enrol-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" maxLength={64} />
             </Field>
             <Field label="Passkey name (optional)" htmlFor="enrol-device" hint="For example the device or security key, so you can tell your passkeys apart.">
               <Input id="enrol-device" value={device} onChange={(e) => setDevice(e.target.value)} maxLength={64} />

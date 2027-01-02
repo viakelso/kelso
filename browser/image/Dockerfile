@@ -26,8 +26,8 @@ RUN cd browser && GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath 
 RUN cd browser && GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 go-inventory /inventory/browser /src/THIRD_PARTY_NOTICES.md \
     ./cmd/kelso-browser-init ./cmd/kelso-browser-egress ./cmd/kelso-browser-files
 RUN cd browser && GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 go-inventory /inventory/worker /src/THIRD_PARTY_NOTICES.md ./cmd/kelso-browserd
-COPY LICENSE /inventory/browser/LICENSE
-COPY LICENSE /inventory/worker/LICENSE
+COPY --chmod=0444 LICENSE /inventory/browser/LICENSE
+COPY --chmod=0444 LICENSE /inventory/worker/LICENSE
 
 FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS neko
 ARG DEBIAN_SNAPSHOT
@@ -62,7 +62,7 @@ RUN useradd --uid 10002 --user-group --no-create-home --shell /usr/sbin/nologin 
     && install -d -o kelso-browserd -g kelso-browserd -m 0750 /run/kelso-browser
 COPY --from=programs --chmod=0555 /out/kelso-browserd /usr/local/bin/
 COPY --from=programs /inventory/worker /usr/share/kelso-image/go/kelso
-COPY browser/image/Dockerfile /usr/share/kelso-image/build.Dockerfile
+COPY --chmod=0444 browser/image/Dockerfile /usr/share/kelso-image/build.Dockerfile
 RUN package-inventory / /usr/share/kelso-image/debian \
     && cp /etc/apt/sources.list.d/kelso.sources /usr/share/kelso-image/apt-sources.sources
 USER 10002:10002
@@ -78,19 +78,21 @@ RUN apt-snapshot "$DEBIAN_SNAPSHOT" "$DEBIAN_SECURITY_SNAPSHOT" && apt-get updat
     libxtst6 openbox xvfb && rm -rf /var/lib/apt/lists/*
 # Not the id of a person on the machine. The profile's volume takes over the owner and the mode of /profile.
 RUN useradd --uid 10001 --user-group --home-dir /home/browser --shell /usr/sbin/nologin browser \
-    && install -d -o browser -g browser -m 0700 /profile /home/browser && install -d /run/kelso
+    && install -d -o browser -g browser -m 0700 /profile /home/browser && install -d /run/kelso /etc/chromium/policies/managed
 COPY --from=neko /neko/neko /usr/local/bin/
 COPY --from=neko /neko/LICENSE /usr/share/doc/neko/
 COPY --from=neko /jpeg/lib/ /usr/local/lib/kelso-gstreamer/
 COPY --from=neko /jpeg/inventory/ /usr/share/kelso-image/copied-plugins/
 COPY --from=neko /inventory/ /usr/share/kelso-image/go/
 ENV GST_PLUGIN_PATH_1_0=/usr/local/lib/kelso-gstreamer
-COPY browser/image/browser-policies.json /etc/chromium/policies/managed/kelso.json
-COPY browser/image/browser-policies.json /usr/share/kelso-image/browser-policies.json
+# Chromium runs as another user and skips a policy it can't read, without a word. A checkout made with a strict umask has
+# 0600. The policy's folder is made above: COPY would give a new one the file's mode, and nobody could enter it.
+COPY --chmod=0444 browser/image/browser-policies.json /etc/chromium/policies/managed/kelso.json
+COPY --chmod=0444 browser/image/browser-policies.json /usr/share/kelso-image/browser-policies.json
 COPY --from=programs --chmod=0555 /out/kelso-browser-init /out/kelso-browser-egress /out/kelso-browser-files /usr/local/bin/
 COPY --chmod=0555 browser/image/start-browser /usr/local/bin/
 
-COPY browser/image/Dockerfile /usr/share/kelso-image/build.Dockerfile
+COPY --chmod=0444 browser/image/Dockerfile /usr/share/kelso-image/build.Dockerfile
 RUN package-inventory / /usr/share/kelso-image/debian \
     && cp /etc/apt/sources.list.d/kelso.sources /usr/share/kelso-image/apt-sources.sources
 
