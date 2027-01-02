@@ -5,7 +5,7 @@ import { useState } from "react";
 import { mayRead } from "../lib/home";
 import { profileName, profileNameRule } from "../lib/profile-name";
 import { Link, p, useRouter } from "../lib/router";
-import { useInstall, useSession } from "../lib/session";
+import { useSession } from "../lib/session";
 import { BackLink, Choice, Command, ErrorAlert, Loading, Page, when } from "../lib/ui";
 import { BrowserSetup } from "./browser-setup";
 import { MadeNameField } from "./made-name";
@@ -206,7 +206,6 @@ function ReleaseOnly({ id, review, reload }: { id: string; review: Schemas["Brow
 
 function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
   const { api, me } = useSession();
-  const install = useInstall();
   const { loc, navigate } = useRouter();
   const stepUp = useStepUp();
   const [typedName, setTypedName] = useState(v.label);
@@ -261,7 +260,6 @@ function ProfilePage({ v, reload }: { v: Profile; reload: () => void }) {
       {v.operator ? <p>Recorded worker operator: <PlainText text={v.operator} />. This is the owner or approver recorded by kelso.</p> : null}
       {v.can_manage && v.status === "active" && v.worker ? <SignInProfile v={v} /> : null}
       {v.status !== "removed" ? <Command label="Open a browser for a Playwright MCP client:" command={`kelso browser open ${v.label} --purpose browse -- npx @playwright/mcp`} /> : null}
-      {v.status !== "removed" && install?.private_ca ? <p>This gateway&apos;s certificate is not from a public authority. If the client refuses it, put <code>NODE_EXTRA_CA_CERTS=FILE</code> in front of the command. <code>FILE</code> is a copy, on the machine where the command runs, of the authority that signed the certificate. The installer keeps its own as <code>ca/kelso-ca.pem</code> in its folder. For a certificate of your own, take your authority&apos;s certificate, or the gateway&apos;s certificate itself if it is self-signed. The command then trusts that file for every site it visits.</p> : null}
       {v.deletion_requested_at ? (
         <p role="status">
           {v.deleted_at ? `The worker confirmed data deletion ${when(v.deleted_at)}.` : v.deletion_failed ? "The worker could not delete the data. Access is removed; retry deletion or ask its operator to delete it on the machine." : "Access is removed. Data deletion is unconfirmed until the worker answers."}

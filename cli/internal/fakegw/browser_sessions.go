@@ -15,6 +15,8 @@ type Browser struct {
 	// URL is its address. The first NotYet requests for it are refused with conflict.
 	URL    string
 	NotYet int
+	// CDP, if set before the address is used, answers at addresses that end in /cdp.
+	CDP http.Handler
 
 	Asked         []gen.OpenBrowserSessionJSONBody
 	Addresses     int

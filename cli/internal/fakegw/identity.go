@@ -10,8 +10,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
-	"encoding/pem"
 	"math/big"
 	"net"
 	"net/http"
@@ -142,22 +142,35 @@ func (g *Gateway) RotateTLSKey(bind bool) {
 	}
 }
 
-// SelfSign gives the gateway a certificate signed with its own key and returns it as PEM. With ca it may sign others
-// (CA:TRUE), as openssl makes them by default.
-func (g *Gateway) SelfSign(ca bool) []byte {
+// SelfSign gives the gateway a certificate signed with its own key.
+func (g *Gateway) SelfSign() {
+	g.reissue(func(c *x509.Certificate) (*x509.Certificate, *ecdsa.PrivateKey) { return c, nil })
+}
+
+// LogCertificate gives the gateway a certificate that says it is in the public logs, as those of public authorities do.
+func (g *Gateway) LogCertificate() {
+	g.reissue(func(c *x509.Certificate) (*x509.Certificate, *ecdsa.PrivateKey) {
+		c.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11129, 2, 4, 2}, Value: []byte{4, 0}}}
+		return g.id.ca, g.id.caKey
+	})
+}
+
+// reissue replaces the certificate for the same key. signer changes it and says who signs: no key means its own.
+func (g *Gateway) reissue(signer func(*x509.Certificate) (*x509.Certificate, *ecdsa.PrivateKey)) {
 	g.id.mu.Lock()
 	defer g.id.mu.Unlock()
 	tmpl := *g.id.leaf.Leaf
-	tmpl.Issuer = tmpl.Subject
-	tmpl.BasicConstraintsValid, tmpl.IsCA = true, ca
 	k, _ := g.id.leaf.PrivateKey.(*ecdsa.PrivateKey)
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &k.PublicKey, k)
+	parent, by := signer(&tmpl)
+	if by == nil {
+		by = k
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, parent, &k.PublicKey, by)
 	if err != nil {
 		panic(err) //nolint:forbidigo // test support
 	}
 	leaf, _ := x509.ParseCertificate(der)
 	g.id.leaf = tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
 // ExpireBinding re-signs the binding so that it expired a minute ago.

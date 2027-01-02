@@ -178,22 +178,29 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 	if len(command) == 0 {
 		inv.note("whoever has this address drives the browser: don't pass it on or write it down. A proxy in front of kelso logs it. "+
 			"When you are done: kelso browser close %s", b.Id)
+		if s.needsRelay(address) {
+			inv.note("a tool may not know this gateway's certificate and refuse it. Run the tool as a command behind -- instead: there kelso checks the gateway for it.")
+		}
 		if err := output.Write(inv.env.Stdout, inv.mode, openBrowser{Session: b.Id, Profile: b.Profile, EndsBy: b.EndsBy, URL: address}, openBrowserColumns, inv.fields); err != nil {
 			inv.leaveBrowser(ctx, s, b.Id)
 			return err
 		}
 		return nil
 	}
-	ca, drop, err := inv.commandCA(s, address)
-	if err != nil {
-		inv.leaveBrowser(ctx, s, b.Id)
-		return err
+	after := []func(){func() { inv.leaveBrowser(ctx, s, b.Id) }}
+	if s.needsRelay(address) {
+		tool, stop, err := browserRelay(ctx, s.trust, address)
+		if err != nil {
+			inv.leaveBrowser(ctx, s, b.Id)
+			return err
+		}
+		inv.secrets = append(inv.secrets, tool)
+		address, after = tool, append([]func(){stop}, after...)
+		if environ := inv.env.Environ; environ != nil {
+			inv.env.Environ = func() []string { return withoutProxy(environ()) }
+		}
 	}
-	defer drop()
-	if environ := inv.env.Environ; environ != nil && ca != nil {
-		inv.env.Environ = func() []string { return append(slices.Clone(environ()), ca...) }
-	}
-	return inv.runWithBrowser(ctx, command, address, func() { inv.leaveBrowser(ctx, s, b.Id) })
+	return inv.runWithBrowser(ctx, command, address, after...)
 }
 
 // browserOff is the remedy for each text with which the gateway refuses a profile that is off (offText in

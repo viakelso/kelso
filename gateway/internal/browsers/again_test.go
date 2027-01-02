@@ -429,6 +429,27 @@ func TestWorkspaceAgentUsesItsSharedBrowser(t *testing.T) {
 	w.refused(err, problem.NotFound)
 }
 
+// An agent of the workspace has no person whose access could end. It loses its browser with the profile that it was given.
+func TestWorkspaceAgentLosesItsBrowserWithTheProfile(t *testing.T) {
+	w := testWorld(t)
+	con := w.profile("shop")
+	p := w.agent(w.owner.ID)
+	storetest.ToWorkspace(t, w.db, string(p.ID), false, con)
+	w.exec("UPDATE token_families SET parent_family_id = NULL, depth = 0 WHERE id = '%s'", p.Family)
+	p, err := w.tokens.CheckLineage(w.ctx, w.wsp, p.Family, core.Descriptor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := w.ran(p, con)
+	if _, err := w.s().Connect(w.ctx, p, id); err != nil {
+		t.Fatal(err)
+	}
+	w.exec("DELETE FROM agent_connections WHERE agent_id = '%s'", p.ID)
+	_, err = w.s().Connect(w.ctx, p, id)
+	w.refused(err, problem.PolicyDenied)
+	w.isOver(id, stateEnding, "policy")
+}
+
 // A wrapper's stale active read cannot close a session after a person takes control; manual close still can.
 func TestAutomaticCloseLeavesNewPersonControl(t *testing.T) {
 	w := testWorld(t)
