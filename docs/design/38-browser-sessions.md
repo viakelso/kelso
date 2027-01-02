@@ -358,12 +358,18 @@ a certificate for public if it has verified it and the certificate carries proof
 authority has no part in.
 
 - **Who can use the relay.** It listens on loopback only, where every user of the computer and, by guessing, a web page can
-  connect. So its address has a random secret. Whoever doesn't show it is refused before anything goes to the gateway.
+  connect. So its address has a random secret. Whoever doesn't show it is refused before anything goes to the gateway,
+  and can't keep the connection open for more than a few seconds.
 - **The secret opens this one browser,** from this computer, while the command runs. Programs of the same user, and root, can
   read it in the command's environment, as they can read the CLI's login; the relay doesn't protect against them.
-- **The end.** When the command ends, the relay cuts every connection, also one of a program that the command left behind. When
-  the session ends first, the gateway cuts the connection and refuses new ones. The port stays taken until the command ends, so
-  that nobody else on the computer can take it and pose as the browser.
+- **The end.** When the command ends, the relay takes no new connection, and the open ones have a second to pass on what a tool
+  said last. Then it cuts them, also one of a program that the command left behind, and the session is closed. When the session
+  ends first, the gateway cuts the connection and refuses new ones.
+- **Who can pose as the browser.** While the CLI runs, it keeps the port, so nobody else on the computer can take it. Once the
+  CLI has ended, anybody there can. A program that still knows the address and connects again then shows them the secret,
+  which opens nothing any more, and believes what they answer. That concerns a program that the command left behind, and the
+  command itself if the CLI was killed at once (SIGKILL, or a second Ctrl-C). Closing the terminal (SIGHUP) or SIGTERM ends
+  the command and the relay in order.
 - **When the gateway is away,** an open connection is cut, and a new one is answered with status 502 and a sentence that says
   why. The address stays, so a tool that tries again goes on once the gateway is back. If somebody else answers in the
   gateway's place, they get neither the gateway's token nor anything the tool says.

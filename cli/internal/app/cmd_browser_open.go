@@ -197,7 +197,7 @@ func runBrowserOpen(ctx context.Context, inv *invocation) error {
 		inv.secrets = append(inv.secrets, tool)
 		address, after = tool, append([]func(){stop}, after...)
 		if environ := inv.env.Environ; environ != nil {
-			inv.env.Environ = func() []string { return withoutProxy(environ()) }
+			inv.env.Environ = func() []string { return withoutProxy(environ(), runtime.GOOS) }
 		}
 	}
 	return inv.runWithBrowser(ctx, command, address, after...)

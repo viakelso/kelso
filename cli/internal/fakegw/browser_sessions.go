@@ -17,6 +17,8 @@ type Browser struct {
 	NotYet int
 	// CDP, if set before the address is used, answers at addresses that end in /cdp.
 	CDP http.Handler
+	// OnClose, if set, runs before a close is answered.
+	OnClose func()
 
 	Asked         []gen.OpenBrowserSessionJSONBody
 	Addresses     int
@@ -64,6 +66,9 @@ func (g *Gateway) GetBrowserSessionAddress(context.Context, gen.GetBrowserSessio
 
 // CloseBrowserSession records the session.
 func (g *Gateway) CloseBrowserSession(_ context.Context, req gen.CloseBrowserSessionRequestObject) (gen.CloseBrowserSessionResponseObject, error) {
+	if g.Browser.OnClose != nil {
+		g.Browser.OnClose()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	conditional := req.Params.OnlyWithoutPerson != nil && *req.Params.OnlyWithoutPerson

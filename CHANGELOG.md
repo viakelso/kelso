@@ -204,6 +204,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   without the started command trusting anything more. The command gets an address on the same computer, and the CLI checks the
   gateway and passes the connection on. Only the command gets the address, which ends with it. With a public certificate the
   command connects to the gateway itself, as before.
+- Closing the terminal ends `kelso` in order, as Ctrl-C does: `kelso browser open` stops its command and closes the browser.
+  Under `nohup` it goes on.
 
 - The Browser profiles page can pause a whole worker and resume it, apart from the pause of one profile. Without a worker it
   shows the complete setup command with the gateway's address.
