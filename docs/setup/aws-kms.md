@@ -4,6 +4,8 @@ kelso keeps its most important keys in one file, the keyring. By default that is
 read. If you run kelso on AWS, a KMS key can seal it: then a copy of the file opens only for a machine that may use that key.
 You don't need this to run kelso, and you can go back at any time. Today it works for the gateway, not for the broker.
 
+**It doesn't protect a running machine.** Whoever controls the machine while kelso runs has the keys, sealed or not.
+
 ## What it protects, and what not
 
 | Somebody has | Plain file | Sealed file |
@@ -41,18 +43,23 @@ Whoever administers your AWS account can change who may use the key, and can dis
    }
    ```
 
-   kelso uses the machine's role only. It reads no access key from a variable or a file.
+   See [which credentials kelso takes](#which-credentials-kelso-takes).
 3. Require version 2 of the instance metadata service (`HttpTokens=required`). If the gateway runs in a container with a network
    of its own, [Amazon advises a hop limit of 2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-IMDS-new-instances.html).
-4. Make sure you have a [recovery key and an export](../design/16-operations.md#backups-in-r2).
+4. Make a recovery copy, and keep it and the [recovery key](../design/16-operations.md#backups-in-r2) away from this machine. **It is
+   the only way back if the KMS key is lost:**
+
+   ```sh
+   kelso-gateway keys export --to-recovery-key --out FILE
+   ```
 5. Seal the keyring. The gateway may go on running:
 
    ```sh
    kelso-gateway keys seal --kms-key arn:aws:kms:REGION:ACCOUNT:key/ID
    ```
 
-   With Docker Compose: `docker compose run --rm gateway keys seal --kms-key …`. The command checks that this machine can open
-   the file again before it replaces it.
+   With Docker Compose: `docker compose run --rm gateway keys seal --kms-key …`. It first says whether you have a recovery copy of
+   the keys in use, and how to make one. It then checks that this machine can open the file again before it replaces it.
 6. Restart the gateway. Its log says `opened the sealed keyring`.
 7. Older copies of the plain file, in backups or freed disk blocks, still hold the same keys. Stop the gateway, run
    `kelso-gateway keys rotate-root` and `kelso-gateway identity rotate --yes`, start it, and make a new export. After that an
@@ -63,6 +70,24 @@ Whoever administers your AWS account can change who may use the key, and can dis
    [runbook for a compromised host](../security/host-compromise.md), which rotates those keys too.
 
 A new gateway can begin sealed: `kelso-gateway init --kms-key …`. Then no plain file ever exists.
+
+## Which credentials kelso takes
+
+In this order:
+
+1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `AWS_SESSION_TOKEN` for a temporary key. Use them only where the machine can't
+   have a role. An access key that lies beside the keyring, in an environment file on the same disk or in the same backup, opens it
+   for whoever copies both, and the seal protects nothing. A temporary key must still be valid at the next start.
+2. The address a container service gives (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` or `_FULL_URI`): ECS, and EKS Pod Identity.
+3. The role of the EC2 instance, from the metadata service with session tokens (IMDSv2).
+
+Not supported:
+
+- IMDSv1;
+- the files and profiles of the AWS command line (`~/.aws`), `credential_process`, and single sign-on;
+- web identity tokens, so EKS "IAM roles for service accounts": use EKS Pod Identity;
+- taking on another role (`AssumeRole`). A key in another account works if its policy allows this machine's role;
+- key aliases, asymmetric keys, and key stores of other clouds.
 
 ## Who else on the machine can use the role
 
@@ -80,6 +105,9 @@ user.
 Disabling the key therefore doesn't stop a running gateway. Stop the gateway itself.
 
 ## Changing and leaving
+
+If `keys seal` or `keys unseal` is cut short, by a full disk or a power cut, the keyring is as it was before and opens. Run the command
+again: that also removes a half-written file, which after an unseal can hold the keys in the clear.
 
 - **Another KMS key:** `kelso-gateway keys seal --kms-key` with the new ARN.
 - **Rotation in KMS** needs nothing from kelso. It doesn't change the keys in the keyring; `keys rotate-root` does.

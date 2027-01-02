@@ -30,11 +30,15 @@
 4. **The seal is bound to the program and the file** by the encryption context: `kelso:role` (`gateway`) and `kelso:keyring` (a
    random id). KMS writes the context into its log in the clear, so it names no workspace and no address. Use one KMS key
    for each program.
-5. **Credentials are the machine's own**: the role of an EC2 instance (IMDSv2 only) or of a container. There is no setting for
-   an access key, since that would be a second secret lying beside the first.
+5. **Credentials are the machine's own**: the role of an EC2 instance (IMDSv2 only) or of a container. For machines without a
+   role, Amazon's usual variables for an access key are read too; kelso has no setting of its own for one and writes none down.
+   Credential files, profiles, single sign-on and web identity tokens aren't supported: each needs more code or another service.
 6. **The recovery export holds the keys, not the sealed file.** It opens with the recovery key alone, also when the KMS key is
-   lost.
-7. **kelso sends the two requests itself** (`pkg/keywrap/awskms`: `Encrypt` and `Decrypt`, Signature Version 4, standard library).
+   lost. An export leaves a note of when it was made and of which keys, without the keys; `keys seal` says from it, before it
+   seals, whether there is a recovery copy of the keys in use, and how to make one. It doesn't refuse without one: the export can
+   be made after sealing as well.
+7. **Sealing and unsealing replace the file in one step.** What a full disk or a power cut stops leaves the old file, which opens.
+8. **kelso sends the two requests itself** (`pkg/keywrap/awskms`: `Encrypt` and `Decrypt`, Signature Version 4, standard library).
 
 ## Consequences
 
@@ -55,6 +59,7 @@
   its five-minute cache ends, the recovery export would no longer open the database, and the file would still need protection
   for the identity key. It can be added on top with the same client.
 - **Amazon's Go SDK:** Apache-2.0, but seven more modules and about 1.5 MB in the broker, whose short list of dependencies is a
-  promise, for two requests. Our signature is tested against values that the SDK made.
+  promise, for two requests. Our signature is tested against the examples that Amazon publishes, and
+  against values that the SDK made.
 - **A separate build with the SDK:** a second set of binaries and images to sign and test.
 - **Encrypting the disk only:** it protects a stolen disk, not a copy of the folder in a backup. It is still advised.

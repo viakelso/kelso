@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"viakelso.com/kelso/pkg/keywrap"
@@ -138,6 +139,77 @@ func TestSealAndUnseal(t *testing.T) {
 	}
 	if v := k.Versions("wsp_a", keywrap.PurposeCredential); len(v) != 1 || v[0] != next {
 		t.Fatalf("after unsealing: %v", v)
+	}
+}
+
+// A seal or an unseal that stops half-way, by a full disk or a power cut, leaves the file as it was: it opens with its keys. The
+// same command run again finishes, and removes what the first left.
+func TestSealCutShort(t *testing.T) {
+	ctx := context.Background()
+	for _, from := range []string{"plain", "sealed"} {
+		for _, cut := range []string{"full disk", "power cut"} {
+			t.Run(from+" "+cut, func(t *testing.T) {
+				awskmstest.Start(t)
+				path, w, _ := keyringWith(t)
+				open := func() *localfile.Keyring {
+					t.Helper()
+					k, err := localfile.Open(ctx, path, "broker", findKMS)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return k
+				}
+				change := func(k *localfile.Keyring) error {
+					if from == "sealed" {
+						return k.Unseal()
+					}
+					return k.Seal(ctx, "broker", kms(t, awskmstest.BrokerKey))
+				}
+				if from == "sealed" {
+					if err := open().Seal(ctx, "broker", kms(t, awskmstest.BrokerKey)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				k := open()
+				left := path + ".0123456789ab.tmp"
+				if cut == "full disk" {
+					localfile.SetWrite(k, func(f *os.File, b []byte) (int, error) {
+						n, _ := f.Write(b[:len(b)/2])
+						return n, syscall.ENOSPC
+					})
+				} else {
+					localfile.SetBeforeRename(k, func() error { // the written file stays, as after a power cut
+						tmp, err := filepath.Glob(path + ".*.tmp")
+						if err != nil || len(tmp) != 1 {
+							t.Fatalf("the new file: %v %v", tmp, err)
+						}
+						return errors.Join(os.Link(tmp[0], left), errors.New("cut"))
+					})
+				}
+				if err := change(k); err == nil {
+					t.Fatal("no error")
+				}
+				if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, before) {
+					t.Fatalf("the file changed (%v)", err)
+				}
+				k = open()
+				opens(t, k, w)
+				if err := change(k); err != nil {
+					t.Fatalf("again: %v", err)
+				}
+				opens(t, open(), w)
+				if _, _, sealed := open().SealedBy(); sealed == (from == "sealed") {
+					t.Fatal("the second run didn't finish it")
+				}
+				if tmp, err := filepath.Glob(path + ".*.tmp"); err != nil || len(tmp) != 0 {
+					t.Fatalf("left behind: %v %v", tmp, err)
+				}
+			})
+		}
 	}
 }
 
