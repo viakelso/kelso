@@ -49,7 +49,7 @@ func TestAnUnsentAnswerSaysWhyInWords(t *testing.T) {
 			t.Errorf("%v on a session: %+v", tc.err, live)
 		}
 	}
-	if got := core.Unanswered(kelso.New(problem.PolicyDenied, ""), true); !strings.HasSuffix(got.Error(), " What it did before the question stays done.") {
+	if got := core.Unanswered(kelso.New(problem.PolicyDenied, ""), true); !strings.HasSuffix(got.Error(), " Anything it did before the question stays done.") {
 		t.Error("the steps before the question are not mentioned", got)
 	}
 	unknown := kelso.New(problem.UnknownOutcome, "broker timeout")

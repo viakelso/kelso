@@ -5081,7 +5081,7 @@ export interface components {
              * @enum {string}
              */
             reached_service?: "no" | "unknown";
-            /** @description true: the service asked a question during the call, and no response to it was sent. With unknown_outcome the service had begun the call, which may have had an effect; with any other code it was waiting for the response and had not carried the request out. What the call did before the question stays done. The detail says why nothing was sent. Absent otherwise. */
+            /** @description true: the service asked a question during the call, and no response to it was sent. With unknown_outcome the service had begun the call, which may have had an effect; with any other code it was waiting for the response and had not carried the request out. Anything the call did before the question stays done. The detail says why nothing was sent. Absent otherwise. */
             unanswered?: boolean;
             /** @description Seconds. */
             retry_after?: number | null;

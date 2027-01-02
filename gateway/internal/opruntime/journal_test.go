@@ -532,7 +532,7 @@ func heldAnswer(t *testing.T, e *capEnv, pending mcpwire.Pending) (journal, repl
 // A broker that refuses a person's answer didn't send it, whatever its reason; one that doesn't know, or was given the
 // grant before, may have. A later run finds only what became of the answer, and never says that none was sent.
 func TestARefusedAnswerWasNotSent(t *testing.T) {
-	const unsent, stays = "No response to the service's question was sent", "What it did before the question stays done."
+	const unsent, stays = "No response to the service's question was sent", "Anything it did before the question stays done."
 	refused, unknown := brokerv1.ExecResult_REFUSED, brokerv1.ExecResult_UNKNOWN_OUTCOME
 	for _, tc := range []struct {
 		code   string

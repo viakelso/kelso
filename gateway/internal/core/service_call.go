@@ -86,7 +86,7 @@ func Unanswered(err error, earlier bool) error {
 	ke := *known
 	ke.Detail = sentence(WhyRefused(known)) + "No response to the service's question was sent, so the call stopped there."
 	if earlier {
-		ke.Detail += " What it did before the question stays done."
+		ke.Detail += " Anything it did before the question stays done."
 	}
 	ke.Unanswered, ke.Err = true, err
 	return &ke
