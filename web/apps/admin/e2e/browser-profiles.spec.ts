@@ -315,20 +315,3 @@ test("a member isn't offered to pause a shared worker", async ({ signedIn: page 
   await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
   await expect(page.getByTestId("worker-pause")).toHaveCount(0);
 });
-
-for (const local of [true, false]) {
-  test(`the open command ${local ? "names" : "doesn't name"} the certificate file with a ${local ? "local" : "public"} certificate`, async ({ signedIn: page }) => {
-    if (local) {
-      await page.route("**/v1/me", async (route) => {
-        const r = await route.fetch();
-        await route.fulfill({ response: r, json: { ...((await r.json()) as object), install: { compose: true, private_ca: true } } });
-      });
-      await page.reload(); // the page reads its session once
-    }
-    await page.request.post("/__mock/browser-profiles", { data: { items: [{ id: "con_shopshopshopshopshopshopsh", label: "shop", scope: "personal", worker: "brh_home", worker_name: "home", status: "active", hosts: ["*"], can_manage: true, can_release: true, deletion_failed: false, uncertain: [] }] } });
-    await go(page, "/browser-profiles/con_shopshopshopshopshopshopsh");
-    await expect(page.getByText(/kelso browser open shop/)).toBeVisible();
-    await expect(page.getByText("NODE_EXTRA_CA_CERTS=FILE")).toHaveCount(local ? 1 : 0);
-    await expect(page.getByText("For a certificate of your own, take your authority's certificate, or the gateway's certificate itself if it is self-signed.")).toHaveCount(local ? 1 : 0);
-  });
-}

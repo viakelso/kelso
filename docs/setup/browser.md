@@ -43,31 +43,13 @@ Worker images are not published yet. Setup currently builds from a checkout of k
 
 ### A gateway with a local certificate
 
-The CLI checks the gateway's certificate itself, but the client behind `--` makes its own connection and checks it
-again. Node clients such as the Playwright MCP server read extra certificates from `NODE_EXTRA_CA_CERTS`.
+A self-signed certificate, or one from a local authority as the installer makes it, needs nothing from you here. Playwright,
+Puppeteer and other clients don't know such a certificate and would refuse the gateway. So `kelso browser open` gives the
+client behind `--` an address on your own computer, checks the gateway for it, and passes everything on. The client trusts
+nothing more than before. The address works for this one browser and ends with the client.
 
-- **The gateway's certificate is self-signed and says `CA:FALSE`:** `kelso browser open` sets the variable for the client
-  it starts, with the certificate that the CLI has accepted for this gateway. It does so only for that command.
-- **The certificate is self-signed and may sign others** (`CA:TRUE`, or it doesn't say). `openssl req -x509` makes them so
-  unless told otherwise. kelso doesn't hand it over: the client would take the holder of the gateway's key as an authority
-  for every site it visits. The command says so and still runs. Better make the certificate anew with
-  `-addext basicConstraints=critical,CA:FALSE`, and check with `openssl x509 -noout -text -in FILE` that it says
-  `CA:FALSE` once; or accept this and set the variable yourself to a copy of the gateway's certificate file.
-- **The certificate is signed by a local authority,** as the installer makes it: the CLI accepts the gateway by its
-  identity and never sees the authority, so it can't hand it on; it says so. Copy `ca/kelso-ca.pem` from the installer's
-  folder to the machine where the client runs and name it yourself:
-
-  ```sh
-  NODE_EXTRA_CA_CERTS=/path/to/kelso-ca.pem kelso browser open shop --purpose "use the website" -- npx @playwright/mcp
-  ```
-
-  For a certificate from an authority of your own, name that authority's certificate instead.
-
-A variable that is already set stays as it is. kelso turns no certificate check off and changes no system store. Node
-knows no way to trust a certificate for one address only: while the command runs, it and the programs it starts (with
-`npx` also the download) accept what the named file vouches for, for any address. Whoever holds the key of an authority
-that you name there, or of a self-signed certificate that may sign others, can pose as any site towards them. The
-certificate that kelso hands over by itself vouches only for the names in it.
+Only without a client behind `--`, when the command prints the address for you, does your tool connect to the gateway itself
+and may refuse its certificate.
 
 No website password or browser address needs copying into kelso's settings. Pictures and typed input are not stored or
 logged at the gateway or worker; the browser's saved profile remains on the worker.

@@ -501,6 +501,8 @@ func (g *Gateway) middleware(next http.Handler) http.Handler {
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, jkt)))
+		case g.Browser.CDP != nil && strings.HasSuffix(r.URL.Path, "/cdp"): // the token in the address opens it
+			g.Browser.CDP.ServeHTTP(w, r)
 		case strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/mcp":
 			resource := g.publicURL() + "/v1"
 			if r.URL.Path == "/mcp" {
