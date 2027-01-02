@@ -697,6 +697,54 @@ func TestConnectPageBack(t *testing.T) {
 	}
 }
 
+// An address the operator removed gets no browser and no code any more, at whatever step the session is.
+func TestConnectPageRemovedReturnAddress(t *testing.T) {
+	s := newConnectSite(t)
+	register := func(addresses ...string) {
+		t.Helper()
+		if err := s.reg.SetConnectSettings(t.Context(), s.by.App, managed.ConnectSettings{Name: "Board", ReturnURLs: addresses, Connectors: []string{"github"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stays := func(what string, c managed.ConnectSession, r shown) {
+		t.Helper()
+		if r.to != page(c) {
+			t.Errorf("%s: %d %q", what, r.code, r.to)
+		}
+	}
+	callback := func(c managed.ConnectSession) url.Values {
+		return url.Values{"state": {s.stateOf(c.ID)}, "code": {"c"}}
+	}
+	early, signing, leaving, refused, staged := s.create(), s.create(), s.create(), s.create(), s.create()
+	unused := s.browser()
+	unused.get(link(early))
+	one, two, three, four := s.started(signing), s.started(leaving), s.started(refused), s.started(staged)
+	s.back(staged, four.callback(callback(staged)))
+	register(returnURL + "/other")
+
+	stays("Back with the link", early, unused.press(link(early), "back"))
+	s.is(early.ID, "cancelled", "by_person")
+	stays("the callback", signing, one.callback(callback(signing)))
+	s.is(signing.ID, "awaiting_completion", "")
+	stays("Back", leaving, two.press(page(leaving), "back"))
+	stays("a refusal", refused, three.callback(url.Values{"state": {s.stateOf(refused.ID)}, "error": {"access_denied"}}))
+	stays("the button", staged, four.press(page(staged), "return"))
+	stays("the button after an ending", refused, three.press(page(refused), "return"))
+	for c, b := range map[managed.ConnectSession]*connectBrowser{signing: one, leaving: two, refused: three, staged: four} {
+		r := b.get(page(c))
+		r.has(t, http.StatusOK)
+		if strings.Contains(r.body, "<button") {
+			t.Errorf("a button that leads nowhere: %s", r.body)
+		}
+	}
+	one.get(page(signing)).has(t, http.StatusOK, "can't be finished", "tell Board's support")
+
+	register(returnURL)
+	if s.back(staged, four.press(page(staged), "return")) == "" {
+		t.Error("no code once the address is back")
+	}
+}
+
 // A broker answer that got lost leaves a page that waits, and the background round carries on from there.
 func TestConnectPageLostBrokerAnswers(t *testing.T) {
 	s := newConnectSite(t)

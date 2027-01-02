@@ -724,8 +724,9 @@ stranger's browser. kelso itself:
 - accepts the provider's callback only with that cookie and the OAuth `state` made for it;
 - shows the product and the service before the provider's page, and says that the account will be used by the person who
   started this in the product;
-- compares `return_url` exactly with the registered ones, https only;
-- brings the browser back with `session` and `state` whenever it holds the session's cookie: after success, a refusal, a
+- compares `return_url` exactly with the registered ones, https only, when the session is created, at the click and again
+  before every return. Once the operator has removed the address, the browser stays on kelso's page and gets no code;
+- otherwise brings the browser back with `session` and `state` whenever it holds the session's cookie: after success, a refusal, a
   wrong account, an error or "Back". Only success adds a `code`. The address never says why, or which account, service
   or user it was. A used or expired link and a callback without the cookie end on a page of kelso's own, without a way
   back, and change nothing;

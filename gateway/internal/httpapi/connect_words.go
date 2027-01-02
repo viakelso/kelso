@@ -73,6 +73,12 @@ func connectStatus(p managed.ConnectPage) connectShown {
 	name := connectProduct(p)
 	out := connectPage{Brand: p.Brand}
 	again := "To try again, go back to " + name + " and start there."
+	if !p.CanReturn && (p.State == "started" || p.State == "awaiting_completion") {
+		// Without the way back the product never gets the code, so the person needn't go on either.
+		out.Title = "This sign-in can't be finished"
+		out.Text = []string{"This page can't send you back to " + name + " any more, so your " + p.Service + " account can't be connected. Please tell " + name + "'s support."}
+		return connectShown{status: http.StatusOK, page: out}
+	}
 	switch p.State {
 	case "started":
 		if p.Waiting {
@@ -104,7 +110,9 @@ func connectStatus(p managed.ConnectPage) connectShown {
 	case managed.NoticeBotTaken:
 		out.Text = []string{"This " + p.Service + " bot is already connected by somebody else in this workspace.", again}
 	}
-	out.Buttons = []connectButton{{"return", "Back to " + name, true}}
+	if p.CanReturn {
+		out.Buttons = []connectButton{{"return", "Back to " + name, true}}
+	}
 	return connectShown{status: http.StatusOK, page: out}
 }
 
