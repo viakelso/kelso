@@ -309,7 +309,7 @@ With Docker Compose, for the folder `~/kelso`, one step after the other:
 
    Go on only if the line with this name shows the `compose.yaml` of this folder and of no other. Two installations with
    one name share their data, and the next step would remove both. If you moved the folder, the line shows the place from
-   before; go on if nothing is there any more. If no line has the name, the containers are gone already: go on only if no
+   before until the installer has run again with the new `--dir`; do that first. If no line has the name, the containers are gone already: go on only if no
    other installation of yours has this name in its `.env`.
 3. Remove the containers, the networks and all of kelso's data, of the installation with that name and of no other:
 
