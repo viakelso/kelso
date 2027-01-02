@@ -248,7 +248,7 @@ func (b *browser) through(in SignIn) {
 func (b *browser) follow(link string, in SignIn) {
 	b.open(link)
 	b.r.order(Order{Do: NextSignIn, SignIn: &in})
-	b.press("start")
+	b.start()
 	b.r.check(b.left != nil, "the browser doesn't return to the product")
 }
 

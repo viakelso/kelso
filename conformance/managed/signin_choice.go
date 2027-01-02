@@ -206,7 +206,7 @@ var forms, fields = regexp.MustCompile(`(?s)<form .*?</form>`), regexp.MustCompi
 // slack clicks and comes back from Slack's page, where the person agrees and Slack gives all that it can. At the fake, which plays
 // Slack itself, they press a button, or with ordered an order does that.
 func (b *browser) slack(ordered bool) {
-	b.press("start")
+	b.start()
 	if b.left == nil && strings.HasPrefix(b.at.Path, "/fake-service/") {
 		person := SignIn{Result: "ok", Account: "T0FAKE:U0OCTOCAT", Label: "octocat", Wider: true}
 		if ordered {

@@ -365,6 +365,7 @@ type browser struct {
 	page string
 	left *url.URL
 	code int
+	wait bool // the page reloads by itself
 }
 
 func (r *run) browser() *browser {
@@ -398,15 +399,23 @@ func (b *browser) do(method string, u string, form url.Values, origin string) {
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	_ = res.Body.Close()
 	b.r.must(err, "browser")
-	b.at, b.page, b.code = res.Request.URL, string(raw), res.StatusCode
+	b.at, b.page, b.code, b.wait = res.Request.URL, string(raw), res.StatusCode, res.Header.Get("Refresh") != ""
 }
 
 func (b *browser) open(u string) { b.do(http.MethodGet, u, nil, "") }
 
 // press sends the form of the connect page with the button do.
 func (b *browser) press(do string) {
-	b.r.check(strings.Contains(b.page, `value="`+do+`"`), "the page has no button %q: status %d", do, b.code)
+	b.r.check(strings.Contains(b.page, `value="`+do+`"`), "the page has no button %q: status %d: %s", do, b.code, b.page)
 	b.do(http.MethodPost, b.at.String(), url.Values{"do": {do}}, b.r.URL)
+}
+
+// start goes on to the service. Until the workspace's pool has reported, the page waits and reloads by itself.
+func (b *browser) start() {
+	for until := time.Now().Add(2 * time.Minute); b.wait && time.Now().Before(until); b.open(b.at.String()) {
+		b.r.pause()
+	}
+	b.press("start")
 }
 
 // connect creates a session for a user and goes through it as this browser. It returns the id and where the browser ends.
@@ -430,7 +439,7 @@ func (r *run) session(ws, user string, extra ...string) answer {
 // signIn clicks, signs in at the service and returns what the browser brings back.
 func (b *browser) signIn(in SignIn) url.Values {
 	b.r.order(Order{Do: NextSignIn, SignIn: &in})
-	b.press("start")
+	b.start()
 	return b.returned()
 }
 
@@ -438,7 +447,7 @@ func (b *browser) signIn(in SignIn) url.Values {
 func (r *run) atService(ws string) (id string, b *browser) {
 	s, b := r.session(ws, "u1"), r.browser()
 	b.open(s.text("url"))
-	b.press("start") // no sign-in was prepared: the service asks
+	b.start() // no sign-in was prepared: the service asks
 	return s.text("id"), b
 }
 
