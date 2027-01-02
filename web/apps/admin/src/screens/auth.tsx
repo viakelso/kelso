@@ -66,7 +66,7 @@ export function SignIn() {
           <CardTitle>
             <span className="text-2xl">Sign in</span>
           </CardTitle>
-          <CardDescription>Use a passkey you registered with this gateway, or your account at the workspace's identity provider.</CardDescription>
+          <CardDescription>Use a passkey you registered with this gateway, or sign in with the workspace's identity provider if it has one.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           <ErrorAlert error={sign.error} />

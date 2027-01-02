@@ -250,7 +250,10 @@ test("the code entry on devices opens the confirm page", async ({ signedIn: page
 
 test("connect shows the login command with the gateway identity and the downloads", async ({ signedIn: page }) => {
   await go(page, "/connect");
-  const cmd = page.locator("[data-command]").first();
+  // Pairing an agent comes first; the person's own sign-in is optional.
+  const pair = page.getByTestId("connect-pair").locator("[data-command]");
+  await expect(pair).toHaveText(/^kelso agent pair --out ~\/\.config\/kelso-agent-my-agent --gateway https?:\/\/\S+ --gateway-identity kelso-gw:[a-z2-7]{52} -- my-agent$/);
+  const cmd = page.locator("[data-command]").nth(1);
   await expect(cmd).toContainText(/^kelso login --gateway https?:\/\/\S+ --gateway-identity kelso-gw:[a-z2-7]{52}$/);
   const dl = page.getByRole("link", { name: /Download/ }).first();
   await expect(dl).toHaveAttribute("href", /^\/downloads\/cli\/(linux|darwin)_(amd64|arm64)\/kelso$/);
@@ -258,6 +261,13 @@ test("connect shows the login command with the gateway identity and the download
   await expect(page.getByTestId("licences").getByRole("link", { name: "THIRD_PARTY_NOTICES.txt" })).toHaveAttribute("href", "/downloads/cli/licenses/THIRD_PARTY_NOTICES.txt");
   await expect(page.getByTestId("checksum-scope")).toContainText("they catch a broken download, not a gateway that serves something else");
   await axe(page, "connect");
+});
+
+test("connect says where the CLI is when the gateway offers no builds", async ({ signedIn: page }) => {
+  await page.route((u) => u.pathname === "/v1/downloads/cli", (r) => r.fulfill({ json: { items: [] } }));
+  await go(page, "/connect");
+  await expect(page.getByText("This gateway offers no builds for other computers.")).toBeVisible();
+  await expect(page.getByText("the installer put it beside the installation and printed its path")).toBeVisible();
 });
 
 test("with Compose a fresh enrolment and sign-in give working host commands without a reload", async ({ page, violations, authenticator }) => {
@@ -276,7 +286,7 @@ test("with Compose a fresh enrolment and sign-in give working host commands with
       await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
     }
     await go(page, "/connect");
-    await expect(page.locator("[data-command]").first()).toContainText(/^kelso login /);
+    await expect(page.locator("[data-command]").nth(1)).toContainText(/^kelso login /);
     await go(page, "/brokers");
     await page.getByRole("link", { name: /^brk_/ }).first().click();
     await expect(page.getByText("./kelso-broker manage show", { exact: true })).toBeVisible();

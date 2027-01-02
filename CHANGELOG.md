@@ -6,6 +6,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- "Connect a CLI or agent" starts with what most people want: get the CLI, then pair an agent. Signing in the CLI for yourself and
+  making a login file are marked optional. After you approve a pairing, the page says to go back to the terminal.
+
 - `make local-release` builds everything an installation from source needs in one step: this machine's programs, the CLI
   and, in this machine's Docker, the images. A local registry is no longer needed. The installer accepts an image named by its
   id alone only from a release on this machine, and only if this Docker has it.

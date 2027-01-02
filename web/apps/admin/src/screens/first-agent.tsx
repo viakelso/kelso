@@ -3,7 +3,7 @@ import type { Schemas } from "@kelso/sdk-ts";
 import { useState } from "react";
 
 import { agentName, slug } from "../lib/agent-login";
-import { identityOf, shellArgument } from "../lib/install";
+import { identityOf, pairCommand } from "../lib/install";
 import { Link, p } from "../lib/router";
 import { useInstall, useSession } from "../lib/session";
 import { ErrorAlert, Loading } from "../lib/ui";
@@ -25,7 +25,7 @@ export function FirstAgent({ connection, requested = false }: { connection: Sche
   const name = agentName(typed);
   const valid = name !== "";
   const directory = `"$HOME/.config/kelso-agent-${slug(name)}"`;
-  const command = gateway.data?.identity && valid ? `kelso agent pair --out ${directory} --gateway ${shellArgument(gateway.data.origin)} --gateway-identity ${shellArgument(gateway.data.identity)}${install?.private_ca ? " --tls-binding-only" : ""} --connection ${shellArgument(connection.id)} -- ${shellArgument(name)}` : undefined;
+  const command = gateway.data?.identity && valid ? pairCommand({ origin: gateway.data.origin, identity: gateway.data.identity, name, directory, connection: connection.id }, install) : undefined;
   if (!requested && (!clients.data || clients.data.items.some((x) => x.kind === "agent"))) return (
     <p className="text-sm"><Link to={p`/connections/${connection.id}` + "?for_agent=1"} className="underline underline-offset-4">Pair your agent</Link></p>
   );
@@ -44,11 +44,12 @@ export function FirstAgent({ connection, requested = false }: { connection: Sche
           <Code className="block min-w-0 grow break-all p-2" data-testid="first-agent-command">{command}</Code>
           <Button size="sm" variant="outline" aria-label="Copy the pairing command" onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</Button>
         </div> : null}
+        <p className="text-sm text-muted-foreground">On the computer that runs kelso, the CLI is beside the installation: where <Code>kelso</Code> isn&apos;t found, write the path the installer printed, such as <Code>~/kelso/kelso</Code>. For another computer, <Link to="/connect" className="underline underline-offset-4">get the CLI</Link> first.</p>
         {!install && gateway.data?.identity ? <Alert>Install details have not loaded. With a local or private certificate authority, insert <Code>--tls-binding-only</Code> before <Code>--</Code> after checking this identity against the installer's Gateway identity line.</Alert> : null}
         <p>In the pairing page, compare the agent and machine names and the whole fingerprint with your terminal. If you did not run the command, choose <q>This wasn’t me</q>.</p>
         {connection.scope === "shared" ? <Alert>This is a workspace account. The personal-account default does not include it; choose <q>Only this account</q> or include workspace accounts when pairing.</Alert> : null}
         <p>The default reaches all of your own accounts, later ones too; <q>Only this account</q> is one click away. Workspace accounts and other people's accounts need their own choice. Permission settings and broker limits still apply.</p>
-        <p>If interrupted, run the same command with the same directory to resume. After the CLI says it has saved the login, accept its offer to set up Claude Code or codex, or use these commands with kelso on PATH:</p>
+        <p>If interrupted, run the same command with the same directory to resume. After the CLI says it has saved the login, accept its offer to set up Claude Code or codex, or use these commands, with the same path for kelso:</p>
         {valid ? <AgentMCPClients name={name} paired /> : null}
         <p>Ask your agent to list the available actions, then make one read request. <Link to="/devices" className="underline underline-offset-4">Devices</Link> shows its access and lets you end it. A personal CLI sign-in remains optional on <Link to="/connect" className="underline underline-offset-4">Connect</Link>.</p>
       </CardContent>

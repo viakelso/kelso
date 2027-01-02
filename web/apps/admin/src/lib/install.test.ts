@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 
 import { describe, expect, it } from "vitest";
 
-import { browserSetupCommand, hostCommand, importCommand, keyCommand, loginCommand, onlyThisComputer } from "./install";
+import { browserSetupCommand, hostCommand, importCommand, keyCommand, loginCommand, onlyThisComputer, pairCommand } from "./install";
 
 const compose = { compose: true, private_ca: false };
 const binary = { compose: false, private_ca: false };
@@ -27,6 +27,14 @@ describe("loginCommand", () => {
     expect(loginCommand("https://kelso.example.org", id, { compose: false, private_ca: true })).toBe(`kelso login --gateway https://kelso.example.org --gateway-identity ${id} --tls-binding-only`);
     expect(loginCommand("https://kelso.example.org", id, binary)).toBe(`kelso login --gateway https://kelso.example.org --gateway-identity ${id}`);
     expect(loginCommand("https://kelso.example.org", undefined, { compose: false, private_ca: true })).toBe("kelso login --gateway https://kelso.example.org");
+  });
+});
+
+describe("pairCommand", () => {
+  const o = { origin: "https://localhost:8443", identity: "kelso-gw:" + "a".repeat(52), name: "my-agent", directory: '"$HOME/.config/kelso-agent-my-agent"' };
+  it("names a connection only when one is given, and skips the authority check only for a private CA", () => {
+    expect(pairCommand(o, binary)).toBe(`kelso agent pair --out ${o.directory} --gateway https://localhost:8443 --gateway-identity ${o.identity} -- my-agent`);
+    expect(pairCommand({ ...o, connection: "con_a" }, { compose: true, private_ca: true })).toBe(`kelso agent pair --out ${o.directory} --gateway https://localhost:8443 --gateway-identity ${o.identity} --tls-binding-only --connection con_a -- my-agent`);
   });
 });
 
@@ -63,13 +71,15 @@ describe("IPv6 setup arguments", () => {
 it("the installer also gives IPv6 login and setup arguments to the shell intact", () => {
   const installer = readFileSync(new URL("../../../../../deploy/install.sh", import.meta.url), "utf8");
   const quoted = installer.match(/^quoted\(\).*$/m)![0];
+  const cli = installer.match(/^cli_command\(\) \{[\s\S]*?^\}/m)![0] + "\n" + installer.match(/^cli_file\(\).*$/m)![0];
   const finish = installer.match(/^finish\(\) \{[\s\S]*?^\}/m)![0];
   for (const origin of ["https://[::1]", "https://[2001:db8::1]:8443"]) {
     const output = execFileSync("sh", ["-c", `${quoted}
+${cli}
 ${finish}
 section() { :; }; note() { :; }; half_made() { :; }; state_get() { :; }
 copy_block() { case "$2" in 'kelso '*) printf '%s\\n' "$2" ;; esac; }
-finish`], { encoding: "utf8", env: { ...process.env, ORIGIN: origin, GID: "kelso-gw:" + "a".repeat(52), DIR: "/nonexistent", BR_ETC: "/nonexistent", MODE: "binary", TLS: "public", UPGRADE: "1", HOST: "[::1]" } });
+finish`], { encoding: "utf8", env: { ...process.env, ORIGIN: origin, GID: "kelso-gw:" + "a".repeat(52), DIR: "/nonexistent", BR_ETC: "/nonexistent", MODE: "binary", PREFIX: "/nonexistent", TLS: "public", UPGRADE: "1", HOST: "[::1]" } });
     const commands = output.trim().split("\n");
     expect(commands).toHaveLength(2);
     for (const command of commands) {

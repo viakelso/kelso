@@ -105,10 +105,12 @@ export function Device() {
         <Card data-testid="device-request">
           <CardHeader>
             <CardTitle>
-              <PlainText text={found.client_id} />
+              {found.pairing ? "An agent asks for a login of its own" : <PlainText text={found.client_id} />}
             </CardTitle>
             <CardDescription>
-              Code <Code>{found.user_code}</Code> · <Badge variant={found.status === "pending" ? "warning" : "secondary"}>{found.status}</Badge> · expires {relative(found.expires_at)}
+              Code <Code>{found.user_code}</Code> · <Badge variant={found.status === "pending" ? "warning" : "secondary"}>{found.status}</Badge>
+              {/* The code ends then, not what was confirmed with it. */}
+              {found.status === "pending" ? <> · expires {relative(found.expires_at)}</> : null}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
@@ -211,16 +213,18 @@ export function Device() {
               </Field>
             ) : found.status !== "pending" ? (
               <Alert>
-                This request is {found.status}.{" "}
                 {found.status === "approved" ? (
                   <>
-                    {found.pairing ? "After the CLI finishes saving its login, it shows on" : "It shows on"}{" "}
+                    <p className="font-medium">{found.pairing ? "Approved. Go back to your terminal: the command finishes there, and asks about Claude Code and codex if it finds them." : "Approved. Go back to your terminal: the CLI is signed in there."}</p>
+                    {found.pairing ? "The agent then shows on" : "It shows on"}{" "}
                     <Link to="/devices" className="underline underline-offset-2">
                       Devices
                     </Link>
-                    , where you can sign it out.
+                    , where you can end its access.
                   </>
-                ) : null}
+                ) : (
+                  `This request is ${found.status}.`
+                )}
               </Alert>
             ) : null}
             <ErrorAlert error={approve.error ?? deny.error} />
