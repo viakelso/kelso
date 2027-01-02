@@ -148,6 +148,9 @@ test("home on a fresh install: the setup steps lead, each linking to where it is
   await go(page, "/account"); // the home read the seeded world when it opened: leave and come back
   await go(page, "/");
   const setup = page.getByTestId("home-setup");
+  // A broker of this computer comes by itself; who joins one elsewhere asks for the steps.
+  const steps = page.getByRole("button", { name: "Show the setup steps" });
+  await steps.click();
   await expect(setup).toBeVisible();
   await expect(page.getByTestId("home-verdict")).toHaveCount(0);
   // Recovery is available on Account, but is not offered before a connection works.
@@ -165,6 +168,7 @@ test("home on a fresh install: the setup steps lead, each linking to where it is
   version = 1;
   await go(page, "/account");
   await go(page, "/");
+  await steps.click();
   await expect(setup.getByTestId("setup-permissions")).toHaveAttribute("data-state", "done");
   await setup.getByRole("link", { name: "Join a broker" }).click();
   await expect(page).toHaveURL(/\/brokers$/);
@@ -185,13 +189,37 @@ test("home: the installer's broker is awaited without a wait for the next refres
   await go(page, "/account");
   await go(page, "/");
   const step = page.getByTestId("home-setup").getByTestId("setup-broker");
-  await expect(step).toHaveAttribute("data-state", "waiting");
-  await expect(step).toContainText("The installer approves the broker on this computer by itself");
-  broker = { ...broker, status: "active", version: "v1" };
+  // The card that leads the way is there at once, and the same one stays: nothing takes its place.
+  const card = page.getByTestId("home-first-account");
+  await expect(card.getByTestId("home-finishing")).toContainText("The installer on this computer starts and approves it by itself");
+  await expect(card.getByRole("button", { name: "Connect an account for my agent" })).toBeDisabled();
+  await expect(page.getByTestId("home-setup")).toHaveCount(0);
+  await expect(page.getByTestId("home-broker-pending").getByRole("link")).toHaveClass(/border-input/); // not the page's main button
+  await axe(page, "home while the installer finishes");
+  // Approved, not connected yet: still the same card.
+  broker = { ...broker, status: "active", connected: false };
+  await page.waitForResponse((r) => new URL(r.url()).pathname === "/v1/admin/brokers");
+  await expect(card.getByTestId("home-finishing")).toBeVisible();
+  // Who has the broker elsewhere gets the steps.
+  await card.getByRole("button", { name: "Show the setup steps" }).click();
+  await expect(step).toBeVisible();
+  broker = { ...broker, connected: true, version: "v1" };
   // Well before the 30 seconds of the ordinary refresh, Home goes on to the first account.
   const first = page.getByTestId("home-first-account");
   await expect(first).toBeVisible({ timeout: 10_000 });
   await expect(first.getByRole("link", { name: "Connect an account for my agent" })).toHaveAttribute("href", "/connections/new?for_agent=1");
+  await expect(first.getByTestId("home-finishing")).toHaveCount(0);
+});
+
+test("home says what is in force once the setup is over", async ({ signedIn: page }) => {
+  await go(page, "/account");
+  await go(page, "/");
+  const line = page.getByTestId("home-permissions");
+  await expect(line).toContainText(/^What agents may do: (Read only|Ask for changes|Balanced|Full access|your own settings)\./);
+  const named = (await line.locator("span").textContent())!;
+  await line.getByRole("link", { name: "Change" }).click();
+  await expect(page).toHaveURL(/\/settings\/permissions$/);
+  if (named !== "your own settings") await expect(page.getByRole("radio", { name: new RegExp(`^${named}`) })).toBeChecked();
 });
 
 // The broker of a fresh install isn't even listed yet, and the gateway may answer slower than Home asks.
@@ -206,7 +234,7 @@ test("home: a broker not listed yet is awaited too, also when the gateway answer
   });
   await go(page, "/account");
   await go(page, "/");
-  await expect(page.getByTestId("home-setup")).toBeVisible();
+  await expect(page.getByTestId("home-finishing")).toBeVisible();
   items = [{ id: "brk_new", name: "this computer", group: "bgr_x", status: "active", connected: true, version: "v1", created_at: new Date().toISOString() }];
   wait = 4_500;
   await expect(page.getByTestId("home-first-account")).toBeVisible({ timeout: 15_000 });
@@ -222,7 +250,7 @@ test("home: a broker that stays away is awaited for two minutes, then at the ord
   });
   await go(page, "/account");
   await go(page, "/");
-  await expect(page.getByTestId("home-setup")).toBeVisible();
+  await expect(page.getByTestId("home-finishing")).toBeVisible();
   const askedIn = async (seconds: number) => {
     const before = asked;
     for (let s = 0; s < seconds; s += 3) {

@@ -22,6 +22,10 @@ test("enrolling at /enrol, the URL init prints, lands on Home", async ({ page, v
   void violations;
   void authenticator;
   await page.goto("/enrol");
+  // Whoever is sent here has a code and nothing to sign in with yet: the page asks for the code alone.
+  await expect(page.getByRole("heading", { name: "Use your enrol code" })).toBeVisible();
+  for (const name of ["Sign in with a passkey", "Sign in with your identity provider", "Link your identity provider account"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await axe(page, "enrol");
   await page.getByLabel("Enrol code").fill("ENR-MOCK-CODE");
   await page.getByRole("button", { name: "Register passkey and sign in" }).click();
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
@@ -33,6 +37,32 @@ test("enrolling at /enrol, the URL init prints, lands on Home", async ({ page, v
   // Account still offers recovery for a person who wants it before connecting a service.
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account", exact: true }).click();
   await expect(page.getByTestId("recovery-key")).toBeVisible();
+});
+
+test("the page for an enrol code leads on to the other ways in, and tells nobody whether somebody enrolled", async ({ page, violations, authenticator, mockLog }) => {
+  void violations;
+  void authenticator;
+  await page.goto("/enrol");
+  await page.getByRole("button", { name: "Use the code at an identity provider" }).click();
+  await expect(page.getByRole("button", { name: "Link your identity provider account" })).toBeVisible();
+  // Before and after an enrolment a stranger sees the same page, and it asks the gateway nothing about it.
+  const text = async () => {
+    await page.goto("/enrol");
+    await expect(page.getByLabel("Enrol code")).toBeVisible();
+    return page.locator("main").innerText();
+  };
+  const before = await text();
+  await page.getByLabel("Enrol code").fill("ENR-MOCK-CODE");
+  await page.getByRole("button", { name: "Register passkey and sign in" }).click();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+  const asked = (await mockLog()).log.length;
+  expect(await text()).toBe(before);
+  expect((await mockLog()).log.slice(asked).map((x) => x.path).filter((p) => !/^\/v1\/(me|auth\/)/.test(p))).toEqual([]);
+  await page.getByRole("link", { name: "Sign in instead" }).click();
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
 });
 
 test("an enrol code works once", async ({ page, violations, authenticator }) => {

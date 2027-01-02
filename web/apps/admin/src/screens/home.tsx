@@ -55,11 +55,9 @@ export function Home() {
     return { own: devices.items.length, total: devices.items.length + (apps?.items.length ?? 0) };
   }, [api, may("apps")]);
   const [hidden, setHidden] = useSetupHidden();
-  // Whether somebody chose what agents may do matters only while the first run is on: its other steps open, or no
-  // connection active yet.
   const counted = clients.data !== undefined ? { clients: clients.data.total } : {};
-  const firstRun = !hidden && may("policy") && brokers.data !== undefined && health.data !== undefined && !setupSteps(brokerSummary(brokers.data.items), health.data.items, counted).done;
-  const perms = useLoad(() => (firstRun ? api.getPermissions(lang) : Promise.resolve(undefined)), [api, lang, firstRun]);
+  const mayPolicy = may("policy");
+  const perms = useLoad(({ background }) => (mayPolicy ? a(background).getPermissions(lang) : Promise.resolve(undefined)), [api, lang, mayPolicy]);
   const all = [approvals, health, brokers, watches, audit];
   const reload = (background: boolean) => [...all, clients, perms].forEach((l) => l.reload({ background }));
   usePoll(() => reload(true), 30_000);
@@ -67,8 +65,10 @@ export function Home() {
   // for two minutes. A broker that stays away is for the ordinary refresh.
   const joining = brokers.data !== undefined && !brokers.data.items.some((b) => b.connected && b.status === "active") && health.data?.items.length === 0;
   const looks = useRef(0);
+  const [waited, setWaited] = useState(false);
   usePoll(() => {
     looks.current = joining ? looks.current + 1 : 0;
+    setWaited(looks.current > 40);
     if (joining && looks.current <= 40 && !brokers.busy()) brokers.reload({ background: true });
   }, 3_000);
 
@@ -84,7 +84,11 @@ export function Home() {
   // connection works.
   const setup = bs && health.data ? setupSteps(bs, health.data.items, { ...(perms.data ? { chosen: perms.data.data.version > 0 } : {}), ...counted }) : undefined;
   const steps = setup && !setup.done && !hidden ? setup : undefined;
-  const firstAccount = owner && !hidden && (bs?.online.length ?? 0) > 0 && health.data?.items.length === 0 && clients.data?.total === 0;
+  // The card is there from the start, so that nothing takes its place once the installer is through with its broker.
+  // A broker that was connected before is offline, not new.
+  const [asksSteps, showSteps] = useState(false);
+  const finishing = joining && !waited && !asksSteps && !brokers.data?.items.some((b) => b.status === "active" && b.last_seen);
+  const firstAccount = owner && !hidden && ((bs?.online.length ?? 0) > 0 || finishing) && health.data?.items.length === 0 && clients.data?.total === 0;
   const ht = healthText[lang].home;
   const t = homeText[lang];
   return (
@@ -120,8 +124,10 @@ export function Home() {
       ) : null}
       {firstAccount ? <Card data-testid="home-first-account">
         <CardHeader><CardTitle>Connect an account for my agent</CardTitle><CardDescription>Choose what it may do, connect an account, then pair the agent on its own machine. Your personal CLI does not need to sign in.</CardDescription></CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          <Button asChild><Link to="/connections/new?for_agent=1">Connect an account for my agent</Link></Button>
+        <CardContent className="flex flex-wrap items-center gap-2">
+          {finishing ? <p role="status" className="basis-full text-sm" data-testid="home-finishing">Waiting for the broker, which makes the calls. The installer on this computer starts and approves it by itself, in a few seconds.</p> : null}
+          {finishing ? <Button disabled>Connect an account for my agent</Button> : <Button asChild><Link to="/connections/new?for_agent=1">Connect an account for my agent</Link></Button>}
+          {finishing ? <Button variant="ghost" onClick={() => showSteps(true)}>Show the setup steps</Button> : null}
           <Button variant="ghost" onClick={() => setHidden(true)}>Use the ordinary pages</Button>
         </CardContent>
       </Card> : null}
@@ -130,6 +136,12 @@ export function Home() {
       <Ended lang={lang} />
       {steps && !firstAccount ? <GetStarted s={steps} lang={lang} shortcut={perms.data?.data.shortcut} onHide={() => setHidden(true)} /> : null}
       {loaded && (!setup || setup.core) ? <Verdict needs={needs} t={t} /> : null}
+      {perms.data && !steps && !firstAccount ? (
+        <p className="text-sm" data-testid="home-permissions">
+          What agents may do: <span className="font-medium">{(permText[lang].shortcut as Record<string, string>)[perms.data.data.shortcut ?? ""] ?? setupText[lang].custom}</span>.{" "}
+          <Link to="/settings/permissions" className="underline underline-offset-4">{setupText[lang].change}</Link>
+        </p>
+      ) : null}
       <div role="group" aria-label={t.glance} className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <Tile to="/approvals" label={t.tiles.approvals} value={pending ? `${pending.count}${pending.more ? "+" : ""}` : undefined} tone={pending?.count ? "warn" : "ok"} hidden={forbidden(approvals.error)} />
         <Tile to="/health" label={t.tiles.health} value={hs ? String(hs.counts.failing + hs.counts.attention) : undefined} tone={hs?.counts.failing ? "bad" : hs?.counts.attention ? "warn" : "ok"} hidden={forbidden(health.error)} />
@@ -529,7 +541,8 @@ function BrokersBody({ s, lang }: { s: ReturnType<typeof brokerSummary>; lang: L
             </span>
             {t.asksToJoin(rel(b.created_at))}
           </span>
-          <Button asChild size="sm">
+          {/* Before the first broker it is the installer's own, most often: nothing to press then. */}
+          <Button asChild size="sm" variant={active.length ? "default" : "outline"}>
             <Link to={p`/brokers/${b.id}`}>{t.approve}</Link>
           </Button>
         </div>

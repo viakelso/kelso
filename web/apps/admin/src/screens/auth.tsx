@@ -8,7 +8,7 @@ import { Alert, Button, Card, CardContent, CardDescription, CardFooter, CardHead
 import { ApiError } from "@kelso/sdk-ts";
 import { useState } from "react";
 
-import { useRouter } from "../lib/router";
+import { Link, useRouter } from "../lib/router";
 import { useSession } from "../lib/session";
 import { ErrorAlert } from "../lib/ui";
 import { useAction } from "../lib/use-async";
@@ -54,6 +54,10 @@ export function SignIn() {
   });
   const link = useAction(() => signInUpstream(code.trim()));
   const busy = sign.busy || provider.busy;
+  // /enrol is where the installer and admin enrol-code send the holder of a code: it asks for that alone. It says the same
+  // to everybody, so nobody learns from it whether somebody has enrolled here.
+  const enrolling = loc.path === "/enrol";
+  const [linking, setLinking] = useState(false);
   return (
     <div className="mx-auto flex max-w-md flex-col gap-4 pt-4 sm:pt-10">
       {signOutUnconfirmed ? (
@@ -61,7 +65,7 @@ export function SignIn() {
           You are signed out in this browser, but the gateway did not confirm it. The session may stay open there until it expires. To end it now, sign in again and choose Sign out everywhere on the Account page.
         </Alert>
       ) : null}
-      <Card>
+      {enrolling ? null : <Card>
         <CardHeader>
           <CardTitle>
             <span className="text-2xl">Sign in</span>
@@ -81,7 +85,7 @@ export function SignIn() {
             {provider.busy ? "Going to your provider…" : "Sign in with your identity provider"}
           </Button>
         </CardFooter>
-      </Card>
+      </Card>}
       <Card>
         <form
           onSubmit={(e) => {
@@ -90,11 +94,11 @@ export function SignIn() {
           }}
         >
           <CardHeader>
-            <CardTitle>Use an enrol code</CardTitle>
-            <CardDescription>
+            <CardTitle>{enrolling ? <span className="text-2xl">Use your enrol code</span> : "Use an enrol code"}</CardTitle>
+            {enrolling ? <CardDescription>Enter the code that the installer or <Code>kelso-gateway admin enrol-code</Code> printed. It works once, for 10 minutes; that command gives a new one. Your browser then makes a passkey, with which you sign in from now on.</CardDescription> : <CardDescription>
               First run or recovery: run <Code>kelso-gateway admin enrol-code</Code> on the gateway host (as root on a root install: <Code>sudo</Code>; with Docker Compose, in the install folder: <Code>./kelso-gateway admin enrol-code</Code>) and enter the code it prints. The code works once, for 10
               minutes: register a passkey with it, or link your account at the identity provider.
-            </CardDescription>
+            </CardDescription>}
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <Field label="Enrol code" htmlFor="enrol-code">
@@ -110,14 +114,17 @@ export function SignIn() {
             <ProviderError error={link.error} />
           </CardContent>
           <CardFooter className="flex flex-col gap-3">
-            <Button type="submit" variant="outline" className="w-full" disabled={doEnrol.busy || link.busy || code.trim() === ""}>
+            <Button type="submit" variant={enrolling ? "default" : "outline"} className="w-full" disabled={doEnrol.busy || link.busy || code.trim() === ""}>
               {doEnrol.busy ? "Waiting for your passkey…" : "Register passkey and sign in"}
             </Button>
-            <Or />
+            {enrolling && !linking ? <p className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+              <Button type="button" variant="link" size="sm" onClick={() => setLinking(true)}>Use the code at an identity provider</Button>
+              <Button asChild variant="link" size="sm"><Link to="/">Sign in instead</Link></Button>
+            </p> : <><Or />
             <Button type="button" variant="outline" className="w-full" onClick={() => void link.run()} disabled={doEnrol.busy || link.busy || code.trim() === ""}>
               {link.busy ? "Going to your provider…" : "Link your identity provider account"}
             </Button>
-            <p className="text-xs text-muted-foreground">Linking uses the code instead of a passkey: you sign in at the provider, and from then on sign in there.</p>
+            <p className="text-xs text-muted-foreground">Linking uses the code instead of a passkey: you sign in at the provider, and from then on sign in there.</p></>}
           </CardFooter>
         </form>
       </Card>

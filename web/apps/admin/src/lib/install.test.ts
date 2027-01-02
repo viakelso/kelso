@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 
 import { describe, expect, it } from "vitest";
 
-import { browserSetupCommand, hostCommand, importCommand, keyCommand, loginCommand, onlyThisComputer, pairCommand } from "./install";
+import { browserSetupCommand, hostCommand, importCommand, keyCommand, loginCommand, onlyThisComputer, pairCommand, withCLI } from "./install";
 
 const compose = { compose: true, private_ca: false };
 const binary = { compose: false, private_ca: false };
@@ -18,6 +18,16 @@ describe("hostCommand", () => {
   it("leaves the CLI's commands, and the join of a broker on another host", () => {
     expect(hostCommand("kelso connections list", compose)).toBe("kelso connections list");
     expect(hostCommand("kelso-broker join --gateway https://kelso.example.org", compose)).toBe("kelso-broker join --gateway https://kelso.example.org");
+  });
+});
+
+describe("withCLI", () => {
+  it("names the CLI by the path the gateway gives, and leaves every other command", () => {
+    const local = { compose: true, private_ca: true, cli: "/home/me/kelso/kelso" };
+    expect(withCLI("kelso login --gateway x", local)).toBe("/home/me/kelso/kelso login --gateway x");
+    expect(withCLI("KELSO_CONFIG_DIR=~/.config/a kelso mcp", local)).toBe("KELSO_CONFIG_DIR=~/.config/a /home/me/kelso/kelso mcp");
+    for (const other of ["kelso-broker manage show", "./kelso-broker manage show", "claude mcp remove kelso"]) expect(withCLI(other, local)).toBe(other);
+    for (const install of [compose, undefined]) expect(withCLI("kelso login", install)).toBe("kelso login");
   });
 });
 
