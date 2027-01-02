@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"viakelso.com/kelso/broker/internal/state"
@@ -213,6 +214,7 @@ func connectionSet(ctx context.Context, a *app, raw json.RawMessage) (any, error
 	if err := decode(raw, &in); err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(in.Config, func(_, v string) bool { return v == "" }) // key= takes a setting back; no setting has an empty value
 	edit := state.LocalEdit{Config: in.Config, Status: in.Status,
 		Account: in.Account, AllowSharedAccount: in.AllowSharedAccount, Scope: in.Scope, Owner: in.Owner}
 	if err := fileEdit(a, in, &edit); err != nil { // files.go: --file-host, and the inject domains of a new config

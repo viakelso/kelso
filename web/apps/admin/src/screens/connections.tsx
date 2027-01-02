@@ -740,7 +740,8 @@ export function ConnectionDetail({ id }: { id: string }) {
                   <Code>
                     <PlainText text={v} max={253} />
                   </Code>
-                  <span className="block text-xs text-muted-foreground">{d.fixedHost}</span>
+                  {/* Only of a setting that is part of an address: another one says nothing about the host. */}
+                  {k === "host" || c.fence?.some((f) => f.includes(v)) ? <span className="block text-xs text-muted-foreground">{d.fixedHost}</span> : null}
                 </dd>
               </Fragment>
             ))}

@@ -119,6 +119,19 @@ func TestEmptySlotSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// Where the one app serves the MCP servers too, a missing sign-in is the connection's own: the refusal names the command that the
+// connection's page names, and no second app, slot or token.
+func TestAMissingSignInOfTheOneApp(t *testing.T) {
+	srv := &manifest.MCP{ID: "own", Client: manifest.MCPClientOwn, OneClient: "one_app"}
+	m := &manifest.Manifest{MCP: manifest.MCPServers{*srv}}
+	conn := catalog.Connection{Ref: core.ConnectionRef{ID: "con_a", Label: "work"}, Config: map[string]string{"one_app": manifest.OneClientStated}}
+	err := (&Runtime{}).mcpRefused(t.Context(), "wsp_a", conn, m, srv, refusal(grant.RefusalCredentialMissing))
+	var ke *kelso.Error
+	if !errors.As(err, &ke) || ke.Refusal != grant.RefusalCredentialMissing || !strings.HasSuffix(ke.Detail, "an admin signs in (kelso connections oauth work)") {
+		t.Errorf("%v", err)
+	}
+}
+
 // Nobody in a managed workspace can enter the host's OAuth app, so a refused call sends people to the host. A server with a sign-in
 // of its own doesn't use that app, and any other refusal says what it did.
 func TestARefusedCallSendsToTheHost(t *testing.T) {

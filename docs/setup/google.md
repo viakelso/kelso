@@ -194,6 +194,9 @@ kelso-broker credential delete --connection ID
 kelso-broker connection set ID --config one_app=yes
 ```
 
+To take the statement back, run `kelso-broker connection set ID --config one_app=` there: with an empty value a setting is left out. The sign-in
+then serves Google's API alone again.
+
 **A second app** keeps the two kinds of use apart, if other programs use the connection too. Add it to the same connection:
 
 1. Enable the MCP APIs you want in the project, beside the APIs themselves: Gmail's (`gmailmcp.googleapis.com`), Calendar's

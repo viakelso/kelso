@@ -106,4 +106,7 @@ test("that one app serves agents too is stated by a box that starts unticked", a
   await confirmStepUp(page, "Create a connection");
   const creates = (await mockLog()).log.filter((x) => x.method === "POST" && x.path === "/v1/admin/connections");
   expect(JSON.parse(creates.at(-1)!.requestBody).config).toEqual({ one_app: "yes" });
+  // A setting that is no part of an address says nothing about the host.
+  await expect(page.getByText("one_app", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Fixed for this connection/)).toHaveCount(0);
 });

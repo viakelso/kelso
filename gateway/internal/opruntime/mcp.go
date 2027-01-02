@@ -116,8 +116,13 @@ func (r *Runtime) mcpRefused(ctx context.Context, wsp core.WorkspaceID, conn cat
 	if slot == brokerlocal.SlotDefault {
 		err = r.hostsApp(ctx, wsp, conn.Ref.ID, err)
 	}
-	if told := brokenSignIn(err, m.SlotsOf(srv, conn.Config), toolSignIn(m, srv, conn)); told != nil {
+	in := toolSignIn(m, srv, conn)
+	if told := brokenSignIn(err, m.SlotsOf(srv, conn.Config), in); told != nil {
 		return told
+	}
+	if ke, ok := errors.AsType[*kelso.Error](err); ok && ke.Refusal == grant.RefusalCredentialMissing && srv.OneClientFor(conn.Config) {
+		return &kelso.Error{Code: ke.Code, Refusal: ke.Refusal, Detail: "connection " + conn.Ref.Label + " has no sign-in yet " + core.InSlot(slot) +
+			" that the service's MCP servers take: an admin signs in (" + in.SignInCommand() + ")"}
 	}
 	return emptySlot(err, conn.Ref.Label, slot, ownApp(srv, conn.Config))
 }

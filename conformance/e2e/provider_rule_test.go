@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/conformance/fakes"
 )
@@ -79,7 +80,8 @@ func TestProviderRuleFlow(t *testing.T) {
 	step("from that day on: a send has only the API, so it is refused and nothing is sent")
 	w.gwEnv = append(w.gwEnv, "KELSO_E2E_PROVIDER_RULES_FROM=2020-01-01T00:00:00Z") // the last one counts
 	w.restartGateway()
-	w.waitConnection(b, gmail.ID, "the rule in force and the broker back", func(connection) bool {
+	waitFor(t, "the broker to reconnect", 60*time.Second, func() bool { return w.brokerConnected(b, h.id) })
+	w.waitConnection(b, gmail.ID, "the rule in force and the sign-in known", func(connection) bool {
 		a := said()
 		return a != nil && a.InForce && a.SignedIn != nil && *a.SignedIn
 	})

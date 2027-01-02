@@ -451,7 +451,7 @@ const wizardEn = {
   connected: "Connected",
   as: "as ",
   signInAgainHint: "Sign in again to replace the account or to test a changed app.",
-  noApp: "The broker doesn't hold the OAuth app yet: finish step 2 first, or the broker refuses to start the sign-in.",
+  noApp: "kelso doesn't know of an OAuth app for this connection yet. If you set it on the broker's host, go on. Otherwise finish step 2 first, or the broker refuses to start the sign-in.",
   signInAgain: "Sign in again",
   testSignIn: "Test the sign-in",
   passkeyThen: (service: string) => `You confirm with your passkey, then sign in at ${service} in a new window.`,
