@@ -1,7 +1,7 @@
 import { b64url, brokerkey, hpke } from "@kelso/sdk-ts";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { Fault, maxToken, seal, type Target, tokenOf } from "./seal";
+import { Fault, maxSecret, passwordOf, seal, type Target, tokenOf } from "./seal";
 
 const servers = ["https://chat.example.com/"];
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -32,12 +32,26 @@ describe("tokenOf", () => {
   it("takes the blanks around a token away", () => {
     expect(new TextDecoder().decode(tokenOf("  tok-1:A_b\n"))).toBe("tok-1:A_b");
   });
-  it.each([["nothing", " "], ["two words", "my token"], ["a line break inside", "tok\nen"], ["a letter that no token has", "tökén"], ["too long", "x".repeat(maxToken + 1)]])("refuses %s without repeating it", (_, pasted) => {
+  it.each([["nothing", " "], ["two words", "my token"], ["a line break inside", "tok\nen"], ["a letter that no token has", "tökén"], ["too long", "x".repeat(maxSecret + 1)]])("refuses %s without repeating it", (_, pasted) => {
     expect(() => tokenOf(pasted)).toThrow(Fault);
     try {
       tokenOf(pasted);
     } catch (e) {
       if (pasted.trim()) expect((e as Error).message).not.toContain(pasted);
+    }
+  });
+});
+
+describe("passwordOf", () => {
+  it.each([" blanks inside and around ", "pässwörd 密码 🔑", "x".repeat(maxSecret)])("keeps %s as it was typed", (typed) => {
+    expect(new TextDecoder().decode(passwordOf(typed))).toBe(typed);
+  });
+  it.each([["nothing", ""], ["a line break", "pass\nword"], ["a zero", "pass\0word"], ["too many bytes", "ä".repeat(maxSecret / 2 + 1)]])("refuses %s without repeating it", (_, typed) => {
+    expect(() => passwordOf(typed)).toThrow(Fault);
+    try {
+      passwordOf(typed);
+    } catch (e) {
+      if (typed) expect((e as Error).message).not.toContain(typed);
     }
   });
 });

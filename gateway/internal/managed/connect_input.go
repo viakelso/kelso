@@ -63,6 +63,7 @@ type ConnectForm struct {
 	Code      string // why the last try failed: the broker's fixed codes, server_invalid or entry_ended
 	Class     string
 	Part      string
+	Provider  *MailProvider   // whose servers Config names, if the pool knows them
 	Account   *StagingAccount // once the service has said whose secret it is, until the product has the account
 	// Unverified: this account was connected before, and the service can't say whether it is the same one.
 	Unverified bool
@@ -143,24 +144,46 @@ func (s *ConnectSessions) ask(r *store.ConnectSession, in *connectInput) {
 
 // Server takes what decides where the secret goes. It may be changed until a secret was accepted.
 func (s *ConnectSessions) Server(ctx context.Context, wsp core.WorkspaceID, id, cookie string, typed map[string]string) error {
+	var providers []MailProvider
+	if _, ok := typed["login"]; ok {
+		offers, err := s.cfg.Port.Offers(ctx, wsp)
+		if err != nil {
+			return err
+		}
+		providers = mailProviders(offers.List)
+	}
 	return s.inputEdit(ctx, wsp, id, cookie, func(r *store.ConnectSession, p *connectPrivate, in *connectInput) {
 		form := connectForm(*r, *p)
 		if in.Fixed || form == nil {
 			return
 		}
-		config := map[string]string{}
-		for _, f := range form.Way.Form.Fields {
-			v, ok := connectHost(typed[f.Key])
-			if !ok {
-				// What was typed isn't kept: it may be the secret, in the wrong field.
-				in.Code, in.Class, in.Part, in.Try, in.Number, in.Destination = inputServerInvalid, "", "", "", nil, nil
-				return
-			}
-			config[f.Key] = v
+		config, code, part := typedConfig(r.Connector, form.Way.Form, typed, providers)
+		if config != nil {
+			in.Config = config
 		}
-		in.Try, in.Config, in.Number, in.Destination, in.Code, in.Class, in.Part = connectTryID(), config, nil, nil, "", "", ""
-		s.ask(r, in)
+		in.Try, in.Number, in.Destination, in.Code, in.Class, in.Part = "", nil, nil, code, "", part
+		if code == "" {
+			in.Try = connectTryID()
+			s.ask(r, in)
+		}
 	})
+}
+
+// typedConfig is the connection's config in what was typed, or a code that says what is wrong with it. What isn't valid is never
+// kept: it may be the secret, in the wrong field.
+func typedConfig(connector string, form *SignInForm, typed map[string]string, providers []MailProvider) (config map[string]string, code, part string) {
+	if connector == mailConnector {
+		return mailConfig(typed, providers)
+	}
+	config = map[string]string{}
+	for _, f := range form.Fields {
+		v, ok := connectHost(typed[f.Key])
+		if !ok {
+			return nil, inputServerInvalid, ""
+		}
+		config[f.Key] = v
+	}
+	return config, "", ""
 }
 
 // Renew has the broker admit the try again just before the browser seals, so that the number is a fresh one also after a
@@ -215,7 +238,7 @@ func connectServerFault(code string) bool {
 // connectInputCode says whether the broker may answer a sealed try with code without ending the session.
 func connectInputCode(status, code string) bool {
 	switch code {
-	case "token_rejected", "credentials_rejected", "access_denied", "scopes_insufficient", "probe_failed", "submission_lost", "server_unreachable", "certificate_invalid":
+	case "token_rejected", "credentials_rejected", "password_rejected", "name_rejected", "access_denied", "scopes_insufficient", "probe_failed", "submission_lost", "server_unreachable", "certificate_invalid":
 		return status == StagingRetry
 	case "destination_not_admitted", "server_changed", "binding_mismatch":
 		return true

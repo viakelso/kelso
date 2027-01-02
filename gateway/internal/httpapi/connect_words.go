@@ -27,6 +27,8 @@ type connectPage struct {
 	Script          template.JS
 	NeedsScript     string // what to say where scripts are off
 	Link, LinkLabel string
+	Other           string // another form of this page, after Fields
+	OtherLabel      string
 	Buttons         []connectButton
 	Wait            bool
 	retryAfter      time.Duration
@@ -34,14 +36,26 @@ type connectPage struct {
 
 type connectFact struct{ Name, Value string }
 
-type connectField struct{ Name, Label, Hint, Value string }
+// connectField is an input, or with Options a choice.
+type connectField struct {
+	Name, Label, Hint, Value string
+	Type, Mode               string // of the input and its keyboard
+	Required                 bool
+	Options                  []connectOption
+}
+
+type connectOption struct {
+	Value, Label string
+	Chosen       bool
+}
 
 // connectSecret is the field of a secret. It has no name in the page and no value, so no form sends it and no answer holds it.
 type connectSecret struct {
 	Label, Hint, Link, LinkLabel string
 	Try                          string
 	Servers                      string // JSON, for the script to compare with the target's
-	Other                        bool   // the server can be changed
+	What                         string // token or password, in the script's sentences
+	Other, OtherLabel            string // the form of what comes before it, if that can be changed
 }
 
 type connectButton struct {
@@ -80,7 +94,7 @@ func connectProduct(p managed.ConnectPage) string {
 // connectFirst is the page before Start.
 func connectFirst(p managed.ConnectPage, note string) connectPage {
 	name := connectProduct(p)
-	out := connectPage{Brand: p.Brand, Note: note, Title: "Connect your " + p.Service + " account"}
+	out := connectPage{Brand: p.Brand, Note: note, Title: "Connect your " + connectYours(p)}
 	if p.Waiting {
 		out.Wait = true
 		out.Text = []string{"Your space in " + name + " is still being set up. This page goes on by itself."}
@@ -111,13 +125,21 @@ func connectFirst(p managed.ConnectPage, note string) connectPage {
 	return out
 }
 
-const connectNoScript = "This way needs JavaScript, because your browser encrypts the token on this page, and JavaScript is off. Turn it on for this page and reload it, or go back."
+func connectNoScript(what string) string {
+	return "This way needs JavaScript, because your browser encrypts the " + what + " on this page, and JavaScript is off. Turn it on for this page and reload it, or go back."
+}
 
 // connectFirstSealed is connectFirst for a way in which the person pastes a token.
 func connectFirstSealed(p managed.ConnectPage, out connectPage, name string) connectPage {
 	way := p.Chosen
 	if way.Bot {
 		out.Title = "Connect your " + p.Service + " bot"
+	}
+	out.List, out.NeedsScript = way.AsksFor, connectNoScript("token")
+	out.Buttons = []connectButton{{"start", "Continue", true}, {"back", "Back to " + name, false}}
+	if p.Connector == mailConnector {
+		out.NeedsScript = connectNoScript("password")
+		return connectFirstMail(p, out, name)
 	}
 	out.Text = []string{
 		"You'll paste a token from " + p.Service + " on the next page. Your browser encrypts it there, so that only kelso's store for credentials can read it, and " + name + " never gets it.",
@@ -127,41 +149,49 @@ func connectFirstSealed(p managed.ConnectPage, out connectPage, name string) con
 		out.Text = append(out.Text, "kelso lets "+name+" only read a newly connected account, even if the token allows more.")
 	}
 	out.Text = append(out.Text, "What a token lets kelso do for "+name+":")
-	out.List, out.NeedsScript = way.AsksFor, connectNoScript
-	out.Buttons = []connectButton{{"start", "Continue", true}, {"back", "Back to " + name, false}}
 	return out
 }
 
 // connectTyping is the page on which the person types: the server first, where there is one to choose, and then the token, once
 // the pool's broker has said where it would go.
-func connectTyping(p managed.ConnectPage, name string, server, again bool) connectPage {
+func connectTyping(p managed.ConnectPage, name, view string, again bool) connectPage {
 	f, form := p.Form, p.Form.Way.Form
-	out := connectPage{Brand: p.Brand, Title: "Connect your " + p.Service + " account", Buttons: []connectButton{{"back", "Back to " + name, false}}}
+	out := connectPage{Brand: p.Brand, Title: "Connect your " + connectYours(p), Buttons: []connectButton{{"back", "Back to " + name, false}}}
 	if f.Way.Bot {
 		out.Title = "Connect your " + p.Service + " bot"
 	}
 	if f.Code != "" {
 		out.Note = connectTypedWhy(p, name)
 	}
-	if !f.Ready || server && !f.Fixed {
+	mail := p.Connector == mailConnector
+	if !f.Ready || view != "" && !f.Fixed {
+		if mail {
+			return connectMailFields(p, out, view)
+		}
 		for _, x := range form.Fields {
 			v := f.Config[x.Key]
 			if v == "" {
 				v = x.Default
 			}
-			out.Fields = append(out.Fields, connectField{Name: x.Key, Label: x.Label, Hint: x.Hint, Value: v})
+			out.Fields = append(out.Fields, connectField{Name: x.Key, Label: x.Label, Hint: x.Hint, Value: v, Type: "text", Mode: "url", Required: true})
 		}
 		out.Text = []string{"Your token will go only to this server. kelso checks the address first."}
 		return out
 	}
 	if again && f.Code == "" {
-		out.Note = "This page was an old one, so the token that you sent from it wasn't used. Please paste it again."
+		out.Note = "This page was an old one, so what you sent from it wasn't used. Please enter it again."
+	}
+	if mail {
+		return connectMailPassword(p, out)
 	}
 	hosts := connectHosts(f.Servers)
 	out.Text = []string{"Your browser encrypts the token before it leaves this page. Only kelso's store for credentials can read it, and sends it only to " + hosts + "."}
 	servers, _ := json.Marshal(f.Servers)
-	out.NeedsScript = connectNoScript
-	out.Secret = &connectSecret{Label: form.Secret.Label, Hint: form.Secret.Hint, Try: f.Try, Servers: string(servers), Other: !f.Fixed}
+	out.NeedsScript = connectNoScript("token")
+	out.Secret = &connectSecret{Label: form.Secret.Label, Hint: form.Secret.Hint, What: "token", Try: f.Try, Servers: string(servers)}
+	if !f.Fixed {
+		out.Secret.Other, out.Secret.OtherLabel = "?server", "Use another server"
+	}
 	if form.Link != "" {
 		out.Secret.Link = strings.ReplaceAll(form.Link, "{host}", f.Config["host"])
 		out.Secret.LinkLabel = strings.TrimPrefix(out.Secret.Link, "https://")
@@ -205,6 +235,9 @@ func connectTypedWhy(p managed.ConnectPage, name string) string {
 		"seal_mismatch":            "kelso couldn't open the encrypted token, so it wasn't sent to " + host + ". Please paste it again.",
 		"input_invalid":            "That isn't a token of " + p.Service + ". Copy it again, with nothing before or after it.",
 	}[f.Code]
+	if p.Connector == mailConnector {
+		why = connectMailWhy(p, name)
+	}
 	if why == "" {
 		why = "That didn't work. Please try again."
 	}
@@ -242,36 +275,39 @@ func connectAccount(p managed.ConnectPage, name string) connectPage {
 		rights = "Not known: " + p.Service + " doesn't say it of this token"
 	}
 	out.Facts = append(out.Facts, connectFact{"The token's rights", rights})
+	if p.Connector == mailConnector {
+		out = connectMailAccount(p, out, name)
+	}
 	if f.ReadsOnly {
-		out.Text = append(out.Text, "kelso lets "+name+" only read it, even if the token allows more.")
+		out.Text = append(out.Text, "kelso lets "+name+" only read it, whatever else that allows.")
 	}
 	if f.Unverified {
-		out.Note = p.Service + " can't say whether this is the account that was connected before. Look at its name before you go on."
+		out.Note = connectSentence(connectService(p)) + " can't say whether this is the account that was connected before. Look at its name before you go on."
 	}
 	out.Buttons = []connectButton{{"return", "Yes, back to " + name, true}, {"back", "No, don't connect it", false}}
 	return out
 }
 
 // connectStatus is the page of a started session, for its own browser. It never says which account was chosen at the service.
-// server asks for the form of the server again, and again is what a page says whose form came too late.
-func connectStatus(p managed.ConnectPage, server, again bool) connectShown {
+// view asks for the form of what comes before the secret again, and again is what a page says whose form came too late.
+func connectStatus(p managed.ConnectPage, view string, again bool) connectShown {
 	name := connectProduct(p)
 	out := connectPage{Brand: p.Brand}
 	retry := "To try again, go back to " + name + " and start there."
 	if !p.CanReturn && (p.State == "started" || p.State == "awaiting_completion") {
 		// Without the way back the product never gets the code, so the person needn't go on either.
 		out.Title = "This sign-in can't be finished"
-		out.Text = []string{"This page can't send you back to " + name + " any more, so your " + p.Service + " account can't be connected. Please tell " + name + "'s support."}
+		out.Text = []string{"This page can't send you back to " + name + " any more, so your " + connectYours(p) + " can't be connected. Please tell " + name + "'s support."}
 		return connectShown{status: http.StatusOK, page: out}
 	}
 	switch p.State {
 	case "started":
 		if p.Form != nil && !p.Waiting {
-			return connectShown{status: http.StatusOK, page: connectTyping(p, name, server, again)}
+			return connectShown{status: http.StatusOK, page: connectTyping(p, name, view, again)}
 		}
 		if p.Waiting {
 			out.Title, out.Wait = "One moment, please", true
-			out.Text = []string{"kelso is talking to " + p.Service + ". This page goes on by itself."}
+			out.Text = []string{"kelso is talking to " + connectService(p) + ". This page goes on by itself."}
 		} else {
 			out.Title = "Continue at " + p.Service
 			out.Text = []string{"Sign in at " + p.Service + " and allow access there. Then you come back to " + name + "."}
@@ -283,17 +319,17 @@ func connectStatus(p managed.ConnectPage, server, again bool) connectShown {
 		if p.Form != nil && p.Form.Account != nil && p.CanReturn {
 			return connectShown{status: http.StatusOK, page: connectAccount(p, name)}
 		}
-		out.Title, out.Text = "Almost done", []string{"Go back to " + name + " to finish connecting your " + p.Service + " account."}
+		out.Title, out.Text = "Almost done", []string{"Go back to " + name + " to finish connecting your " + connectYours(p) + "."}
 	case "completing":
 		out.Title, out.Text = "Almost done", []string{name + " is finishing the connection."}
 	case "completed":
-		out.Title, out.Text = "Your "+p.Service+" account is connected", []string{"You can go back to " + name + "."}
+		out.Title, out.Text = "Your "+connectYours(p)+" is connected", []string{"You can go back to " + name + "."}
 	case "expired":
 		out.Title, out.Text = "The time for this sign-in is over", []string{"Nothing was connected.", retry}
 	case "cancelled":
 		out.Title, out.Text = "This sign-in was ended", []string{"Nothing was connected.", retry}
 	default:
-		out.Title, out.Text = "Your "+p.Service+" account wasn't connected", connectWhy(p, name, retry)
+		out.Title, out.Text = "Your "+connectYours(p)+" wasn't connected", connectWhy(p, name, retry)
 	}
 	switch p.Notice {
 	case managed.NoticeWiderRights:
@@ -321,7 +357,7 @@ func connectWhy(p managed.ConnectPage, name, again string) []string {
 		}
 		return []string{"You signed in to another " + p.Service + " account than the one connected before.", "Go back to " + name + ", start again there and choose the same account at " + p.Service + "."}
 	case "already_connected":
-		return []string{"This " + p.Service + " account is already connected by somebody else in this workspace. You can connect another account instead.", again}
+		return []string{"This " + connectYours(p) + " is already connected by somebody else in this workspace. You can connect another one instead.", again}
 	case "account_busy":
 		return []string{"Earlier access to this account is still being removed. Wait a few minutes first.", again}
 	case "account_limited":
@@ -331,11 +367,14 @@ func connectWhy(p managed.ConnectPage, name, again string) []string {
 	case "service_refused":
 		return []string{p.Service + " doesn't allow this connection yet. An administrator of your organisation may have to approve it there first.", again}
 	case "service_unavailable":
-		return []string{p.Service + " couldn't finish the sign-in. Wait a few minutes first.", again}
+		return []string{connectSentence(connectService(p)) + " couldn't finish the sign-in. Wait a few minutes first.", again}
 	case "refresh_required":
 		return []string{p.Service + " gave only short access. Please connect again and agree to lasting access.", again}
 	case "setup_error":
-		return []string{name + "'s sign-in at " + p.Service + " isn't set up correctly, and trying again won't change that. Please tell " + name + "'s support."}
+		return []string{name + "'s sign-in at " + connectService(p) + " isn't set up correctly, and trying again won't change that. Please tell " + name + "'s support."}
 	}
 	return []string{"Something went wrong on kelso's side.", again}
 }
+
+// connectSentence begins a sentence with a name.
+func connectSentence(s string) string { return strings.ToUpper(s[:1]) + s[1:] }

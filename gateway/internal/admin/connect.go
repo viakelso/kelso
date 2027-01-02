@@ -85,11 +85,27 @@ func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out mana
 			}) {
 				continue
 			}
-			out.List = append(out.List, managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, Method: method, App: o.App, Reason: o.Reason})
+			out.List = append(out.List, managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, Method: method, App: o.App, Reason: o.Reason, MailProviders: mailProviders(o.MailProviders)})
 		}
 		return nil
 	})
 	return
+}
+
+func mailProviders(rows []*brokerv1.MailProviderDefaults) (out []managed.MailProvider) {
+	for _, r := range rows {
+		out = append(out, managed.MailProvider{ID: r.GetId(), Domains: r.GetDomains(), Config: r.GetConfig(), PasswordHelp: httpsOnly(r.GetPasswordHelpUrl()), AppPassword: r.GetAppPassword(),
+			NoPasswords: r.GetPasswordUnavailable(), SetupHelp: httpsOnly(r.GetSetupHelpUrl()), IMAPMustBeEnabled: r.GetImapMustBeEnabled()})
+	}
+	return out
+}
+
+// httpsOnly is a broker's link for the page, or nothing.
+func httpsOnly(link string) string {
+	if u, err := url.Parse(link); err != nil || u.Scheme != "https" || u.Host == "" {
+		return ""
+	}
+	return link
 }
 
 // Service leaves out what a title says in brackets, such as Google's parts: a sentence on the page reads better without.
@@ -155,12 +171,19 @@ func connectPrincipal(wsp core.WorkspaceID, b managed.StagingBinding) core.Princ
 	return core.Principal{Workspace: wsp, ID: id, Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{id}}, Scopes: []string{core.ScopeAdminPersonalConnections}}
 }
 
+// connectServers are the config fields that say where a secret of the connect page goes first.
+var connectServers = []string{"host", "imap_host"}
+
+func serverNotChosen(config map[string]string) bool {
+	return slices.ContainsFunc(connectServers, func(f string) bool { return config[f] == brokerlocal.ServerNotChosen })
+}
+
 // connectConfig is the config of a connection before anybody has typed a server: the service's own, which its OAuth apps belong
-// to, and where it has none the name that stands for none (brokerlocal.ServerNotChosen). A typed server replaces either.
+// to, and where it has none the name that stands for none (brokerlocal.ServerNotChosen). What was typed replaces either.
 func connectConfig(m manifest.Manifest) map[string]string {
 	config := map[string]string{}
 	for _, f := range m.Config {
-		if f.Name != connectServer || f.Default != "" {
+		if !slices.Contains(connectServers, f.Name) && f.Name != "login" || f.Default != "" || f.Optional {
 			continue
 		}
 		config[f.Name] = brokerlocal.ServerNotChosen
@@ -170,9 +193,6 @@ func connectConfig(m manifest.Manifest) map[string]string {
 	}
 	return config
 }
-
-// connectServer is the config field that a person types on the connect page.
-const connectServer = "host"
 
 func (p connectPort) spec(ctx context.Context, wsp core.WorkspaceID, b managed.StagingBinding, group string) (newSpec, error) {
 	scope := gen.ConnectionCreateScopePersonal
@@ -231,15 +251,24 @@ func (p connectPort) Prepare(ctx context.Context, q *store.Queries, wsp core.Wor
 	if b.Reconnect == "" || !way.Sealed() || len(way.Form.Fields) == 0 {
 		return nil, nil
 	}
-	// The account of before is one server's, so its person isn't asked for the server again.
+	// The account of before is one server's, so its person isn't asked for the server again, nor for a mailbox's login.
 	target, err := q.ConnectionGet(ctx, string(wsp), string(b.Reconnect))
 	if err != nil {
 		return nil, err
 	}
-	if len(target) != 1 || routing.ConfigOf(target[0].Config)[connectServer] == "" {
+	fixed = map[string]string{}
+	if len(target) == 1 {
+		config := routing.ConfigOf(target[0].Config)
+		for _, f := range way.Form.Fields {
+			if v := config[f.Key]; v != "" {
+				fixed[f.Key] = v
+			}
+		}
+	}
+	if !slices.ContainsFunc(connectServers, func(f string) bool { return fixed[f] != "" }) {
 		return nil, kelso.New(problem.Conflict, "connect connection ended")
 	}
-	return map[string]string{connectServer: routing.ConfigOf(target[0].Config)[connectServer]}, nil
+	return fixed, nil
 }
 
 // SealKeys are what the pool's broker enrolled with, which its identity key signed.
@@ -572,7 +601,7 @@ func (p connectPort) Activated(ctx context.Context, q *store.Queries, wsp core.W
 	}
 	digest := sha256.Sum256(c.Record)
 	rec, e := brokerlocal.DecodeRecord(c.Record)
-	if e != nil || !bytes.Equal(digest[:], c.RecordDigest) || rec.ID != c.ID || rec.Owner != string(b.Owner) || rec.Scope != brokerlocal.ScopePersonal || rec.Connector != b.Connector || rec.Status != brokerlocal.StatusActive || rec.Config[connectServer] == brokerlocal.ServerNotChosen {
+	if e != nil || !bytes.Equal(digest[:], c.RecordDigest) || rec.ID != c.ID || rec.Owner != string(b.Owner) || rec.Scope != brokerlocal.ScopePersonal || rec.Connector != b.Connector || rec.Status != brokerlocal.StatusActive || serverNotChosen(rec.Config) {
 		return managed.ErrUnreported
 	}
 	n, err := q.ConnectConnectionActivated(ctx, store.ConnectConnectionActivatedParams{WorkspaceID: string(wsp), ID: c.ID, Owner: string(b.Owner), Broker: string(b.Broker), AccountID: r.Account.ID, AccountLabel: view.CleanIdentity(r.Account.Label), Steady: r.Account.Steady, Now: ptr(p.a.now())})

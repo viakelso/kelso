@@ -44,15 +44,26 @@
 {{- range .Fields}}
 <div class="field">
 <label for="field-{{.Name}}">{{.Label}}</label>
-<input id="field-{{.Name}}" name="{{.Name}}" type="text" inputmode="url" value="{{.Value}}" maxlength="300" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-{{.Name}}">
+{{- if .Options}}
+<select id="field-{{.Name}}" name="{{.Name}}">
+{{- range .Options}}
+<option value="{{.Value}}"{{if .Chosen}} selected{{end}}>{{.Label}}</option>
+{{- end}}
+</select>
+{{- else}}
+<input id="field-{{.Name}}" name="{{.Name}}" type="{{.Type}}" inputmode="{{.Mode}}" value="{{.Value}}" maxlength="320"{{if .Required}} required{{end}} autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="hint-{{.Name}}">
 <p class="hint" id="hint-{{.Name}}">{{.Hint}}</p>
+{{- end}}
 </div>
 {{- end}}
 <button class="primary">Continue</button>
 </form>
+{{- if .Other}}
+<p class="other"><a href="{{.Other}}">{{.OtherLabel}}</a></p>
+{{- end}}
 {{- end}}
 {{- with .Secret}}
-<form method="post" autocomplete="off" id="seal" data-servers="{{.Servers}}">
+<form method="post" autocomplete="off" id="seal" data-servers="{{.Servers}}" data-what="{{.What}}">
 <input type="hidden" name="do" value="submit">
 <input type="hidden" name="try" value="{{.Try}}">
 <input type="hidden" name="sealed">
@@ -65,7 +76,7 @@
 <button class="primary" disabled>Connect</button>
 </form>
 {{- if .Other}}
-<p class="other"><a href="?server">Use another server</a></p>
+<p class="other"><a href="{{.Other}}">{{.OtherLabel}}</a></p>
 {{- end}}
 {{- end}}
 {{- if .Link}}

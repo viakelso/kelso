@@ -13,8 +13,8 @@ const path = "/connect/wsp_1/cse_1";
 const secret = "tok-SECRET-1234567890";
 const raw = async (k: CryptoKey) => new Uint8Array(await crypto.subtle.exportKey("raw", k));
 
-const html = (servers: string) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Connect</title><h1>Connect</h1>
-<form method="post" autocomplete="off" id="seal" data-servers='${servers}'><input type="hidden" name="do" value="submit">
+const html = (servers: string, what: string) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Connect</title><h1>Connect</h1>
+<form method="post" autocomplete="off" id="seal" data-servers='${servers}' data-what="${what}"><input type="hidden" name="do" value="submit">
 <input type="hidden" name="try" value="try-1"><input type="hidden" name="sealed"><label for="secret">Access token</label>
 <input id="secret" type="password" required disabled autocomplete="off"><p id="fault" role="alert"></p>
 <button class="primary" disabled>Connect</button></form><script>${script}</script></html>`;
@@ -27,13 +27,13 @@ interface World {
   prepare: number; // the status of do=prepare
 }
 
-async function serve(page: Page): Promise<World> {
+async function serve(page: Page, what = "token", servers = ["https://chat.example.com/"]): Promise<World> {
   const identity = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
   const sealing = (await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"])) as CryptoKeyPair;
   const identityPub = await raw(identity.publicKey);
   const sealingPub = await raw(sealing.publicKey);
   const number = new Uint8Array(16).fill(9);
-  const destination = ["config host=chat.example.com", "connector mattermost 1", "fence default https://chat.example.com/"];
+  const destination = ["config host=chat.example.com", "connector mattermost 1", ...servers.map((s) => `fence default ${s}`)];
   const broker = await brokerkey.brokerIDFromKey(identityPub);
   const w: World = {
     target: {
@@ -53,7 +53,7 @@ async function serve(page: Page): Promise<World> {
       return route.fulfill({ status: w.prepare, contentType: "application/json", body: JSON.stringify(w.prepare === 200 ? w.target : {}) });
     w.reads++;
     return route.fulfill({
-      contentType: "text/html; charset=utf-8", body: r.method() === "POST" ? "<h1>Taken</h1>" : html(JSON.stringify(["https://chat.example.com/"])),
+      contentType: "text/html; charset=utf-8", body: r.method() === "POST" ? "<h1>Taken</h1>" : html(JSON.stringify(servers), what),
       headers: { "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${hash}'; connect-src 'self'; form-action 'self' https:; frame-ancestors 'none'; base-uri 'none'`, "Cache-Control": "no-store" },
     });
   });
@@ -80,13 +80,24 @@ test("sends the token only encrypted for the broker, with the keyboard alone", a
   await expect(page.locator('input[name="sealed"]')).toHaveValue("");
 });
 
+test("sends a password as it was typed, for both servers of a mailbox", async ({ page }) => {
+  const w = await serve(page, "password", ["imap://imap.example.com:993", "submission://smtp.example.com:465"]);
+  await page.goto(origin + path);
+  const typed = " pässwörd mit Leerzeichen 🔑 ";
+  await field(page).fill(typed);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Taken" })).toBeVisible();
+  expect(decodeURIComponent(w.sent.join("\n").replaceAll("+", " "))).not.toContain(typed.trim());
+  expect(await w.open(new URLSearchParams(w.sent.at(-1)!.split(" ")[1]).get("sealed")!)).toBe(typed);
+});
+
 test("seals nothing for a server that the page didn't show", async ({ page }) => {
   const w = await serve(page);
   w.target["destination"] = ["config host=evil.example", "connector mattermost 1", "fence default https://evil.example/"];
   await page.goto(origin + path);
   await field(page).fill(secret);
   await page.getByRole("button").click();
-  await expect(page.getByRole("alert")).toContainText("The server that the token goes to has changed");
+  await expect(page.getByRole("alert")).toContainText("The server that this goes to has changed");
   expect(w.sent).toHaveLength(2); // the page, and the question where to
   await expect(page.getByRole("button", { name: "Connect" })).toBeEnabled();
 });

@@ -149,6 +149,7 @@ func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, co
 		// What the host allows is a note beside the account: without the pool's answer the page does without it.
 		if offers, e := s.cfg.Port.Offers(ctx, wsp); e == nil {
 			out.Form.ReadsOnly = offers.NewAccounts == NewAccountsReadOnly && !again
+			out.Form.Provider = mailProviderOf(out.Form.Config, mailProviders(offers.List))
 		}
 	}
 	out.Service = s.cfg.Port.Service(out.Connector)

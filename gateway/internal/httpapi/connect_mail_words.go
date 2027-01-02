@@ -1,0 +1,209 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/url"
+	"slices"
+	"strings"
+
+	"viakelso.com/kelso/gateway/internal/managed"
+)
+
+// The connect page for a mailbox (37 The form for a mailbox): the address first, which is enough where kelso knows its provider, else
+// also the servers, and then the password.
+
+const (
+	mailConnector = "mail"
+
+	connectMicrosoft = "Mail at Microsoft 365, Outlook.com, Hotmail or Live can't be connected in this way, because Microsoft doesn't take passwords from other programs any more, app passwords included."
+	connectOneLogin  = "Sending uses the same login and password as reading. A separate SMTP login or password is not supported yet."
+)
+
+var connectMailNames = map[string]string{"gmail": "Google", "fastmail": "Fastmail", "icloud": "iCloud", "yahoo": "Yahoo", "gmx": "GMX", "web-de": "WEB.DE"}
+
+// connectService is the service in the middle of a sentence; for a mailbox that is its provider, whoever it is.
+func connectService(p managed.ConnectPage) string {
+	if p.Connector == mailConnector {
+		return "your mail provider"
+	}
+	return p.Service
+}
+
+// connectYours is what the person connects.
+func connectYours(p managed.ConnectPage) string {
+	if p.Connector == mailConnector {
+		return "mailbox"
+	}
+	return p.Service + " account"
+}
+
+// connectFirstMail is connectFirstSealed for a mailbox.
+func connectFirstMail(p managed.ConnectPage, out connectPage, name string) connectPage {
+	out.Text = []string{
+		"You'll type your mail address and then the password of your mailbox, or an app password. Your browser encrypts the password, so that only kelso's store for credentials can read it, and " + name + " never gets it.",
+		"Only continue if you came here from " + name + " yourself.",
+		connectMicrosoft,
+	}
+	if p.ReadsOnly {
+		out.Text = append(out.Text, "kelso lets "+name+" only read a newly connected mailbox, even if the password allows more.")
+	}
+	out.Text = append(out.Text, "What the password lets kelso do for "+name+":")
+	return out
+}
+
+// connectMailFields is the form before the password: with the address alone, or with the servers too.
+func connectMailFields(p managed.ConnectPage, out connectPage, view string) connectPage {
+	f := p.Form
+	all := view != "address" && (view == "server" || f.Code == "servers_needed" || f.Config["imap_tls"] != "")
+	for _, x := range f.Way.Form.Fields {
+		c := connectField{Name: x.Key, Label: x.Label, Hint: x.Hint, Value: f.Config[x.Key], Type: "text", Mode: "url", Required: true}
+		switch x.Key {
+		case "login":
+			c.Mode = "email"
+			if !all {
+				c.Type = "email"
+				break
+			}
+			c.Label, c.Hint = "Your mail address or login name", "Most providers take the whole address."
+		case "imap_port", "smtp_port":
+			c.Mode, c.Required = "numeric", false
+		case "imap_tls", "smtp_tls":
+			c.Options = []connectOption{{"implicit", "TLS from the start", c.Value != "starttls"}, {"starttls", "STARTTLS", c.Value == "starttls"}}
+		case "smtp_host":
+			c.Required = false
+		}
+		out.Fields = append(out.Fields, c)
+		if !all {
+			break
+		}
+	}
+	out.Text = []string{"The password comes on the next page."}
+	if all {
+		out.Text = []string{"Your provider's help pages name these servers. Your password will go only to them. " + connectOneLogin}
+		out.Other, out.OtherLabel = "?address", "Type only the address"
+	} else {
+		out.Other, out.OtherLabel = "?server", "Type the servers yourself"
+	}
+	if f.Code != "password_unavailable" {
+		out.Text = append(out.Text, connectMicrosoft)
+	}
+	return out
+}
+
+// connectMailPassword is the form of the password.
+func connectMailPassword(p managed.ConnectPage, out connectPage) connectPage {
+	f := p.Form
+	out.Text = []string{"Your browser encrypts the password before it leaves this page. Only kelso's store for credentials can read it, and uses it only at " + connectHosts(f.Servers) + "."}
+	out.Facts = connectMailFacts(p)
+	if f.Config["smtp_host"] != "" {
+		out.Text = append(out.Text, connectOneLogin)
+	}
+	servers, _ := json.Marshal(f.Servers)
+	out.NeedsScript = connectNoScript("password")
+	out.Secret = &connectSecret{Label: f.Way.Form.Secret.Label, What: "password", Try: f.Try, Servers: string(servers)}
+	out.Secret.Hint = "If your provider has app passwords, use one: you can take it back there without changing your own password."
+	if !f.Fixed {
+		out.Secret.Other, out.Secret.OtherLabel = "?server", "Change the login or the servers"
+		if f.Provider != nil {
+			out.Secret.Other, out.Secret.OtherLabel = "?address", "Use another address"
+		}
+	}
+	if x := f.Provider; x != nil {
+		who := connectMailName(f)
+		switch {
+		case x.AppPassword && x.PasswordHelp != "":
+			out.Secret.Hint = who + " may refuse your usual password here. Then make an app password for kelso and paste that."
+			out.Secret.Link, out.Secret.LinkLabel = x.PasswordHelp, "How to make one"
+		case x.IMAPMustBeEnabled && x.SetupHelp != "":
+			out.Secret.Hint = "In the settings of your mailbox at " + who + ", access by IMAP has to be turned on first."
+			out.Secret.Link, out.Secret.LinkLabel = x.SetupHelp, "How to turn it on"
+		}
+	}
+	return out
+}
+
+func connectMailName(f *managed.ConnectForm) string {
+	if name := connectMailNames[f.Provider.ID]; name != "" {
+		return name
+	}
+	return f.Config["imap_host"]
+}
+
+// connectMailFacts says where the password goes, as the broker says it.
+func connectMailFacts(p managed.ConnectPage) []connectFact {
+	out := []connectFact{{"Login", p.Form.Config["login"]}}
+	sends := false
+	for _, s := range p.Form.Servers {
+		u, err := url.Parse(s)
+		if err != nil {
+			continue
+		}
+		what := "Server for reading"
+		if u.Scheme == "submission" {
+			what, sends = "Server for sending", true
+		}
+		out = append(out, connectFact{what, u.Hostname() + ", port " + u.Port()})
+	}
+	if !sends {
+		out = append(out, connectFact{"Server for sending", "None, so no mail can be sent"})
+	}
+	return out
+}
+
+// connectMailWhy is connectTypedWhy for a mailbox.
+func connectMailWhy(p managed.ConnectPage, name string) string {
+	f := p.Form
+	// Where the broker doesn't say which of the two it was about, the person looks at both.
+	hosts := []string{f.Config["imap_host"], f.Config["smtp_host"]}
+	switch f.Part {
+	case "reading":
+		hosts = hosts[:1]
+	case "sending":
+		hosts = hosts[1:]
+	}
+	host := strings.Join(slices.Compact(slices.DeleteFunc(hosts, func(s string) bool { return s == "" })), " or ")
+	if host == "" {
+		host = "your mail provider"
+	}
+	app := ""
+	if f.Provider != nil && f.Provider.AppPassword {
+		app = " " + connectMailName(f) + " may want an app password instead of your usual one."
+	}
+	if f.Provider != nil && f.Provider.IMAPMustBeEnabled {
+		app = " Check too that access by IMAP is turned on in your mailbox's settings."
+	}
+	refused := "Check the login, and that you copied or typed all of the password, with no blank before or after it." + app
+	if f.Part == "sending" {
+		refused = "Reading worked. " + connectOneLogin + " If yours has one, you can leave the server for sending empty and connect the mailbox only to read."
+	}
+	field := map[string]string{"reading": " for reading", "sending": " for sending"}[f.Part]
+	return map[string]string{
+		"address_invalid":          "That isn't a mail address. Type all of it, such as name@example.com.",
+		"login_invalid":            "Type your mail address, or the login name of your mailbox.",
+		"server_invalid":           "The server" + field + " isn't a server's name. Type only its name, such as mail.example.com, without a port.",
+		"port_invalid":             "The port" + field + " isn't a port. Type a number up to 65535, or leave it empty for the usual one.",
+		"servers_needed":           "kelso doesn't know the servers of this address. Please type them here.",
+		"password_unavailable":     connectMicrosoft + " Nothing was sent. You can use another mailbox.",
+		"credentials_rejected":     host + " doesn't accept this login and password. " + refused,
+		"password_rejected":        host + " doesn't accept this password. " + refused,
+		"name_rejected":            host + " doesn't know this login. Check your mail address. Some providers want a login name instead.",
+		"access_denied":            host + " knows this login but doesn't let it in. Your provider has to allow access by IMAP and SMTP first.",
+		"server_unreachable":       "kelso can't reach " + host + ". Check the server's name and its port. It has to answer over the internet.",
+		"endpoint_unreachable":     "kelso can't find " + host + ". Check the server's name. It has to answer over the internet.",
+		"certificate_invalid":      "kelso can't make a safe connection to " + host + ", so the password wasn't sent to it. Check the server's name and the encryption, or ask your provider about its certificate.",
+		"probe_failed":             host + " gave no answer that kelso understands. Check the server's name, its port and the encryption, and try again.",
+		"submission_lost":          "The connection broke off while kelso asked " + host + ", so nobody knows whether the password works. Please type it again.",
+		"destination_not_admitted": name + " can't connect mailboxes on " + host + ", or not on this port. Check both, or ask " + name + "'s support to allow this server.",
+		"entry_ended":              "That took too long, or kelso was restarted meanwhile. The password wasn't sent to " + host + ". Please type it again.",
+		"seal_mismatch":            "kelso couldn't open the encrypted password, so it wasn't sent to " + host + ". Please type it again.",
+		"input_invalid":            "A password can't have a line break. Please type it again.",
+	}[f.Code]
+}
+
+// connectMailAccount is connectAccount for a mailbox.
+func connectMailAccount(p managed.ConnectPage, out connectPage, name string) connectPage {
+	out.Title = "Is this the right mailbox?"
+	out.Text = []string{"Your mail provider accepted the password. Go back to " + name + " to finish connecting this mailbox."}
+	out.Facts = append(connectMailFacts(p), connectFact{"The password's rights", p.Form.Way.Form.Rights})
+	return out
+}

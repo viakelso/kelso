@@ -64,7 +64,7 @@ func TestConnectWaysAreTheManifests(t *testing.T) {
 		first := true
 		for _, v := range m.Auth.Variants {
 			w, ok := managed.ConnectWay(m.ID, v.ID)
-			if v.Kind != manifest.AuthOAuth2 && !slices.Contains([]string{"telegram bot_token", "mattermost token", "gitlab token"}, m.ID+" "+v.ID) {
+			if v.Kind != manifest.AuthOAuth2 && !slices.Contains([]string{"telegram bot_token", "mattermost token", "gitlab token", "mail password"}, m.ID+" "+v.ID) {
 				if ok {
 					t.Errorf("%s %s is no sign-in", m.ID, v.ID)
 				}
@@ -78,7 +78,13 @@ func TestConnectWaysAreTheManifests(t *testing.T) {
 				for _, f := range w.Form.Fields {
 					typed = append(typed, f.Key)
 				}
-				if takes := slices.ContainsFunc(m.Config, func(f manifest.ConfigField) bool { return f.Name == "host" }); takes != slices.Equal(typed, []string{"host"}) || !takes && len(typed) > 0 {
+				if m.ID == "mail" {
+					for _, f := range typed {
+						if _, ok := m.ConfigField(f); !ok || len(typed) != 7 {
+							t.Errorf("mail asks for %v", typed)
+						}
+					}
+				} else if takes := slices.ContainsFunc(m.Config, func(f manifest.ConfigField) bool { return f.Name == "host" }); takes != slices.Equal(typed, []string{"host"}) || !takes && len(typed) > 0 {
 					t.Errorf("%s %s asks for %v", m.ID, v.ID, typed)
 				}
 			}
