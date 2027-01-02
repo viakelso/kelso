@@ -37,7 +37,11 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - With Docker Compose, an installation made with `COMPOSE_PROJECT_NAME` keeps that name in its `.env`, so `docker compose`
   in the install folder always means this installation, and a later run of the installer doesn't need the variable. For an
   installation from before, run the installer once more: until then `docker compose down -v` there could remove the data of
-  another one.
+  another one. A second installation on one computer needs a `COMPOSE_PROJECT_NAME` of its own: before, two folders could
+  share one name and with it their data. The installer now refuses that before it writes anything.
+
+- A change set of permission settings proposed before this update may have to be proposed again, where it loosens a setting
+  for the workspace and for a connection with its own value: the reasons stored with it lack the new "from … to …".
 
 - The installer doesn't install into a repository any more, as happened when kelso was cloned to `~/kelso`, its default
   folder. An installation that is in one is still updated, with a warning.

@@ -1437,20 +1437,86 @@ bin_stop() { # bin_stop SERVICE: stop it (--systemd none: ask for that)
 # choose_project: PROJECT, the name Compose gives this installation's containers, networks and volumes. It is kept in
 # .env, so every docker compose command in the install folder means this installation. An installation keeps its own
 # name, whatever the shell says: under another it would start empty, beside its own data. One from before .env held
-# the name has it in its host scripts, or else the compose file's name.
+# the name has it in its host scripts (without one there: the compose file's name), one from before those in its
+# broker's network or on its containers.
 choose_project() {
-	PROJECT=
-	[ ! -f "$DIR/.env" ] || PROJECT=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$DIR/.env" | head -n1)
+	PROJECT='' _installed=
+	if [ -f "$DIR/.env" ]; then
+		_installed=1
+		PROJECT=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$DIR/.env" | head -n1)
+	fi
 	if [ -z "$PROJECT" ] && [ -f "$DIR/kelso-gateway" ]; then
+		_installed=1
 		PROJECT=$(sed -n "s/^export COMPOSE_PROJECT_NAME='\(.*\)'\$/\1/p" "$DIR/kelso-gateway" | head -n1)
 		PROJECT=${PROJECT:-kelso}
 	fi
+	if [ -z "$PROJECT" ] && [ -n "$_installed" ]; then
+		PROJECT=$(sed -n 's/^KELSO_BROKER_NETWORK=\(.*\)_edge$/\1/p' "$DIR/.env" | head -n1)
+		[ -n "$PROJECT" ] || PROJECT=$(project_here) || exit 1
+		[ -n "$PROJECT${COMPOSE_PROJECT_NAME:-}" ] || die "cannot tell which Compose project the installation in $DIR is; nothing was written. Run the installer again with COMPOSE_PROJECT_NAME set to its name: kelso, unless you chose another when you installed it. docker compose ls -a and docker volume ls show the names in use"
+	fi
 	if [ -n "$PROJECT" ] && [ "${COMPOSE_PROJECT_NAME:-$PROJECT}" != "$PROJECT" ]; then
-		warn "this installation keeps its Compose project name $PROJECT; COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME is not used"
+		warn "this installation keeps its Compose project name $PROJECT; COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME:-} is not used"
 	fi
 	PROJECT=${PROJECT:-${COMPOSE_PROJECT_NAME:-kelso}}
 	matches '^[a-z0-9][a-z0-9_-]*$' "$PROJECT" ||
 		die "COMPOSE_PROJECT_NAME takes lower-case letters, digits, - and _, and starts with a letter or digit; nothing was written"
+	check_project
+}
+
+# project_folders FILTER: "project<TAB>folder" of the containers with this label, each pair once.
+project_folders() {
+	_l=$(docker ps -a --filter "label=$1" \
+		--format '{{.Label "com.docker.compose.project"}}{{"\t"}}{{.Label "com.docker.compose.project.working_dir"}}' </dev/null) ||
+		die "docker ps failed; nothing was written"
+	[ -z "$_l" ] || printf '%s\n' "$_l" | sort -u
+}
+
+# project_here: the project whose containers were started from this folder; empty when there is none, or more than one.
+project_here() {
+	_all=$(project_folders com.docker.compose.project.working_dir) || exit 1
+	printf '%s\n' "$_all" | while IFS='	' read -r _p _f; do
+		if [ -n "$_f" ] && same_folder "$_f"; then printf '%s\n' "$_p"; fi
+	done | sort -u | awk '{ p = $0 } END { if (NR == 1) print p }'
+}
+
+# same_folder FOLDER: FOLDER is the install folder, also by another path.
+same_folder() {
+	_here=$(cd "$DIR" 2>/dev/null && pwd -P) || return 1
+	_there=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+	[ "$_here" = "$_there" ]
+}
+
+# folder_gone FOLDER: no installation is in FOLDER any more. One that this user may not look into counts as there.
+folder_gone() {
+	_up=$1
+	while [ ! -e "$_up" ] && [ "$_up" != / ] && [ "$_up" != . ]; do _up=$(dirname "$_up"); done
+	[ -x "$_up" ] && [ ! -e "$1/compose.yaml" ]
+}
+
+# check_project: no other installation has the name PROJECT. Two with one name share their containers and data: the
+# second would take over the first one's, and removing one removes both. Volumes don't say which folder they belong to,
+# so for a new installation any is another one's. An installation whose folder was moved still has containers that name
+# the folder from before, where nothing is now.
+check_project() {
+	_own="choose a name of its own for this installation, for example COMPOSE_PROJECT_NAME=$PROJECT-2, and run the installer again"
+	_folders=$(project_folders "com.docker.compose.project=$PROJECT") || exit 1
+	if [ -z "$_installed" ]; then
+		[ -z "$_folders" ] ||
+			die "the Compose project $PROJECT is there already, from $(printf '%s\n' "$_folders" | cut -f2 | tr '\n' ' ' | sed 's/ $//'); nothing was written. For an installation beside it, $_own. If that one was moved, give its folder with --dir"
+		_vols=$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" </dev/null) || die "docker volume ls failed; nothing was written"
+		[ -z "$_vols" ] ||
+			die "volumes of a Compose project $PROJECT are there already ($(printf '%s' "$_vols" | tr '\n' ' ')); nothing was written. They hold the data of an installation that is stopped, or whose folder was deleted. To keep them, $_own"
+		return 0
+	fi
+	printf '%s\n' "$_folders" | while IFS='	' read -r _p _f; do
+		if [ -z "$_p" ] || same_folder "$_f"; then continue; fi
+		if [ -n "$_f" ] && folder_gone "$_f"; then
+			warn "the containers of $PROJECT were started from $_f, where no installation is any more: this one counts as moved from there"
+			continue
+		fi
+		die "the Compose project $PROJECT belongs to another folder too, ${_f:-unknown to Docker}; nothing was written. Two installations with one name share their data. If $DIR is a copy, run the installer for that folder instead, or move that folder away to go on here. For a new installation take a new --dir, and $_own"
+	done || exit 1
 }
 
 install_compose() {

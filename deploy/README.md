@@ -9,17 +9,19 @@ The [operations design](../docs/design/16-operations.md#install) describes the d
 
 ## Modes
 
-- `--mode compose` (default) writes `~/kelso`, or the folder given with `--dir`, which must not be a repository (`compose.yaml`, `.env` 0600 with the image digests, `secrets/` 0700
-  with the database passwords, the `kelso_app` and `public_identity` URLs and the TLS files), runs
-  `kelso-gateway init` (migrations as `kelso_owner`, whose URL is a file mounted for that run only), starts the
-  gateway, and joins the broker. Every container runs as a non-root user on a
-  read-only root file system, with no capabilities and no privilege escalation. The files in `secrets/` are 0644
-  because the containers read their bind-mounted secrets as their own users; the 0700 directory keeps other users
-  out. The broker's container is on the `edge` network alone and can't reach Postgres, which is on the internal `db`
-  network; it reaches the gateway by its origin, as any broker does. With a loopback origin or `--listen` address
-  (`https://localhost:8443` is the default) nothing but the gateway's own network namespace reaches it, so there the
-  broker shares that namespace, and with it the `db` network; it holds no database password. `KELSO_BROKER_NETWORK` in
-  `.env` says which one it is.
+- `--mode compose` (default) writes `~/kelso`, or the folder given with `--dir`, which must not be a repository. A
+  second installation on one computer needs a name of its own too, `COMPOSE_PROJECT_NAME=kelso-2 sh deploy/install.sh
+  …`, for the first run alone, and a port of its own in `--origin`; the installer refuses a name that is in use. It
+  writes `compose.yaml`, `.env` (0600, with the name and the image digests) and `secrets/` (0700, with the database
+  passwords, the `kelso_app` and `public_identity` URLs and the TLS files), runs `kelso-gateway init` (migrations as
+  `kelso_owner`, whose URL is a file mounted for that run only), starts the gateway, and joins the broker. Every
+  container runs as a non-root user on a read-only root file system, with no capabilities and no privilege escalation.
+  The files in `secrets/` are 0644 because the containers read their bind-mounted secrets as their own users; the 0700
+  directory keeps other users out. The broker's container is on the `edge` network alone and can't reach Postgres,
+  which is on the internal `db` network; it reaches the gateway by its origin, as any broker does. With a loopback
+  origin or `--listen` address (`https://localhost:8443` is the default) nothing but the gateway's own network
+  namespace reaches it, so there the broker shares that namespace, and with it the `db` network; it holds no database
+  password. `KELSO_BROKER_NETWORK` in `.env` says which one it is.
   Settings of your own (limits, timeouts, retention: the
   [gateway's variables](../gateway/cmd/kelso-gateway/README.md#environment) and the broker's `KELSO_BROKER_*`) go into
   `gateway.env` and `broker.env` there, a `NAME=value` a line. The installer makes both files once and never rewrites
@@ -298,6 +300,17 @@ With Docker Compose, for the folder `~/kelso`, one step after the other:
 
    If it prints nothing, an older installer made this installation: run the installer again first, which writes the name.
    Without it the next step removes the installation named `kelso`, which may be another one.
+
+   Then see which folder Docker knows under that name:
+
+   ```sh
+   docker compose ls -a
+   ```
+
+   Go on only if the line with this name shows the `compose.yaml` of this folder and of no other. Two installations with
+   one name share their data, and the next step would remove both. If you moved the folder, the line shows the place from
+   before; go on if nothing is there any more. If no line has the name, the containers are gone already: go on only if no
+   other installation of yours has this name in its `.env`.
 3. Remove the containers, the networks and all of kelso's data, of the installation with that name and of no other:
 
    ```sh

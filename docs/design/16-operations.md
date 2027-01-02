@@ -86,7 +86,11 @@ The script is short and readable, and is published with its own signature. It:
 
 **One folder, one installation.** With compose, `.env` holds the project's name (`COMPOSE_PROJECT_NAME`, `kelso` unless
 the first run had another), so every `docker compose` command in the folder means this installation; a later run keeps
-it. The installer refuses a folder that is a repository, since removing kelso would then remove that too. An
+it. Two installations with one name would share their data. So before it writes anything the installer asks Docker: a new
+installation is refused where containers or volumes of the name exist, an installed one where the containers belong to
+another folder that is still there. A moved folder goes on with a warning. An installation from before `.env` held the
+name has it in its host scripts, its broker's network or on its containers; where none tells, the installer asks for
+`COMPOSE_PROJECT_NAME`. The installer refuses a folder that is a repository, since removing kelso would then remove that too. An
 installation that is already in one is updated, with a warning.
 
 **Output.** The installer and the host commands (`kelso-gateway init`, `admin enrol-code`, `admin join-token`,
