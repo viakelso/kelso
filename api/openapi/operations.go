@@ -75,10 +75,10 @@ func Operations(spec []byte) ([]Operation, error) {
 		}
 		for j := 0; j+1 < len(ops.Content); j += 2 {
 			var op struct {
-				ID       string    `yaml:"operationId"`
-				CLI      string    `yaml:"x-kelso-cli"`
-				Scopes   yaml.Node `yaml:"x-kelso-scopes"`
-				Wsp      yaml.Node `yaml:"x-kelso-workspace"`
+				ID     string    `yaml:"operationId"`
+				CLI    string    `yaml:"x-kelso-cli"`
+				Scopes yaml.Node `yaml:"x-kelso-scopes"`
+				Wsp    yaml.Node `yaml:"x-kelso-workspace"`
 			}
 			field, node := ops.Content[j].Value, deref(ops.Content[j+1])
 			switch {
