@@ -122,7 +122,7 @@ func enrol(ctx context.Context, dir string, in joinArgs, opts options, stdout io
 	if err != nil {
 		return err
 	}
-	gw := &tunnel.Gateway{URL: origin, GID: gid, RootCAs: roots, BindingOnly: in.BindingOnly, Proxy: proxyFromEnv(), DialContext: gatewayDialer()}
+	gw := &tunnel.Gateway{URL: origin, GID: gid, RootCAs: roots, BindingOnly: in.BindingOnly, Proxy: proxyFromEnv(), DialContext: gatewayDialer(origin)}
 	attempt := func(id *tunnel.Identity, p pendingJoin) (*tunnel.Joined, error) {
 		code, err := id.SAS(gid, p.TokenID)
 		if err != nil {

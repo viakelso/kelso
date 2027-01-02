@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"strings"
+	"net/url"
 	"testing"
 )
 
@@ -39,18 +39,37 @@ func TestGatewayDialer(t *testing.T) {
 		}
 	}
 	// 127.0.0.1 stands for the gateway's container here: nothing listens on [::1] with this port.
-	c, err := gatewayDialerFor("127.0.0.1", lookup)(t.Context(), "tcp", net.JoinHostPort("::1", port))
+	addr := net.JoinHostPort("::1", port)
+	c, err := gatewayDialerFor("127.0.0.1", "https://"+addr, lookup)(t.Context(), "tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = c.Close()
-	if gatewayDialerFor("", lookup) != nil {
+	// A proxy on loopback, by another port or name, isn't the gateway.
+	for _, origin := range []string{"https://[::1]:1", "https://[::1]", "https://localhost:" + port} {
+		if c, err := gatewayDialerFor("127.0.0.1", origin, lookup)(t.Context(), "tcp", addr); err == nil {
+			_ = c.Close()
+			t.Errorf("with the gateway at %s, %s was dialled at the gateway's host", origin, addr)
+		}
+	}
+	if got := hostPort("https://localhost"); got != "localhost:443" {
+		t.Errorf("an origin without a port is dialled at %s", got)
+	}
+	if gatewayDialerFor("", "https://"+addr, lookup) != nil {
 		t.Error("without the setting every address is dialled as it is")
 	}
-	// Both ways to the gateway use it: the join and the running broker.
-	t.Setenv("KELSO_BROKER_GATEWAY_HOST", "gateway")
-	gw, err := gatewayOf(&config{Gateway: "https://localhost:8443", GatewayIdentity: strings.Repeat("A", 43)}, options{}, nil)
-	if err != nil || gw.DialContext == nil {
-		t.Fatalf("the running broker doesn't use it: %v", err)
+}
+
+// TestGatewayHost: where the gateway's address leads to this container itself, the join and then the
+// running broker reach the gateway at KELSO_BROKER_GATEWAY_HOST. Here it listens on 127.0.0.1 and its address says [::1].
+func TestGatewayHost(t *testing.T) {
+	h := newHost(t)
+	u, err := url.Parse(h.gw.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
+	h.gw.SetOrigin("https://" + net.JoinHostPort("::1", u.Port()))
+	t.Setenv("KELSO_BROKER_GATEWAY_HOST", u.Hostname())
+	h.join()
+	h.run()
 }
