@@ -182,7 +182,8 @@ test("generated text sets Shift only around shifted ASCII and refuses unsupporte
     const before = messages.length;
     await page.getByLabel("Type into the browser").fill(sample);
     if (/[^\x20-\x7e]/.test(sample)) {
-      await expect(page.getByRole("alert")).toHaveText(/Nothing was typed.*Other letters, accents and emoji/);
+      await expect(page.getByRole("alert")).toHaveText(/^Left out: .*Check the text in the picture\..*Other letters, accents and emoji/);
+      await expect(page.getByRole("alert")).toContainText(sample);
       expect(messages.slice(before).some((m) => m.input?.key)).toBe(false);
     } else {
       await expect.poll(() => messages.slice(before).filter((m) => m.input?.key).length).toBe(12);
@@ -220,4 +221,106 @@ test("Windows and lone carriage returns become Enter, and holding a key inside t
   expect(messages.slice(held).some((m) => m.input?.key?.keysym === 97 && !m.input.key.down)).toBe(false);
   await page.keyboard.up("a");
   await expect.poll(() => messages.slice(held).some((m) => m.input?.key?.keysym === 97 && !m.input.key.down)).toBe(true);
+});
+
+type Stroke = { key: string; code: string; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean; modifierAltGraph?: boolean; modifierCapsLock?: boolean; up?: boolean };
+
+/** strokes sends key events as a keyboard with its own layout gives them, and returns what reached the worker. */
+async function strokes(page: import("@playwright/test").Page, messages: InputMessage[], list: Stroke[]) {
+  const before = messages.length;
+  const screen = page.locator("#screen");
+  await screen.focus();
+  await screen.evaluate((canvas, all) => {
+    for (const { up, ...init } of all) canvas.dispatchEvent(new KeyboardEvent(up ? "keyup" : "keydown", { ...init, bubbles: true, cancelable: true }));
+  }, list);
+  // A wheel marks the end: every key before it has arrived by then.
+  await screen.dispatchEvent("wheel", { deltaY: 7 });
+  await expect.poll(() => messages.slice(before).some((m) => m.input?.wheel?.dy === 7)).toBe(true);
+  return messages.slice(before).flatMap((m) => m.input?.key ? [m.input.key] : []);
+}
+
+/** written reads keys as the worker's US keyboard does: a character counts with the Shift it needs and no other modifier. */
+function written(keys: { keysym: number; down: boolean }[]) {
+  const held = new Set<number>();
+  let out = "";
+  for (const k of keys) {
+    if (k.down && k.keysym < 65000 && ![65507, 65513, 65515].some((n) => held.has(n)))
+      out += held.has(65505) === /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(String.fromCodePoint(k.keysym)) ? String.fromCodePoint(k.keysym) : "□";
+    if (k.down) held.add(k.keysym); else held.delete(k.keysym);
+  }
+  return { out, held: [...held] };
+}
+
+const tapOf = (s: Stroke): Stroke[] => [s, { ...s, up: true }];
+const shift = { key: "Shift", code: "ShiftLeft" };
+
+test("own keys write the character that the person's keyboard names, whatever its Shift", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  for (const [name, want, list] of [
+    ["Caps Lock", "AB", [...tapOf({ key: "A", code: "KeyA", modifierCapsLock: true }), ...tapOf({ key: "B", code: "KeyB", modifierCapsLock: true })]],
+    ["Caps Lock and Shift", "a", [{ ...shift, shiftKey: true }, ...tapOf({ key: "a", code: "KeyA", shiftKey: true, modifierCapsLock: true }), { ...shift, up: true }]],
+    ["German Shift+7, Shift+comma and a plain star", "/;*", [{ ...shift, shiftKey: true }, ...tapOf({ key: "/", code: "Digit7", shiftKey: true }), ...tapOf({ key: ";", code: "Comma", shiftKey: true }), { ...shift, up: true }, ...tapOf({ key: "*", code: "BracketRight" })]],
+    ["AltGr as Windows reports it", "@", [{ key: "Control", code: "ControlLeft", ctrlKey: true }, { key: "AltGraph", code: "AltRight", ctrlKey: true, altKey: true, modifierAltGraph: true }, ...tapOf({ key: "@", code: "KeyQ", ctrlKey: true, altKey: true, modifierAltGraph: true }), { key: "Control", code: "ControlLeft", up: true }, { key: "AltGraph", code: "AltRight", up: true }]],
+    ["a key that repeats", "aaa", [{ key: "a", code: "KeyA" }, { key: "a", code: "KeyA" }, ...tapOf({ key: "a", code: "KeyA" })]],
+    ["the next key before the first is let go, also on the same US key", "8*A", [{ key: "8", code: "Digit8" }, { key: "*", code: "BracketRight" }, { key: "8", code: "Digit8", up: true }, { key: "A", code: "KeyA", modifierCapsLock: true }, { key: "*", code: "BracketRight", up: true }, { key: "A", code: "KeyA", up: true }]],
+    ["a dead key before its letter", "", [...tapOf({ key: "Dead", code: "Equal" })]],
+  ] as [string, string, Stroke[]][]) expect(written(await strokes(page, messages, list)), name).toEqual({ out: want, held: [] });
+});
+
+test("shortcuts, named keys and a Shift that stays held keep their key-down and key-up", async ({ page, violations }) => {
+  void violations;
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "Win32" }));
+  const { messages } = await openControls(page);
+  const row = (keys: { keysym: number; down: boolean }[]) => keys.map((k) => `${k.down ? "+" : "-"}${k.keysym}`).join(" ");
+  const ctrl = { key: "Control", code: "ControlLeft" };
+  for (const [name, want, list] of [
+    ["Ctrl+A", "+65507 +97 -97 -65507", [{ ...ctrl, ctrlKey: true }, ...tapOf({ key: "a", code: "KeyA", ctrlKey: true }), { ...ctrl, up: true }]],
+    ["Ctrl let go before the letter", "+65507 +97 -65507 -97", [{ ...ctrl, ctrlKey: true }, { key: "a", code: "KeyA", ctrlKey: true }, { ...ctrl, up: true }, { key: "a", code: "KeyA", up: true }]],
+    ["Ctrl+Shift+T, Shift let go first", "+65507 +65505 +84 -65505 -84 -65507", [{ ...ctrl, ctrlKey: true }, { ...shift, ctrlKey: true, shiftKey: true }, { key: "T", code: "KeyT", ctrlKey: true, shiftKey: true }, { ...shift, ctrlKey: true, up: true }, { key: "t", code: "KeyT", ctrlKey: true, up: true }, { ...ctrl, up: true }]],
+    ["Alt+D", "+65513 +100 -100 -65513", [{ key: "Alt", code: "AltLeft", altKey: true }, ...tapOf({ key: "d", code: "KeyD", altKey: true }), { key: "Alt", code: "AltLeft", up: true }]],
+    ["Meta+L", "+65515 +108 -108 -65515", [{ key: "Meta", code: "MetaLeft", metaKey: true }, ...tapOf({ key: "l", code: "KeyL", metaKey: true }), { key: "Meta", code: "MetaLeft", up: true }]],
+    ["Enter, Tab and an arrow", "+65293 -65293 +65289 -65289 +65361 -65361", [...tapOf({ key: "Enter", code: "Enter" }), ...tapOf({ key: "Tab", code: "Tab" }), ...tapOf({ key: "ArrowLeft", code: "ArrowLeft" })]],
+    ["a selection with the Shift of a capital", "+65505 -65505 +65505 +65 -65 +65361 -65361 -65505", [{ ...shift, shiftKey: true }, ...tapOf({ key: "A", code: "KeyA", shiftKey: true }), ...tapOf({ key: "ArrowLeft", code: "ArrowLeft", shiftKey: true }), { ...shift, up: true }]],
+  ] as [string, string, Stroke[]][]) expect(row(await strokes(page, messages, list)), name).toBe(want);
+  await expect(page.getByRole("alert")).toBeEmpty();
+});
+
+test("a Mac's Option writes characters, elsewhere Alt is a shortcut", async ({ page, violations }) => {
+  void violations;
+  const list = [{ key: "Alt", code: "AltLeft", altKey: true }, ...tapOf({ key: "@", code: "KeyL", altKey: true }), { key: "Alt", code: "AltLeft", up: true }];
+  for (const [platform, out] of [["MacIntel", "@"], ["Linux x86_64", ""]] as const) {
+    await page.addInitScript((p) => Object.defineProperty(navigator, "platform", { configurable: true, get: () => p }), platform);
+    const { messages } = await openControls(page);
+    expect(written(await strokes(page, messages, list)), platform).toEqual({ out, held: [] });
+    await page.goto("about:blank");
+    await page.unrouteAll();
+  }
+});
+
+test("letters without a US key are sent from the picture with a warning that names them", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  const keys = await strokes(page, messages, [...tapOf({ key: "ü", code: "BracketLeft" }), { ...shift, shiftKey: true }, ...tapOf({ key: "Ä", code: "Quote", shiftKey: true }), { ...shift, up: true }, ...tapOf({ key: "a", code: "KeyA" })]);
+  expect(keys.map((k) => `${k.down ? "+" : "-"}${k.keysym}`).join(" ")).toBe("+252 -252 +65505 -65505 +65505 +196 -196 -65505 +97 -97");
+  await expect(page.getByRole("alert")).toHaveText(/^May be missing: ü Ä\. Check the text in the picture\./);
+});
+
+test("a word typed into Keyboard names what was left out until the person goes on with something else", async ({ page, violations }) => {
+  void violations;
+  const { messages } = await openControls(page);
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  const before = messages.length;
+  const notice = page.getByRole("alert");
+  for (const c of "Grüße 5€ ok") await page.getByLabel("Type into the browser").pressSequentially(c);
+  await expect.poll(() => written(messages.slice(before).flatMap((m) => m.input?.key ? [m.input.key] : [])).out).toBe("Gre 5 ok");
+  await expect(notice).toHaveText(/^Left out: ü ß €\. Check the text in the picture\./);
+  await page.getByLabel("Type into the browser").evaluate((element) => {
+    const text = element as HTMLTextAreaElement;
+    text.value = "Grüße\u202e";
+    text.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste", bubbles: true }));
+  });
+  await expect(notice).toHaveText(/^Nothing was typed, because of: ü ß U\+202E\./);
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  await expect(notice).toBeEmpty();
 });

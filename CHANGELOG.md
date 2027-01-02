@@ -6,6 +6,9 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 
 ## Unreleased
 
+- Typing into a browser profile's live picture: capitals with Caps Lock and characters of other keyboard layouts (German
+  Shift+7, a plain `*`) arrive. What can't be typed is named and stays named, both on the picture and in Keyboard.
+
 - A browser profile stays signed in to sites that use a cookie without an end date, also after its browser was ended and
   opened again. Tabs of the session before don't come back. Run `kelso browser setup` again to rebuild the image.
 

@@ -106,9 +106,13 @@ resuming and deleting individual profiles, and reports when the worker has not c
 
 ### Text in the live picture
 
-Paste and Keyboard support printable ASCII, Tab and Enter. Non-ASCII text (including Cyrillic, umlauts and emoji)
-is refused before any of that input is sent; it is not silently transliterated. Native keys use the worker
-keyboard layout. Direct CDP text insertion cannot type into Chromium’s address bar and would require a distinct
+Paste and Keyboard support printable ASCII, Tab and Enter. Text with other characters (Cyrillic, umlauts, emoji)
+is refused before any of it is sent, and the notice names them. Text typed into Keyboard arrives bit by bit: a letter or
+word that can't be typed is left out, and the notice goes on naming it until you choose Keyboard or Address again.
+
+Keys pressed on the picture write the character that your own keyboard gives, with Caps Lock and other layouts too.
+Letters without a key on a US keyboard, such as ü or Ж, are sent as well, but the worker's screen has room for about 20
+different ones in a session and can lose one. The page names those that may be missing. Direct CDP text insertion cannot type into Chromium’s address bar and would require a distinct
 worker input path with the same person-control checks, so it is not used as a fallback.
 
 The rendered input regression is opt-in because it builds and runs the shipped Chromium and Neko containers plus
@@ -121,6 +125,6 @@ go test -tags kelso_container,kelso_viewer_text -count=1 -timeout 8m \
 ```
 
 It serves an isolated local echo page, sends all printable ASCII through paste and Keyboard both immediately and
-with 100 ms between characters, compares the actual field and visible echo, and checks that Shift is released after
+with 100 ms between characters, compares the actual field and visible echo, sends keys as Caps Lock, German and AltGr layouts give them, and checks that Shift is released after
 typing and closing a view with Shift down. Typed values are excluded from diagnostics. The ordinary web check also
 tests explicit Cyrillic, umlaut and emoji refusal without partial input; it does not replace the rendered regression.

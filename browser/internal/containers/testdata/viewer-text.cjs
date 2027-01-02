@@ -32,6 +32,49 @@ let phase="launch";
    await page.waitForTimeout(300);
    if(!await (await context.request.get(base+'/check?mode=suffix')).json()) throw new Error('Shift remained held');
   }
+  // Key events as other keyboards than a US one give them: [key, code, modifiers that are held].
+  const ctrlAlt={ctrlKey:true,altKey:true,modifierAltGraph:true};
+  const own={
+   'caps-lock':['ABCXYZ',[...'ABCXYZ'].map(c=>[c,'Key'+c,{modifierCapsLock:true}])],
+   'caps-lock-shift':['abc',[...'abc'].map(c=>[c,'Key'+c.toUpperCase(),{shiftKey:true,modifierCapsLock:true}])],
+   'german':['/;*=?+#',[['/','Digit7',{shiftKey:true}],[';','Comma',{shiftKey:true}],['*','BracketRight',{}],['=','Digit0',{shiftKey:true}],['?','Minus',{shiftKey:true}],['+','BracketRight',{}],['#','Backslash',{}]]],
+   'altgr':['@{}',[['@','KeyQ',ctrlAlt],['{','Digit7',ctrlAlt],['}','Digit0',ctrlAlt]]],
+  };
+  const arrived=async want=>{for(let i=0;i<40;i++){if(await (await context.request.get(base+'/check?mode=keys&want='+encodeURIComponent(want))).json())return true;await page.waitForTimeout(100);}return false;};
+  for(const [name,[want,strokes]] of Object.entries(own)) for(const delay of [0,40]) {
+   phase='own-keys-'+name+'-'+delay;
+   await context.request.get(base+'/reset');
+   await page.locator('#screen').focus();
+   await page.locator('#screen').evaluate(async (c,{strokes,delay})=>{
+    const names={shiftKey:['Shift','ShiftLeft'],ctrlKey:['Control','ControlLeft'],altKey:['AltGraph','AltRight']};
+    const fire=(type,key,code,init)=>c.dispatchEvent(new KeyboardEvent(type,{key,code,bubbles:true,cancelable:true,...init}));
+    for(const [key,code,init] of strokes) {
+     const held=Object.keys(names).filter(n=>init[n]);
+     for(const n of held) fire('keydown',...names[n],init);
+     fire('keydown',key,code,init);
+     if(delay) await new Promise(r=>setTimeout(r,delay));
+     fire('keyup',key,code,init);
+     for(const n of held) fire('keyup',...names[n],{});
+     if(delay) await new Promise(r=>setTimeout(r,delay));
+    }
+   },{strokes,delay});
+   if(!await arrived(want)) throw new Error('own keys changed');
+  }
+  // Shortcuts, and a selection with Shift that is still held from a capital.
+  phase='shortcuts';
+  await context.request.get(base+'/reset');
+  await page.locator('#screen').focus();
+  await page.keyboard.type('gone');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('xy');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('A');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.up('Shift');
+  await page.keyboard.type('z');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('b');
+  if(!await arrived('xyz\nb')) throw new Error('a shortcut changed');
   phase='close-with-shift';
   await context.request.get(base+'/reset');
   await page.locator('#screen').focus();

@@ -701,7 +701,12 @@ keeps decoding in the browser's image path and displays no site's HTML. Keyboard
 on the bounded viewer stream. Paste on the picture or in Keyboard sends plain text only, releasing shortcut modifiers
 before typing it. Up to 2,000 Unicode characters are accepted at once; longer input is refused entirely with a visible
 message, protecting the worker's input queue. A person can paste it in smaller parts; this protocol bound is not a profile
-permission. Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
+permission. A character from a key on the picture is sent with the Shift that it needs on the worker's US keyboard, whatever the
+person's own keyboard needed; modifiers that they hold are let go for it and pressed again for the next shortcut, named key,
+click or wheel. A key with Ctrl, Alt or Meta is a shortcut, except that AltGr, and Option on a Mac, write characters. Each
+key-up releases what its key-down pressed. Neko maps a character without a US key to a spare key and never frees that one,
+so after about 20 different ones the rest is lost without an error. The picture sends them with a warning that names them;
+paste and Keyboard refuse them. Pictures and keys are neither stored nor logged by the gateway or worker. The audit says
 that a person signed in to the profile, without naming sites or recording input.
 
 Ending asks the browser to write its profile before it is stopped. The page says the sign-ins are saved only after the
