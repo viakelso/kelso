@@ -47,10 +47,10 @@ func (s *State) StagingPolicy(tx *store.Tx, rec brokerlocal.ConnectionRecord, ac
 	if !activate {
 		return effective, nil
 	}
-	if rec, err = s.withinCap(tx, rec); err != nil {
-		return rec, err
+	next, err := s.withinCap(tx, rec)
+	if err == nil {
+		next, err = s.activate(tx, next, SourceTunnel, keys)
 	}
-	next, err := s.activate(tx, rec, SourceTunnel, keys)
 	if err != nil {
 		var refused *ChangeError
 		if errors.As(err, &refused) && refused.Code == brokerlocal.CodeCeilingLocked {

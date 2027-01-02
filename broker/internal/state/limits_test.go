@@ -122,8 +122,17 @@ func newPool(t *testing.T) *poolEnv {
 	p.limits = openPoolLimits(t, dir, p.keys, false)
 	st := openPoolStore(t, dir, workspace, p.keys)
 	p.env = newEnv(t, func(c *state.Config) { c.Store, c.Limits = st, p.limits })
+	p.openCap()
 	p.prober.set(theToken, theAccount)
 	return p
+}
+
+// openCap lets the gateway connect accounts with all that wide allows, so that only the account's limits and locks narrow them.
+func (p *poolEnv) openCap() {
+	p.t.Helper()
+	if _, err := p.st.LocalEditSettings(context.Background(), func(s *brokerlocal.BrokerSettings) bool { s.CreationCap = wide(); return true }); err != nil {
+		p.t.Fatal(err)
+	}
 }
 
 // add creates a connection on the host, with a wide ceiling unless edit changes it.
@@ -516,6 +525,7 @@ func TestHostLimitBindsAWorkingConnection(t *testing.T) {
 	st := openPoolStore(t, t.TempDir(), otherWorkspace, p.keys)
 	other := &poolEnv{keys: p.keys, limits: p.limits,
 		env: newEnv(t, func(c *state.Config) { c.Store, c.Limits, c.Workspace = st, p.limits, otherWorkspace })}
+	other.openCap()
 	other.prober.set(theToken, theAccount)
 	o := other.add(nil)
 	other.mustSignIn(o)

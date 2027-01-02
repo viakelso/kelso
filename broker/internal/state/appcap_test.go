@@ -67,33 +67,88 @@ func TestAGatewaysNarrowingDoesntOutliveTheAppsCap(t *testing.T) {
 	}
 }
 
-// A cap that the host sets for one store stays, wider or narrower, until the store is given the app's. A change of something else
-// in the settings is no such choice.
+// capStore is a managing app's store, and what the host does in it.
+type capStore struct {
+	*env
+	t *testing.T
+}
+
+func (e capStore) apply(edit func(*brokerlocal.BrokerSettings)) {
+	e.t.Helper()
+	if _, err := e.st.LocalEditSettings(context.Background(), func(st *brokerlocal.BrokerSettings) bool { edit(st); return true }); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e capStore) is(what, access string, own bool) {
+	e.t.Helper()
+	if got, err := e.st.CapStand(); err != nil || got.Own != own || e.access(e.t) != access {
+		e.t.Errorf("%s: %+v (%v), %s, want own %t, %s", what, got, err, e.access(e.t), own, access)
+	}
+}
+
+func inflight(n uint) func(*brokerlocal.BrokerSettings) {
+	return func(st *brokerlocal.BrokerSettings) { st.MaxInflight = n }
+}
+
+func capTo(c brokerlocal.Ceiling) func(*brokerlocal.BrokerSettings) {
+	return func(st *brokerlocal.BrokerSettings) { st.CreationCap = c }
+}
+
+// A cap that the host sets for one store stays, wider or narrower, until the host says that the store goes by the app's again. A
+// change of something else in the settings neither makes such a choice nor ends one.
 func TestAStoresOwnCap(t *testing.T) {
+	ctx := context.Background()
 	a := &appCap{now: brokerlocal.DefaultCreationCap()}
-	e := capEnv(t, a)
-	apply := func(edit func(*brokerlocal.BrokerSettings)) {
-		t.Helper()
-		if _, err := e.st.LocalEditSettings(context.Background(), func(st *brokerlocal.BrokerSettings) bool { edit(st); return true }); err != nil {
-			t.Fatal(err)
-		}
-	}
-	is := func(what, access string, own bool) {
-		t.Helper()
-		if got, err := e.st.OwnCap(); err != nil || got != own || e.access(t) != access {
-			t.Errorf("%s: own %t (%v), %s, want %t, %s", what, got, err, e.access(t), own, access)
-		}
-	}
-	apply(func(st *brokerlocal.BrokerSettings) { st.MaxInflight = 7 })
+	e := capStore{capEnv(t, a), t}
+	e.apply(inflight(7))
 	a.now = wide()
-	is("another setting changed", brokerlocal.AccessReadWrite, false)
-	apply(func(st *brokerlocal.BrokerSettings) { st.CreationCap = brokerlocal.DefaultCreationCap() })
-	is("read only for this store", brokerlocal.AccessRead, true)
-	apply(func(st *brokerlocal.BrokerSettings) { st.CreationCap = wide() })
-	is("given the app's", brokerlocal.AccessReadWrite, false)
-	apply(func(st *brokerlocal.BrokerSettings) { st.CreationCap.Rate.RPS = 1 })
+	e.is("another setting changed", brokerlocal.AccessReadWrite, false)
+	e.apply(capTo(brokerlocal.DefaultCreationCap()))
+	e.is("read only for this store", brokerlocal.AccessRead, true)
 	a.now = brokerlocal.DefaultCreationCap()
-	is("wider for this store", brokerlocal.AccessReadWrite, true)
+	e.apply(inflight(8))
+	a.now = wide()
+	e.is("another setting changed while both caps were the same", brokerlocal.AccessRead, true)
+	e.apply(capTo(wide()))
+	a.now = brokerlocal.DefaultCreationCap()
+	e.is("changed to what the app had", brokerlocal.AccessReadWrite, true)
+	if err := e.st.LocalFollowApp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.is("back to the app's", brokerlocal.AccessRead, false)
+	a.now = wide()
+	e.is("back to the app's, which opened", brokerlocal.AccessReadWrite, false)
+}
+
+// A host that wants one store read only whatever comes can say so while the app is read only too.
+func TestAStoreKeepsTheCapItHas(t *testing.T) {
+	a := &appCap{now: brokerlocal.DefaultCreationCap()}
+	e := capStore{capEnv(t, a), t}
+	if err := e.st.LocalKeepCap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.now = wide()
+	e.is("kept", brokerlocal.AccessRead, true)
+	if c, err := e.st.CapStand(); err != nil || !c.Less {
+		t.Errorf("%+v, %v, want less than the app's", c, err)
+	}
+}
+
+// What the gateway narrowed is the gateway's whole cap of then, so it can hold more back than was meant. The host sees it and ends it.
+func TestFollowingTheAppEndsWhatTheGatewayNarrowed(t *testing.T) {
+	a := &appCap{now: brokerlocal.DefaultCreationCap()}
+	e := capStore{capEnv(t, a), t}
+	expectOutcome(t, e.tunnelSettings(t, func(st *brokerlocal.BrokerSettings) { st.CreationCap.Rate.RPS = 1 }), brokerlocal.OutcomeApplied, "")
+	a.now = wide()
+	e.is("narrowed", brokerlocal.AccessRead, false)
+	if c, err := e.st.CapStand(); err != nil || !c.Narrowed || !c.Less {
+		t.Errorf("%+v, %v", c, err)
+	}
+	if err := e.st.LocalFollowApp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.is("the app's alone", brokerlocal.AccessReadWrite, false)
 }
 
 // A store from before the app's cap has no mark that says whose its cap is. One that differs from a new store's was changed there.
@@ -107,9 +162,7 @@ func TestAStoreFromBeforeTheAppsCap(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if own, err := e.st.OwnCap(); err != nil || !own || e.access(t) != brokerlocal.AccessReadWrite {
-		t.Errorf("own %t, %v, %s", own, err, e.access(t))
-	}
+	capStore{e, t}.is("from before", brokerlocal.AccessReadWrite, true)
 }
 
 // The change log has every change of the app's cap once, also one that came while the store was closed.

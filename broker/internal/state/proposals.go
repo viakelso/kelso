@@ -493,7 +493,7 @@ func (s *State) settings(p *brokerv1.ChangeProposal) error {
 		if narrower, _ := brokerlocal.SettingsNarrowing(prev.BrokerSettings, next); !narrower {
 			return refuse(brokerlocal.CodeWideningRequiresLocal, "")
 		}
-		if err := s.putSettings(tx, prev, next, SourceTunnel); err != nil {
+		if err := s.putSettings(tx, prev, next, SourceTunnel, capAsItWas); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "settings")
 		}
 		pd, _ := brokerlocal.SettingsDigest(prev.BrokerSettings)

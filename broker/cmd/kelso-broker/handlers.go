@@ -361,12 +361,26 @@ func settingsShow(_ context.Context, a *app, raw json.RawMessage) (any, error) {
 
 type settingsApplyArgs struct {
 	Settings settingsJSON `json:"settings"`
+	// One of these instead of settings: whose creation cap the store goes by, in a pool.
+	OwnCap    bool `json:"own_cap,omitempty"`
+	FollowApp bool `json:"follow_app,omitempty"`
 }
 
 func settingsApply(ctx context.Context, a *app, raw json.RawMessage) (any, error) {
 	var in settingsApplyArgs
 	if err := decode(raw, &in); err != nil {
 		return nil, err
+	}
+	if in.OwnCap || in.FollowApp {
+		choose := a.state.LocalKeepCap
+		if in.FollowApp {
+			choose = a.state.LocalFollowApp
+		}
+		if err := choose(ctx); err != nil {
+			return nil, err
+		}
+		a.notify()
+		return "settings applied" + capStands(a), nil
 	}
 	next := brokerlocal.BrokerSettings{V: brokerlocal.Version, CreationCap: *in.Settings.CreationCap.ceiling(),
 		MaxInflight: in.Settings.MaxInflight}
@@ -379,7 +393,23 @@ func settingsApply(ctx context.Context, a *app, raw json.RawMessage) (any, error
 	if lapsed {
 		done += "\nthey replace what join --allow-changes was still to allow once the gateway answers"
 	}
-	return done, nil
+	return done + capStands(a), nil
+}
+
+// capStands says, in the store of a managing app, whose creation cap counts now, and how to have the other one.
+func capStands(a *app) string {
+	const own = "To keep the cap it has now, whatever the app's becomes: settings apply --own-cap"
+	switch c, err := a.state.CapStand(); {
+	case err != nil || !c.App:
+		return ""
+	case c.Own:
+		return "\nthis store has a creation cap of its own, whatever its managing app's is. To go by the app's again: settings apply --follow-app"
+	case c.Narrowed:
+		return "\nthis store goes by its managing app's creation cap, within what the gateway narrowed here. To go by the app's alone: " +
+			"settings apply --follow-app. " + own
+	default:
+		return "\nthis store goes by its managing app's creation cap. " + own
+	}
 }
 
 // applySettings applies the operator's settings and drops what a join with --allow-changes left for the first Welcome,

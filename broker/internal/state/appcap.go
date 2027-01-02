@@ -2,6 +2,7 @@ package state
 
 import (
 	"bytes"
+	"context"
 
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
@@ -68,9 +69,19 @@ func (s *State) settingsNow(tx *store.Tx) (h heldSettings, ok bool, err error) {
 	return h, true, err
 }
 
-// putSettings stores next in place of was, and marks whose cap it is. A cap that stays as it counts isn't taken for a choice of
-// its own, so a change of max_inflight alone doesn't cut the store off from the app's.
-func (s *State) putSettings(tx *store.Tx, was heldSettings, next brokerlocal.BrokerSettings, source string) error {
+// capChoice is what the host says about whose cap a store goes by from now on.
+type capChoice int
+
+const (
+	capAsItWas capChoice = iota // a cap that differs from the one that counts becomes the store's own
+	capOwn                      // the one that counts now becomes the store's own
+	capApp                      // the store goes by the app's again
+)
+
+// putSettings stores next in place of was, and marks whose cap it is. Settings come as a whole, so a cap that is the same as before
+// may be meant or only be passed on. It changes nothing then: neither does max_inflight alone cut the store off from the app's cap,
+// nor does it end the store's own one.
+func (s *State) putSettings(tx *store.Tx, was heldSettings, next brokerlocal.BrokerSettings, source string, choice capChoice) error {
 	d, err := brokerlocal.SettingsDigest(next)
 	if err != nil {
 		return err
@@ -80,8 +91,10 @@ func (s *State) putSettings(tx *store.Tx, was heldSettings, next brokerlocal.Bro
 	}
 	by := was.by
 	switch {
-	case source == SourceLocal && sameCap(next.CreationCap, was.app):
+	case choice == capApp:
 		by, next.CreationCap = "", brokerlocal.DefaultCreationCap()
+	case choice == capOwn:
+		by = capByHost
 	case sameCap(next.CreationCap, was.CreationCap):
 		next.CreationCap = was.stored.CreationCap
 	case source == SourceLocal:
@@ -134,36 +147,58 @@ func (s *State) NoteAppCap() error {
 	})
 }
 
-// OwnCap reports whether the host set the creation cap of this store alone, so that it doesn't go by the app's.
-func (s *State) OwnCap() (own bool, err error) {
+// CapStand says whose creation cap a store goes by.
+type CapStand struct {
+	App      bool // a managing app's store: there is an app's cap
+	Own      bool // the host set one for this store alone, which counts instead
+	Narrowed bool // the gateway narrowed it here, which counts beside the app's
+	Less     bool // what counts allows less than the app's in something
+}
+
+// CapStand says whose creation cap this store goes by.
+func (s *State) CapStand() (c CapStand, err error) {
 	if s.appCap == nil {
-		return false, nil
+		return c, nil
 	}
 	err = s.st.View(func(tx *store.Tx) error {
 		h, _, err := s.settingsNow(tx)
-		own = h.by == capByHost
+		c = CapStand{App: true, Own: h.by == capByHost, Narrowed: h.by == capByGateway, Less: !brokerlocal.WithinCap(h.CreationCap, h.app)}
 		return err
 	})
-	return own, err
+	return c, err
 }
 
-// withinCap keeps a connection that gets its first account within the cap as it is now: the host can have narrowed it since the
-// connection was made.
-func (s *State) withinCap(tx *store.Tx, rec brokerlocal.ConnectionRecord) (brokerlocal.ConnectionRecord, error) {
+// LocalKeepCap makes the cap that counts in this store now its own, so that it stays whatever the app's becomes.
+func (s *State) LocalKeepCap(context.Context) error { return s.chooseCap(capOwn) }
+
+// LocalFollowApp has the store go by its app's cap again, without its own one and without what the gateway narrowed.
+func (s *State) LocalFollowApp(context.Context) error { return s.chooseCap(capApp) }
+
+func (s *State) chooseCap(choice capChoice) error {
 	if s.appCap == nil {
+		return refuse(brokerlocal.CodeInvalidObject, "this store has no managing app whose creation cap it could go by")
+	}
+	_, err := s.editSettings(func(*brokerlocal.BrokerSettings) bool { return true }, choice)
+	return err
+}
+
+// withinCap keeps a connection that gets an account within the cap as it is now: the host can have narrowed it since the connection
+// was made. One that is connected keeps its ceiling, also when its credential has expired and is replaced. So does one whose
+// account the host named. Where the credential was destroyed, the person disconnected, and what is connected next is new.
+func (s *State) withinCap(tx *store.Tx, rec brokerlocal.ConnectionRecord) (brokerlocal.ConnectionRecord, error) {
+	if !s.st.TakesOrders() {
 		return rec, nil
 	}
 	before, ok, err := tx.Record(rec.ID)
-	if err != nil || !ok || before.Account != "" {
+	if err != nil || !ok || before.Account != "" && (inUse(tx, rec.ID) || tx.PinIsGiven(rec.ID)) {
 		return rec, err
 	}
 	h, ok, err := s.settingsNow(tx)
 	if err != nil || !ok {
 		return rec, err
 	}
-	rec.Ceiling, _, err = limited(rec.Ceiling, h.CreationCap)
-	if err != nil {
-		return rec, store.ErrStageAccountLimited
+	if rec.Ceiling, _, err = limited(rec.Ceiling, h.CreationCap); err != nil {
+		return rec, refuse(brokerlocal.CodeCeilingLocked, "the creation cap leaves nobody who may use the connection")
 	}
 	return rec, nil
 }

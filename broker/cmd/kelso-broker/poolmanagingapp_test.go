@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,7 +133,7 @@ func TestManagingAppsCapNamesTheStoresWithTheirOwn(t *testing.T) {
 	store := *h
 	store.dir = filepath.Join(h.dir, storesDir, workspace)
 	shown := store.ok("settings", "show")
-	apply := func(edit func(*settingsJSON)) {
+	apply := func(edit func(*settingsJSON)) string {
 		t.Helper()
 		var s settingsJSON
 		if err := json.Unmarshal([]byte(shown), &s); err != nil {
@@ -147,18 +148,69 @@ func TestManagingAppsCapNamesTheStoresWithTheirOwn(t *testing.T) {
 		if err := os.WriteFile(file, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		store.ok("settings", "apply", "--file", file)
+		return store.ok("settings", "apply", "--file", file)
 	}
-	apply(func(s *settingsJSON) { s.CreationCap.Access = "read" })
-	h.says(t, []string{"pool", "managing-app", "allow", app, "--allow-changes"}, "the stores of "+workspace+" keep the creation cap")
+	allow := []string{"pool", "managing-app", "allow", app, "--allow-changes"}
+	if out := apply(func(s *settingsJSON) { s.MaxInflight++ }); !strings.Contains(out, "goes by its managing app's") || !strings.Contains(out, "--own-cap") {
+		t.Errorf("another setting: %s", out)
+	}
+	if out := apply(func(s *settingsJSON) { s.CreationCap.Access = "read" }); !strings.Contains(out, "of its own") || !strings.Contains(out, "--follow-app") {
+		t.Errorf("another cap: %s", out)
+	}
+	h.says(t, allow, "the stores of "+workspace+" keep the creation cap", "--follow-app")
 	if c := h.connected(t, workspace); c.Access != "read" {
 		t.Errorf("the store's own cap is read only, and a new connection has %s", c.Access)
 	}
-	apply(func(*settingsJSON) {})
-	if out := h.ok("pool", "managing-app", "allow", app, "--allow-changes"); strings.Contains(out, "keep the creation cap") {
-		t.Errorf("the store was given the app's cap: %s", out)
+	if _, err := store.cmd("settings", "apply", "--follow-app", "--own-cap"); err == nil {
+		t.Error("both flags at once are taken")
 	}
-	h.opens(t, "given the app's cap", workspace, true)
+	store.says(t, []string{"settings", "apply", "--follow-app"}, "goes by its managing app's")
+	if out := h.ok(allow...); strings.Contains(out, workspace) {
+		t.Errorf("the store goes by the app's cap: %s", out)
+	}
+	h.opens(t, "back to the app's cap", workspace, true)
+
+	// A gateway that narrowed a trifle while the app was read only holds writing back too.
+	h.ok("pool", "managing-app", "allow", app, "--allow-changes=false")
+	a := h.inUse(workspace)
+	st, err := a.state.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.CreationCap.Rate.RPS--
+	object, err := brokerlocal.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := a.state.Apply(t.Context(), &brokerv1.ChangeProposal{ChangeId: "chg_narrowed", Kind: state.KindSettings, Object: object}); out.GetCode() != "" {
+		t.Fatal(out.GetCode())
+	}
+	h.says(t, allow, "Less is allowed in the stores of "+workspace, "--follow-app")
+	store.says(t, []string{"settings", "apply", "--own-cap"}, "of its own")
+	store.ok("settings", "apply", "--follow-app")
+	h.opens(t, "without what the gateway narrowed", workspace, true)
+}
+
+// A cap that can't be read is shown, and doesn't keep the host from taking the app off the list.
+func TestManagingAppsDamagedCap(t *testing.T) {
+	f, h := newPool(t)
+	_, app := f.Want(t, true)
+	h.ok("pool", "managing-app", "allow", app, "--allow-changes")
+	db, err := bolt.Open(filepath.Join(h.dir, registerFile), 0o600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(db.Update(func(tx *bolt.Tx) error { return tx.Bucket([]byte("creation_caps")).Put([]byte(app), []byte("x")) }), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	h.ok("pool", "managing-app", "refuse", app)
+	if s := h.status().ManagingApps; len(s) != 1 || s[0].NewStores || s[0].CreationCap.Access != "read" || !strings.Contains(s[0].Problem, "can't be read") {
+		t.Errorf("status: %+v", s)
+	}
+	h.ok("pool", "managing-app", "allow", app, "--allow-changes")
+	if s := h.status().ManagingApps; len(s) != 1 || s[0].Problem != "" || s[0].CreationCap.Access != "read_write" {
+		t.Errorf("set again: %+v", s)
+	}
 }
 
 // A store from a backup goes by the host's present setting, not by the one it had then. A register from before there was such a

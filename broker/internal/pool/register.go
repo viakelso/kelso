@@ -193,7 +193,8 @@ func (r *Register) SetApp(app string, allow bool, limit *brokerlocal.Ceiling) (w
 		}
 	}
 	err = r.update(func(tx *bolt.Tx) error {
-		if was, err = capOf(tx, app); err != nil && next == nil { // one that can't be read is replaced all the same
+		// One that can't be read is replaced all the same, and doesn't keep an app from being refused.
+		if was, err = capOf(tx, app); err != nil && next == nil && allow {
 			return err
 		}
 		if next != nil {
@@ -557,6 +558,7 @@ func (r *Register) Adopt(e Entry) error {
 type Settings struct {
 	Apps     []string
 	Caps     map[string]brokerlocal.Ceiling // of the apps whose creation cap was set, also of one that gets no new store any more
+	BadCaps  []string                       // the apps in Caps whose cap can't be read, so that it is the default there
 	Ordinary bool
 	Limits   Limits
 }
@@ -571,7 +573,10 @@ func (r *Register) Settings() (s Settings, err error) {
 		if b := tx.Bucket(bucketCaps); b != nil {
 			s.Caps = map[string]brokerlocal.Ceiling{}
 			if err := b.ForEach(func(k, _ []byte) error {
-				s.Caps[string(k)], _ = capOf(tx, string(k)) // read only if it can't be read, which is how the stores take it
+				c, err := capOf(tx, string(k))
+				if s.Caps[string(k)] = c; err != nil { // read only then, which is how the stores take it
+					s.BadCaps = append(s.BadCaps, string(k))
+				}
 				return nil
 			}); err != nil {
 				return err

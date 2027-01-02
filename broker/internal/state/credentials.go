@@ -405,6 +405,11 @@ func (s *State) storeOnce(ctx context.Context, rec brokerlocal.ConnectionRecord,
 				if err != nil {
 					return err
 				}
+				if c.Source != SourceLocal {
+					if next, err = s.withinCap(tx, next); err != nil {
+						return err
+					}
+				}
 				if next, err = s.activate(tx, next, c.Source, account); err != nil {
 					return err
 				}

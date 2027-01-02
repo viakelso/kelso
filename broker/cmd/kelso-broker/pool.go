@@ -656,7 +656,8 @@ One process that holds the stores of many workspaces. Its folder is its own: a b
   run                                        run the pool (flags as run)
   status                                     the pool, its limits and its stores, and what is wrong with them
   managing-app allow APP [--allow-changes]   let the workspaces of a managing app have stores here. Accounts that are connected
-                                             there are read only; with --allow-changes, new ones may also be changed
+                                             there are read only; with --allow-changes, new ones may also be changed, with
+                                             uploads, requests kelso doesn't recognise and the services' own tools
   managing-app refuse APP                    let them have no new stores
   ordinary allow | refuse                    the same for workspaces that no app manages
   host-list show | apply [--file FILE]       which apps belong to which product, for all stores (JSON on stdin by default)

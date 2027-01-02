@@ -160,6 +160,15 @@ func TestACapThatCantBeReadIsReadOnly(t *testing.T) {
 	if c, err := r.CreationCap(app1); err == nil || c.Access != brokerlocal.DefaultCreationCap().Access {
 		t.Fatalf("%+v, %v, want read only and an error", c, err)
 	}
+	if s, err := r.Settings(); err != nil || len(s.BadCaps) != 1 || s.BadCaps[0] != app1 {
+		t.Fatalf("%+v, %v, want the app named", s, err)
+	}
+	if err := r.AllowApp(app1, false); err != nil {
+		t.Fatalf("refuse: %v", err)
+	}
+	if s, err := r.Settings(); err != nil || len(s.Apps) != 0 {
+		t.Fatalf("refused, and still allowed: %+v, %v", s, err)
+	}
 	if _, err := r.SetApp(app1, true, &open); err != nil {
 		t.Fatal(err)
 	}
