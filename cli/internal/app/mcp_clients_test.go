@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ type fakeMCPClients struct {
 	calls   [][]string
 	entries map[string]string
 	broken  bool
+	full    bool // claude adds nothing any more
 }
 
 func (*fakeMCPClients) LookPath(name string) (string, error) {
@@ -43,6 +45,9 @@ func (f *fakeMCPClients) Run(_ context.Context, args []string) error {
 		key += " " + args[i+1]
 		if _, there := f.entries[key]; there == (args[2] == "add") {
 			return errors.New("already there, or not there")
+		}
+		if f.full && args[2] == "add" {
+			return errors.New("the settings can't be written")
 		}
 	}
 	if args[2] == "remove" {
@@ -92,6 +97,43 @@ func TestPairingClientSetupLeavesOneEntry(t *testing.T) {
 	inv.offerAgentMCPClients(t.Context(), "/agent")
 	if strings.Contains(out.String(), "Added kelso") || strings.Count(out.String(), "did not finish") != 2 {
 		t.Errorf("a failed setup:\n%s", out.String())
+	}
+}
+
+// The earlier entry has to go before the new one is added. If that fails then, the person learns what is gone and how to
+// get it back.
+func TestPairingClientSetupSaysWhatItRemoved(t *testing.T) {
+	for _, before := range []map[string]string{{"claude user": "old"}, {}} {
+		machine := &fakeMCPClients{entries: before, full: true}
+		had := len(before) > 0
+		var out bytes.Buffer
+		inv := &invocation{env: Env{Stdin: strings.NewReader("yes\n"), Stderr: &out, StdinTTY: true, mcpClients: machine}, res: &argv.Result{}}
+		inv.offerAgentMCPClients(t.Context(), "/agent")
+		if got := out.String(); strings.Contains(got, "Added kelso to claude") || strings.Contains(got, "It was removed to make room") != had ||
+			strings.Contains(got, "To get the earlier entry back") != had || strings.Contains(got, "did not finish") == had {
+			t.Errorf("an entry from before: %v\n%s", had, got)
+		}
+	}
+}
+
+// An entry that the folder's .mcp.json shares comes before the person's own there. It isn't the pairing's to change, but the
+// person hears of it.
+func TestPairingClientSetupNamesTheProjectsEntry(t *testing.T) {
+	for content, want := range map[string]bool{
+		`{"mcpServers": {"kelso": {"command": "kelso"}}}`: true, `{"mcpServers": {"other": {"command": "x"}}}`: false, "not JSON": false, "": false,
+	} {
+		t.Chdir(t.TempDir())
+		if content != "" {
+			if err := os.WriteFile(".mcp.json", []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out bytes.Buffer
+		inv := &invocation{env: Env{Stdin: strings.NewReader("yes\n"), Stderr: &out, StdinTTY: true, mcpClients: &fakeMCPClients{}}, res: &argv.Result{}}
+		inv.offerAgentMCPClients(t.Context(), "/agent")
+		if got := strings.Contains(out.String(), ".mcp.json in this folder has an entry named kelso"); got != want {
+			t.Errorf("with %q it is named: %v\n%s", content, got, out.String())
+		}
 	}
 }
 
