@@ -341,6 +341,24 @@ func (e ManagedConnectorNotOffered) Valid() bool {
 	}
 }
 
+// Defines values for ManagedSignInMethod.
+const (
+	Oauth2 ManagedSignInMethod = "oauth2"
+	Sealed ManagedSignInMethod = "sealed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedSignInMethod enum.
+func (e ManagedSignInMethod) Valid() bool {
+	switch e {
+	case Oauth2:
+		return true
+	case Sealed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedSignInSignsInAs.
 const (
 	ManagedSignInSignsInAsBot    ManagedSignInSignsInAs = "bot"
@@ -1056,7 +1074,7 @@ type ManagedConnector struct {
 	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
 	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
 
-	// OauthApp When offered: whose OAuth app the service's page will name.
+	// OauthApp When a way with the method oauth2 is offered: whose OAuth app the service's page will name.
 	OauthApp *ManagedConnectorOauthApp `json:"oauth_app,omitempty"`
 
 	// Offered Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later.
@@ -1084,7 +1102,10 @@ type ManagedPolicyView struct {
 	Write Permission `json:"write"`
 }
 
-// ManagedSignInSignsInAs Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+// ManagedSignInMethod oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where the service has several. The link, the return and the completion are the same.
+type ManagedSignInMethod string
+
+// ManagedSignInSignsInAs Whose account is connected: the person's own, or a bot. With oauth2 it is the bot of the OAuth app, which can be connected by one user of a workspace; for another the session fails with bot_already_connected. With sealed it is a bot of the person's, and person can also be the bot account that a pasted token belongs to.
 type ManagedSignInSignsInAs string
 
 // ManagedUser defines model for ManagedUser.

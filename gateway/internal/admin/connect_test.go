@@ -26,11 +26,19 @@ import (
 
 type stagedBroker struct {
 	*fakeBroker
-	result *brokerv1.StagingResult
-	lost   bool
+	result  *brokerv1.StagingResult
+	refusal string
+	lost    bool
+	sealed  bool // it takes a secret that a browser sealed
 }
 
 func (b *stagedBroker) StagingProtocol(core.WorkspaceID, core.BrokerID) uint32 { return 1 }
+func (b *stagedBroker) SealedStagingProtocol(core.WorkspaceID, core.BrokerID) uint32 {
+	if b.sealed {
+		return 1
+	}
+	return 0
+}
 func (b *stagedBroker) RetireGeneration(context.Context, *store.Queries, core.WorkspaceID, core.BrokerID, string, string, uint64) error {
 	return nil
 }
@@ -50,6 +58,9 @@ func (b *stagedBroker) Execute(ctx context.Context, req core.ExecRequest) (core.
 	if b.lost {
 		b.lost = false
 		return core.ExecResult{}, errors.New("lost answer")
+	}
+	if b.refusal != "" {
+		return core.ExecResult{Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_REFUSED, Refusal: b.refusal}}, nil
 	}
 	return core.ExecResult{Result: &brokerv1.ExecResult{Status: brokerv1.ExecResult_OK, Staging: b.result}}, nil
 }
@@ -107,7 +118,7 @@ func newPortWorldFor(t *testing.T, connector string, authorization ...string) *p
 		if err := q.StoreStandingAdd(w.ctx, string(w.wsp), string(w.broker.brk), false); err != nil {
 			return err
 		}
-		if err := p.Prepare(w.ctx, q, w.wsp, &b); err != nil {
+		if _, err := p.Prepare(w.ctx, q, w.wsp, &b); err != nil {
 			return err
 		}
 		raw, err := json.Marshal(b)

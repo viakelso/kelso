@@ -29,7 +29,7 @@ DELETE FROM connect_sessions WHERE workspace_id = @workspace_id AND ended_at < @
 -- name: ConnectSessionsEnd :execrows
 -- Durable cleanup belongs to the transaction that ends access. No network is needed.
 UPDATE connect_sessions SET state = 'cancelled', reason = 'access_ended', ended_at = @now,
- action = CASE WHEN generation <> '0' OR action = 'begin' THEN 'drop' ELSE action END, retry_at = @now,
+ action = CASE WHEN generation <> '0' OR action = 'begin' OR attempt > 0 THEN 'drop' ELSE action END, retry_at = @now,
  transient_enc = NULL, transient_wdek = NULL, transient_kref = NULL, account_hash = NULL, canonical = ''
 WHERE workspace_id = @workspace_id AND ended_at IS NULL
  AND (@user_id::text = '' OR user_id = @user_id)

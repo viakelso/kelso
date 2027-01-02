@@ -24,12 +24,13 @@ type initializingConnectPort struct {
 	lose     bool
 }
 
-func (p *initializingConnectPort) Prepare(ctx context.Context, q *store.Queries, w core.WorkspaceID, b *managed.StagingBinding) error {
-	if err := p.ConnectPort.Prepare(ctx, q, w, b); err != nil {
-		return err
+func (p *initializingConnectPort) Prepare(ctx context.Context, q *store.Queries, w core.WorkspaceID, b *managed.StagingBinding) (map[string]string, error) {
+	fixed, err := p.ConnectPort.Prepare(ctx, q, w, b)
+	if err != nil {
+		return nil, err
 	}
-	_, err := q.ConnectionRename(ctx, store.ConnectionRenameParams{WorkspaceID: string(w), ID: string(b.Connection), OldLabel: string(b.Connection), Label: "pending-" + string(b.Connection)[4:], Now: p.clock.Now()})
-	return err
+	_, err = q.ConnectionRename(ctx, store.ConnectionRenameParams{WorkspaceID: string(w), ID: string(b.Connection), OldLabel: string(b.Connection), Label: "pending-" + string(b.Connection)[4:], Now: p.clock.Now()})
+	return fixed, err
 }
 
 func (p *initializingConnectPort) Action(ctx context.Context, w core.WorkspaceID, a managed.StagingAction) (managed.StagingResult, error) {

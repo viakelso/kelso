@@ -1522,6 +1522,7 @@ const (
 	ServiceRefused      ConnectSessionFailedReason = "service_refused"
 	ServiceUnavailable  ConnectSessionFailedReason = "service_unavailable"
 	SetupError          ConnectSessionFailedReason = "setup_error"
+	TriesExhausted      ConnectSessionFailedReason = "tries_exhausted"
 )
 
 // Valid indicates whether the value is a known member of the ConnectSessionFailedReason enum.
@@ -1550,6 +1551,8 @@ func (e ConnectSessionFailedReason) Valid() bool {
 	case ServiceUnavailable:
 		return true
 	case SetupError:
+		return true
+	case TriesExhausted:
 		return true
 	default:
 		return false
@@ -3371,6 +3374,24 @@ func (e ManagedServiceAccessState) Valid() bool {
 	case ManagedServiceAccessStateNotEnded:
 		return true
 	case ManagedServiceAccessStateNotKnown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManagedSignInMethod.
+const (
+	Oauth2 ManagedSignInMethod = "oauth2"
+	Sealed ManagedSignInMethod = "sealed"
+)
+
+// Valid indicates whether the value is a known member of the ManagedSignInMethod enum.
+func (e ManagedSignInMethod) Valid() bool {
+	switch e {
+	case Oauth2:
+		return true
+	case Sealed:
 		return true
 	default:
 		return false
@@ -7161,7 +7182,8 @@ type ConnectSessionFailed struct {
 	// the session for another user than the one it was made for. service_refused, an administrator must approve
 	// first, or the service blocks the app. service_unavailable, the service failed or gave another error.
 	// refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
-	// person has to connect again and agree to lasting access.
+	// person has to connect again and agree to lasting access. tries_exhausted, the service refused five pasted tokens, or
+	// too many servers were tried; the person can start again.
 	// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 	// kelso.
 	Reason ConnectSessionFailedReason `json:"reason"`
@@ -7183,7 +7205,8 @@ type ConnectSessionFailed struct {
 // the session for another user than the one it was made for. service_refused, an administrator must approve
 // first, or the service blocks the app. service_unavailable, the service failed or gave another error.
 // refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
-// person has to connect again and agree to lasting access.
+// person has to connect again and agree to lasting access. tries_exhausted, the service refused five pasted tokens, or
+// too many servers were tried; the person can start again.
 // setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 // kelso.
 type ConnectSessionFailedReason string
@@ -7244,7 +7267,8 @@ type ConnectSessionOpen struct {
 // ConnectSessionOpenState defines model for ConnectSessionOpen.State.
 type ConnectSessionOpenState string
 
-// ConnectSessionState created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes.
+// ConnectSessionState created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes,
+// and a pasted token for 30, in which the person can correct it.
 // awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
 // are final and never change. x-kelso-transitions lists the states that may follow each.
 type ConnectSessionState string
@@ -9046,7 +9070,7 @@ type ManagedConnector struct {
 	// NotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
 	NotOffered *ManagedConnectorNotOffered `json:"not_offered,omitempty"`
 
-	// OauthApp When offered: whose OAuth app the service's page will name.
+	// OauthApp When a way with the method oauth2 is offered: whose OAuth app the service's page will name.
 	OauthApp *ManagedConnectorOauthApp `json:"oauth_app,omitempty"`
 
 	// Offered Whether an account can be connected. Absent: not known; ask with a workspace, or again a moment later.
@@ -9059,7 +9083,7 @@ type ManagedConnector struct {
 // ManagedConnectorNotOffered Why not: outside_ceiling, the ceiling leaves the connector out. turned_off, the operator hasn't turned it on. no_oauth_app, neither the app nor the host has one. needs_operator, there is one, and the host has to enter its secret again or allow a server first. unsupported, kelso can't serve it from a pool yet.
 type ManagedConnectorNotOffered string
 
-// ManagedConnectorOauthApp When offered: whose OAuth app the service's page will name.
+// ManagedConnectorOauthApp When a way with the method oauth2 is offered: whose OAuth app the service's page will name.
 type ManagedConnectorOauthApp string
 
 // ManagedExternalId The product's own id for a customer or a user, compared exactly. Send a random or internal id, never an e-mail address. kelso takes it as the product's statement, never as proof of who someone is.
@@ -9162,7 +9186,7 @@ type ManagedServiceAccessState string
 
 // ManagedSignIn One way to sign in at a service. The texts are English words for people and may change; the id doesn't.
 type ManagedSignIn struct {
-	// AsksFor What the service will ask the person to allow, in kelso's words. The service words its own page.
+	// AsksFor What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token lets kelso do: it has the rights it was made with, and kelso can't make them smaller at the service.
 	AsksFor []string `json:"asks_for"`
 
 	// AsksToWrite Whether that includes writing. With false kelso only reads, whatever the service grants. An account that is first connected so stays read only in its workspace, also when it signs in again in another way, until the pool's host opens it.
@@ -9177,11 +9201,17 @@ type ManagedSignIn struct {
 	// Id What createConnectSession takes as sign_in. It belongs to this connector.
 	Id string `json:"id"`
 
-	// SignsInAs Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+	// Method oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where the service has several. The link, the return and the completion are the same.
+	Method ManagedSignInMethod `json:"method"`
+
+	// SignsInAs Whose account is connected: the person's own, or a bot. With oauth2 it is the bot of the OAuth app, which can be connected by one user of a workspace; for another the session fails with bot_already_connected. With sealed it is a bot of the person's, and person can also be the bot account that a pasted token belongs to.
 	SignsInAs ManagedSignInSignsInAs `json:"signs_in_as"`
 }
 
-// ManagedSignInSignsInAs Whose account is connected: the person's own, or the bot of the OAuth app. A bot can be connected by one user of a workspace; for another the session fails with bot_already_connected.
+// ManagedSignInMethod oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where the service has several. The link, the return and the completion are the same.
+type ManagedSignInMethod string
+
+// ManagedSignInSignsInAs Whose account is connected: the person's own, or a bot. With oauth2 it is the bot of the OAuth app, which can be connected by one user of a workspace; for another the session fails with bot_already_connected. With sealed it is a bot of the person's, and person can also be the bot account that a pasted token belongs to.
 type ManagedSignInSignsInAs string
 
 // ManagedUser defines model for ManagedUser.

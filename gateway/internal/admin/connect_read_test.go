@@ -139,6 +139,15 @@ func TestManagedConnectionSaysItsSignIn(t *testing.T) {
 	if v := w.managed(id); v.SignIn != "" || !v.SignInReported {
 		t.Errorf("a pasted token: %q, reported %v", v.SignIn, v.SignInReported)
 	}
+	// Where there is one way to paste a token, that was it, and signing in again keeps it.
+	for connector, way := range map[string]string{"gitlab": "token", "mattermost": "token", "telegram": "bot_token"} {
+		if err := storetest.Exec(t, w.db, `UPDATE connections SET connector = $1 WHERE workspace_id = $2 AND id = $3`, connector, string(w.wsp), string(id)); err != nil {
+			t.Fatal(err)
+		}
+		if v := w.managed(id); v.SignIn != way || !v.SignInReported {
+			t.Errorf("a token pasted for %s: %q, reported %v", connector, v.SignIn, v.SignInReported)
+		}
+	}
 	w.broker.mgmt.Credentials = map[string][]tunnelhub.CredentialSlot{string(id): {{Slot: "mcp", Kind: "oauth2", Variant: "oauth_user"}}}
 	if v := w.managed(id); v.SignIn != "" || v.SignInReported {
 		t.Errorf("another slot's sign-in: %q, reported %v", v.SignIn, v.SignInReported)

@@ -1097,7 +1097,8 @@ type ConnectSessionCompletingState string
 // ConnectSessionNewState defines model for ConnectSessionNew.State.
 type ConnectSessionNewState string
 
-// ConnectSessionState created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes.
+// ConnectSessionState created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes,
+// and a pasted token for 30, in which the person can correct it.
 // awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
 // are final and never change. x-kelso-transitions lists the states that may follow each.
 type ConnectSessionState string

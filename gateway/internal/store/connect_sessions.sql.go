@@ -455,7 +455,7 @@ func (q *Queries) ConnectSessionSetBinding(ctx context.Context, binding json.Raw
 
 const connectSessionsEnd = `-- name: ConnectSessionsEnd :execrows
 UPDATE connect_sessions SET state = 'cancelled', reason = 'access_ended', ended_at = $1,
- action = CASE WHEN generation <> '0' OR action = 'begin' THEN 'drop' ELSE action END, retry_at = $1,
+ action = CASE WHEN generation <> '0' OR action = 'begin' OR attempt > 0 THEN 'drop' ELSE action END, retry_at = $1,
  transient_enc = NULL, transient_wdek = NULL, transient_kref = NULL, account_hash = NULL, canonical = ''
 WHERE workspace_id = $2 AND ended_at IS NULL
  AND ($3::text = '' OR user_id = $3)

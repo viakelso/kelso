@@ -7,9 +7,39 @@ type SignInWay struct {
 	ID          string // the connector's authorization variant, which never changes its meaning
 	Description string
 	Bot         bool     // it connects the OAuth app's bot, of which a service's own workspace has one, and not the person
-	AsksFor     []string // what the service asks the person to allow
+	AsksFor     []string // what the service asks the person to allow, or what a typed secret lets kelso do there
 	Writes      bool     // that includes writing; otherwise the connection is made to read only, whatever the service grants
+	Form        *SignInForm
 }
+
+// SignInForm is for a way in which the person types a secret on kelso's own page instead of signing in at the service. Their
+// browser seals it for the pool's broker, so nothing here or in the gateway ever holds one.
+type SignInForm struct {
+	Fields []SignInField // what has to be known before the secret, because it decides where that goes; never a secret
+	Secret SignInField
+	Link   string // the service's page where such a secret is made; {host} is the field's value
+	Rights string // what the account may do with every such secret; empty where the service says it of each one
+}
+
+// SignInField is one thing that the person types. Key is the connector's config field.
+type SignInField struct{ Key, Label, Default, Hint string }
+
+// Sealed reports a way in which the person types a secret.
+func (w SignInWay) Sealed() bool { return w.Form != nil }
+
+// Method is the way's method as the pool reports it.
+func (w SignInWay) Method() string {
+	if w.Sealed() {
+		return MethodSealed
+	}
+	return MethodOAuth
+}
+
+// The methods of a way to sign in.
+const (
+	MethodOAuth  = "oauth2"
+	MethodSealed = "sealed"
+)
 
 const (
 	gitHubRepos  = "Read and change all your repositories, private ones included, with their code, settings, webhooks and who has access"
@@ -22,9 +52,10 @@ const (
 	slackRead    = "Read all public channels, and the private channels and direct messages that you are in, with their files and reactions"
 	slackSearch  = "Search everything that you can see in Slack"
 	slackSend    = "Send, change and delete messages, files and reactions in your name, and start direct messages"
+	allItsRights = "Use all the rights that the token was made with, which kelso can't make smaller at "
 )
 
-// connectWays are the OAuth sign-ins of each connector. The first is the one that runs when nobody chose: the broker then takes
+// connectWays are the sign-ins of each connector. The first is the one that runs when nobody chose: the broker then takes
 // the manifest's first. The words say what the services' documentation says of the scopes that the manifest asks for, and more
 // where that isn't clear, never less. Only a way with words can be chosen, because nobody could tell the person what they agree to.
 var connectWays = map[string][]SignInWay{
@@ -34,6 +65,12 @@ var connectWays = map[string][]SignInWay{
 			AsksFor: []string{"Read and change everything that your GitLab account can, in all your groups and projects, with code and packages"}, Writes: true},
 		{ID: "oauth_app_read", Description: "Only to read",
 			AsksFor: []string{"Read everything that your GitLab account can, in all your groups and projects, with code and packages"}},
+		{ID: "token", Description: "With an access token, also on your own GitLab server", AsksFor: []string{
+			"With the scope api: read and change everything that the token's account can, in all its groups and projects, with code and packages",
+			"With the scope read_api: only read that", allItsRights + "GitLab, so make one with no more than is needed"}, Writes: true,
+			Form: &SignInForm{Fields: []SignInField{{Key: "host", Label: "Your GitLab server", Default: "gitlab.com", Hint: "gitlab.com, or the address of your own server, such as gitlab.example.com"}},
+				Secret: SignInField{Label: "Access token", Hint: "In GitLab, open your profile's settings and then Access tokens, and add one with the scope api, or read_api if it should only read. The token of a project or a group works too."},
+				Link:   "https://{host}/-/user_settings/personal_access_tokens"}},
 	},
 	"google": {
 		{ID: "oauth_app", Description: "Mail, calendar and files", AsksFor: []string{googleMail, googleEvents, googleFiles, googleWho}, Writes: true},
@@ -45,6 +82,12 @@ var connectWays = map[string][]SignInWay{
 		{ID: "oauth_app", Description: "To read and write", AsksFor: []string{"Read and change everything that your Linear account can, such as issues, comments and projects"}, Writes: true},
 		{ID: "oauth_app_read", Description: "Only to read", AsksFor: []string{"Read everything that your Linear account can, such as issues, comments and projects"}},
 	},
+	"mattermost": {{ID: "token", Description: "With an access token", AsksFor: []string{
+		"Read and change everything that the token's account can in Mattermost, such as messages, files and channels, private ones included",
+		allItsRights + "Mattermost, so use an account that isn't an administrator"}, Writes: true,
+		Form: &SignInForm{Fields: []SignInField{{Key: "host", Label: "Your Mattermost server", Hint: "Its address, such as chat.example.com"}},
+			Secret: SignInField{Label: "Access token", Hint: "In Mattermost, open your profile, then Security and Personal Access Tokens, and create one. If that isn't there, your server's administrator has to allow it. The token of a bot account works too."},
+			Rights: "Everything that this account can do in Mattermost"}}},
 	// Notion is asked for no scopes: what its app may do is set at Notion, so this is the most that it can be.
 	"notion": {{ID: "oauth_app", Description: "The pages you choose", AsksFor: []string{
 		"Read, change and create content in the Notion pages and databases that you choose, and in all pages below them",
@@ -56,6 +99,11 @@ var connectWays = map[string][]SignInWay{
 		{ID: "oauth_user", Description: "As yourself, to read and write", AsksFor: []string{slackRead, slackSearch, slackSend, slackPeople}, Writes: true},
 		{ID: "oauth_user_no_search", Description: "As yourself, to read and write, without search", AsksFor: []string{slackRead, slackSend, slackPeople}, Writes: true},
 	},
+	"telegram": {{ID: "bot_token", Description: "With your bot's token", Bot: true, AsksFor: []string{
+		"Read the messages that the bot gets, with their files, and see the chats it is in", "Send, change and delete messages as the bot, and do all else that the bot can in its chats",
+		allItsRights + "Telegram"}, Writes: true,
+		Form: &SignInForm{Secret: SignInField{Label: "The bot's token", Hint: "In Telegram, open BotFather, send /mybots, and choose your bot and then API Token. It looks like 1234567890:AAbbCC…"},
+			Link: "https://t.me/BotFather", Rights: "Everything that this bot can do in Telegram"}}},
 }
 
 // ConnectWay finds a way to sign in at a connector, its default with an empty id.
@@ -76,4 +124,29 @@ func offeredWays(offers []SignInOffer, connector string) (ways []SignInWay, firs
 		}
 	}
 	return ways, first
+}
+
+// oauthServer is the server whose OAuth apps a connector's sign-ins use, where its service has several servers.
+func oauthServer(connector string) string {
+	for _, w := range connectWays[connector] {
+		if !w.Sealed() {
+			continue
+		}
+		for _, f := range w.Form.Fields {
+			if f.Key == "host" {
+				return f.Default
+			}
+		}
+	}
+	return ""
+}
+
+// SealedWay is the connector's way for an account whose stored credential is a typed secret, empty when it has none.
+func SealedWay(connector string) string {
+	for _, w := range connectWays[connector] {
+		if w.Sealed() {
+			return w.ID
+		}
+	}
+	return ""
 }

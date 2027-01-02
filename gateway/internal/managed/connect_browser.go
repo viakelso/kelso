@@ -14,21 +14,24 @@ import (
 	"viakelso.com/kelso/gateway/internal/store"
 )
 
-// ConnectPage is what the browser page shows of one session. It never names the account: who is signed in at the
-// service may not be the product's user (37 Connect).
+// ConnectPage is what the browser page shows of one session. It never names the account of an
+// OAuth sign-in: who is signed in at the service may not be the product's user (37 Connect). The account of a typed secret is
+// in Form, for the browser in which it was typed.
 type ConnectPage struct {
 	Brand     ConnectSettings
 	Connector string
 	Service   string // the connector's name for people
 	State     string
 	Reason    string
-	Chosen    *SignInWay // before Start: the way to sign in, if one was chosen
+	Chosen    *SignInWay // before Start: the way to sign in, if one was chosen or the person types a secret in it
+	Sealed    bool       // after Start: the person types a secret here, and doesn't sign in at the service
 	ReadsOnly bool       // before Start: the pool's host lets a new account only be read
 	// Notice is what the person has to read before going back: NoticeWiderRights, NoticeRefreshRequired or NoticeBotTaken.
 	Notice       string
 	Waiting      bool // kelso is at work; look again in a moment
 	AuthorizeURL string
 	ReturnURL    string
+	Form         *ConnectForm // of a sealed way, after Start
 	// CanReturn is false once the operator has removed the session's return address: the person then stays on the page.
 	CanReturn bool
 }
@@ -68,7 +71,7 @@ func (s *ConnectSessions) Page(ctx context.Context, wsp core.WorkspaceID, id, li
 		if e != nil {
 			return e
 		}
-		if way, ok := ConnectWay(r.Connector, b.Authorization); ok && b.Authorization != "" {
+		if way, ok := ConnectWay(r.Connector, b.Authorization); ok && (b.Authorization != "" || way.Sealed()) {
 			out.Chosen = &way
 		}
 		app, again = core.AppID(r.AppID), b.Reconnect != ""
@@ -101,6 +104,7 @@ func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, co
 	}
 	var app core.AppID
 	var address string
+	var again bool
 	err = s.cfg.Workspaces.st.WithWorkspace(ctx, wsp, func(q *store.Queries) error {
 		r, e := q.ConnectSessionGet(ctx, string(wsp), id)
 		if store.IsNotFound(e) || e == nil && (!connectMatches(r.CookieHash, cookie) ||
@@ -123,6 +127,15 @@ func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, co
 			out.Notice = r.Reason
 		}
 		out.Waiting = r.State == "started" && r.Action != ""
+		b, e := connectBinding(r)
+		if e != nil {
+			return e
+		}
+		way, _ := ConnectWay(r.Connector, b.Authorization)
+		out.Sealed, again = way.Sealed(), b.Reconnect != ""
+		if r.State == "started" || r.State == "awaiting_completion" {
+			out.Form = connectForm(r, p)
+		}
 		if r.State == "started" && !out.Waiting {
 			out.AuthorizeURL = p.AuthorizeURL
 		}
@@ -130,6 +143,13 @@ func (s *ConnectSessions) View(ctx context.Context, wsp core.WorkspaceID, id, co
 	})
 	if err != nil {
 		return out, err
+	}
+	if out.Form != nil {
+		out.Form.Unverified = out.Form.Unverified && again
+		// What the host allows is a note beside the account: without the pool's answer the page does without it.
+		if offers, e := s.cfg.Port.Offers(ctx, wsp); e == nil {
+			out.Form.ReadsOnly = offers.NewAccounts == NewAccountsReadOnly && !again
+		}
 	}
 	out.Service = s.cfg.Port.Service(out.Connector)
 	out.Brand, err = s.cfg.Workspaces.r.ConnectSettings(ctx, app)
@@ -191,7 +211,8 @@ func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, l
 			return connectLinkInvalid()
 		}
 		b.Major = offer.Major
-		if e = s.cfg.Port.Prepare(ctx, q, wsp, &b); e != nil {
+		fixed, e := s.cfg.Port.Prepare(ctx, q, wsp, &b)
+		if e != nil {
 			return e
 		}
 		if b.Broker == "" || b.Session != r.ID || b.Owner != core.UserID(r.UserID) {
@@ -207,6 +228,15 @@ func (s *ConnectSessions) Start(ctx context.Context, wsp core.WorkspaceID, id, l
 		}
 		r.CookieHash = connectHash(cookie)
 		r.State, r.Action, r.RetryAt, r.Deadline = "started", "begin", s.now(), s.now().Add(connectSignInTime)
+		if way, _ := ConnectWay(r.Connector, b.Authorization); way.Sealed() {
+			r.Deadline = s.now().Add(connectInputTime)
+			p.Input = &connectInput{Fixed: len(way.Form.Fields) == 0 || len(fixed) > 0, Config: fixed}
+			if p.Input.Fixed {
+				p.Input.Try = connectTryID()
+			} else {
+				r.Action = "" // the broker admits a server, and there is none yet
+			}
+		}
 		return nil
 	})
 }

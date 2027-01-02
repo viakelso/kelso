@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -37,6 +38,7 @@ type connectPort struct{ a *Admin }
 
 type stagingHub interface {
 	StagingProtocol(core.WorkspaceID, core.BrokerID) uint32
+	SealedStagingProtocol(core.WorkspaceID, core.BrokerID) uint32
 	RetireGeneration(context.Context, *store.Queries, core.WorkspaceID, core.BrokerID, string, string, uint64) error
 }
 
@@ -68,19 +70,22 @@ func (p connectPort) Offers(ctx context.Context, wsp core.WorkspaceID) (out mana
 			out.NewAccounts = v // any other says nothing this gateway knows
 		}
 		for _, o := range snap.Offers {
-			if o.GetMethod() != "" && o.GetMethod() != "oauth2" {
-				continue
+			method := o.GetMethod()
+			if method == "" {
+				method = managed.MethodOAuth
 			}
 			m, ok := p.a.cfg.Registry.Manifest(o.GetConnector(), int(o.GetMajor()))
 			if !ok {
 				continue
 			}
-			for _, v := range m.Auth.Variants {
-				if v.Kind == manifest.AuthOAuth2 && v.ID == o.GetAuthorization() {
-					out.List = append(out.List, managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, App: o.App, Reason: o.Reason})
-					break
-				}
+			// A way that the pool reports in another method than it has here is none that this gateway can run.
+			way, ok := managed.ConnectWay(o.GetConnector(), o.GetAuthorization())
+			if !ok || o.GetAuthorization() == "" || way.Method() != method || !slices.ContainsFunc(m.Auth.Variants, func(v manifest.AuthVariant) bool {
+				return v.ID == way.ID && (v.Kind == manifest.AuthOAuth2) != way.Sealed()
+			}) {
+				continue
 			}
+			out.List = append(out.List, managed.SignInOffer{Connector: o.Connector, Major: o.Major, Authorization: o.Authorization, Method: method, App: o.App, Reason: o.Reason})
 		}
 		return nil
 	})
@@ -150,10 +155,35 @@ func connectPrincipal(wsp core.WorkspaceID, b managed.StagingBinding) core.Princ
 	return core.Principal{Workspace: wsp, ID: id, Kind: ids.KindUser, Chain: core.Chain{IDs: []core.PrincipalID{id}}, Scopes: []string{core.ScopeAdminPersonalConnections}}
 }
 
+// connectConfig is the config of a connection before anybody has typed a server: the service's own, which its OAuth apps belong
+// to, and where it has none the name that stands for none (brokerlocal.ServerNotChosen). A typed server replaces either.
+func connectConfig(m manifest.Manifest) map[string]string {
+	config := map[string]string{}
+	for _, f := range m.Config {
+		if f.Name != connectServer || f.Default != "" {
+			continue
+		}
+		config[f.Name] = brokerlocal.ServerNotChosen
+		if i := slices.IndexFunc(f.WellKnown, func(h string) bool { return !strings.Contains(h, "*") }); i >= 0 {
+			config[f.Name] = f.WellKnown[i]
+		}
+	}
+	return config
+}
+
+// connectServer is the config field that a person types on the connect page.
+const connectServer = "host"
+
 func (p connectPort) spec(ctx context.Context, wsp core.WorkspaceID, b managed.StagingBinding, group string) (newSpec, error) {
 	scope := gen.ConnectionCreateScopePersonal
 	major := int(b.Major)
-	s, err := p.a.newSpec(ctx, connectPrincipal(wsp, b), &gen.ConnectionCreate{Label: "account-" + strings.TrimPrefix(b.Session, string(ids.PrefixConnectSession)), Connector: b.Connector, Major: &major, BrokerGroup: group, Scope: &scope}, false)
+	body := gen.ConnectionCreate{Label: "account-" + strings.TrimPrefix(b.Session, string(ids.PrefixConnectSession)), Connector: b.Connector, Major: &major, BrokerGroup: group, Scope: &scope}
+	if m, ok := p.a.cfg.Registry.Manifest(b.Connector, major); ok {
+		if config := connectConfig(*m); len(config) > 0 {
+			body.Config = &config
+		}
+	}
+	s, err := p.a.newSpec(ctx, connectPrincipal(wsp, b), &body, false)
 	if err == nil && readOnlyChoice(b) {
 		// The service may grant more than it was asked for.
 		roots := s.ceiling.RootPrincipals
@@ -163,40 +193,69 @@ func (p connectPort) spec(ctx context.Context, wsp core.WorkspaceID, b managed.S
 	return s, err
 }
 
-func (p connectPort) Prepare(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b *managed.StagingBinding) error {
+func (p connectPort) Prepare(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b *managed.StagingBinding) (fixed map[string]string, err error) {
 	if b.Major > 1<<31-1 {
-		return kelso.New(problem.InvalidInput, "connector major")
+		return nil, kelso.New(problem.InvalidInput, "connector major")
 	}
 
 	rows, err := q.StoreStandingGet(ctx, string(wsp))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(rows) != 1 || rows[0].Ordinary {
-		return kelso.New(problem.BrokerUnavailable, "")
+		return nil, kelso.New(problem.BrokerUnavailable, "")
 	}
 	brokers, err := q.BrokerGet(ctx, string(wsp), rows[0].BrokerID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(brokers) != 1 || brokers[0].Status != "active" {
-		return kelso.New(problem.BrokerUnavailable, "")
+		return nil, kelso.New(problem.BrokerUnavailable, "")
 	}
 	brk := brokers[0]
 	s, err := p.spec(ctx, wsp, *b, brk.GroupID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	config, err := json.Marshal(s.config)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	owner := string(b.Owner)
 	_, err = q.ConnectionInsert(ctx, store.ConnectionInsertParams{WorkspaceID: string(wsp), ID: string(b.Connection), Label: s.label, Connector: s.m.ID, ConnectorMajor: int32(b.Major), ConnectorVersion: s.m.Version, Scope: brokerlocal.ScopePersonal, OwnerUserID: &owner, BrokerGroupID: &brk.GroupID, BrokerID: &brk.ID, Config: config, Status: "pending", Health: "unknown", Origin: "tunnel", RequestedCeiling: routing.CeilingJSON(s.ceiling), Now: p.a.now()})
-	if err == nil {
-		b.Broker = core.BrokerID(brk.ID)
+	if err != nil {
+		return nil, err
 	}
-	return err
+	b.Broker = core.BrokerID(brk.ID)
+	way, _ := managed.ConnectWay(b.Connector, b.Authorization)
+	if b.Reconnect == "" || !way.Sealed() || len(way.Form.Fields) == 0 {
+		return nil, nil
+	}
+	// The account of before is one server's, so its person isn't asked for the server again.
+	target, err := q.ConnectionGet(ctx, string(wsp), string(b.Reconnect))
+	if err != nil {
+		return nil, err
+	}
+	if len(target) != 1 || routing.ConfigOf(target[0].Config)[connectServer] == "" {
+		return nil, kelso.New(problem.Conflict, "connect connection ended")
+	}
+	return map[string]string{connectServer: routing.ConfigOf(target[0].Config)[connectServer]}, nil
+}
+
+// SealKeys are what the pool's broker enrolled with, which its identity key signed.
+func (p connectPort) SealKeys(ctx context.Context, wsp core.WorkspaceID, brk core.BrokerID) (out managed.SealKeys, err error) {
+	err = p.a.cfg.Tx(ctx, wsp, func(q *store.Queries) error {
+		rows, e := q.BrokerGet(ctx, string(wsp), string(brk))
+		if e != nil {
+			return e
+		}
+		if len(rows) != 1 || rows[0].Status != "active" || len(rows[0].SealingPub) == 0 {
+			return kelso.New(problem.BrokerUnavailable, "")
+		}
+		out = managed.SealKeys{Identity: rows[0].IdentityPub, Sealing: rows[0].SealingPub, Signature: rows[0].SealingPubSig}
+		return nil
+	})
+	return out, err
 }
 
 // held checks the immutable engine record even for cleanup. A destructive signer must not become a general signing bypass.
@@ -212,7 +271,7 @@ func (p connectPort) held(ctx context.Context, wsp core.WorkspaceID, a managed.S
 			return kelso.New(problem.Conflict, "connect binding changed")
 		}
 		n, e := strconv.ParseUint(r.Generation, 10, 64)
-		if e != nil || n != a.Generation {
+		if e != nil || n != a.Generation && (a.Op != grant.OpStagingBegin || a.Generation != 0) { // a begin never names one
 			return kelso.New(problem.Conflict, "connect generation changed")
 		}
 		if "staging."+r.Action != a.Op {
@@ -298,7 +357,7 @@ func (p connectPort) propose(ctx context.Context, wsp core.WorkspaceID, b manage
 
 func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed.StagingAction) (out managed.StagingResult, err error) {
 	hub, ok := p.a.cfg.Hub.(stagingHub)
-	if !ok || hub.StagingProtocol(wsp, a.Binding.Broker) != 1 {
+	if !ok || hub.StagingProtocol(wsp, a.Binding.Broker) != 1 || a.Input != nil && hub.SealedStagingProtocol(wsp, a.Binding.Broker) != 1 {
 		return out, kelso.New(problem.BrokerUnavailable, "")
 	}
 	cleanup := a.Op == grant.OpStagingDrop
@@ -316,6 +375,9 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 	}
 
 	ca := &brokerv1.CredentialAction{Op: a.Op, Slot: a.Binding.Slot, Scopes: a.Binding.Scopes, OauthState: a.State, OauthCode: a.Code, OauthIss: a.Issuer, Staging: &brokerv1.StagingReference{Session: a.Binding.Session, Generation: a.Generation, Connection: string(a.Binding.Connection), Slot: a.Binding.Slot}, StagingBegin: &brokerv1.StagingBegin{Owner: string(a.Binding.Owner), Reconnect: string(a.Binding.Reconnect), Authorization: a.Binding.Authorization}}
+	if in := a.Input; in != nil {
+		ca.StagingInput = &brokerv1.StagingInput{TryId: in.Try, Config: in.Config, Number: in.Number, Sealed: in.Sealed}
+	}
 	hash, err := stagingwire.Hash(ca)
 	if err != nil {
 		return out, err
@@ -335,7 +397,7 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 	}
 	consumer, use := core.GrantCaller(p.a.cfg.Hub, principal, wsp, a.Binding.Broker)
 	act := grant.Action{K: grant.ActionCredential, Op: a.Op, Slot: a.Binding.Slot, Gen: a.Generation, StagingHash: hash, Consumer: consumer, Use: use}
-	if a.Op == grant.OpStagingStage {
+	if a.Op == grant.OpStagingStage && a.Input == nil {
 		h := sha256.Sum256([]byte(a.State))
 		act.SH = h[:]
 	}
@@ -377,6 +439,10 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 	if err != nil {
 		return out, errors.New("connect: broker answer unavailable")
 	}
+	// What the broker refused before it took anything, in its own fixed words and never the service's.
+	if code := result.Result.GetRefusal(); a.Input != nil && managed.InputRefused(code) {
+		return managed.StagingResult{Session: a.Binding.Session, Status: managed.StagingRefused, Code: code}, nil
+	}
 	res := result.Result.GetStaging()
 	if res == nil || res.GetSession() != a.Binding.Session || res.GetGeneration() == 0 || (poolwire.List{Highest: res.GetGeneration()}).Check() != nil {
 		return out, errors.New("connect: invalid staging answer")
@@ -393,7 +459,11 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 			return out, err
 		}
 	}
-	if res.Status == "begun" {
+	if in := res.GetInput(); a.Input != nil && (res.Status == "begun" || res.Status == managed.StagingRetry) &&
+		(in.GetMethod() != managed.MethodSealed || in.GetTryId() != a.Input.Try || !maps.Equal(in.GetConfig(), a.Input.Config)) {
+		return out, errors.New("connect: invalid sealed answer")
+	}
+	if res.Status == "begun" && a.Input == nil {
 		brk, con, valid := splitState(res.GetOauth().GetState())
 		u, e := url.Parse(res.GetOauth().GetAuthorizeUrl())
 		if !valid || brk != string(a.Binding.Broker) || con != string(a.Binding.Connection) || e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || len(u.Query()["state"]) != 1 || u.Query().Get("state") != res.GetOauth().GetState() {
@@ -430,6 +500,13 @@ func (p connectPort) Action(ctx context.Context, wsp core.WorkspaceID, a managed
 	}
 
 	out = managed.StagingResult{Session: res.Session, Generation: res.Generation, Status: res.Status, Code: res.Code, FailureClass: res.FailureClass, Deadline: deadline, Connection: core.ConnectionID(res.Connection), Reconnected: res.Reconnected, Limited: limited, AccessEnded: res.AccessEnded, AuthorizeURL: res.GetOauth().GetAuthorizeUrl(), OAuthState: res.GetOauth().GetState()}
+	if in := res.GetInput(); in != nil {
+		out.Part = res.FailurePart
+		out.Input = &managed.StagingInputResult{Try: in.TryId, Number: in.Number, Destination: in.Destination, TriesLeft: in.TriesLeft, Unverified: in.SameAccountUnverified}
+		if in.NumberDeadlineMs > 0 {
+			out.Input.NumberDeadline = time.UnixMilli(in.NumberDeadlineMs)
+		}
+	}
 	if ac := res.GetAccount(); ac != nil {
 		out.Account = &managed.StagingAccount{ID: ac.Id, Host: ac.Host, Steady: ac.Steady, Label: view.CleanIdentity(ac.Label), Scopes: ac.Scopes, NoScopes: ac.NoScopes}
 		out.Wider = p.wider(a.Binding, ac.Scopes)
@@ -495,7 +572,7 @@ func (p connectPort) Activated(ctx context.Context, q *store.Queries, wsp core.W
 	}
 	digest := sha256.Sum256(c.Record)
 	rec, e := brokerlocal.DecodeRecord(c.Record)
-	if e != nil || !bytes.Equal(digest[:], c.RecordDigest) || rec.ID != c.ID || rec.Owner != string(b.Owner) || rec.Scope != brokerlocal.ScopePersonal || rec.Connector != b.Connector || rec.Status != brokerlocal.StatusActive {
+	if e != nil || !bytes.Equal(digest[:], c.RecordDigest) || rec.ID != c.ID || rec.Owner != string(b.Owner) || rec.Scope != brokerlocal.ScopePersonal || rec.Connector != b.Connector || rec.Status != brokerlocal.StatusActive || rec.Config[connectServer] == brokerlocal.ServerNotChosen {
 		return managed.ErrUnreported
 	}
 	n, err := q.ConnectConnectionActivated(ctx, store.ConnectConnectionActivatedParams{WorkspaceID: string(wsp), ID: c.ID, Owner: string(b.Owner), Broker: string(b.Broker), AccountID: r.Account.ID, AccountLabel: view.CleanIdentity(r.Account.Label), Steady: r.Account.Steady, Now: ptr(p.a.now())})
@@ -505,7 +582,11 @@ func (p connectPort) Activated(ctx context.Context, q *store.Queries, wsp core.W
 	if n != 1 {
 		return kelso.New(problem.Conflict, "connect connection ended")
 	}
-	return q.ConnectionActivityCredential(ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(wsp), ConnectionID: c.ID, Source: credentialOAuth, SetBy: string(b.Owner)})
+	source := credentialOAuth
+	if way, _ := managed.ConnectWay(b.Connector, b.Authorization); way.Sealed() {
+		source = credentialPasted
+	}
+	return q.ConnectionActivityCredential(ctx, store.ConnectionActivityCredentialParams{WorkspaceID: string(wsp), ConnectionID: c.ID, Source: source, SetBy: string(b.Owner)})
 }
 
 func (p connectPort) RetireActivated(ctx context.Context, q *store.Queries, wsp core.WorkspaceID, b managed.StagingBinding, r managed.StagingResult) error {
