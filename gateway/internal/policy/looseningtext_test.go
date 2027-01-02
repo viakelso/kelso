@@ -182,3 +182,78 @@ func TestLoosensEachThingOnce(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A line for the workspace names only the connections that loosen just as far. One with a value of its own, and a new one,
+// which could do nothing before, keep a line that says from what to what.
+func TestLooseningNamesAConnectionsOwnStep(t *testing.T) {
+	doc := func(cons, perms string) *Document {
+		t.Helper()
+		d, _, err := parseNamed([]byte("version: 1\ndefaults: { unmatched: deny }\nconnections: " + cons + "\npermissions: " + perms + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	const both = "{ github-org: {}, slack: {} }"
+	for _, tt := range []struct {
+		name, prevCons, prev, next string
+		want                       []string
+	}{
+		{"a category", both,
+			"{ read: allow, write: deny, outward: deny, high_risk: deny, send_as_you: ask }",
+			"{ read: allow, write: ask, outward: deny, high_risk: deny, send_as_you: ask, services: { github-org: { write: allow } } }",
+			[]string{
+				`Agents may make more changes inside a service. Connections this changes: "slack".`,
+				`Connection "github-org": agents may make more changes inside a service (Forbidden → Allowed).`,
+			}},
+		{"an own value before", both,
+			"{ read: allow, write: ask, outward: deny, high_risk: deny, send_as_you: ask, services: { github-org: { write: deny } } }",
+			"{ read: allow, write: allow, outward: deny, high_risk: deny, send_as_you: ask }",
+			[]string{
+				`Agents may make more changes inside a service. Connections this changes: "slack".`,
+				`Connection "github-org": agents may make more changes inside a service (Forbidden → Allowed).`,
+			}},
+		{"an own value as far as the workspace", both,
+			"{ read: allow, write: deny, outward: deny, high_risk: deny, send_as_you: ask }",
+			"{ read: allow, write: ask, outward: deny, high_risk: deny, send_as_you: ask, services: { github-org: { write: ask } } }",
+			[]string{
+				`Agents may make more changes inside a service. Connections this changes: "slack".`,
+				`Connection "github-org": agents may make more changes inside a service (Forbidden → Ask me).`,
+			}},
+		{"a new connection", "{ slack: {} }",
+			"{ read: deny, write: ask, outward: deny, high_risk: deny, send_as_you: deny, steering: ask }",
+			"{ read: deny, write: allow, outward: deny, high_risk: deny, send_as_you: deny, steering: ask }",
+			[]string{
+				`Agents may make more changes inside a service. Connections this changes: "slack".`,
+				`Connection "github-org": agents may make more changes inside a service (Forbidden → Allowed).`,
+			}},
+		{"send as you", both,
+			"{ read: allow, write: deny, outward: deny, high_risk: deny, send_as_you: deny }",
+			"{ read: allow, write: deny, outward: deny, high_risk: deny, send_as_you: ask, services: { github-org: { send_as_you: allow } } }",
+			[]string{
+				`Agents may send more messages as you. Connections this changes: "slack".`,
+				`Connection "github-org": agents may send more messages as you (Forbidden → Allowed).`,
+			}},
+		{"unknown requests", both,
+			"{ read: allow, write: deny, outward: deny, high_risk: deny, unknown: deny }",
+			"{ read: allow, write: deny, outward: deny, high_risk: deny, unknown: reads, services: { github-org: { unknown: reads_ask } } }",
+			[]string{
+				`Agents may make more requests kelso cannot classify. Connections this changes: "slack".`,
+				`Connection "github-org": agents may make more requests kelso cannot classify (Refused → Reads; changes ask me).`,
+			}},
+		{"unknown requests, from an own value", both,
+			"{ read: allow, write: deny, outward: deny, high_risk: deny, unknown: reads_ask, services: { github-org: { unknown: reads } } }",
+			"{ read: allow, write: deny, outward: deny, high_risk: deny, unknown: allow }",
+			[]string{
+				`Agents may make more requests kelso cannot classify. Connections this changes: "slack".`,
+				`Connection "github-org": agents may make more requests kelso cannot classify (Reads only → Follow the categories).`,
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reasons := allByLabel(permissionsWideningReasons(doc(tt.prevCons, tt.prev), doc(both, tt.next)))
+			if got := LocaliseLoosening("en", reasons); !slices.Equal(got, tt.want) {
+				t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
+			}
+		})
+	}
+}

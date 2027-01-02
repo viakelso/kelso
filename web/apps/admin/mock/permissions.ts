@@ -201,9 +201,14 @@ function loosens(prev: Settings, next: Settings, all: PermConnection[]): string[
   if (rank[sendAsYouOf(next)] < rank[sendAsYouOf(prev)]) out.push("permissions.send_as_you is looser");
   if (next.high_risk_touch === "group" && prev.high_risk_touch !== "group") out.push("permissions.high_risk_touch is group");
   if (next.confirm_by?.write?.includes("reviewer") && !prev.confirm_by?.write?.includes("reviewer")) out.push("permissions.confirm_by lets a reviewer confirm");
+  // As the gateway's ownStep: a connection with a value of its own says from what to what.
+  const ownStep = (id: string) => {
+    const own = [prev, next].some((s) => { const v = s.services?.[id]; return v && (v.send_as_you || cats.every((c) => v[c] !== undefined)); });
+    return own && rank[sendAsYouOf(next)] < rank[sendAsYouOf(prev)] ? `, from ${sendAsYouOf(prev, id)} to ${sendAsYouOf(next, id)}` : "";
+  };
   for (const con of cons) {
     if (steeringOf(next, con.id) === "off" && steeringOf(prev, con.id) === "ask") out.push(`permissions.services.${con.label}.steering is off`);
-    if (rank[sendAsYouOf(next, con.id)] < rank[sendAsYouOf(prev, con.id)]) out.push(`permissions for ${con.label}: send_as_you is looser`);
+    if (rank[sendAsYouOf(next, con.id)] < rank[sendAsYouOf(prev, con.id)]) out.push(`permissions for ${con.label}: send_as_you is looser${ownStep(con.id)}`);
     for (const op of con.ops) {
       const a = resolve(prev, con.id, op).perm;
       const b = resolve(next, con.id, op).perm;
@@ -405,8 +410,9 @@ function permissionReason(reason: string): string {
   if (reason === "permissions.steering is off") return "Protection against instructions found in service content is turned off.";
   if (reason === "permissions.high_risk_touch is group") return "One confirmation may cover a group of risky actions.";
   if (reason === "permissions.confirm_by lets a reviewer confirm") return "Reviewer agents may now confirm changes inside a service.";
-  const local = /^permissions for (.+): (.+) is looser$/.exec(reason);
-  if (local) return actions[local[2]!] ? `Connection ${JSON.stringify(local[1])}: agents may ${actions[local[2]!]}.` : `Connection ${JSON.stringify(local[1])}: action ${JSON.stringify(local[2])} has a less restrictive permission.`;
+  const local = /^permissions for (.+): (.+) is looser(?:, from (\w+) to (\w+))?$/.exec(reason);
+  const named: Record<string, string> = { deny: "Forbidden", ask: "Ask me", allow: "Allowed" };
+  if (local) return actions[local[2]!] ? `Connection ${JSON.stringify(local[1])}: agents may ${actions[local[2]!]}${local[3] ? ` (${named[local[3]]} → ${named[local[4]!]})` : ""}.` : `Connection ${JSON.stringify(local[1])}: action ${JSON.stringify(local[2])} has a less restrictive permission.`;
   const steering = /^permissions\.services\.(.+)\.steering is off$/.exec(reason);
   if (steering) return `Connection ${JSON.stringify(steering[1])}: protection against instructions found in service content is turned off.`;
   return reason;
@@ -418,7 +424,7 @@ export function permissionDetails(pw: PermWorld, cons: PermConnection[], body: u
   if (ifMatch !== pw.etag()) throw new MockError(409, "conflict", "the settings changed since you read them");
   const reasons = loosens(pw.settings, written(body, cons), cons);
   if (!reasons.length) return [];
-  // As the gateway: a connection that loosens as the workspace does is named in the workspace's line.
+  // As the gateway: a connection that loosens as far as the workspace does is named in the workspace's line.
   const whole = new Map<string, string[]>();
   for (const r of reasons) if (/^permissions\.[a-z_]+ is looser$/.test(r)) whole.set(r.slice("permissions.".length), []);
   const own = reasons.filter((r) => {

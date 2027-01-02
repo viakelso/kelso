@@ -14,7 +14,8 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   making a login file are marked optional. After you approve a pairing, the page says to go back to the terminal.
 
 - The confirmation of looser permissions shows each change once: the accounts it holds for are named with the change, not in a
-  line each, and the change "from → to" stands beside it. It says that new connections can only read where that is so on the
+  line each, and the change "from → to" stands beside it. An account with a setting of its own keeps its line, which says from
+  what to what. It says that new connections can only read where that is so on the
   brokers, and no longer where it isn't.
 
 - The first sign-in at the printed address leads to Home, and the menu has Home. While the installer approves its broker, Home

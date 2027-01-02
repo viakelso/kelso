@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"viakelso.com/kelso/gateway/internal/core"
 )
 
 // The step-up's loosening lines (stepupdetails.go) in the reader's language. The reasons are English sentences
@@ -36,11 +38,11 @@ var looseningTemplates = map[string][]looseningTemplate{
 		}},
 		{regexp.MustCompile(`^permissions\.tool_definitions lets tools (.+)$`), func(m []string, _ func(string) string) string { return "Tools may " + m[1] + "." }},
 		{regexp.MustCompile(`^permissions\.sensitive (.+)$`), func(m []string, _ func(string) string) string { return "Sensitive text: " + m[1] + "." }},
-		{regexp.MustCompile(`^permissions for (.+): (read|write|outward|high_risk|send_as_you|unknown) is looser$`), func(m []string, _ func(string) string) string {
-			return fmt.Sprintf("Connection %q: agents may %s.", m[1], permissionAction(m[2]))
+		{regexp.MustCompile(`^permissions for (.+): (read|write|outward|high_risk|send_as_you|unknown) is looser(?:, from (\w+) to (\w+))?$`), func(m []string, _ func(string) string) string {
+			return fmt.Sprintf("Connection %q: agents may %s%s.", m[1], permissionAction(m[2]), stepWords(m[3], m[4], func(v string) string { return permissionName(core.Outcome(v)) }))
 		}},
-		{regexp.MustCompile(`^permissions for (.+): unknown requests are looser$`), func(m []string, _ func(string) string) string {
-			return fmt.Sprintf("Connection %q: agents may %s.", m[1], permissionAction("unknown"))
+		{regexp.MustCompile(`^permissions for (.+): unknown requests are looser(?:, from (\w+) to (\w+))?$`), func(m []string, _ func(string) string) string {
+			return fmt.Sprintf("Connection %q: agents may %s%s.", m[1], permissionAction("unknown"), stepWords(m[2], m[3], unknownName))
 		}},
 		{regexp.MustCompile(`^permissions for (.+): reviewers may confirm (read|write|outward|high_risk)$`), func(m []string, _ func(string) string) string {
 			return fmt.Sprintf("Connection %q: reviewer agents may now confirm %s.", m[1], permissionSubject(m[2]))
@@ -74,6 +76,29 @@ var looseningTemplates = map[string][]looseningTemplate{
 			return fmt.Sprintf("Connection %q: tool %q is trusted on its pinned definition.", m[1], m[2])
 		}},
 	},
+}
+
+// stepWords is how far a setting loosens (ownStep), in the words of the settings page; empty without a step.
+func stepWords(from, to string, name func(string) string) string {
+	if from == "" {
+		return ""
+	}
+	return fmt.Sprintf(" (%s → %s)", name(from), name(to))
+}
+
+// unknownName is an unknown-requests setting as the UI shows it in English.
+func unknownName(v string) string {
+	switch v {
+	case UnknownDeny:
+		return "Refused"
+	case UnknownReads:
+		return "Reads only"
+	case UnknownReadsAsk:
+		return "Reads; changes ask me"
+	case UnknownAllow:
+		return "Follow the categories"
+	}
+	return v
 }
 
 func permissionAction(category string) string {
@@ -112,7 +137,8 @@ func permissionSubject(category string) string {
 
 // LocaliseLoosening returns the step-up's loosening lines in locale: each line a template matches gets display words,
 // keeping its "- " bullet; any other line, and every line in a locale without templates, is returned as it is. A
-// connection that loosens as the whole workspace does is named in the workspace's line instead of in one of its own.
+// connection that loosens as the whole workspace does is named in the workspace's line instead of in one of its own; one
+// that goes another way (ownStep) keeps its line, which says from what to what.
 func LocaliseLoosening(locale string, lines []string) []string {
 	loc := Locale(locale)
 	templates := looseningTemplates[loc]

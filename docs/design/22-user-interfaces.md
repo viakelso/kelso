@@ -477,7 +477,9 @@ These are tested and release-blocking:
   `kelso agent token`, with its actual saved directory quoted for the shell. API-only logins get no MCP commands.
 - **Step-up dialog:** permission-setting reasons use plain English instead of configuration paths. Connection, action,
   pattern and tool identifiers stay quoted; every reason stays present, and an unknown reason stays whole. A connection that
-  loosens as the whole workspace does is named in the workspace's line instead of in one of its own. The admin shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary
+  loosens as far as the whole workspace is named in the workspace's line instead of in one of its own. One with its own
+  value for the setting, or a new one that starts from another value, keeps its line, which says from what to what. The
+  admin shows its own dialog with the summary of the exact change before the OS passkey prompt. The gateway logs that summary
   with the step-up ([12](12-audit-log.md)). The OS prompt names only the site,
   so the dialog is what tells the user which action they are confirming. For a loosening of what agents may do (the
   permission settings, activating a policy version) the gateway's step-up options also carry every reason it
