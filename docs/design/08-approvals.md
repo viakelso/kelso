@@ -160,7 +160,8 @@ current definition and the sign-in. The result, or the next question, comes from
 - **When the service stops waiting.** It may cancel the question, finish the call, or lose the stream or session. The
   broker then closes its side and sends one short notice in `Health`: the continuation's id and a fixed reason, no service
   text. It is best effort, and follows the question: if the service stops waiting before the question has left the broker,
-  the call ends and nobody is asked. At the question's deadline there is no notice, as the gateway has the same deadline.
+  the call ends and nobody is asked. If the tunnel breaks while the question is on its way, the broker can't know whether it
+  arrived: it ends the question and sends the notice on the next connection. At the question's deadline there is no notice, as the gateway has the same deadline.
   The gateway closes the approval as unknown at once. Its recovery job then ends the call, with
   kelso's own approval of it, its audit entry and the start of the retention clock, and says that no response to this
   question was sent. A result that the service sends without waiting for the answer is delivered only if it comes before

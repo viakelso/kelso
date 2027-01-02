@@ -495,8 +495,11 @@ the key: what concerns a workspace as a whole in the operator's log, users and a
   ([ADR-0068](../adr/0068-service-confirmations.md)).
 - **A service that keeps its call open.** A live question holds a stream to the service for as long as a person thinks. So
   their number is bounded per connection and per broker store, one service can't take every place, and a waiting stream
-  buffers little. A question the gateway gives up frees its place at once. The answer goes once, to the request that asked, on its own session. A service that cancels, ends or
-  floods its stream, or a broker restart, ends the question without an answer, and the call is unknown, never repeated.
+  buffers little. A question the gateway gives up frees its place at once. With 16 questions waiting or 64 records kept for
+  a connection, the broker doesn't tell the service that it can ask. A service that then runs the tool unasked, rather than
+  refuse it, runs the next call without its own question, and an agent can bring that about by leaving questions open. So a
+  service's question is no replacement for a rule of kelso's: kelso's own policy still decides each call. The answer
+  goes once, to the request that asked, on its own session. A service that cancels, ends or floods its stream, or a broker restart, ends the question without an answer, and the call is unknown, never repeated.
   The notice of such an end carries an id and a fixed reason; the authenticated tunnel supplies broker and run, so a
   broker can end only its own questions, and a lost notice doesn't let a late answer through
   ([08](08-approvals.md#a-question-on-a-live-session)).

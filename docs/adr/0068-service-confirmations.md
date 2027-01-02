@@ -107,8 +107,16 @@ for that reason:
   and the question with it.
 - **Telling the service that nobody will answer.** At the deadline, after a cancellation and when the broker shuts down,
   the broker closes the stream without `notifications/cancelled`. It sends that notification only where a call's grant
-  still holds: when a running call ends its session with the tool unanswered. A service sees the closed stream, but may
-  go on with its tool, so the outcome is unknown.
+  still holds and the stream is still open: when a running call ends its session with the tool unanswered. A call that
+  already let go of the stream, because it broke off, grew too large or brought more unsupported questions than a call may
+  ask, sends none. A service sees the closed stream, but may go on with its tool, so the outcome is unknown.
+
+One more thing is left out because the gateway claims an answer once, before the broker gets it:
+
+- **Trying the tool list again.** The broker reads `tools/list` again before it sends the answer, to check the tool's
+  definition. If that fails, even for a moment, the answer isn't sent and the question ends: the gateway ends a call on any
+  refusal of a claimed answer. Trying again would need an outcome of its own that says that nothing was sent and the
+  question still waits.
 
 ## Alternatives considered
 
