@@ -6358,7 +6358,8 @@ export interface components {
             local_credential_command?: string;
             /** @description The connector's credential slots (default for most connectors; app for an OAuth app's client secret; mcp_app for that of a second OAuth app, which only the sign-in to the connector's MCP servers uses). Absent when the gateway doesn't know the connector's manifest. */
             credential_slots?: string[];
-            /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise. */
+            update_first?: components["schemas"]["ConnectionUpdateFirst"];
+            /** @description The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"); update_first lists it while the connection doesn't have it yet. Signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise. */
             mcp_sign_in_slot?: string;
             slot_check?: components["schemas"]["ConnectionSlotCheck"];
             /** @description What fills each of the connection's credential slots, as its broker last reported (metadata only, never a secret): a slot not listed is empty. Absent while the broker isn't connected or reports none. */
@@ -6578,6 +6579,13 @@ export interface components {
             credential: {
                 [key: string]: unknown;
             };
+        };
+        /** @description What the connector's present version has and this connection can't use before it is updated to it (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record. */
+        ConnectionUpdateFirst: {
+            /** @description The credential slots that are missing. A credential or a sign-in for one is a conflict until the update. */
+            slots: string[];
+            /** @description The tools of the connector's MCP servers wait too: their sign-in is in a missing slot. */
+            tools: boolean;
         };
         /** @description Only in the answer of a check of a slot that isn't the connection's own credential: the MCP server's, or a stream's app-level token. Nothing of it is recorded. */
         ConnectionSlotCheck: {

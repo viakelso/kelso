@@ -9520,11 +9520,13 @@ components:
           description: >-
             The connector's credential slots (default for most connectors; app for an OAuth app's client secret; mcp_app
             for that of a second OAuth app, which only the sign-in to the connector's MCP servers uses). Absent when the gateway doesn't know the connector's manifest.
+        update_first:
+          $ref: "#/components/schemas/ConnectionUpdateFirst"
         mcp_sign_in_slot:
           type: string
           description: >-
-            The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"),
-            and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills
+            The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp");
+            update_first lists it while the connection doesn't have it yet. Signing in to the server (beginConnectionOAuth with this slot) fills
             it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own
             (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
         slot_check:
@@ -9841,6 +9843,15 @@ components:
           type: object
           additionalProperties: true
           description: The AuthenticationResponseJSON of navigator.credentials.get with the hand-off's options.
+    ConnectionUpdateFirst:
+      type: object
+      description: >-
+        What the connector's present version has and this connection can't use before it is updated to it
+        (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record.
+      required: [slots, tools]
+      properties:
+        slots: { type: array, items: { type: string }, description: "The credential slots that are missing. A credential or a sign-in for one is a conflict until the update." }
+        tools: { type: boolean, description: "The tools of the connector's MCP servers wait too: their sign-in is in a missing slot." }
     ConnectionSlotCheck:
       type: object
       required: [slot, state]

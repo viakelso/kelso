@@ -7308,7 +7308,7 @@ type Connection struct {
 	// ManagementMode How much of the broker the gateway may manage, as the connected broker reports it (set only on its host: kelso-broker manage set; docs/design/27-platforms-and-tenancy.md, docs/adr/0039-broker-management-modes.md). remote: the gateway creates connections and sets credentials; confirmed: every connection it creates needs an owner's passkey confirmation; local: it may only narrow, disable and re-authorise the account a connection already pins. A mode this gateway doesn't know is shown as local. Absent while the broker isn't connected.
 	ManagementMode *BrokerManagementMode `json:"management_mode,omitempty"`
 
-	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"), and the connection has that slot: signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
+	// McpSignInSlot The slot of the connector's remote MCP server when it takes a credential of its own (Notion's "mcp"); update_first lists it while the connection doesn't have it yet. Signing in to the server (beginConnectionOAuth with this slot) fills it, as pasting a token for it does. With a slot mcp_app beside it, the sign-in is one of the connector's own (variant), made with the OAuth app in that slot and with the connection's account. Absent otherwise.
 	McpSignInSlot *string `json:"mcp_sign_in_slot,omitempty"`
 
 	// NoAccess On GET and list - the caller sees this connection as an owner, admin or auditor and can't use it: it is another person's, or shared with members who don't include them. Absent otherwise.
@@ -7342,6 +7342,9 @@ type Connection struct {
 
 	// StoredCeiling The broker ceiling (api/cddl/broker-local.cddl).
 	StoredCeiling *Ceiling `json:"stored_ceiling,omitempty"`
+
+	// UpdateFirst What the connector's present version has and this connection can't use before it is updated to it (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record.
+	UpdateFirst *ConnectionUpdateFirst `json:"update_first,omitempty"`
 }
 
 // ConnectionAccountKind Chat actors: the account's kind from the identity probe (a person's or a bot's token); absent when the connector doesn't say, which counts as a person.
@@ -7793,6 +7796,15 @@ type ConnectionState string
 
 // ConnectionStatus defines model for ConnectionStatus.
 type ConnectionStatus string
+
+// ConnectionUpdateFirst What the connector's present version has and this connection can't use before it is updated to it (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record.
+type ConnectionUpdateFirst struct {
+	// Slots The credential slots that are missing. A credential or a sign-in for one is a conflict until the update.
+	Slots []string `json:"slots"`
+
+	// Tools The tools of the connector's MCP servers wait too: their sign-in is in a missing slot.
+	Tools bool `json:"tools"`
+}
 
 // ConnectorConfigField defines model for ConnectorConfigField.
 type ConnectorConfigField struct {

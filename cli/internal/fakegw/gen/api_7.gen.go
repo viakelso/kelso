@@ -1046,6 +1046,15 @@ type ConnectionLock struct {
 // ConnectionRights By connection, the only categories of actions that may be done there, whatever the policy allows. A call that falls into any other is refused. A connection that isn't named has no such limit.
 type ConnectionRights map[string][]ActionCategory
 
+// ConnectionUpdateFirst What the connector's present version has and this connection can't use before it is updated to it (refreshConnection). Absent when nothing waits for that, or when the gateway doesn't have the broker's record.
+type ConnectionUpdateFirst struct {
+	// Slots The credential slots that are missing. A credential or a sign-in for one is a conflict until the update.
+	Slots []string `json:"slots"`
+
+	// Tools The tools of the connector's MCP servers wait too: their sign-in is in a missing slot.
+	Tools bool `json:"tools"`
+}
+
 // ConnectorSetupVariant defines model for ConnectorSetupVariant.
 type ConnectorSetupVariant struct {
 	// After What the person sees once it worked.

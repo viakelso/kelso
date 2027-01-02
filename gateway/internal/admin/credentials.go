@@ -366,6 +366,10 @@ func (a *Admin) credentialPlace(ctx context.Context, c store.Connection, slot st
 		return store.Broker{}, kelso.New(problem.InvalidInput, "slot: not a slot of the "+c.Connector+" connector, whose slots are "+
 			strings.Join(slots, ", "))
 	}
+	if u := a.updateFirst(c); u != nil && slices.Contains(u.Slots, slot) {
+		return store.Broker{}, kelso.New(problem.Conflict, "update the connector first: this connection is from before its connector had the credential slot "+slot+
+			". Update it under Connector updates on its page, or with kelso connections refresh "+c.Label)
+	}
 	if c.Status != "active" {
 		return store.Broker{}, kelso.New(problem.Conflict, "the connection is not active")
 	}

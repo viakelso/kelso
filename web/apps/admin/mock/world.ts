@@ -1900,7 +1900,7 @@ export function handlers(w: World) {
     }),
     // Sets a connection's last check (health and its code), as a broker's probe would.
     http.post("*/__mock/connection", async ({ request }) => {
-      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker" | "connector" | "credentials" | "app_client_id">> & { access?: S["Ceiling"]["access"]; opened?: boolean; owner?: string; drafts_tried?: string };
+      const b = (await request.json()) as { id: string; health: S["Connection"]["health"]; health_code?: string; account_label?: string } & Partial<Pick<S["Connection"], "status" | "account_id" | "account_kind" | "account_context" | "preset_hint" | "owner_name" | "mcp_sign_in_slot" | "drafts" | "deleted_at_broker" | "connector" | "credentials" | "app_client_id" | "update_first">> & { access?: S["Ceiling"]["access"]; opened?: boolean; owner?: string; drafts_tried?: string };
       const x = w.connections.get(b.id);
       if (!x) return json({ error: "no such connection" }, 404);
       Object.assign(x, { health: b.health, health_checked_at: iso(Date.now()) });
@@ -1914,6 +1914,7 @@ export function handlers(w: World) {
       for (const k of ["credentials", "app_client_id"] as const) if (b[k]) Object.assign(x, { [k]: b[k] });
       // A connector whose MCP server takes its own sign-in.
       // The broker reports the connection's own credential and an empty MCP slot.
+      if (b.update_first) x.update_first = b.update_first;
       if (b.mcp_sign_in_slot) Object.assign(x, { mcp_sign_in_slot: b.mcp_sign_in_slot, credential_slots: [...(x.credential_slots ?? ["default"]), b.mcp_sign_in_slot], credentials: [{ slot: "default", kind: "token", stored_at: iso(Date.now()) }] });
       // A shared person account the workspace refuses (chat actors, person_token_shared), as the gateway marks it.
       if (x.scope === "shared" && x.account_kind === "person" && !w.sharedPersonAccounts) x.person_token_shared = true;
