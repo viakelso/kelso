@@ -155,7 +155,8 @@ func SignInChoice(ctx context.Context, target Target, narrow func() error, poste
 		done = through(create("u1", "oauth_user_read", object{"connection": con}), "u1", "gave more than you chose")
 		r.check(done.object("connection")["id"] == con && done.object("connection")["limited"] == false, "signed in again only to read: %v", done.body)
 		notSent("a write after signing in again only to read", "u1", con, "use_not_permitted")
-		r.check(message("u1", con).text("reason") == "signed_in_to_read", "a write after signing in again only to read doesn't say why")
+		said := message("u1", con)
+		r.check(said.text("reason") == "scopes_not_agreed", "a write after signing in again only to read says %v", said.body)
 		through(create("u1", "oauth_user", object{"connection": con}), "u1")
 		r.is(message("u1", con), http.StatusOK)
 
@@ -226,5 +227,9 @@ func (b *browser) slack(ordered bool) {
 	}
 	b.r.check(b.left != nil, "the browser isn't sent to Slack: status %d", b.code)
 	b.do(get, b.left.String(), url.Values{}, "")
+	// A gateway limits how many sign-ins come back from one address, and its page asks to wait and load it again.
+	for until := time.Now().Add(time.Minute); b.code == http.StatusTooManyRequests && time.Now().Before(until); b.open(b.at.String()) {
+		b.r.pause()
+	}
 	b.r.check(b.at != nil, "Slack doesn't send the browser back")
 }

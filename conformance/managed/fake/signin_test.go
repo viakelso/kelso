@@ -30,3 +30,23 @@ func TestNothingKnownOfNewAccountsIsNoPermission(t *testing.T) {
 		t.Error("takes any word")
 	}
 }
+
+// Why a write is refused after signing in again only to read depends on what the service gave.
+func TestWhyAWriteIsRefusedAfterSigningInToRead(t *testing.T) {
+	g, err := New(Options{Origin: "https://fake.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		k      connection
+		reason string
+	}{{connection{SignIn: "oauth_user_read"}, "signed_in_to_read"}, {connection{SignIn: "oauth_user_read", Wider: true}, "scopes_not_agreed"}} {
+		c.k.Connector = "slack"
+		if bad := g.mayWrite(&c.k); bad == nil || bad.reason != c.reason {
+			t.Errorf("%+v: %v", c.k, bad)
+		}
+	}
+	if bad := g.mayWrite(&connection{Connector: "slack", SignIn: "oauth_user"}); bad != nil {
+		t.Error(bad)
+	}
+}

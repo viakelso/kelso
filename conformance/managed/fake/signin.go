@@ -111,6 +111,9 @@ func (g *Gateway) mayWrite(k *connection) *refusal {
 	case !chosen.writes && g.has("read-only way"):
 		bad := no(problem.UseNotPermitted, "whoever connected this account signed in only to read, and this changes something")
 		bad.reason = "signed_in_to_read"
+		if k.Wider {
+			bad.reason = "scopes_not_agreed"
+		}
 		return bad
 	}
 	return nil

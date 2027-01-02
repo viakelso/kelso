@@ -39,6 +39,7 @@ type connection struct {
 	Created, Destroyed          time.Time // Destroyed: the first confirmation
 	Repeated                    bool      // ordered destroyed again since, and not confirmed yet
 	SignIn                      string    // the way of the sign-in in use
+	Wider                       bool      // the service gave that sign-in more than was chosen
 	ReadOnly                    bool      // no sign-in makes it write
 	Unended                     string    // why nothing ended the access at the service, as ManagedServiceAccess.reason
 }
@@ -90,7 +91,7 @@ func (g *Gateway) activate(w *workspace, s *session) {
 	signedIn, _ := wayOf(s.Connector, s.SignIn)
 	switch {
 	case c != nil && c.State == "active":
-		s.Connection, s.Reconnected, c.Generation, c.SignIn = c.ID, true, s.Generation, signedIn.id
+		s.Connection, s.Reconnected, c.Generation, c.SignIn, c.Wider = c.ID, true, s.Generation, signedIn.id, s.Wider
 	case s.Wanted != "" && g.has("named connection"):
 		g.end(s, "cancelled", "access_ended")
 		return
@@ -100,7 +101,7 @@ func (g *Gateway) activate(w *workspace, s *session) {
 			id = u.ID
 		}
 		n := &connection{ID: "con_" + managed.Random(26), UserID: id, User: s.User, Connector: s.Connector, State: "active",
-			Account: s.Account, Label: s.Label, Generation: s.Generation, Newest: s.Generation, Created: g.now(), SignIn: signedIn.id, ReadOnly: g.startsReadOnly(w, s)}
+			Account: s.Account, Label: s.Label, Generation: s.Generation, Newest: s.Generation, Created: g.now(), SignIn: signedIn.id, Wider: s.Wider, ReadOnly: g.startsReadOnly(w, s)}
 		for _, o := range w.Sessions { // what is staged for the account already counts as staged for the connection
 			waits := o.staged() && o.Account == s.Account && g.has("waiting sign-in taken over")
 			clicked := o.Phase == "started" && !g.has("click not taken over")

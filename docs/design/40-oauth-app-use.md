@@ -85,7 +85,7 @@ for that after an ordinary sign-in, unless the scope can be somebody else's:
   scope that the server lists. At an MCP server used with such an app, kelso doesn't know what others asked for, so no
   added scope counts. If kelso asked for none by name, each one that the service names is an added one.
 - **What stays out refuses with a reason of its own,** `scopes_not_agreed`, and only what needs it: an operation that
-  declares such a scope, a raw request, an MCP tool. Signing in again doesn't change it, and the text says so.
+  declares such a scope, a raw request, an MCP tool. Signing in again in the same way doesn't change it, and the text says so.
 - *Later:* once the host's list names OAuth apps, one that belongs to one product alone needs no such care: whoever
   agreed to it agreed to that product.
 
@@ -499,7 +499,7 @@ sent and before anybody is asked. New reasons:
 | `reason` | Meaning | Who can change it |
 |---|---|---|
 | `not_authorized_for_consumer` | the person didn't agree to this consumer, or not to this use | the person, by signing in for it, or by connecting the account separately if the credential is another consumer's |
-| `scopes_not_agreed` | the service [gave the credential more](#scopes-that-the-service-adds) than was agreed to for this consumer, and the use needs that or doesn't say what it needs | nobody by signing in again; another app of its own does |
+| `scopes_not_agreed` | the service [gave the credential more](#scopes-that-the-service-adds) than was agreed to for this consumer, and the use needs that or doesn't say what it needs | the person, by signing in in a way that asks for it, if there is one; signing in again in the same way changes nothing. Another app of its own does too |
 | `signed_in_to_read` | in a managed workspace, the person [signed in only to read](37-managed-workspaces.md#choosing-how-a-person-signs-in), and the use changes something | the person, by signing in again in a way that writes |
 | `shared_app_outside_product` | the host hasn't permitted this use of the shared app | whoever runs kelso |
 | `app_of_another_product` | the app belongs to another product | whoever runs kelso, if that product asks for it; otherwise use another app |

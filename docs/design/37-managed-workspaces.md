@@ -746,7 +746,7 @@ POST /v1/managed-workspaces/{ws}/connect-sessions
   `limited: true`, until the pool's host opens it. An account that is connected already and is signed in to again only to read keeps its
   ceiling, but while that sign-in is in use the broker takes the connection as `access: read`, whatever the token could do: for operations,
   raw requests, GraphQL, MCP tools and files, also after a renewal. A change is refused with `use_not_permitted`, reason
-  `signed_in_to_read`, and signing in again with the other way brings changes back.
+  `signed_in_to_read`, or `scopes_not_agreed` if the service gave more than was chosen, which the gateway sees before the broker; signing in again with the other way brings changes back.
 - **Slack has one bot for each of its workspaces.** If another user has it connected, the session fails with `bot_already_connected`, and
   the product can offer a way with `signs_in_as: person`.
 

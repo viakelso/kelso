@@ -98,7 +98,7 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   and Google, and without a `workspace` too, so that a product can explain it to somebody new.
 
 - An account that is signed in to again only to read isn't changed any more while that sign-in is in use, at every service and for
-  operations, raw requests, GraphQL, MCP tools and files: `use_not_permitted` with the new reason `signed_in_to_read`. Signing in again
+  operations, raw requests, GraphQL, MCP tools and files: `use_not_permitted`, with the new reason `signed_in_to_read` or, if the service gave more than was chosen, `scopes_not_agreed`. Signing in again
   without naming a way never asks for more than before: where kelso can't tell how the connection is signed in to, it refuses with
   `check_unavailable`, and the broker refuses too.
 

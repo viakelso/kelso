@@ -298,7 +298,7 @@ order `ceiling`, or `check -ceiling`) and the workspace's policy have `"outward"
 | the person, only reading | `sign_in: "oauth_user_read"`. A write is then refused with `policy_denied` |
 | the service gives more than was chosen | the same, with the last "Sign in" button, or the order `sign_in` with `"wider": true`. kelso's page says it first, and only reading is allowed all the same |
 | an account that stays read only, `limited: true` | connect it first with `oauth_user_read` and then again, also after disconnecting it, with `oauth_user`. In this workspace nothing lifts that at the fake |
-| a working account that is only read for a while | connect it with `oauth_user`, and sign in to this `connection` again with `oauth_user_read`. A write is refused with `use_not_permitted`, reason `signed_in_to_read`, until the person signs in with `oauth_user` again |
+| a working account that is only read for a while | connect it with `oauth_user`, and sign in to this `connection` again with `oauth_user_read`. A write is refused with `use_not_permitted`, reason `signed_in_to_read`, or `scopes_not_agreed` if the service gave more than was chosen, until the person signs in with `oauth_user` again |
 | a connection that keeps its way | sign in to a `connection` again without `sign_in`: the session names the way |
 | a host that lets new accounts only be read | the order `new_accounts` with `read_only`; `changes_allowed` ends it. It also holds for GitHub |
 | a pool that doesn't say what new accounts may do | the same order with `not_known`: `new_accounts` is absent. New accounts are then read only, so that a product which takes silence for a permission notices |
