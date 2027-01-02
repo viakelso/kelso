@@ -59,12 +59,13 @@ func TestEveryWayOutIsDecided(t *testing.T) {
 		"cmd/kelso-broker.app.wire":              "gives the mail transport its store",
 		"cmd/kelso-broker.initStore":             "the same",
 
-		"cmd/kelso-broker.dialControl":    "the broker's own socket",
-		"cmd/kelso-broker.listenControl":  "the broker's own socket",
-		"cmd/kelso-broker.e2eOptions":     "for the end-to-end tests",
-		"cmd/kelso-broker.readE2EClock":   "for the end-to-end tests",
-		"pkg/gatewaydial.Gateway.dialRaw": "the gateway",
-		"pkg/gatewaydial.Gateway.verify":  "the gateway",
+		"cmd/kelso-broker.dialControl":      "the broker's own socket",
+		"cmd/kelso-broker.listenControl":    "the broker's own socket",
+		"cmd/kelso-broker.e2eOptions":       "for the end-to-end tests",
+		"cmd/kelso-broker.readE2EClock":     "for the end-to-end tests",
+		"pkg/gatewaydial.Gateway.dialRaw":   "the gateway",
+		"pkg/gatewaydial.Gateway.verify":    "the gateway",
+		"cmd/kelso-broker.gatewayDialerFor": "only the TCP connection under pkg/gatewaydial, which checks that the gateway answers",
 	}
 	calls := map[string]map[string]bool{}
 	fset := token.NewFileSet()

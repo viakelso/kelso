@@ -389,7 +389,7 @@ func gatewayOf(cfg *config, opts options, repinned func(gid []byte)) (*tunnel.Ga
 		return nil, err
 	}
 	return &tunnel.Gateway{URL: cfg.Gateway, GID: gid, RootCAs: roots, BindingOnly: cfg.BindingOnly,
-		Proxy: http.ProxyFromEnvironment, OnRotated: repinned}, nil
+		Proxy: http.ProxyFromEnvironment, DialContext: gatewayDialer(), OnRotated: repinned}, nil
 }
 
 // gatewayRoots returns the roots for the gateway certificate: the system roots plus the config's CA file.
