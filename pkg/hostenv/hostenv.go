@@ -12,8 +12,9 @@
 // dropped; a value in single quotes is taken as is; a value in double quotes takes the escapes \" \\ \$ and \`;
 // an unquoted value is used as written, without surrounding spaces, and may not hold " #" (a trailing comment,
 // which sh drops and systemd keeps). Quotes never end up in the value. Line
-// continuations and variable expansion are refused rather than guessed at. Only KELSO_* variables are read, and a
-// variable already set in the environment wins.
+// continuations and variable expansion are refused rather than guessed at. Only KELSO_* variables are read, and those
+// with which a sealed keyring is opened (sealVars): without them a host command couldn't open what the service opens. A variable
+// already set in the environment wins.
 package hostenv
 
 import (
@@ -25,6 +26,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -36,6 +38,12 @@ const SharedDir = "/etc/kelso"
 
 // sharedDir is SharedDir; tests point it elsewhere.
 var sharedDir = SharedDir
+
+// credentialVars are Amazon's variables for one access key. They only work together.
+var credentialVars = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
+
+// sealVars are the other variables that Parse keeps besides KELSO_*.
+var sealVars = append([]string{"AWS_ENDPOINT_URL_KMS"}, credentialVars...)
 
 // maxFile bounds an env file.
 const maxFile = 64 << 10
@@ -61,7 +69,7 @@ func Dirs(getenv func(string) string) []string {
 	return append(out, sharedDir)
 }
 
-// Load finds name (gateway.env or broker.env) in Dirs and sets the KELSO_* variables it holds that are not set
+// Load finds name (gateway.env or broker.env) in Dirs and sets the variables it holds (Parse) that are not set
 // already. A file in the shared directory that this user may not read is passed over with a Note; any other file
 // that exists but can't be read or trusted is an error that names it.
 func Load(name string, getenv func(string) string, setenv func(string, string) error) (Found, error) {
@@ -83,6 +91,11 @@ func Load(name string, getenv func(string) string, setenv func(string, string) e
 		vars, err := Parse(b)
 		if err != nil {
 			return Found{Path: path}, fmt.Errorf("%s: %w", path, err)
+		}
+		if slices.ContainsFunc(credentialVars, func(k string) bool { return getenv(k) != "" }) {
+			for _, k := range credentialVars { // never a key of the caller's with a token of the file's
+				delete(vars, k)
+			}
 		}
 		for k, v := range vars {
 			if getenv(k) == "" {
@@ -134,7 +147,7 @@ func readTrusted(dir, path string) ([]byte, error) {
 // errUntrusted reports a path someone other than this user or root could have written.
 var errUntrusted = errors.New("not trusted")
 
-// Parse reads the lines of an env file (see the package documentation). Only KELSO_* keys are kept.
+// Parse reads the lines of an env file (see the package documentation). Only KELSO_* keys and sealVars are kept.
 func Parse(b []byte) (map[string]string, error) {
 	out := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
@@ -155,7 +168,7 @@ func Parse(b []byte) (map[string]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", n, err)
 		}
-		if strings.HasPrefix(k, "KELSO_") {
+		if strings.HasPrefix(k, "KELSO_") || slices.Contains(sealVars, k) {
 			out[k] = v
 		}
 	}

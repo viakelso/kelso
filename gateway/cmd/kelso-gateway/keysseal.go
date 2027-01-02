@@ -55,9 +55,11 @@ func cmdKeysSeal(ctx context.Context, sub string, args []string, stdout, stderr 
 	fs := flag.NewFlagSet("keys "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("state-dir", env("KELSO_STATE_DIR", defaultStateDir), "state directory")
-	kmsKey := ""
+	kmsKey, without := "", false
 	if sub == "seal" {
 		fs.StringVar(&kmsKey, "kms-key", "", kmsKeyUsage)
+		fs.BoolVar(&without, "without-recovery-copy", false, "seal although no keyring export has the keys in use: if the KMS key is lost, "+
+			"so is every secret in the database")
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -88,17 +90,23 @@ func cmdKeysSeal(ctx context.Context, sub string, args []string, stdout, stderr 
 			"Whoever can copy the state directory now has its keys.\n", was)
 		return nil
 	}
-	if err := sayRecoveryCopy(ctx, st, kr, stdout); err != nil {
+	if made, err := sayRecoveryCopy(ctx, st, kr, stdout); err != nil {
 		return err
+	} else if !made && !without {
+		return errors.New("nothing was sealed: make the recovery copy first, or go without one with --without-recovery-copy")
 	}
 	fmt.Fprintln(stdout)
 	if err := kr.Seal(ctx, keyringRole, by); err != nil {
 		return fmt.Errorf("nothing was sealed, and the keyring is as it was: %w", err)
 	}
 	fmt.Fprintf(stdout, "the keyring is sealed by %s: from now on the gateway and its host commands start only while that key answers.\n%s\n", kmsKey, sealProtects)
+	if sealed && was != kmsKey {
+		fmt.Fprintf(stdout, "Backups of the keyring file from before still need %s: keep that key until none is left.\n", was)
+	}
 	if !sealed {
 		fmt.Fprintln(stdout, "Older copies of the plain file, in backups or freed disk blocks, still hold the same keys. So that they don't open\n"+
 			"later copies of the database: stop the gateway, run keys rotate-root and identity rotate --yes, and start it again.\n"+
+			"Then make a new keyring export (keys export): an older one doesn't have the new keys.\n"+
 			"With a database copy from before they open what was in it, and the workspaces' keys: delete such backups, or rotate\n"+
 			"those keys too (docs/security/host-compromise.md) if somebody else may have both.")
 	}

@@ -22,7 +22,7 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
 - On AWS, a KMS key can seal the gateway's keyring file, so that a copied disk or backup doesn't give away its keys:
   `kelso-gateway keys seal --kms-key ARN`, back with `keys unseal`, or `--kms-key` at `init` and `keys restore`. The gateway
   asks KMS only when it starts, with the machine's own role. The plain file stays the default. It doesn't protect a machine that
-  is broken into while the gateway runs. `keys seal` says whether you have a recovery copy, which you need if the KMS key is
+  is broken into while the gateway runs. `keys seal` wants a recovery copy first, which you need if the KMS key is
   lost. The [guide](docs/setup/aws-kms.md) says what to do with older copies and when the KMS key is lost.
 
 - With Docker Compose the broker connects again by itself after the gateway, its container or the computer was restarted.

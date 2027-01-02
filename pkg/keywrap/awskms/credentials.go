@@ -105,7 +105,7 @@ func (s source) get(ctx context.Context) (Credentials, error) {
 	}
 	token, err := s.fetch(ctx, http.MethodPut, s.base+"/latest/api/token", "X-aws-ec2-metadata-token-ttl-seconds", "60")
 	if err != nil {
-		return Credentials{}, fmt.Errorf("awskms: no credentials from this machine (the EC2 metadata service): %w", err)
+		return Credentials{}, fmt.Errorf("awskms: no credentials from this machine (the EC2 metadata service; for a container its hop limit has to be 2): %w", err)
 	}
 	const roles = "/latest/meta-data/iam/security-credentials/"
 	b, err := s.fetch(ctx, http.MethodGet, s.base+roles, metadataTokenHeader, string(token))
@@ -150,6 +150,9 @@ func (s source) fetch(ctx context.Context, method, address, header, value string
 	}
 	res, err := s.hc.Do(r)
 	if err != nil {
+		if u := (*url.Error)(nil); errors.As(err, &u) { // it names the address, and a container's is a secret
+			err = u.Err
+		}
 		return nil, err
 	}
 	defer func() { _ = res.Body.Close() }()

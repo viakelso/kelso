@@ -63,21 +63,21 @@ func (s state) loadRecoveryCopy() (*recoveryCopy, error) {
 	return &c, nil
 }
 
-// sayRecoveryCopy says what is left of this gateway if the KMS key is lost: whether an export has the keys in use, and
+// sayRecoveryCopy says what is left of this gateway if the KMS key is lost: whether an export has the keys in use (made), and
 // otherwise how to make one.
-func sayRecoveryCopy(ctx context.Context, st state, kr keywrap.KeyWrapper, w io.Writer) error {
+func sayRecoveryCopy(ctx context.Context, st state, kr keywrap.KeyWrapper, w io.Writer) (made bool, err error) {
 	c, err := st.loadRecoveryCopy()
 	if err != nil {
-		return err
+		return false, err
 	}
 	keys, err := currentKeys(ctx, kr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if c != nil && slices.Equal(c.Keys, keys) {
 		fmt.Fprintf(w, "Recovery copy: made on %s. It opens with the recovery key %s, without the KMS key. Check that you still have both:\n"+
 			"they are the only way back if the KMS key is lost.\n", c.At.UTC().Format("2006-01-02 15:04 MST"), c.RecoveryKey)
-		return nil
+		return true, nil
 	}
 	if c == nil {
 		fmt.Fprintln(w, "Recovery copy: THERE IS NONE that this gateway knows of.")
@@ -85,12 +85,12 @@ func sayRecoveryCopy(ctx context.Context, st state, kr keywrap.KeyWrapper, w io.
 		fmt.Fprintf(w, "Recovery copy: the last one, of %s, DOESN'T HAVE THE KEYS IN USE: they were changed since.\n", c.At.UTC().Format("2006-01-02 15:04 MST"))
 	}
 	fmt.Fprintln(w, "If the KMS key is lost without one, this gateway's keys are gone, and with them every secret in its database.\n"+
-		"Make one now, which also works once the keyring is sealed, and keep it elsewhere:")
+		"An export needs the KMS key too once the keyring is sealed, so make one before that key is lost, and keep it elsewhere:")
 	if _, _, ok, err := readRecoveryPub(st); err != nil {
-		return err
+		return false, err
 	} else if !ok {
 		fmt.Fprintln(w, "  first set a recovery key: in the web admin (Account, Recovery key), or kelso-gateway recovery-key new")
 	}
 	fmt.Fprintln(w, "  kelso-gateway keys export --to-recovery-key --out FILE")
-	return nil
+	return false, nil
 }
