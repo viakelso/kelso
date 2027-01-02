@@ -369,7 +369,7 @@ func (e *Executor) executeRemoteMCP(ctx context.Context, c *brokerv1.McpCall, sr
 			}
 		}
 		switch {
-		case errors.Is(err, errLiveSessionLost), me != nil && me.LiveEnded, writeSent || e.serviceQuestions.Load() && called > 0:
+		case errors.Is(err, errLiveSessionLost), me != nil && me.LiveEnded, writeSent || (q != nil || e.serviceQuestions.Load()) && called > 0:
 			// The call may have changed something: whatever failed after it was sent leaves the outcome unknown.
 			frame.Status, frame.Refusal, frame.RefusalDetail = brokerv1.ExecResult_UNKNOWN_OUTCOME, code, detail
 		case q != nil && called == 0:

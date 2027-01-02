@@ -203,7 +203,13 @@ func TestAServiceAnswerWithNoKnownResultIsNotRepeated(t *testing.T) {
 			p := heldQuestion(t, w, con, tool, kind, pin, args)
 			r := selected(p, false)
 			fail.Store(true)
+			service := w.out.answer
+			w.out.answer = func(c verify.Call, secret []byte) (*verify.Response, error) { // a gateway without the path connects meanwhile
+				w.harness.exec.SetServiceQuestions(0, 0)
+				return service(c, secret)
+			}
 			expectStatus(t, w.answerQuestion(con, tool, kind, pin, args, r, nil), brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError)
+			w.harness.exec.SetServiceQuestions(mcpwire.Protocol, 0)
 			before := w.out.count()
 			expectStatus(t, w.answerQuestion(con, tool, kind, pin, args, r, nil), brokerv1.ExecResult_UNKNOWN_OUTCOME, grant.RefusalUpstreamError)
 			if continued.Load() != 1 || w.out.count() != before || w.env.GitHubMCP.CallCount(tool) != 1 {
