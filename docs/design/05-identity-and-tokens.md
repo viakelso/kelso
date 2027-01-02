@@ -91,8 +91,8 @@ workspaces ([37](37-managed-workspaces.md)) can't carry the statement, so its ca
   settings or an owner's entry of their personal connection. Every other field the body sets is listed below too,
   whole; a write-only field is named and never shown (the bound request holds its digest), and the hash binds it
   whole. A protocol value the route names opaque (`x-kelso-step-up.opaque`: a refresh's plan digest, a passkey
-  credential, a PKCE challenge, a sealed credential) is named as one, "not a secret: bound as the request sends it":
-  it isn't spelled out in the lines, but it isn't hidden either, as the hand-off page shows the request with it. The
+  credential, a PKCE challenge, a sealed credential) is named as one, or in words of its own for a sealed credential and
+  its number, and always as "bound as the request sends it": it isn't spelled out in the lines, but it isn't hidden either, as the hand-off page shows the request with it. The
   body's keys are read exactly: the API's decoding refuses a case- or Unicode-folded spelling of a struct field at
   any depth (keys of a value passed through, an op's input or GraphQL variables, are the caller's own and kept), and
   a step-up or a change set's item refuses a top-level key its route doesn't take, so what is shown is what is

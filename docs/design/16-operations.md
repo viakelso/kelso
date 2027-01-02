@@ -68,8 +68,10 @@ The script is short and readable, and is published with its own signature. It:
    including under sudo, and the macOS keychain trust is restricted to TLS. The root fingerprint and all mutation
    commands are shown before consent; a store change needing commands absent from that preview requires another
    review. One private certificate copy supplies all reviewed imports and receipts. It stays for manual commands
-   when assistance is declined or incomplete, and is removed after completed assistance. `--untrust-ca` previews removal of
-   those additions and asks once, without downloading a release or removing application state.
+   when assistance is declined or incomplete, and is removed after completed assistance. Each CA's subject ends in
+   random digits; certificates are found by their fingerprint, since certutil answers a nickname with every certificate
+   of its subject and two older installations share one. `--untrust-ca` previews removal of those additions and asks
+   once, without downloading a release or removing application state.
 5. Prints the URL to finish setup in the browser: enrol a passkey. **Account, Recovery key** is available immediately;
    Home and the inbox offer an owner-dismissible reminder after a connection works. The page generates the recovery key (X25519) in the browser with WebCrypto, shows it
    once with Copy and Download (a file that says what the key is and how to restore with it), and only after "I
@@ -77,9 +79,10 @@ The script is short and readable, and is published with its own signature. It:
    `recovery_key.set`). Only that public half stays on the host (`recovery.pub`); nobody can show the key again
    ([ADR-0045](../adr/0045-recovery-key-handover-in-the-web-admin.md)). Without WebCrypto X25519 (before Chrome 133,
    Firefox 130, Safari 17), `kelso-gateway recovery-key new` on the host prints it alone, and only to a terminal.
-6. Ends every run, an upgrade too, with the address to open and the CLI's sign-in line, and points to the browser for the
-   first connection. Connections on this host without an account, which an interrupted run can leave, are named with how
-   to go on. With compose it also names two scripts in the install folder, `kelso-gateway` and `kelso-broker`, that run
+6. Prints at every run, an upgrade too, the CLI's sign-in line and what else is for later, and ends with the address to
+   open and, for a new installation, the browser page for the first connection. Connections on this host without an
+   account, which an interrupted run can leave, are named with how to go on. With compose it also names two scripts in
+   the install folder, `kelso-gateway` and `kelso-broker`, that run
    the commands of these names in the containers. A connection whose credential never passes through a page is made with
    the broker's own commands (`kelso-broker connection add`, `credential set`, `oauth start`, `ceiling apply`) and adopted
    in the browser ([06](06-broker-protocol-and-grants.md#local-connections-and-the-gateway)).
@@ -91,7 +94,25 @@ installation is refused where containers or volumes of the name exist, an instal
 another folder that is still there. A moved folder goes on with a warning. An installation from before `.env` held the
 name has it in its host scripts, its broker's network or on its containers; where none tells, the installer asks for
 `COMPOSE_PROJECT_NAME`. The installer refuses a folder that is a repository, since removing kelso would then remove that too. An
-installation that is already in one is updated, with a warning.
+installation that is already in one is updated, with a warning. A folder inside a repository is accepted: removing it
+harms nothing, and a home folder may be one. So that the repository doesn't take the folder's keys, the installer puts a
+`.gitignore` for everything into it, unless there is one.
+
+**The port.** Before it writes anything the installer looks whether a program answers where the gateway would listen. A
+new installation is refused then, with a free address named. One that is there already goes on if its own gateway runs,
+and is otherwise told to free the port. Its address never changes: the identity schema's instance record, the passkeys,
+the gateway identity's binding, the issuer in every token and the broker's join all name it. While no broker has joined,
+the installation holds no connection, so the installer prints how to remove it and start again, but only if all
+containers of its Compose project are from its folder.
+
+**The broker's way to the gateway.** With compose the broker's container is on the `edge` network alone, away from
+Postgres, whatever the origin. An origin that leads to loopback (`https://localhost:8443`, the default) would lead to the
+broker's own container, so `compose.yaml` sets `KELSO_BROKER_GATEWAY_HOST=gateway`: for such an address, and only for
+it, the broker dials that host on the origin's port. It looks the name up for every connection, so it finds a restarted
+or recreated gateway again by itself, also after a restart of the computer. This changes the route alone: the
+certificate, the pinned identity and the origin are checked as before. The containers don't share a network namespace: a
+container keeps the one it started with, so the broker would lose the gateway at each restart of it, and Docker doesn't
+start a container again whose start failed because the other one wasn't running yet.
 
 **Output.** The installer and the host commands (`kelso-gateway init`, `admin enrol-code`, `admin join-token`,
 `recovery-key`, the CLI's device sign-in) print for people in titled sections, and each value to copy (a URL, an enrol
