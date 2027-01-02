@@ -16,9 +16,9 @@ type SignInWay struct {
 // browser seals it for the pool's broker, so nothing here or in the gateway ever holds one.
 type SignInForm struct {
 	Fields []SignInField // what has to be known before the secret, because it decides where that goes; never a secret
-	Secret SignInField
-	Link   string // the service's page where such a secret is made; {host} is the field's value
-	Rights string // what the account may do with every such secret; empty where the service says it of each one
+	Secret SignInField   // without a Label where the page has words of its own for it
+	Link   string        // the service's page where such a secret is made; {host} is the field's value
+	Rights string        // what the account may do with every such secret; empty where the service says it of each one
 }
 
 // SignInField is one thing that the person types. Key is the connector's config field.
@@ -82,6 +82,20 @@ var connectWays = map[string][]SignInWay{
 		{ID: "oauth_app", Description: "To read and write", AsksFor: []string{"Read and change everything that your Linear account can, such as issues, comments and projects"}, Writes: true},
 		{ID: "oauth_app_read", Description: "Only to read", AsksFor: []string{"Read everything that your Linear account can, such as issues, comments and projects"}},
 	},
+	mailConnector: {{ID: "password", Description: "With the password of your mailbox, or an app password", AsksFor: []string{
+		"Read, change, move and delete all the mail in your mailbox", "Send mail in your name, unless you leave out the server for sending",
+		"A password has all the rights of your mailbox, which kelso can't make smaller at your provider. An app password can be taken back there without changing your own"}, Writes: true,
+		// The first is all that the page asks for where the pool knows the provider.
+		Form: &SignInForm{Fields: []SignInField{
+			{Key: "login", Label: "Your mail address", Hint: "kelso looks only at the part after the @, to find your provider's servers."},
+			{Key: "imap_host", Label: "Server for reading (IMAP)", Hint: "Its name, such as imap.example.com"},
+			{Key: "imap_port", Label: "Port for reading", Hint: "Leave it empty for the usual one: 993, or 143 with STARTTLS"},
+			{Key: "imap_tls", Label: "Encryption for reading"},
+			{Key: "smtp_host", Label: "Server for sending (SMTP)", Hint: "Its name, such as smtp.example.com. Leave it empty to connect the mailbox without sending."},
+			{Key: "smtp_port", Label: "Port for sending", Hint: "Leave it empty for the usual one: 465, or 587 with STARTTLS"},
+			{Key: "smtp_tls", Label: "Encryption for sending"},
+			{Key: "from", Label: "Address to send from", Hint: "Leave it empty if your login is that address."}},
+			Secret: SignInField{Label: "Password or app password"}, Rights: "Everything that your password allows in this mailbox"}}},
 	"mattermost": {{ID: "token", Description: "With an access token", AsksFor: []string{
 		"Read and change everything that the token's account can in Mattermost, such as messages, files and channels, private ones included",
 		allItsRights + "Mattermost, so use an account that isn't an administrator"}, Writes: true,

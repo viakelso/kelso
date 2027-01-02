@@ -11,7 +11,7 @@ an issue with it.
 
 ## What kelso does for you
 
-Your customer signs in at the service, or pastes a token on kelso's page. kelso keeps the credential, and your product
+Your customer signs in at the service, or pastes a token or types a mail password on kelso's page. kelso keeps the credential, and your product
 asks kelso to make the calls. **Your product never holds a customer's GitHub token.**
 
 | Word | What it means |
@@ -32,7 +32,7 @@ Your customers need no kelso account. If they **already use kelso**, you want
 
 ## What customers can connect today
 
-They sign in at the service, or paste a token where the last column says so. Your product does the same for both.
+They sign in at the service, or paste a token or type a password where the last column says so. Your product does the same for both.
 
 | Service | Connector | Ways to connect |
 |---|---|---|
@@ -41,6 +41,7 @@ They sign in at the service, or paste a token where the last column says so. You
 | a GitLab server of their own | `gitlab` | a pasted token |
 | Google | `google` | the usual one; calendar and sending mail; or mail and files |
 | Linear | `linear` | full, or read only |
+| a mailbox (IMAP and SMTP), but not at Microsoft | `mail` | its password or an app password |
 | Mattermost | `mattermost` | a pasted token |
 | Notion | `notion` | one |
 | Slack | `slack` | as a bot, or as the person: full, without search, or read only |
@@ -48,7 +49,7 @@ They sign in at the service, or paste a token where the last column says so. You
 
 **Not there yet:**
 
-- mail, which needs a password, and Atlassian;
+- mail at Microsoft 365 and Outlook.com, which take no passwords any more, and Atlassian;
 - one account shared by several people of a customer;
 - handing a workspace over to a customer who gets a kelso account.
 
@@ -56,7 +57,7 @@ They sign in at the service, or paste a token where the last column says so. You
 a person destroys it as soon as the pool is connected. Deleting a whole workspace has a grace period, 7 days by default,
 in which it can be restored; after that kelso also tries to revoke those of its GitHub tokens that came without a
 refresh token, then destroys everything. That can take a week more. So tell your customers where to remove the app at
-the service ([details](../design/40-oauth-app-use.md#revoking-at-the-service)). **A pasted token goes on working at the
+the service ([details](../design/40-oauth-app-use.md#revoking-at-the-service)). **A pasted token or a password goes on working at the
 service** until your customer revokes it there: kelso only forgets it.
 
 ## Part 1: try it against the fake gateway
@@ -130,7 +131,7 @@ Open <https://localhost:3000>. The browser warns about the certificate, here and
 3. **Continue**, then **Sign in as octocat**, which stands for GitHub. You come back to the product: `Connected: …`.
 4. **Read the issue**. The product shows kelso's answer.
 
-That was the first call. To see what a pasted token is like, the fake has Mattermost, Telegram and GitLab too:
+That was the first call. To see what a pasted token is like, the fake has Mattermost, Telegram, GitLab and mail too:
 [Let people paste a token](../../conformance/managed/README.md#let-people-paste-a-token). Stop both programs with Ctrl-C.
 
 ### What happened, and what your product must do
@@ -443,6 +444,20 @@ In your product:
 - **It needs JavaScript in your customer's browser.** kelso's page says so where it is off. Signing in at a service
   works without.
 
+**Mailboxes** work the same way, with a password or an app password in place of the token. Add `--connector mail` and
+`--operation 'mail.*'` to the command above, `"mail"` to the `connectors` of `connect.json`, and
+`{"service": "mail", "mode": "public"}` to `sign_in_servers`. Know this before you offer it:
+
+- **Gmail, Fastmail, iCloud, Yahoo, GMX and WEB.DE need only the address.** For others your customer types the servers, so a
+  link to your own help page is useful. Outlook.com, Hotmail and Microsoft 365 can't be connected in this way.
+- **Advise an app password** where the provider has them: your customer can take it back without changing their own.
+- **A mailbox without a server for sending is connected without sending:** `mail.message.send` is then refused. Moving, marking
+  and deleting mail still work, as far as you allow them.
+- **Your product learns the mail address,** as the connection's `account_label`. kelso's page says so.
+- **The public mode admits only the usual ports:** 993 and 143 for reading, 465 and 587 for sending. Add a server with another port to
+  `servers`. To allow only some servers, list them, such as
+  `"mode": "list", "servers": ["imap://imap.example.com:993", "submission://smtp.example.com:465"]`.
+
 The sample product connects GitHub only. Its `connect` takes the connector and the way.
 
 ### If it doesn't work
@@ -453,7 +468,7 @@ The sample product connects GitHub only. Its `connect` takes the connector and t
 - **"GitHub can't be connected at the moment":** kelso answered `ceiling_denied`, and the product's terminal says why.
   `no_oauth_app`: the host list of step 7 or the OAuth app of step 8 is missing, or was entered for another `app_…`.
   `outside_ceiling` or `turned_off`: `github` is missing in step 3 or 4.
-- **GitLab or Mattermost isn't offered,** and `not_offered` is `needs_operator`, or `no_oauth_app` for GitLab: no server is
+- **GitLab, Mattermost or mail isn't offered,** and `not_offered` is `needs_operator`, or `no_oauth_app` for GitLab: no server is
   admitted ([step 11](#11-let-customers-paste-tokens)). If kelso's page says that accounts on a server can't be connected, that one isn't.
 - **The pool lost the gateway after the installer ran again:** a pool on `localhost` from before the broker had a network
   of its own shared the gateway's, which went with the old container. Make the pool's container anew; its volume stays:

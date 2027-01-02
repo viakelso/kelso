@@ -162,7 +162,7 @@ func (s *State) PrepareStagedInput(ctx context.Context, binding store.StageBindi
 			}
 		}
 		if keys := inputKeys(rec.Connector); len(keys) != 0 {
-			out, receipt, left, err = tx.PrepareStageInputConfig(binding, out.Generation, in.TryId, store.StageInputPreparation{Config: in.Config, Before: before, Candidate: rec, Keys: keys})
+			out, receipt, left, err = tx.PrepareStageInputConfig(binding, out.Generation, in.TryId, store.StageInputPreparation{Config: in.Config, Before: before, Candidate: rec, Keys: append(slices.Clone(keys), typedSender(rec.Connector, in.Config)...)})
 		} else {
 			out, receipt, left, err = tx.PrepareStageInput(binding, out.Generation, in.TryId)
 		}

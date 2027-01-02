@@ -17,11 +17,21 @@ const (
 	SignInList       = "list"
 )
 
-// ServerNotChosen is the host of a connection that a person is still connecting: they type the server with their token. The
-// name can't exist (RFC 6761), so until then nothing can be sent anywhere.
+// ServerNotChosen is the host of a connection that a person is still connecting: they type the server with their token or
+// password. The name can't exist (RFC 6761), so until then nothing can be sent anywhere. It stands for mail's login too.
 const ServerNotChosen = "not-chosen.invalid"
 
-// SignInServers opens a service to public servers, listed servers, or both. Listed origins may resolve to private
+// UsualMailPort says whether port is one that mailbox providers use for people's mail programs: 993, 465 and 587 (RFC 8314), and 143
+// for IMAP with STARTTLS (RFC 3501). Port 25 is for mail between servers, and 2525 is a second port of sending services, which have
+// no mailboxes. Without this bound whoever may type a server could use the pool's host to find the open ports of others.
+func UsualMailPort(scheme string, port uint16) bool {
+	if scheme == "imap" {
+		return port == 993 || port == 143
+	}
+	return scheme == "submission" && (port == 465 || port == 587)
+}
+
+// SignInServers opens a service to public servers (mail's only on UsualMailPort), listed servers, or both. Listed origins may resolve to private
 // addresses; the network guard's always-forbidden ranges still apply. An absent service is closed.
 type SignInServers struct {
 	Service string   `cbor:"service" json:"service"`
@@ -107,7 +117,8 @@ func validateSignInServers(rules []SignInServers) error {
 // AdmitsSignIn reports the host's decision only: public still needs the network guard's public-address check.
 // private is true only for this exact listed origin, never for another port or service on the same host.
 func (l HostList) AdmitsSignIn(service, origin string) (allowed, private bool) {
-	if _, _, _, err := SignInOrigin(service, origin); err != nil {
+	scheme, _, port, err := SignInOrigin(service, origin)
+	if err != nil {
 		return false, false
 	}
 	for _, r := range l.SignInServers {
@@ -115,7 +126,7 @@ func (l HostList) AdmitsSignIn(service, origin string) (allowed, private bool) {
 			continue
 		}
 		listed := slices.Contains(r.Servers, origin)
-		return listed || r.Mode == SignInPublic, listed
+		return listed || r.Mode == SignInPublic && (service != "mail" || UsualMailPort(scheme, port)), listed
 	}
 	return false, false
 }

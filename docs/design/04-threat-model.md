@@ -303,16 +303,25 @@ identity/token metadata. Another hostname is another account namespace, not proo
 reconnect refuses it. Copied tokens are forgotten locally, with manual revocation instructions, not revoked at
 the service where other integrations may share them. Gateway-served JavaScript retains the limits above.
 
-**A token that a product's customer pastes on the connect page** is encrypted there for the pool's broker
+**A token or mail password that a product's customer enters on the connect page** is encrypted there for the pool's broker
 ([37](37-managed-workspaces.md#the-form-for-a-token)). The gateway's database, logs and events hold at most the ciphertext, which
 opens for one try of one session and one server. The customer trusts the operator's gateway to serve the honest script, as with
-every page of kelso. The product never sees the token. The page tells only its own browser whose token it was.
+every page of kelso. The product never sees it. The page tells only its own browser whose account it was.
 
 **The server that this person types** is a question to the pool's broker, and the answers are fixed codes. A name that leads to a
 private or forbidden address gets the same answer as one that doesn't exist, so the page doesn't say which names the network of the pool's host
 knows. Where only some servers are admitted, another name is refused before it is looked up. Three things remain. How long an
 answer takes can still tell a little. With a list, whoever types a name learns whether it is on it. And a session can ask 40 times,
-but nothing limits how many sessions a person starts.
+but nothing limits how many sessions a person starts. For mail
+these questions name a port too. Public admission covers only the usual ports of mail, so that strangers can't use the pool's host to
+find the open ports of others.
+
+**Mail passwords can be guessed,** unlike tokens. Whoever can connect an account in a product can type any address, and the five
+tries count for one session. With many sessions they can try leaked or common passwords on the mailboxes of others, from the address of the pool's host.
+Only the provider's own limits stand against that today, and it would block the pool's host. A limit across sessions is open
+([37](37-managed-workspaces.md#the-form-for-a-token)).
+
+To find a mailbox's servers the gateway looks only at the domain of its address, in a table of its own, and asks nobody.
 
 ### A gateway that serves several workspaces
 

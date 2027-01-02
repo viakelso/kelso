@@ -16,6 +16,8 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
+
+	"viakelso.com/kelso/conformance/testkit/canary"
 )
 
 // MailOptions configures a MailServer: which IMAP capabilities it lacks and how its ports speak TLS.
@@ -45,6 +47,11 @@ type MailOptions struct {
 	// Gmail keeps a draft whose message is also a sent one.
 	KeepExpunged bool
 }
+
+// HostMail is a mail server's host for a stack, and MailPassword a password there, with what only passwords may have.
+const HostMail = "mail.example.test"
+
+var MailPassword = canary.New("pässwörd with blanks")
 
 // Submission is one message the submission server accepted.
 type Submission struct {

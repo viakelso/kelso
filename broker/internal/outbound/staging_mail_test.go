@@ -6,10 +6,13 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +29,7 @@ import (
 	"viakelso.com/kelso/pkg/grant"
 	"viakelso.com/kelso/pkg/keywrap"
 	"viakelso.com/kelso/pkg/mailwire"
+	"viakelso.com/kelso/pkg/manifest"
 	"viakelso.com/kelso/pkg/netguard"
 )
 
@@ -52,17 +56,18 @@ func stagedMailWorldOptions(t *testing.T, options fakes.MailOptions, now func() 
 	t.Helper()
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	must(t, err)
-	srv, err := fakes.NewMailServer(func() fakes.MailOptions { options.Password = canary.New("staged-mail"); return options }())
+	srv, err := fakes.NewMailServer(func() fakes.MailOptions {
+		options.Password = " " + canary.New("staged pässword") + " "
+		return options
+	}())
 	must(t, err)
 	t.Cleanup(srv.Close)
-	_, imapPort, err := net.SplitHostPort(srv.IMAPAddr)
-	must(t, err)
-	_, smtpPort, err := net.SplitHostPort(srv.SMTPAddr)
-	must(t, err)
-	mode := "implicit"
+	// The usual ports, which lead to the test server's.
+	mode, imapPort, smtpPort := "implicit", "993", "465"
 	if options.StartTLS {
-		mode = "starttls"
+		mode, imapPort, smtpPort = "starttls", "143", "587"
 	}
+	behind := map[string]string{"127.0.0.1:" + imapPort: srv.IMAPAddr, "127.0.0.1:" + smtpPort: srv.SMTPAddr}
 	w := &mailWorld{hostWorld: &hostWorld{}, srv: srv, key: key, config: map[string]string{"imap_host": "mail.example.test", "imap_port": imapPort, "imap_tls": mode, "smtp_host": "mail.example.test", "smtp_port": smtpPort, "smtp_tls": mode, "login": srv.Login}}
 	ms, err := state.EmbeddedManifests()
 	must(t, err)
@@ -71,7 +76,7 @@ func stagedMailWorldOptions(t *testing.T, options fakes.MailOptions, now func() 
 	w.roots = srv.CA.Pool
 	dialer.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		w.dials.Add(1)
-		return (&net.Dialer{}).DialContext(ctx, network, addr)
+		return (&net.Dialer{}).DialContext(ctx, network, behind[addr])
 	}
 	w.setup = func(c *state.Config) verify.Mail {
 		factory := func(origin string) mailtransport.ServerAdmission {
@@ -189,5 +194,50 @@ func TestSealedMailIsUnusableUntilActivationAndSendsNoMessage(t *testing.T) {
 				canary.AssertAbsent(t, "staging result", []byte(staged.String()))
 			})
 		}
+	}
+}
+
+// A mail connection is proposed before its person has named a server. It may say nothing else, because nobody confirms it.
+func TestMailServersAreChosenWithTheStagedPassword(t *testing.T) {
+	w := stagedMailWorld(t, false, nil)
+	template, _, err := w.state.Record(w.action(t, "cse_template", true).Staging.Connection)
+	must(t, err)
+	m, _ := w.state.Manifests().Get("mail", 1)
+	open := map[string]string{"imap_host": brokerlocal.ServerNotChosen, "login": brokerlocal.ServerNotChosen}
+	propose := func(more map[string]string) (string, string) {
+		rec := template
+		rec.ID, rec.Config = "con_"+strings.ToLower(rand.Text()), maps.Clone(open)
+		maps.Copy(rec.Config, more)
+		rec.Fence, err = manifest.ResolveFence(m.Manifest, rec.Config)
+		must(t, err)
+		raw, err := brokerlocal.Marshal(rec)
+		must(t, err)
+		return rec.ID, w.state.Apply(w.ctx, &brokerv1.ChangeProposal{ChangeId: "chg_" + rand.Text(), Kind: brokerv1.ChangeProposal_CREATE, ConnectionId: rec.ID, Object: raw}).Code
+	}
+	for what, more := range map[string]map[string]string{"a server for reading": {"imap_host": "mail.example.test"}, "a server for sending": {"smtp_host": "mail.example.test"},
+		"a login": {"login": "somebody"}, "a pinned certificate": {"tls_pin": "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}, "a sender": {"from": "other@example.test"}} {
+		if _, code := propose(more); code != brokerlocal.CodeFenceRequiresLocal {
+			t.Errorf("%s of the gateway's choice: %q", what, code)
+		}
+	}
+	id, code := propose(nil)
+	if code != "" {
+		t.Fatalf("without a server: %s", code)
+	}
+	a := w.action(t, "cse_later", false)
+	a.Staging.Connection = id
+	a.StagingInput.Config["from"] = "anna@example.test, not an address"
+	if r := w.stagingCall(a); r.GetRefusal() != "input_invalid" {
+		t.Fatalf("a sender that is no address: %s", r)
+	}
+	a.StagingInput.TryId, a.StagingInput.Config["from"] = "second", "anna@example.test"
+	submit := sealInput(t, w.hostWorld, w.key, a, stagedResult(t, w.stagingCall(a), "begun"), w.srv.Password)
+	stagedResult(t, w.stagingCall(submit), "staged")
+	stagedResult(t, w.stagingCall(inputNext(submit, grant.OpStagingActivate)), "activated")
+	must(t, w.list(t, id))
+	rec, _, err := w.state.Record(id)
+	must(t, err)
+	if got := mailwire.Senders(rec.Config); !slices.Equal(got, []string{"anna@example.test"}) {
+		t.Errorf("sends from %q", got)
 	}
 }

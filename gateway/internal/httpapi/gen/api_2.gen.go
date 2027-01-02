@@ -1102,7 +1102,7 @@ type ManagedPolicyView struct {
 	Write Permission `json:"write"`
 }
 
-// ManagedSignInMethod oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where the service has several. The link, the return and the completion are the same.
+// ManagedSignInMethod oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste it on kelso's page, or type the password of a mailbox there, and their browser encrypts it for the pool's broker; the page needs JavaScript for that, and asks for the server too where it can't know it. The link, the return and the completion are the same.
 type ManagedSignInMethod string
 
 // ManagedSignInSignsInAs Whose account is connected: the person's own, or a bot. With oauth2 it is the bot of the OAuth app, which can be connected by one user of a workspace; for another the session fails with bot_already_connected. With sealed it is a bot of the person's, and person can also be the bot account that a pasted token belongs to.

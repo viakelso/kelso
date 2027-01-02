@@ -276,7 +276,7 @@
 		return concat(e.publicRaw, ct);
 	}
 	// src/connect-page/seal.ts
-	/** Fault is a sentence for the person. Nothing of it comes from the token. */
+	/** Fault is a sentence for the person. Nothing of it comes from the secret. */
 	var Fault = class extends Error {};
 	/** tokenOf is the token in what was pasted: blanks around it come with the copying, one inside means that it isn't a token alone. */
 	function tokenOf(pasted) {
@@ -286,15 +286,26 @@
 		if (token.length > 4096) throw new Fault("That is too long for a token. Copy it again.");
 		return new TextEncoder().encode(token);
 	}
-	/** seal encrypts the token for target, if that is a broker's own key and goes only where the page said. It clears token. */
-	async function seal(target, servers, token) {
+	/** passwordOf is the password as it was typed: blanks and letters of every language belong to it. */
+	function passwordOf(typed) {
+		if (!typed) throw new Fault("Type the password first.");
+		if (/[\0\r\n]/.test(typed)) throw new Fault("A password can't have a line break. Type it again.");
+		const password = new TextEncoder().encode(typed);
+		if (password.length <= 4096) return password;
+		password.fill(0);
+		throw new Fault("That is too long for a password. Type it again.");
+	}
+	/** secretOf is tokenOf or passwordOf. */
+	var secretOf = (kind, typed) => kind === "password" ? passwordOf(typed) : tokenOf(typed);
+	/** seal encrypts the secret for target, if that is a broker's own key and goes only where the page said. It clears secret. */
+	async function seal(target, servers, secret) {
 		try {
 			if (target.suite !== "DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-256-GCM") throw new Fault("kelso asks for an encryption that this page doesn't know. Reload the page.");
 			const key = await verifySealTarget(target);
-			if (JSON.stringify(destinationServers(target.destination, target.slot)) !== JSON.stringify(servers)) throw new Fault("The server that the token goes to has changed. Reload the page and look at it again.");
-			return encode(await sealCredential(key, decode(target.number), target.workspace, target.broker, target.connection, target.slot, target.destination, token));
+			if (JSON.stringify(destinationServers(target.destination, target.slot)) !== JSON.stringify(servers)) throw new Fault("The server that this goes to has changed. Reload the page and look at it again.");
+			return encode(await sealCredential(key, decode(target.number), target.workspace, target.broker, target.connection, target.slot, target.destination, secret));
 		} finally {
-			token.fill(0);
+			secret.fill(0);
 		}
 	}
 	/** canSeal reports a browser that has all that sealing needs. */
@@ -308,13 +319,14 @@
 		}
 	}
 	// src/connect-page/main.ts
-	/** run makes the page's form work: it stays off without this script, and the field has no name, so nothing else can send a token. */
+	/** run makes the page's form work: it stays off without this script, and the field has no name, so nothing else can send what is typed there. */
 	async function run(page, at) {
 		const form = page.querySelector("#seal");
 		const field = form.querySelector("#secret");
 		const button = form.querySelector("button");
 		const fault = form.querySelector("#fault");
 		const hidden = (name) => form.querySelector(`input[name="${name}"]`);
+		const kind = form.dataset["what"];
 		const label = button.textContent;
 		const busy = (now) => {
 			button.disabled = now;
@@ -347,14 +359,14 @@
 			busy(true);
 			fault.textContent = "";
 			(async () => {
-				tokenOf(field.value).fill(0);
+				secretOf(kind, field.value).fill(0);
 				const to = await target();
-				hidden("sealed").value = await seal(to, JSON.parse(form.dataset["servers"]), tokenOf(field.value));
+				hidden("sealed").value = await seal(to, JSON.parse(form.dataset["servers"]), secretOf(kind, field.value));
 				field.value = "";
 				form.submit();
 			})().catch((e) => {
 				busy(false);
-				fault.textContent = e instanceof Fault ? e.message : "The token couldn't be encrypted safely, so nothing was sent. Reload the page and try again.";
+				fault.textContent = e instanceof Fault ? e.message : `The ${kind} couldn't be encrypted safely, so nothing was sent. Reload the page and try again.`;
 				field.focus();
 			});
 		});
@@ -367,7 +379,7 @@
 			if (e.persisted) at.replace(at.pathname);
 		});
 		if (!await canSeal()) {
-			fault.textContent = "This browser can't encrypt the token, so it can't be pasted here. Use a current version of Chrome, Edge, Firefox or Safari.";
+			fault.textContent = `This browser can't encrypt the ${kind}, so this page can't take it. Use a current version of Chrome, Edge, Firefox or Safari.`;
 			return;
 		}
 		forget();

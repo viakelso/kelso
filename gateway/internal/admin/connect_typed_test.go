@@ -57,6 +57,19 @@ func TestConnectPortProposesBeforeTheServerIsKnown(t *testing.T) {
 	}
 }
 
+// A mailbox is proposed with no server and no login, and nothing else that its person didn't say.
+func TestConnectPortProposesAMailboxBeforeItsServersAreKnown(t *testing.T) {
+	w := newPortWorldFor(t, "mail", "password")
+	w.broker.sealed, w.broker.refusal = true, "destination_not_admitted"
+	w.at("started", "begin", "0")
+	typed := map[string]string{"login": "anna@example.com", "imap_host": "imap.example.com"}
+	_, _ = w.port.Action(w.ctx, w.wsp, managed.StagingAction{Op: grant.OpStagingBegin, Binding: w.binding, Input: &managed.StagingInput{Try: "first", Config: typed}})
+	rec := w.broker.records[string(w.binding.Connection)]
+	if want := map[string]string{"imap_host": brokerlocal.ServerNotChosen, "login": brokerlocal.ServerNotChosen}; !reflect.DeepEqual(rec.Config, want) {
+		t.Errorf("proposed: %v", rec.Config)
+	}
+}
+
 // The try goes to the broker as it is, and its answer comes back with what the browser seals for, and nothing that isn't about it.
 func TestConnectPortTypedToken(t *testing.T) {
 	w := newPortWorldFor(t, "gitlab", "token")
@@ -142,6 +155,15 @@ func TestConnectPortKeepsTheServer(t *testing.T) {
 	if fixed, err := prepare(again); err != nil || !reflect.DeepEqual(fixed, map[string]string{"host": "chat.example.com"}) {
 		t.Errorf("again: %v %v", fixed, err)
 	}
+	// A mailbox keeps its login too, and nothing that the page doesn't ask for is shown to it.
+	if err := storetest.Exec(t, w.db, `UPDATE connections SET config = '{"login":"anna","imap_host":"imap.example.com","imap_port":"1993","from":"anna@example.com","folders":"INBOX"}' WHERE workspace_id = $1 AND id = $2`, string(w.wsp), string(w.binding.Connection)); err != nil {
+		t.Fatal(err)
+	}
+	mailbox := again
+	mailbox.Connector, mailbox.Authorization = "mail", "password"
+	if fixed, err := prepare(mailbox); err != nil || !reflect.DeepEqual(fixed, map[string]string{"login": "anna", "imap_host": "imap.example.com", "imap_port": "1993", "from": "anna@example.com"}) {
+		t.Errorf("a mailbox again: %v %v", fixed, err)
+	}
 	again.Reconnect = core.ConnectionID(ids.New(ids.PrefixConnection))
 	_, err := prepare(again)
 	if kelso.CodeOf(err) != problem.Conflict {
@@ -193,7 +215,9 @@ func TestConnectPortOffersTypedTokens(t *testing.T) {
 		{"connector": "mattermost", "major": 1, "authorization": "token", "method": "sealed", "reason": "destination_not_admitted"},
 		{"connector": "gitlab", "major": 1, "authorization": "token", "method": "oauth2", "app": "shared"},
 		{"connector": "gitlab", "major": 1, "authorization": "oauth_app", "method": "sealed"},
-		{"connector": "mail", "major": 1, "authorization": "password", "method": "sealed"},
+		{"connector": "mail", "major": 1, "authorization": "password", "method": "sealed", "mailProviders": []map[string]any{
+			{"id": "gmail", "domains": []string{"gmail.com"}, "config": map[string]string{"imap_host": "imap.gmail.com"}, "passwordHelpUrl": "https://help.example.com/", "appPassword": true},
+			{"id": "old", "domains": []string{"old.example"}, "passwordHelpUrl": "javascript:alert(1)", "setupHelpUrl": "http://old.example/", "passwordUnavailable": true, "imapMustBeEnabled": true}}},
 		{"connector": "github", "major": 1, "authorization": "oauth_app", "app": "shared"},
 	}})
 	if err := storetest.Exec(t, w.db, `INSERT INTO broker_consents (workspace_id, broker_id, run, number, sign_ins) SELECT workspace_id, id, runs, 1, $3::jsonb FROM brokers WHERE workspace_id = $1 AND id = $2`, string(w.wsp), string(w.broker.brk), string(rows)); err != nil {
@@ -201,6 +225,9 @@ func TestConnectPortOffersTypedTokens(t *testing.T) {
 	}
 	got, err := w.port.Offers(w.ctx, w.wsp)
 	if want := []managed.SignInOffer{{Connector: "telegram", Major: 1, Authorization: "bot_token", Method: "sealed"}, {Connector: "mattermost", Major: 1, Authorization: "token", Method: "sealed", Reason: "destination_not_admitted"},
+		{Connector: "mail", Major: 1, Authorization: "password", Method: "sealed", MailProviders: []managed.MailProvider{
+			{ID: "gmail", Domains: []string{"gmail.com"}, Config: map[string]string{"imap_host": "imap.gmail.com"}, PasswordHelp: "https://help.example.com/", AppPassword: true},
+			{ID: "old", Domains: []string{"old.example"}, NoPasswords: true, IMAPMustBeEnabled: true}}},
 		{Connector: "github", Major: 1, Authorization: "oauth_app", Method: "oauth2", App: "shared"}}; err != nil || !reflect.DeepEqual(got.List, want) {
 		t.Errorf("%+v %v", got.List, err)
 	}

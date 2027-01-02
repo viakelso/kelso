@@ -16,7 +16,7 @@ type way struct {
 	bot             bool // it connects the app's one bot, whoever signs in
 	asks            []string
 	writes          bool
-	sealed          bool   // the person pastes a token on kelso's page
+	sealed          bool   // the person pastes a token or types a password on kelso's page
 	rights          string // what every such token may do
 }
 
@@ -44,6 +44,10 @@ var ways = map[string][]way{
 	"gitlab": {{id: "token", description: "With an access token, also on your own GitLab server", asks: []string{
 		"With api ticked when you make it: read and change everything that the token's account can, in all its groups and projects, with code and packages",
 		"With only read_api ticked: only read that", allItsRights + "GitLab, so make one with no more than is needed"}, writes: true, sealed: true}},
+	mailbox: {{id: "password", description: "With the password of your mailbox, or an app password", asks: []string{
+		"Read, change, move and delete all the mail in your mailbox", "Send mail in your name, unless you leave out the server for sending",
+		"A password has all the rights of your mailbox, which kelso can't make smaller at your provider. An app password can be taken back there without changing your own"}, writes: true, sealed: true,
+		rights: "Everything that your password allows in this mailbox"}},
 	"mattermost": {{id: "token", description: "With an access token", asks: []string{
 		"Read and change everything that the token's account can in Mattermost, such as messages, files and channels, private ones included",
 		allItsRights + "Mattermost, so use an account that isn't an administrator"}, writes: true, sealed: true, rights: "Everything that this account can do in Mattermost"}},
@@ -52,6 +56,9 @@ var ways = map[string][]way{
 		"Send, change and delete messages as the bot, and do all else that the bot can in its chats", allItsRights + "Telegram"}, writes: true, sealed: true,
 		rights: "Everything that this bot can do in Telegram"}},
 }
+
+// mailbox is the connector whose page asks for an address and a password instead of a token.
+const mailbox = "mail"
 
 // noApp are the ways for which the pool's host has set no OAuth app. GitLab's default is among them, so that a session there has
 // to name its way.
@@ -178,6 +185,9 @@ func (s *session) told(service string) []string {
 		if rights == "" {
 			rights = "Not known: " + service + " doesn't say it of this token"
 		}
+		if s.Connector == mailbox {
+			return []string{"Is this the right mailbox?", "Your mail provider accepted the password.", "Login: " + s.Label, "The password's rights: " + rights}
+		}
 		return []string{"Is this the right account?", service + " accepted the token.", "Account: " + s.Label, "The token's rights: " + rights}
 	case s.Reason == botTaken:
 		return []string{"This " + service + " bot is already connected by somebody else in this workspace.",
@@ -227,7 +237,15 @@ func (g *Gateway) firstPage(s *session, action string) shown {
 		if chosen.sealed {
 			more = "the token allows more."
 		}
+		if s.Connector == mailbox {
+			more = "the password allows more."
+		}
 		out.Text = append(out.Text, "kelso lets the product only read a newly connected account, even if "+more)
+	}
+	if s.Connector == mailbox {
+		out.Title = "Connect your mailbox"
+		out.Text, out.List = append(out.Text, "You'll type your mail address and then the password of your mailbox, or an app password.", noMicrosoft, "What the password lets kelso do:"), chosen.asks
+		return out
 	}
 	if chosen.sealed {
 		out.Text, out.List = append(out.Text, "You'll paste a token from "+service+" on the next page.", "What a token lets kelso do:"), chosen.asks
@@ -246,6 +264,7 @@ func (g *Gateway) firstPage(s *session, action string) shown {
 // people are the two accounts behind the buttons, by connector.
 var people = map[string][2]managed.SignIn{
 	"slack":      {{Account: "T0FAKE:U0OCTOCAT", Label: "octocat"}, {Account: "T0FAKE:U0HUBOT", Label: "hubot"}},
+	mailbox:      {{Account: "octocat@example.test@mail.example.test", Label: "octocat@example.test"}, {Account: "hubot@example.test@mail.example.test", Label: "hubot@example.test"}},
 	"mattermost": {{Account: "fakeoctocat000000000000001", Label: "octocat"}, {Account: "fakehubot00000000000000002", Label: "hubot"}},
 	"telegram":   {{Account: "7000000001", Label: "octocat_bot"}, {Account: "7000000002", Label: "hubot_bot"}},
 }
@@ -270,17 +289,33 @@ func tokenPage(s *session, action, note string) shown {
 	out := shown{Title: "Connect " + serviceName(s.Connector), Text: []string{"Here the person pastes a token. Never paste a real one into the fake: press what was pasted."},
 		Buttons: []button{paste(who[0]), paste(who[1]), {Action: action, Do: "token_rejected", Label: "Paste a token that the service refuses"},
 			{Action: action, Do: "service_unavailable", Label: "The service fails"}, {Action: action, Do: "back", Label: "Back"}}}
+	if s.Connector == mailbox {
+		out.Text[0] = "Here the person types a mail address and its password. Never type a real one into the fake: press what was typed."
+		out.Buttons[0].Label, out.Buttons[1].Label = "Type the password of "+who[0].Label, "Type the password of "+who[1].Label
+		out.Buttons[2].Label = "Type a password that the provider refuses"
+		out.Buttons = slices.Insert(out.Buttons, 3, button{Action: action, Do: passwordUnavailable, Label: "Type an address at Outlook.com"})
+	}
 	if note != "" {
 		out.Text = append([]string{note}, out.Text...)
 	}
 	return out
 }
 
+// passwordUnavailable is an address whose provider takes no password: the person hears it before they could type one.
+const (
+	passwordUnavailable = "password_unavailable"
+	noMicrosoft         = "Mail at Microsoft 365, Outlook.com, Hotmail and Live doesn't work here: Microsoft doesn't take passwords from other programs any more, not even app passwords."
+)
+
 // refusedToken counts a token that the service didn't accept. The person may paste another until the tries are used up.
 func (g *Gateway) refusedToken(s *session) (note string, over bool) {
 	s.Refused++
 	if left := tokenTries - s.Refused; left > 0 || !g.has("tries") {
-		return serviceName(s.Connector) + " doesn't accept this token. Tries left: " + strconv.Itoa(left) + ".", false
+		what := serviceName(s.Connector) + " doesn't accept this token."
+		if s.Connector == mailbox {
+			what = "Your mail provider doesn't accept this login and password."
+		}
+		return what + " Tries left: " + strconv.Itoa(left) + ".", false
 	}
 	return "", true
 }

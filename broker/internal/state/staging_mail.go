@@ -14,10 +14,19 @@ import (
 	"viakelso.com/kelso/broker/internal/store"
 	"viakelso.com/kelso/pkg/brokerlocal"
 	"viakelso.com/kelso/pkg/grant"
+	"viakelso.com/kelso/pkg/mailwire"
 	"viakelso.com/kelso/pkg/manifest"
 )
 
 var mailInputKeys = []string{"imap_host", "imap_port", "imap_tls", "smtp_host", "smtp_port", "smtp_tls", "login"}
+
+// typedSender is the key of the address to send from, if the person typed one. Without one the connection keeps what it has.
+func typedSender(connector string, config map[string]string) []string {
+	if _, ok := config[mailwire.ConfigFrom]; ok && connector == "mail" {
+		return []string{mailwire.ConfigFrom}
+	}
+	return nil
+}
 
 func (s *State) inputStagePolicy(expected brokerlocal.ConnectionRecord, m manifest.Manifest, admission func() error) store.StagePolicy {
 	return func(tx *store.Tx, rec brokerlocal.ConnectionRecord, activate bool) (brokerlocal.ConnectionRecord, error) {
@@ -46,7 +55,7 @@ func (s *State) mailInputRecord(before brokerlocal.ConnectionRecord, m manifest.
 		delete(candidate.Config, key)
 	}
 	for key, value := range in.Config {
-		if !slices.Contains(mailInputKeys, key) {
+		if !slices.Contains(mailInputKeys, key) && key != mailwire.ConfigFrom {
 			return candidate, refuse("input_invalid", "")
 		}
 		candidate.Config[key] = value
@@ -74,6 +83,15 @@ func (s *State) mailInputRecord(before brokerlocal.ConnectionRecord, m manifest.
 	}
 	if login, ok := manifest.ConfigValue(m, candidate.Config, "login"); !ok || login == "" {
 		return candidate, refuse("input_invalid", "")
+	}
+	// The address to send from, where the login is none. Signing in again leaves the connection's own as it is.
+	if from, ok := in.Config[mailwire.ConfigFrom]; ok {
+		if bindingReconnect != "" && from != target.Config[mailwire.ConfigFrom] {
+			return candidate, refuse(grant.RefusalBindingMismatch, "")
+		}
+		if bindingReconnect == "" && mailwire.CheckAddress(from) != nil {
+			return candidate, refuse("input_invalid", "")
+		}
 	}
 	for _, key := range []string{"imap_tls", "smtp_tls"} {
 		value, _ := manifest.ConfigValue(m, candidate.Config, key)

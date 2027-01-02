@@ -13539,8 +13539,8 @@ components:
           enum: [oauth2, sealed]
           description: >-
             oauth2: the person signs in at the service and allows access there. sealed: they make a token at the service and paste
-            it on kelso's page, where their browser encrypts it for the pool's broker; the page needs JavaScript for that, and
-            asks for the server too where the service has several. The link, the return and the completion are the same.
+            it on kelso's page, or type the password of a mailbox there, and their browser encrypts it for the pool's broker; the
+            page needs JavaScript for that, and asks for the server too where it can't know it. The link, the return and the completion are the same.
         signs_in_as:
           type: string
           enum: [person, bot]
@@ -13548,7 +13548,7 @@ components:
             Whose account is connected: the person's own, or a bot. With oauth2 it is the bot of the OAuth app, which can be
             connected by one user of a workspace; for another the session fails with bot_already_connected. With sealed it is a
             bot of the person's, and person can also be the bot account that a pasted token belongs to.
-        asks_for: { type: array, items: { type: string }, description: "What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token lets kelso do: it has the rights it was made with, and kelso can't make them smaller at the service." }
+        asks_for: { type: array, items: { type: string }, description: "What the service will ask the person to allow, in kelso's words. The service words its own page. With sealed, what a token or password lets kelso do: it keeps its rights at the service, and kelso can't make them smaller there." }
         asks_to_write:
           type: boolean
           description: >-
@@ -13594,7 +13594,7 @@ components:
       enum: [created, started, awaiting_completion, completing, completed, failed, expired, cancelled]
       description: |
         created: the link works for 10 minutes. started: the person clicked; the provider's answer is awaited for 10 minutes,
-        and a pasted token for 30, in which the person can correct it.
+        and a pasted token or typed password for 30, in which the person can correct it.
         awaiting_completion: the code is valid for 5 minutes. completing: accepted; the broker's answer decides. The other four
         are final and never change. x-kelso-transitions lists the states that may follow each.
       x-kelso-transitions:

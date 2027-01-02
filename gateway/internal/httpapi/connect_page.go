@@ -163,7 +163,13 @@ func (s *Server) connectGet(r *http.Request, t connectTry) connectShown {
 		return connectTo(t.path())
 	case err == nil:
 		q := r.URL.Query()
-		return connectStatus(p, q.Has("server"), q.Has("again"))
+		view := ""
+		for _, v := range []string{"server", "address"} {
+			if q.Has(v) {
+				view = v
+			}
+		}
+		return connectStatus(p, view, q.Has("again"))
 	case kelso.CodeOf(err) != problem.NotFound:
 		return s.connectFailed(ctx, r, err)
 	case t.link == "":

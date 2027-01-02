@@ -17,7 +17,11 @@ import (
 )
 
 // Pasted is a Mattermost account whose token a person pastes at a real gateway. The fake takes no token and needs none of it.
-type Pasted struct{ Server, Token string }
+type Pasted struct {
+	Server, Token string
+	wrong         string            // a secret that the service refuses
+	typed         map[string]string // what the page asks for before the secret, if it isn't the server alone
+}
 
 // PastedToken connects Mattermost with a token that the person pastes on kelso's page: first a wrong one, then the right one, and
 // one session with nothing but wrong ones.
@@ -95,7 +99,19 @@ func PastedToken(ctx context.Context, target Target, account Pasted) ([]Failure,
 
 var hiddenTry, sealServers = regexp.MustCompile(`name="try" value="([^"]+)"`), regexp.MustCompile(`data-servers="([^"]+)"`)
 
-// paste gives the page a token, the account's or one that the service refuses. At a real gateway it does what the page's script does:
+// before is the form that comes before the secret.
+func (a Pasted) before() url.Values {
+	form := url.Values{"do": {"server"}}
+	if a.typed == nil {
+		form.Set("host", a.Server)
+	}
+	for k, v := range a.typed {
+		form.Set(k, v)
+	}
+	return form
+}
+
+// paste gives the page a token or password, the account's or one that the service refuses. At a real gateway it does what the page's script does:
 // it seals the token for the broker that kelso names, if that goes only to the servers that the page showed.
 func (b *browser) paste(a Pasted, right bool) {
 	settle := func() {
@@ -116,11 +132,11 @@ func (b *browser) paste(a Pasted, right bool) {
 	}
 	settle()
 	if strings.Contains(b.page, `name="do" value="server"`) {
-		b.do(post, b.at.String(), url.Values{"do": {"server"}, "host": {a.Server}}, b.r.URL)
+		b.do(post, b.at.String(), a.before(), b.r.URL)
 		settle()
 	}
 	try, shown := hiddenTry.FindStringSubmatch(b.page), sealServers.FindStringSubmatch(b.page)
-	b.r.check(try != nil && shown != nil && strings.Contains(html.UnescapeString(shown[1]), a.Server), "the page doesn't ask for a token for %s: %s", a.Server, b.page)
+	b.r.check(try != nil && shown != nil && strings.Contains(html.UnescapeString(shown[1]), a.Server), "the page doesn't ask for a secret for %s: %s", a.Server, b.page)
 	page := b.at.String()
 	b.do(post, page, url.Values{"do": {"prepare"}, "try": {try[1]}}, b.r.URL)
 	var to struct {
@@ -137,7 +153,10 @@ func (b *browser) paste(a Pasted, right bool) {
 		return out
 	}
 	b.r.check(to.Suite == hpke.SuiteName && sas.VerifySealingKey(raw(to.Identity), raw(to.Sealing), raw(to.Signature)), "the broker's key isn't signed by the broker")
-	token := canary.New("no-such-token")
+	token := a.wrong
+	if token == "" {
+		token = canary.New("no-such-token")
+	}
 	if right {
 		token = a.Token
 	}

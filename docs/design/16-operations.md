@@ -250,8 +250,8 @@ and starting only the new version afterwards ([operator steps](../../deploy/upgr
 - **Pool server admission:** `kelso-broker pool sign-in-servers show` explains what is open for mail,
   Mattermost and self-run GitLab; `show --json` prints the policy for `apply [--file FILE]` (stdin by default).
   For example, `{"sign_in_servers":[{"service":"mail","mode":"public","servers":["imap://mail.internal.example:993"]}]}`
-  opens mail to public servers and this additional trusted origin, including its private addresses; `list` admits
-  only the listed origins. Leaving a service out closes it. This is one policy for every managed product in the pool.
+  opens mail to public servers on the usual ports (993, 143, 465 and 587) and this additional trusted origin, including
+  its private addresses; `list` admits only the listed origins. For a public server with another port, add it to `servers`. Leaving a service out closes it. This is one policy for every managed product in the pool.
   When a person's or a product's attempt says `destination_not_admitted`, run `kelso-broker pool sign-in-servers show`
   in the pool's folder to see whether the service is closed or the server is absent from its list.
   `endpoint_unreachable` can also mean that the name leads to a private address that isn't listed; the attempt doesn't

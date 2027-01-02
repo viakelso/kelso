@@ -42,6 +42,7 @@ type SignInOffer struct {
 	Method        string // MethodOAuth or MethodSealed
 	App           string
 	Reason        string
+	MailProviders []MailProvider // of mail only
 }
 
 // SignInOffers is what a pool has said of the sign-ins in one workspace.

@@ -29,6 +29,7 @@ type sealedPool struct {
 	verdicts map[string]string // what the service says of a secret; one that isn't here is right
 	opened   []string          // the secrets that reached the service
 	scopes   []string
+	part     string // of a mailbox, which a verdict is about
 	tries    map[string]*sealedTry
 }
 
@@ -78,8 +79,10 @@ func (p *connectPool) sealed(f *stagedConnect, wsp core.WorkspaceID, a managed.S
 	if answer, ok := s.answers[in.Try]; ok {
 		return answer
 	}
-	if code := p.servers[in.Config["host"]]; code != "" {
-		return refused(code)
+	for _, key := range []string{"host", "imap_host", "smtp_host"} {
+		if code := p.servers[in.Config[key]]; code != "" {
+			return refused(code)
+		}
 	}
 	result := func() *managed.StagingInputResult { return &managed.StagingInputResult{Try: in.Try, TriesLeft: s.left} }
 	if a.Op == "staging.begin" {
@@ -92,9 +95,15 @@ func (p *connectPool) sealed(f *stagedConnect, wsp core.WorkspaceID, a managed.S
 			host = "api.service.test"
 		}
 		s.try, s.config, s.destination = in.Try, in.Config, []string{"fence default https://" + host + "/api/"}
+		if a.Binding.Connector == "mail" {
+			s.destination = []string{"fence default imap://" + in.Config["imap_host"] + ":" + in.Config["imap_port"]}
+			if to := in.Config["smtp_host"]; to != "" {
+				s.destination = append(s.destination, "fence default submission://"+to+":"+in.Config["smtp_port"])
+			}
+		}
 		out.Input = result()
 		out.Input.Number, out.Input.NumberDeadline, out.Input.Destination = s.number, s.until, s.destination
-		out.Input.Unverified = a.Binding.Connector == "gitlab"
+		out.Input.Unverified = a.Binding.Connector == "gitlab" || a.Binding.Connector == "mail"
 		return out
 	}
 	if s.try != in.Try || !maps.Equal(s.config, in.Config) || len(s.number) == 0 || !bytes.Equal(s.number, in.Number) || !p.clock.Now().Before(s.until) {
@@ -104,7 +113,7 @@ func (p *connectPool) sealed(f *stagedConnect, wsp core.WorkspaceID, a managed.S
 	if err != nil {
 		return refused("seal_mismatch")
 	}
-	if bytes.ContainsAny(plain, " \n") {
+	if a.Binding.Connector != "mail" && bytes.ContainsAny(plain, " \n") {
 		return refused("input_invalid")
 	}
 	p.opened = append(p.opened, string(plain))
@@ -115,11 +124,15 @@ func (p *connectPool) sealed(f *stagedConnect, wsp core.WorkspaceID, a managed.S
 			return out
 		}
 		out.Status, out.Code, out.FailureClass, out.Input = managed.StagingRetry, code, "rejected", result()
+		out.Part = p.part
 		s.answers[in.Try] = out
 		return out
 	}
 	f.phase, f.deadline = "staged", p.clock.Now().Add(5*time.Minute)
 	f.account = &managed.StagingAccount{ID: "account-1", Host: in.Config["host"], Label: "deploy-bot", Scopes: p.scopes}
+	if login := in.Config["login"]; login != "" {
+		f.account.Label = login
+	}
 	out.Status, out.Deadline, out.Account = "staged", f.deadline, f.account
 	return out
 }
@@ -129,7 +142,7 @@ const tokenServices = "telegram mattermost gitlab"
 // offersTokens lets the app's customers connect the services whose token they paste.
 func (w *connectWorld) offersTokens() {
 	w.Helper()
-	all := append(strings.Fields(tokenServices), "github")
+	all := append(strings.Fields(tokenServices), "github", "mail")
 	if _, err := w.reg.SetCeiling(w.Context(), w.by.App, func(c *managed.Ceiling) { c.Connectors = all }); err != nil {
 		w.Fatal(err)
 	}
@@ -139,6 +152,7 @@ func (w *connectWorld) offersTokens() {
 	for _, c := range strings.Fields(tokenServices) {
 		w.pool.offers = append(w.pool.offers, managed.SignInOffer{Connector: c, Major: 1, Authorization: managed.SealedWay(c), Method: managed.MethodSealed})
 	}
+	w.pool.offers = append(w.pool.offers, managed.SignInOffer{Connector: "mail", Major: 1, Authorization: "password", Method: managed.MethodSealed, MailProviders: mailHints(w.T)})
 }
 
 // typing is one started session with the browser that types into its form.

@@ -149,6 +149,32 @@ func TestProductOnARealGateway(t *testing.T) {
 	if tables, err := s.DB.Holding(t.Context(), fakes.HostMattermost); err != nil || len(tables) == 0 {
 		t.Errorf("the database doesn't say where the token went, so the search finds nothing at all: %v", err)
 	}
+
+	mail, err := s.OfferMail(t.Context(), pool, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mail.Close)
+	done = measure("typing a password")
+	findings, err = managed.MailPassword(t.Context(), target, managed.Mailbox{Login: mail.Login, Password: mail.Password, IMAP: fakes.HostMail, SMTP: fakes.HostMail})
+	done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		t.Error(f)
+	}
+	for _, password := range []string{mail.Password, managed.WrongPassword} {
+		if tables, err := s.DB.Holding(t.Context(), password); err != nil || len(tables) > 0 {
+			t.Errorf("the gateway's database holds a typed password in %v, %v", tables, err)
+		}
+	}
+	if tables, err := s.DB.Holding(t.Context(), fakes.HostMail); err != nil || len(tables) == 0 {
+		t.Errorf("the database doesn't say where the password went: %v", err)
+	}
+	if len(mail.Sent()) != 0 {
+		t.Error("connecting a mailbox sent mail")
+	}
 	if s.Gateway.Raced() || pool.Run.Raced() || s.Gateway.Leaked() || pool.Run.Leaked() {
 		t.Fatal("gateway or broker raced or leaked a canary")
 	}

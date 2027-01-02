@@ -14,6 +14,10 @@ change in a contract, and how, is in [36 Contracts](docs/design/36-contracts.md)
   This needs JavaScript; signing in at the service still doesn't. The pool's host first admits servers with
   `kelso-broker pool sign-in-servers apply`.
 
+- Customers of a product can connect a mailbox too, with its password or an app password, on the same page. For Gmail, Fastmail, iCloud,
+  Yahoo, GMX and WEB.DE the address is enough; for other providers the page asks for the servers. Outlook.com and Microsoft 365
+  don't take passwords any more, and the page says so first. The pool's host admits mail servers with the service `mail`.
+
 - Changed contract: each way in `sign_ins` of `listManagedConnectors` has `method`, `oauth2` or `sealed`, and a connect session
   can fail with the reason `tries_exhausted`. A way with `sealed` is used like the others.
 

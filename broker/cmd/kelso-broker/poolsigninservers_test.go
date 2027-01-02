@@ -27,7 +27,7 @@ func TestPoolSignInServersCommandPreservesProductsAndReportsAdmission(t *testing
 	}
 	policy := `{"sign_in_servers":[{"service":"mail","mode":"public","servers":["imap://private.example:993"]},{"service":"gitlab","mode":"list","servers":["https://code.example:443"]}]}`
 	out, err := apply("sign-in-servers", policy)
-	if err != nil || !strings.Contains(out, "mail: any public address, plus these trusted origins (private addresses included): imap://private.example:993") || !strings.Contains(out, "gitlab: only these trusted origins") || !strings.Contains(out, "mattermost: closed") {
+	if err != nil || !strings.Contains(out, "mail: any public address on the usual ports of mail (imap 993 and 143, submission 465 and 587), plus these trusted origins (private addresses included): imap://private.example:993") || !strings.Contains(out, "gitlab: only these trusted origins") || !strings.Contains(out, "mattermost: closed") {
 		t.Fatalf("policy is unclear: %s, %v", out, err)
 	}
 	var shown signInServersArgs

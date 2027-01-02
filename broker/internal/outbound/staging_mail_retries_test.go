@@ -176,7 +176,7 @@ func TestMailFormCanCorrectServersWithoutChangingTheLiveConnection(t *testing.T)
 }
 
 func TestMailAdmissionRefusalsPrepareNoEntryAndSpendNoTry(t *testing.T) {
-	for _, kind := range []string{"closed", "private-not-listed", "dns", "invalid", "forbidden", "tls", "port", "pin", "folders", "login", "userinfo"} {
+	for _, kind := range []string{"closed", "private-not-listed", "other port", "dns", "invalid", "forbidden", "tls", "port", "pin", "folders", "login", "userinfo"} {
 		t.Run(kind, func(t *testing.T) {
 			w := stagedMailWorld(t, false, nil)
 			a := w.action(t, "cse_mail_preflight", false)
@@ -187,6 +187,10 @@ func TestMailAdmissionRefusalsPrepareNoEntryAndSpendNoTry(t *testing.T) {
 			case "private-not-listed":
 				w.admission(t, []brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInPublic}})
 				want = brokerlocal.CodeEndpointUnreachable // as if it didn't exist
+			case "other port": // the same answer whether the name exists or not: nothing is looked up
+				w.admission(t, []brokerlocal.SignInServers{{Service: "mail", Mode: brokerlocal.SignInPublic}})
+				w.dialer.Resolver = netguard.StaticResolver{}
+				a.StagingInput.Config["smtp_port"] = "2525"
 			case "dns":
 				w.dialer.Resolver = netguard.StaticResolver{}
 				want = brokerlocal.CodeEndpointUnreachable
