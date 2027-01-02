@@ -191,7 +191,7 @@ test("home: the installer's broker is awaited without a wait for the next refres
   const step = page.getByTestId("home-setup").getByTestId("setup-broker");
   // The card that leads the way is there at once, and the same one stays: nothing takes its place.
   const card = page.getByTestId("home-first-account");
-  await expect(card.getByTestId("home-finishing")).toContainText("The installer on this computer starts and approves it by itself");
+  await expect(card.getByTestId("home-finishing")).toContainText("The installer on kelso's computer starts and approves it by itself");
   await expect(card.getByRole("button", { name: "Connect an account for my agent" })).toBeDisabled();
   await expect(page.getByTestId("home-setup")).toHaveCount(0);
   await expect(page.getByTestId("home-broker-pending").getByRole("link")).toHaveClass(/border-input/); // not the page's main button

@@ -43,6 +43,7 @@ test("the page for an enrol code leads on to the other ways in, and tells nobody
   void violations;
   void authenticator;
   await page.goto("/enrol");
+  await expect(page.getByText("If you sign in at an identity provider here, choose that below instead: no passkey is made then.")).toBeVisible();
   await page.getByRole("button", { name: "Use the code at an identity provider" }).click();
   await expect(page.getByRole("button", { name: "Link your identity provider account" })).toBeVisible();
   // Before and after an enrolment a stranger sees the same page, and it asks the gateway nothing about it.

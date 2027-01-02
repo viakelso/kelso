@@ -125,7 +125,7 @@ export function Home() {
       {firstAccount ? <Card data-testid="home-first-account">
         <CardHeader><CardTitle>Connect an account for my agent</CardTitle><CardDescription>Choose what it may do, connect an account, then pair the agent on its own machine. Your personal CLI does not need to sign in.</CardDescription></CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2">
-          {finishing ? <p role="status" className="basis-full text-sm" data-testid="home-finishing">Waiting for the broker, which makes the calls. The installer on this computer starts and approves it by itself, in a few seconds.</p> : null}
+          {finishing ? <p role="status" className="basis-full text-sm" data-testid="home-finishing">Waiting for the broker, which makes the calls. The installer on kelso's computer starts and approves it by itself, in a few seconds.</p> : null}
           {finishing ? <Button disabled>Connect an account for my agent</Button> : <Button asChild><Link to="/connections/new?for_agent=1">Connect an account for my agent</Link></Button>}
           {finishing ? <Button variant="ghost" onClick={() => showSteps(true)}>Show the setup steps</Button> : null}
           <Button variant="ghost" onClick={() => setHidden(true)}>Use the ordinary pages</Button>
