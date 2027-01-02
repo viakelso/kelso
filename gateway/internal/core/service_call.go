@@ -138,6 +138,8 @@ func WhyRefused(ke *kelso.Error) string {
 		return "the access of the one who made the call was removed or has ended"
 	case problem.UserDisabled:
 		return "the user the call was made for is disabled"
+	case problem.UserUnknown:
+		return "the user the call was made for was removed"
 	case problem.InsufficientScope:
 		if detail != "" && !words {
 			return "the one who made the call no longer has the permission " + detail

@@ -5,10 +5,15 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"math/big"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"viakelso.com/kelso/conformance/testkit"
 	"viakelso.com/kelso/conformance/testkit/team"
@@ -120,4 +125,70 @@ func TestBrokerPoolCommands(t *testing.T) {
 			t.Errorf("%d entries of %s, want %d", n, event, want)
 		}
 	}
+}
+
+// The pool can't reach a gateway with a certificate of its own unless it is told to go by the gateway's identity, and with Docker
+// Compose the host has no kelso-broker.
+func TestPoolSetupCommandFitsTheInstall(t *testing.T) {
+	db := testkit.NewDB(t, migrations.FS)
+	t.Setenv("KELSO_DATABASE_URL", db.AppDSN)
+	t.Setenv("KELSO_IDENTITY_DATABASE_URL", db.IdentityDSN)
+	t.Setenv("KELSO_STATE_DIR", filepath.Join(t.TempDir(), "state"))
+	cli(t, "init", "--origin", "https://gw.test", "--owner-handle", "alice")
+	byIdentity := regexp.MustCompile(`kelso-broker pool setup .* --trust-bundle-hash \S+ --binding-only\n`)
+	t.Setenv("KELSO_TLS_CERT", ownCertificate(t))
+	if out := cli(t, "admin", "broker-pools", "token"); !byIdentity.MatchString(out) || strings.Contains(out, "kelso-pool") {
+		t.Errorf("a gateway with its own certificate:\n%s", out)
+	}
+	if out := cli(t, "admin", "broker-pools", "token", "--tunnel-origin", "https://tunnel.test"); byIdentity.MatchString(out) || !strings.Contains(out, "add --binding-only") {
+		t.Errorf("a listener whose certificate isn't known here:\n%s", out)
+	}
+	t.Setenv("KELSO_COMPOSE", "true")
+	if out := cli(t, "admin", "broker-pools", "token"); !byIdentity.MatchString(out) || !strings.Contains(out, "./kelso-pool setup") {
+		t.Errorf("with Docker Compose:\n%s", out)
+	}
+	cli(t, "tls", "bind", "--cert", ownCertificate(t))
+	if out := cli(t, "admin", "broker-pools", "token"); byIdentity.MatchString(out) || !strings.Contains(out, "add --binding-only") {
+		t.Errorf("behind a proxy:\n%s", out)
+	}
+}
+
+// A pool checks a public certificate by its authority, and isn't told to leave that out.
+func TestPoolSetupCommandWithAPublicCertificate(t *testing.T) {
+	file := ownCertificate(t)
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := x509.NewCertPool()
+	public.AppendCertsFromPEM(b)
+	bound := state{dir: t.TempDir()}.boundKeys()
+	for _, tc := range []struct {
+		name  string
+		roots *x509.CertPool
+		want  string
+	}{{"public", public, "setup"}, {"private", x509.NewCertPool(), "setup --binding-only"}} {
+		if got, known := forCertificate("setup", file, "", bound, tc.roots); got != tc.want || !known {
+			t.Errorf("%s: %q, known %v", tc.name, got, known)
+		}
+	}
+}
+
+// ownCertificate writes a certificate that no authority vouches for, and returns its file.
+func ownCertificate(t *testing.T) string {
+	t.Helper()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"gw.test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, c, c, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "cert.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

@@ -61,6 +61,10 @@ func ValidWanted(workspace, app string) bool {
 	return validID(workspace, "wsp_") && (app == "" || validID(app, "app_"))
 }
 
+// ValidAfter reports whether after has the form of EnrolStore's field: empty, or an enrolment's id. A pool keeps it, so its size has to
+// be known.
+func ValidAfter(after string) bool { return after == "" || validID(after, "enr_") }
+
 func validID(s, prefix string) bool {
 	id, ok := strings.CutPrefix(s, prefix)
 	return ok && len(id) == 26 && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz234567") == ""

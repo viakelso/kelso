@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base32"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -277,6 +279,13 @@ func (c *peer) settled(workspace string) Status {
 	}
 	c.t.Fatal("the lane doesn't end")
 	return Status{}
+}
+
+// wish has the gateway ask for the store of a workspace of any app, "" for an ordinary one.
+func (c *peer) wish(workspace, of string) { c.wishAfter(workspace, of, "") }
+
+func (c *peer) wishAfter(workspace, of, after string) {
+	c.p.receive(c.l, &brokerv1.PoolGatewayFrame{Frame: &brokerv1.PoolGatewayFrame_Enrol{Enrol: &brokerv1.EnrolStore{Workspace: workspace, App: of, After: after}}})
 }
 
 func (c *peer) enrol(workspace string) {
@@ -901,6 +910,165 @@ func TestAHalfMadeStoreFile(t *testing.T) {
 			t.Errorf("the file is gone, and it may be a good one: %v", err)
 		}
 	})
+}
+
+// The gateway doesn't ask again for what the host refused, so a workspace would wait until the pool connects anew.
+func TestWhatTheHostAllowsLaterGetsItsStore(t *testing.T) {
+	const ordinary = "wsp_cccccccccccccccccccccccccc"
+	c := newRig(t).start()
+	silent := func(why string) {
+		t.Helper()
+		for _, wsp := range []string{workspaceA, workspaceB, ordinary} {
+			c.settled(wsp)
+		}
+		c.l.mu.Lock()
+		defer c.l.mu.Unlock()
+		if len(c.l.queue) > 0 {
+			t.Fatalf("%s: the pool says %v", why, c.l.queue)
+		}
+	}
+	allow := func(of string, allow bool) {
+		t.Helper()
+		if err := c.p.c.Register.AllowApp(of, allow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.wish(workspaceA, app2)
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	c.wish(ordinary, "")
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+
+	if c.p.Allowed(app) {
+		t.Error("another app's permission counts")
+	}
+	silent("another app was allowed")
+	allow(app2, true)
+	if !c.p.Allowed(app2) {
+		t.Error("nobody waited")
+	}
+	if o := c.offered(); o.GetStore().GetWorkspace() != workspaceA || o.GetApp() != app2 {
+		t.Fatalf("an offer for %v of %q", o.GetStore(), o.GetApp())
+	}
+	if c.p.Allowed(app2) {
+		t.Error("a wish that was met still waits")
+	}
+	silent("the wish was met")
+
+	if err := c.p.c.Register.AllowOrdinary(true); err != nil {
+		t.Fatal(err)
+	}
+	c.p.Allowed("")
+	if o := c.offered(); o.GetStore().GetWorkspace() != ordinary || o.GetApp() != "" {
+		t.Fatalf("an offer for %v of %q", o.GetStore(), o.GetApp())
+	}
+
+	allow(app2, false)
+	c.wish(workspaceB, app2)
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	c.p.Allowed(app2) // refused again meanwhile
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	c.p.finish(c.l)
+	if c.p.Allowed(app2) {
+		t.Error("a wish counts while the pool isn't connected")
+	}
+	c.connect()
+	c.next()
+	c.next() // both stores are offered again
+	allow(app2, true)
+	if c.p.Allowed(app2) {
+		t.Error("a wish of the connection before counts: the gateway may have given it up")
+	}
+	silent("the gateway asked for nothing in this connection")
+}
+
+// An earlier store was removed, and then the host refuses the app. Once it is allowed again, the workspace gets a new store: the wish
+// was kept with the enrolment that the gateway knows as gone.
+func TestARefusedWishKeepsWhatItComesAfter(t *testing.T) {
+	c := newRig(t).start()
+	ref := c.inUse(workspaceA)
+	c.order(ref)
+	if fr := c.next(); fr.GetRemoved() == nil {
+		t.Fatalf("%v, want removed", fr)
+	}
+	allow := func(yes bool) {
+		t.Helper()
+		if err := c.p.c.Register.AllowApp(app, yes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow(false)
+	c.wishAfter(workspaceA, app, ref.GetEnrolmentId())
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	allow(true)
+	c.p.Allowed(app)
+	if o := c.offered(); o.GetStore().GetEnrolmentId() == ref.GetEnrolmentId() {
+		t.Error("the removed store is offered again")
+	}
+}
+
+// A wish is kept before the host's list is read. Noted only after the refusal, one that the host allows in between would be lost.
+func TestAWishIsKeptBeforeTheListIsRead(t *testing.T) {
+	c := newRig(t).start()
+	kept := make(chan bool, 1)
+	c.p.c.Register.free = func() (uint64, error) { // Reserve asks for it right before it reads the list
+		c.p.mu.Lock()
+		defer c.p.mu.Unlock()
+		_, ok := c.p.refusedWishes[workspaceA]
+		kept <- ok
+		return 1 << 50, nil
+	}
+	c.wish(workspaceA, app2)
+	c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	if !<-kept {
+		t.Error("the list is read first")
+	}
+}
+
+// A step of an ended connection may come to its wish when the next one has begun, which the gateway asks for everything anew.
+func TestAWishOfAnEndedConnectionIsNotKept(t *testing.T) {
+	c := newRig(t).start()
+	before := c.l
+	c.connect()
+	c.p.noteWish(before, workspaceA, wish{app: app2})
+	if c.p.Allowed(app2) {
+		t.Error("it was kept")
+	}
+}
+
+// What a wish comes after is kept with it, so it must be an enrolment's id, not as much as a frame holds.
+func TestAWishAfterNoEnrolmentIsIgnored(t *testing.T) {
+	c := newRig(t).start()
+	for _, after := range []string{strings.Repeat("a", 400<<10), "enr_x", "wsp_aaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+		c.wishAfter(workspaceA, app2, after)
+	}
+	c.wish(workspaceB, app2)
+	if fr := c.next(); fr.GetRefusal().GetStore().GetWorkspace() != workspaceB {
+		t.Errorf("%v, want only the refusal of the wish that is whole", fr)
+	}
+	c.settled(workspaceA)
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	if _, ok := c.p.refusedWishes[workspaceA]; ok || len(c.p.refusedWishes) != 1 {
+		t.Errorf("%d wishes are kept", len(c.p.refusedWishes))
+	}
+}
+
+// A gateway can't fill the pool's memory with wishes that the host refuses. Then the pool connects anew and is asked for all of them.
+func TestTooManyRefusedWishesToKeep(t *testing.T) {
+	c := newRig(t).start()
+	for i := range MaxWaiting + 1 {
+		c.wish("wsp_"+strings.ToLower(base32.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%016d", i)))[:26]), app2)
+		c.refused(brokerv1.StoreRefusal_CODE_NOT_ALLOWED)
+	}
+	c.p.mu.Lock()
+	kept := len(c.p.refusedWishes)
+	c.p.mu.Unlock()
+	if kept > MaxWaiting {
+		t.Errorf("%d wishes are kept", kept)
+	}
+	if !c.p.Allowed(app2) || !c.l.over() {
+		t.Error("the wishes that weren't kept are forgotten")
+	}
 }
 
 // A store that was made and never caught up holds nothing, so it still goes with its enrolment. There is nothing to adopt either.
