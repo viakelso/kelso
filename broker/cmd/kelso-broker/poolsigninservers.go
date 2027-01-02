@@ -65,7 +65,7 @@ func poolSignInServersApply(ctx context.Context, h *poolHost, raw json.RawMessag
 	}
 	ctx, cancel := context.WithTimeout(ctx, storesAnswer)
 	defer cancel()
-	askStores(ctx, h, h.noteHostList)
+	askStores(ctx, h, h.noteChanges)
 	// Read again so the answer names the current policy, including any subsequent local operator change.
 	l, err := h.reg.HostList()
 	if err != nil {

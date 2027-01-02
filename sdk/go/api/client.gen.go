@@ -2601,6 +2601,17 @@ func NewCreateManagedWorkspaceRequestWithBody(server string, contentType string,
 	return req, nil
 }
 
+// NewCreateConnectSessionRequest calls the generic CreateConnectSession builder with application/json body
+func NewCreateConnectSessionRequest(server string, ws ManagedWorkspacePath, body CreateConnectSessionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateConnectSessionRequestWithBody(server, ws, "application/json", bodyReader)
+}
+
 // NewRestoreManagedWorkspaceRequest constructs an http.Request for the RestoreManagedWorkspace method
 func NewRestoreManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*http.Request, error) {
 	var err error
@@ -4119,6 +4130,46 @@ func (r DeleteManagedWorkspaceResponse) ContentType() string {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
 	return r.JSON200
+}
+
+type CreateConnectSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ConnectSessionNew
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CancelConnectSessionResponse) GetJSON200() *ConnectSessionFinal {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetConnectSessionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetConnectSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CompleteConnectSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CompleteConnectSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 // Status returns HTTPResponse.Status

@@ -626,6 +626,14 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	pools := brokerpools.New(g.idn)
 	hcfg := tunnelhub.Config{Tx: st.WithWorkspace, Locators: g.idn, Pools: pools, StoreEnrolled: g.storeEnrolled, Data: km, Grant: km,
 		ServiceQuestions: mcpwire.Protocol, ServiceQuestionRetention: f.serviceQuestionRetention,
+		QuestionRun: func(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID, run int64) error {
+			defer g.jobs.Wake(leftJob, wsp) // it ends the calls
+			return g.approve.ServiceBrokerRun(ctx, wsp, broker, run)
+		},
+		QuestionEnd: func(ctx context.Context, wsp core.WorkspaceID, broker core.BrokerID, run int64, notice *brokerv1.ServiceQuestionEnd) error {
+			defer g.jobs.Wake(leftJob, wsp)
+			return g.approve.ServiceQuestionEnded(ctx, wsp, broker, run, notice)
+		},
 		GID: g.identity.GID(), State: routing.NewState(st.WithWorkspace, clock).WithAudit(alog), Instance: "gateway", Clock: clock, Log: log, Audit: alog,
 		Intake: intake, Sources: g.sources, OAuthCallback: cfg.Origin + httpapi.OAuthCallbackPath,
 		MaxResponse: f.maxResponseMiB << 20, MaxRequest: f.limits.brokerRequestMiB << 20, MaxHeaders: f.limits.headerKiB << 10,
@@ -888,9 +896,9 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	pl, err := pipeline.New(pipeline.Config{Catalog: cat, Used: tok.Used, Runtime: tg.Runtime(rt), Planner: rt, Policy: tg.Policy(engine), Approvals: apr,
-		ServiceQuestions: apr,
-		Filter:           tg.Filter(filter.New()),
-		Taints:           g.taint, Delimiter: tg.Delimiter(),
+		ServiceQuestions: apr, DropQuestion: hub.DropServiceQuestion,
+		Filter: tg.Filter(filter.New()),
+		Taints: g.taint, Delimiter: tg.Delimiter(),
 		Withheld: g.content, InternalOps: tp.With(conf.With(mergeOps(g.content.Ops(), g.browsers.Ops(), up.Ops(), limiter.Ops(), core.InternalOps{core.OpSettingsLimits: limitsOp}))),
 		FieldMaps: cat, Audit: alog, Tx: st.WithWorkspace, Clock: clock, Results: results,
 		Stands:         callers.stands,
@@ -1025,7 +1033,7 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 		return err
 	}
 	srv, err := httpapi.New(httpapi.Config{CLIDownloads: cli, Compose: compose, PrivateCA: g.privateCA, Idempotency: g.idem, Workspace: cfg.Workspace, PublicOrigin: cfg.Origin, Authenticator: an, Tokens: tok, Access: access, Used: tok.Used,
-		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, BackupDays: f.backupDays,
+		Managing: tok, ManagingApps: managing, ManagedWorkspaces: g.managed, Connect: g.connect, ConnectSessionOf: adm.ConnectSessionOf, BackupDays: f.backupDays,
 		Upstream: up, UpstreamSignIn: an,
 		Confirmations: conf, UpstreamConfirm: conf.Complete,
 		ConfirmSettings:  conf,
@@ -1140,6 +1148,10 @@ func (g *gateway) wire(ctx context.Context, sd state, kr keywrap.KeyWrapper, f s
 	mux.Handle("GET "+browsers.AgentPath, openapi.WorkspaceHome, g.browsers.AgentHandler())
 	mux.Handle(browsers.ViewerPagePath, openapi.WorkspaceHome, g.browsers.ViewerPageHandler())
 	mux.Handle(browsers.ViewerSocketPath, openapi.WorkspaceHome, g.browsers.ViewerHandler())
+	// Not the whole of /connect/: a pattern for it would redirect the web admin's page /connect.
+	connect := srv.ConnectPage()
+	mux.Handle(httpapi.ConnectPagePath, openapi.WorkspaceCredential, connect)
+	mux.Handle(httpapi.ConnectLinkPath, openapi.WorkspaceCredential, connect)
 	mux.Handle(mcpserver.Path, openapi.WorkspaceHome, srv.WithView(g.mcp.Handler()))
 	admin, err := webadmin.Handler()
 	if err != nil {
@@ -1160,7 +1172,7 @@ func (g *gateway) apiServer(l requestLimits) *http.Server {
 	if g.browsers != nil {
 		h = g.browsers.ProtectViewer(h)
 	}
-	srv := g.server(h, l)
+	srv := g.server(httpapi.ProtectConnectPage(h), l)
 	if g.tunnelHandler == nil {
 		browsers.Windows(srv)
 	}

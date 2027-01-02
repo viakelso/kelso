@@ -19,9 +19,6 @@ type Operation struct {
 	// HasScopes is whether the operation has x-kelso-scopes at all: an empty list says the handler checks the
 	// caller, where a missing one says nothing (an operation open without signing in).
 	HasScopes bool
-	// NotBuilt (x-kelso-not-built) is an operation that is contract only: no server code is generated for it, and the
-	// gateway answers it with not_implemented.
-	NotBuilt bool
 	// Workspace is x-kelso-workspace; empty when the operation has none, which the gateway refuses to start with.
 	Workspace WorkspaceClass
 }
@@ -78,11 +75,10 @@ func Operations(spec []byte) ([]Operation, error) {
 		}
 		for j := 0; j+1 < len(ops.Content); j += 2 {
 			var op struct {
-				ID       string    `yaml:"operationId"`
-				CLI      string    `yaml:"x-kelso-cli"`
-				Scopes   yaml.Node `yaml:"x-kelso-scopes"`
-				Wsp      yaml.Node `yaml:"x-kelso-workspace"`
-				NotBuilt bool      `yaml:"x-kelso-not-built"`
+				ID     string    `yaml:"operationId"`
+				CLI    string    `yaml:"x-kelso-cli"`
+				Scopes yaml.Node `yaml:"x-kelso-scopes"`
+				Wsp    yaml.Node `yaml:"x-kelso-workspace"`
 			}
 			field, node := ops.Content[j].Value, deref(ops.Content[j+1])
 			switch {
@@ -103,7 +99,7 @@ func Operations(spec []byte) ([]Operation, error) {
 				return nil, fmt.Errorf("openapi: %s: no operationId", key)
 			}
 			op.Scopes = derefValue(op.Scopes)
-			o := Operation{ID: op.ID, Method: strings.ToUpper(field), Route: route, CLI: op.CLI, NotBuilt: op.NotBuilt}
+			o := Operation{ID: op.ID, Method: strings.ToUpper(field), Route: route, CLI: op.CLI}
 			if o.HasScopes = !op.Scopes.IsZero(); o.HasScopes {
 				if op.Scopes.Kind != yaml.SequenceNode {
 					return nil, fmt.Errorf("openapi: %s: x-kelso-scopes is not a list", key)

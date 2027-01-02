@@ -2746,6 +2746,47 @@ func NewGetManagedWorkspaceRequest(server string, ws ManagedWorkspacePath) (*htt
 	return req, nil
 }
 
+// NewCancelConnectSessionRequest constructs an http.Request for the CancelConnectSession method
+func NewCancelConnectSessionRequest(server string, ws ManagedWorkspacePath, session ConnectSessionPath) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ws", ws, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "session", session, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/managed-workspaces/" + pathParam0 + "/connect-sessions/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetMeRequest constructs an http.Request for the GetMe method
 func NewGetMeRequest(server string) (*http.Request, error) {
 	var err error
@@ -4452,6 +4493,14 @@ func (r CreateManagedWorkspaceResponse) GetJSON200() *ManagedWorkspaceAnswer {
 	return r.JSON200
 }
 
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListManagedConnectorsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type GetManagedWorkspaceResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4467,6 +4516,35 @@ func (r UpdateManagedWorkspaceResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r CreateConnectSessionResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateConnectSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+type CancelConnectSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ConnectSessionFinal
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *ConnectSessionCompleting
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// Status returns HTTPResponse.Status
+func (r GetConnectSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -5252,6 +5330,27 @@ func (c *ClientWithResponses) AcceptInviteWithResponse(ctx context.Context, body
 		return nil, err
 	}
 	return ParseAcceptInviteResponse(rsp)
+}
+
+// CompleteConnectSessionWithBodyWithResponse Finish a connect session for the user signed in to the product.
+//
+// Call it from the handler of return_url. `user` comes from the product's own signed-in session, never from the URL,
+// a form or this session: this check is what stops an account from being connected for a stranger.
+//
+// The first call with the right code in awaiting_completion is accepted and fixes the code and the user. For another
+// user than the session's it ends the session failed with other_person (200). A repeat of the accepted call, and the
+// right code with the session's user after the session expired or was cancelled, answer with the session as it is now
+// and change nothing. Everything else is refused with connect_code_invalid and changes nothing.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete (the `CompleteConnectSession` operationId).
+func (c *ClientWithResponses) CompleteConnectSessionWithBodyWithResponse(ctx context.Context, ws ManagedWorkspacePath, session ConnectSessionPath, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteConnectSessionResponse, error) {
+	rsp, err := c.CompleteConnectSessionWithBody(ctx, ws, session, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompleteConnectSessionResponse(rsp)
 }
 
 // DeleteAccessBundleWithResponse Delete an access bundle.
@@ -6150,6 +6249,41 @@ func ParseDenyStepUpHandOffResponse(rsp *http.Response) (*DenyStepUpHandOffRespo
 	return response, nil
 }
 
+// ParseListManagedConnectorsResponse parses an HTTP response from a ListManagedConnectorsWithResponse call
+func ParseListManagedConnectorsResponse(rsp *http.Response) (*ListManagedConnectorsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListManagedConnectorsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Items []ManagedConnector `json:"items"`
+		}
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteManagedWorkspaceResponse parses an HTTP response from a DeleteManagedWorkspaceWithResponse call
 func ParseDeleteManagedWorkspaceResponse(rsp *http.Response) (*DeleteManagedWorkspaceResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -6173,6 +6307,46 @@ func ParseDeleteManagedWorkspaceResponse(rsp *http.Response) (*DeleteManagedWork
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
 		var dest ManagedWorkspaceAnswer
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCompleteConnectSessionResponse parses an HTTP response from a CompleteConnectSessionWithResponse call
+func ParseCompleteConnectSessionResponse(rsp *http.Response) (*CompleteConnectSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CompleteConnectSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ConnectSessionFinal
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest ConnectSessionCompleting
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

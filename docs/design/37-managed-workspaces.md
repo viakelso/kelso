@@ -1,6 +1,6 @@
 # 37. Managed workspaces
 
-> **State:** partly built; customer-account connection is not available on a real gateway
+> **State:** partly built; people connect GitHub accounts, other services follow
 > ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for building it, except where a
 > sentence says what holds today. The broker can already number sign-ins, [destroy a
 > credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
@@ -19,10 +19,9 @@
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
 > [schema](../../api/schemas/user-assertion.v1.json) and
 > [vectors](../../api/testvectors/user-assertion.json). The refusals have a
-> [schema](../../api/schemas/managed-answers.v1.json) too. A gateway answers those that aren't built yet, tag
-> `not-built`, with `501 not_implemented`. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
+> [schema](../../api/schemas/managed-answers.v1.json) too. A [small product](../../web/packages/sdk-ts/examples/managed-product.ts) shows how they fit
 > together, and there is a [fake gateway](../../conformance/managed/README.md) to build and test a product against, with
-> suites for the product and gateway. The management and assertion suites also run against a real gateway and broker pool; passing them does not provide account connection. Discovery advertises `managed_workspaces`, `user_assertion_v1` and a stable `history`, but not `connect_sessions`.
+> suites for the product and gateway. The management, assertion and product suites also run against a real gateway and broker pool. Discovery advertises `managed_workspaces`, `connect_sessions`, `user_assertion_v1` and a stable `history`.
 
 A product built on kelso gives each of its customers, a person or a team, a workspace. Their people connect accounts on
 a short page in the product's style and never sign up for kelso. The product then calls operations for them, through the
@@ -725,15 +724,16 @@ stranger's browser. kelso itself:
 - accepts the provider's callback only with that cookie and the OAuth `state` made for it;
 - shows the product and the service before the provider's page, and says that the account will be used by the person who
   started this in the product;
-- compares `return_url` exactly with the registered ones, https only;
-- brings the browser back with `session` and `state` whenever it holds the session's cookie: after success, a refusal, a
+- compares `return_url` exactly with the registered ones, https only, when the session is created, at the click and again
+  before every return. Once the operator has removed the address, the browser stays on kelso's page and gets no code;
+- otherwise brings the browser back with `session` and `state` whenever it holds the session's cookie: after success, a refusal, a
   wrong account, an error or "Back". Only success adds a `code`. The address never says why, or which account, service
   or user it was. A used or expired link and a callback without the cookie end on a page of kelso's own, without a way
   back, and change nothing;
 - gives the code only to the browser that finished. Reading the session never returns it, so a product can't complete by
   polling;
 - keeps links, codes, `state` and the addresses it redirects to out of logs, loads nothing from third parties, and sends
-  `no-store` and `no-referrer`. The page can't be framed.
+  `no-store` and a referrer policy under which no other site learns the page's address. The page can't be framed.
 
 ### States
 
@@ -769,7 +769,7 @@ POST /v1/managed-workspaces/{ws}/connect-sessions
 {"user": "u_81…", "connector": "github", "return_url": "https://app.example/connected", "state": "…"}
 
 201 {"id": "cse_…", "state": "created", "user": "u_81…", "connector": "github",
-     "deadline": "2027-01-10T10:10:00Z", "url": "https://kelso.example/connect/…"}
+     "deadline": "2027-01-10T10:10:00Z", "url": "https://kelso.example/connect/wsp_…/cse_…/…"}
 ```
 
 ```
@@ -802,6 +802,7 @@ read names it: no session, list of connections, event, log entry or error.
 | `failed` | `other_person` | the product completed the session for another user than the one it was made for |
 | `failed` | `service_refused` | an administrator must approve first, or the service blocks the app |
 | `failed` | `service_unavailable` | the service failed or gave another error |
+| `failed` | `refresh_required` | the service gave only access that ends soon and can't be renewed, so nothing was kept; the person has to agree to lasting access |
 | `failed` | `setup_error` | the OAuth app is set up wrongly; for the operator, not the person |
 | `failed` | `kelso_error` | an error of kelso |
 | `cancelled` | `by_person` | "Back" on kelso's page |
@@ -921,8 +922,9 @@ living credential, not retained in the outcome. It has `id`, `host`, optional `s
 and `no_scopes`. Begin puts its existing private `CredentialResult` (URL/state, client id, chosen variant/scopes) in
 `StagingResult.oauth`. The authorize URL/state/PKCE binding lives only in the pending OAuth handler; its loss ends
 `exchange_lost`. Activation checks the host's current permission for the chosen app again. `limited` compares the
-canonical connection's effective ceiling with the original proposed connection's ceiling, across every dimension. The
-original ceiling is sealed with the credential so clipping the new record does not erase this comparison.
+canonical connection's effective ceiling with the proposed connection's ceiling as the broker stored it, across every
+dimension; that one is sealed with the credential. What the [creation cap](#the-creation-cap-of-an-app) cut before it was stored
+only the gateway knows, which kept what it asked for. So it says `limited` too where the stored ceiling is narrower than that.
 
 | Action | Durable result |
 |---|---|
@@ -968,7 +970,7 @@ A repeated begin returns its same usable authorization URL and state, or a final
 was lost. It never says `begun` without a usable URL. A crash after an exchange started but before its result was stored
 fails closed and requires a new attempt; the broker never repeats an uncertain single-use exchange. Provider and probe
 failures carry only a bounded class (`configuration`, `unavailable`, `rejected`), never provider text. Completion codes
-and browser cookies have no place at the broker. The public Connect routes stay closed until the complete flow is built.
+and browser cookies have no place at the broker.
 
 #### Typed secrets on the staged path
 
@@ -1025,8 +1027,8 @@ completion deadline; the old live credential keeps working until activation.
 The token records the managed product's consent without an OAuth app, encrypted with its identity and secret;
 activation renews it only for the bound generation. It creates no guest product's consent and changes no ordinary
 pasted entry. The gateway only relays ciphertext. Browser sealing does not protect against malicious gateway-served
-JavaScript: a stronger guarantee needs a separately trusted client/origin and broker identity. This broker
-implementation opens no public Connect route or browser form.
+JavaScript: a stronger guarantee needs a separately trusted client/origin and broker identity. The gateway's
+page has no form for a secret yet, so these connectors stay `unsupported` there.
 
 Sign-in offers use the existing optional `ConsentReport.sign_ins`. `SignInOffer.method` is `oauth2` or `sealed`;
 an empty method from an older broker means OAuth. A supported sealed row has no OAuth `app` and an empty `reason`;
@@ -1081,8 +1083,8 @@ entry remains possible. GMX and WEB.DE need IMAP enabled first. Sources and help
 match its defaults. The gateway resolves that id against the broker's reported rows; custom servers have no provider
 association. On `password_rejected` or `credentials_rejected`, a row marked `app_password` may suggest an app password
 and its help link, without claiming this person's account supports it. A network/certificate failure must not be
-presented as an app-password problem. Account metadata remains private until completion. This broker path does not
-open the gateway's public Connect routes or build its form.
+presented as an app-password problem. Account metadata remains private until completion. The gateway's
+page has no form for it yet.
 
 #### Mattermost and GitLab tokens in stages
 
@@ -1141,7 +1143,7 @@ GitLab self-revoke or Mattermost token-deletion request that could break another
 Provider references: [Mattermost personal access tokens](https://docs.mattermost.com/developers/integrate/reference/personal-access-token),
 [GitLab token self API](https://docs.gitlab.com/api/personal_access_tokens/),
 [GitLab token scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
-The gateway's public Connect routes/forms remain a separate integration.
+The gateway's page has no form for them yet.
 
 #### An account the operator has limited
 
@@ -1427,7 +1429,9 @@ So the limit belongs to the account, not to the credential:
    host [gives up a limit that can't be read](#when-a-limit-cant-be-read).
 7. **Save the limits file together with the stores.** A store restored from a backup has the limits of that time: what
    was narrowed since is wide again. The same holds for the limits file, and nothing notices it: host limits set since
-   the backup are lost and must be set again.
+   the backup are lost and must be set again. An app's [creation cap](#the-creation-cap-of-an-app) is in the register and comes
+   back with that: look at `pool status` after a restore. A store's own cap is in the store and comes back with that one: run
+   `settings show` in the folder of each store that was given one, and apply it again or `--follow-app`.
 8. **A personal connection's binding to its owner isn't part of the limit** or its lock, or whoever signs in once to a
    shared mailbox would keep everybody else out of it. People the host chose for the account are. If they leave out
    the person who signs in, that is refused with `ceiling_locked`, not as an account that somebody else has connected.
@@ -1563,8 +1567,8 @@ ordinary credentials, OAuth and standalone brokers keep their existing local net
 
 ## Broker pool
 
-- The operator pairs the pool with the gateway once. For each managing app the pool host holds the creation cap and the
-  OAuth apps it may use. A label from the gateway changes neither.
+- The operator pairs the pool with the gateway once. For each managing app the pool host holds the
+  [creation cap](#the-creation-cap-of-an-app) and the OAuth apps it may use. A label from the gateway changes neither.
 - Each workspace gets its own broker identity, store and store key. **The managing app of a workspace is written into
   its store at enrolment and never changes to another app.** A later [take-over](#a-later-take-over) may only end it.
   Enrolment is keyed by the workspace id, so a retry finds the same store.
@@ -1723,13 +1727,14 @@ the other way round:
 | In the pool's folder | What it is |
 |---|---|
 | `broker.json`, `identity.json`, `certificate.der`, `trust-bundle` | the pool's registration at the gateway |
-| `pool.db` | the register: the apps and limits the host set, [its list of products](40-oauth-app-use.md#the-hosts-list), its [OAuth apps](#oauth-apps), and every enrolment |
+| `pool.db` | the register: the apps, [their creation caps](#the-creation-cap-of-an-app) and the limits the host set, [its list of products](40-oauth-app-use.md#the-hosts-list), its [OAuth apps](#oauth-apps), and every enrolment |
 | `keyring` | the keys of all stores, and one for each secret of an OAuth app |
 | `limits.db` | the [limits of accounts](#the-account-keeps-its-limit) |
 | `stores/<workspace>/` | a store with its own identity, certificate and settings |
 
 - **A new pool takes nobody.** The host names each managing app (`pool managing-app allow`), or allows ordinary workspaces
-  (`pool ordinary allow`). Refusing one later ends no store.
+  (`pool ordinary allow`). Refusing one later ends no store. Whether the app's customers' accounts may be changed is
+  [a flag of the same command](#the-creation-cap-of-an-app).
 - **A place in the register comes before anything else of a store:** before its folder, its identity and its keys. A crash at any
   step goes on there and makes nothing twice. A store that is bound is never made anew. A removed one keeps its row, so an
   old copy of its folder is removed again and not used.
@@ -1765,6 +1770,51 @@ the other way round:
   the identity may be stolen too, it is replaced first. Credentials, consents and keys that the host revoked stay as they are.
 - Whoever reads the pool's folder has every credential in it. Its key file must not be in the same backup as the stores
   ([After a restore](#after-a-restore)).
+
+### The creation cap of an app
+
+`kelso-broker pool managing-app allow APP --allow-changes` lets the accounts that the app's customers connect from now on be
+changed, not only read. The words and their meaning are those of
+[`join --allow-changes`](06-broker-protocol-and-grants.md#account-pin-and-the-account-index): changes, raw requests, the service's
+own tools and uploads. Only the size of a file differs: each connector's own maximum stays, as in a store that is read only. Without the
+flag new accounts are read only, and the command says so and names the flag.
+
+| | |
+|---|---|
+| Whom it protects | the product's customers, from a product or gateway in wrong hands: no account can be connected with more than the host allowed |
+| Who lifts it | the pool's host, with this command. No message of the gateway and no route of the product does, and neither can move a workspace to another app's cap: the app is the one in the store's [enrolment](#broker-pool) |
+| What else applies | what the person granted at the service, the app's [ceiling](#the-ceiling-and-the-stop) at the gateway, the workspace's policy and the [account's limit](#the-account-keeps-its-limit) |
+
+- **One setting holds for all stores of the app,** present and new ones. It is in the pool's register, and each store reads it there
+  whenever it needs it. So a store that was closed, or comes from a backup, can't have an older one of the app's. Each store only writes
+  into its change log that it changed.
+- **Only a flag changes it.** `allow` again without one leaves it as it is, `refuse` too. `--allow-changes=false` makes new accounts read
+  only again. `pool status` shows each app with its cap.
+- **The host can give one store a cap of its own,** wider or narrower, which then counts whatever the app's becomes. `settings apply` in the
+  store's folder does that when it changes the cap. It takes the settings as a whole, so a cap that is the same as before may only have
+  been passed on: then it stays as it was whose cap counts, and `settings apply --own-cap` keeps the present one for this store.
+  `settings apply --follow-app` goes back to the app's. Each of them says which one counts now. Settings that
+  were saved while the app was open and are applied after it was closed differ from what counts, so they give the store its own wide
+  cap. The store keeps its own cap in its own
+  file, so an [older store brings back an older one](#after-a-restore).
+- **What the gateway narrows in a store's settings counts beside the app's cap,** so it can't keep open what the host closes. It can hold
+  more back than was meant: narrowed while the app was read only, the store stays read only. `--follow-app` ends that too.
+- **The command names the stores that don't go by the app's cap alone,** with what to do: those with their own, and those where the
+  gateway's narrowing allows less. `pool status` shows a `problem` for an app whose cap can't be read. New accounts are read only there
+  until the host sets it again, and refusing the app works all the same.
+- **Accounts connected before keep their ceiling,** in both directions, and the command says so. Nobody who connected an account to be read
+  finds it writable because of a setting made later. Opening the cap doesn't help such an account when it is disconnected and connected
+  again either: its [limit](#the-account-keeps-its-limit) stays. The host opens one with `ceiling apply --connection … --allow-changes` in
+  the store's folder, while it is connected. A connection whose credential expired or was refused is still connected, and keeps its
+  ceiling when the person signs in again. One whose credential was destroyed is not: what is connected there next is within the present
+  cap, unless the host named the account itself (`connection set --account`). Naming an account again that kelso already knows by its
+  stable id doesn't count as that.
+- **Closing it counts at once for new accounts,** also for a connection that waits for its sign-in and for a sign-in that is under way: it
+  goes through and ends with a connection within the present cap.
+  An account that is connected goes on as it is until it is disconnected, or until the host narrows it.
+- **The product sees it.** What a product can ask for isn't refused but cut, and the connection says `limited: true`, when it is connected and
+  in the list. A size of files that the connector wouldn't exceed anyway is no such cut. Before anybody connects, the list of connectors doesn't say it yet.
+- A pool from before this setting has none, so its apps are read only, as they were. A store whose cap was changed there keeps it.
 
 ### After a restore
 
@@ -1852,6 +1902,21 @@ For each connector a managing app offers, kelso uses the first that exists:
 2. the host's app, if the operator allows it for this managing app;
 3. none: the connector isn't offered, and `GET …/connectors` says why.
 
+Before people can connect, the operator says which product the managing app is (`kelso-broker pool host-list apply`, with
+`{"products": [{"id": "…", "managing_app": "app_…"}]}`), enters an app (`pool oauth-app set`; the host's also needs `allow`)
+and sets the return addresses, connectors and [branding](#branding). Without the first, every connector is reported as
+`no_oauth_app`. In all, for a product whose customers' accounts it should change:
+
+```
+kelso-broker pool managing-app allow app_… --allow-changes     # without the flag: read only
+kelso-broker pool host-list apply                              # the JSON above, on standard input
+kelso-broker pool oauth-app set github --client-id …           # the secret, on standard input
+kelso-broker pool oauth-app allow github --client-id … --managing-app app_…
+kelso-gateway admin managing-apps connect-settings --app app_… --file settings.json
+```
+
+What the product may do is also limited by its [ceiling](#the-ceiling-and-the-stop) at the gateway.
+
 The pool reports these offers through the existing `StateReport.consents`, also before a store has any connection.
 Its optional `sign_ins` message contains `SignInOffers.offers`: one `SignInOffer` per installed connector OAuth
 authorization with an identity probe, with `connector`, `major`, `authorization` (the manifest variant id), `app` and
@@ -1868,7 +1933,7 @@ Slack offers bot, read-only person, full person and person without search author
 token is retained when one install returns both bot and person tokens. Identity is `auth.test`'s team and user:
 for the bot this is the bot user, not its installer. Another person's connection to that bot in the same managed
 workspace returns `already_connected` without account metadata: "This Slack bot is already connected by somebody
-else in this workspace; you can connect as yourself instead." Separate stores can retain the same installation;
+else in this workspace." Separate stores can retain the same installation;
 ending one destroys only its local copies, reports `not_ended`, and does not revoke or uninstall it at Slack.
 The service may still list the app. A pool does not infer exclusive ownership from an installation.
 
@@ -1883,7 +1948,7 @@ spent token. Slack API authentication refusals retain their connector classifica
 
 Products get the chosen token's operations within the ceiling and polling watches, with no customer Events
 socket provisioned. Bulk history remains closed through a shared cloud app; the host's existing switch for a
-product's own app is unchanged. No public gateway Connect route is opened by this broker work.
+product's own app is unchanged.
 
 Google offers its three authorizations: calendar with sending, mail with files, and all of them together. The account is
 Google's `sub`, never the mail address: the same address with another `sub` is another account, and a reconnection to it
@@ -1906,7 +1971,7 @@ snapshot with no authorizations. The existing `ConsentReport.number` and `Hello.
 report includes it; host app commands notify every open store, and the health-driven report digest includes offers
 so later changes are reported too. Host-list changes use their existing notification. These rows describe sign-in
 availability; the slot consents and [abilities](40-oauth-app-use.md#permitted-use) still decide permitted use.
-The gateway's public Connect routes are not opened by this report.
+`listManagedConnectors` reads them.
 
 Which app may be used for whom, and what a shared app is closed to, is in [40](40-oauth-app-use.md#permitted-use): for some
 services the host's app isn't available to outside products unless the operator permits it.
@@ -2211,7 +2276,7 @@ treat an unknown state as "not usable".
 
 ### Session engine implementation
 
-The durable session engine and host settings are built behind the closed Connect routes. Links and completion codes
+Links and completion codes
 are kept only as hashes. Product return state and the accepted account are sealed separately from disposable callback
 inputs and unaccepted account metadata, all under workspace data keys and covered by key rotation. Every final decision,
 including a bulk ending, erases the disposable envelope immediately, without broker contact. Completed sessions keep
@@ -2262,8 +2327,46 @@ keeps its immutable account pin if activation had committed; late activation als
 The public OAuth callback locates a pool workspace by its unique broker id, then verifies state inside that workspace.
 An attempt belonging to a connect session cannot fall through to ordinary OAuth completion. Sign-in offers are kept
 with their ordered consent report and become unknown at a new broker run until it reports again.
-The browser HTTP adapter is still closed, and the five Connect operations answer 501. No `connect_sessions` feature is
-advertised until the page, managed-user routes and whole real-stack conformance are complete.
+
+### The page and its routes
+
+The link is `/connect/{workspace}/{session}/{link}` at the gateway's own address. The workspace only says where to look;
+the link's last part is the secret. The click sends the browser on, and from then on the page is `/connect/{workspace}/{session}`
+without it, so the secret stays in no address bar or history of a page that matters.
+
+- **Opening changes nothing.** A browser without one gets a random cookie, `__Host-kelso-connect` (`Secure`, `HttpOnly`,
+  `SameSite=Lax`, no domain, gone with the browser's session), of which kelso stores nothing. "Start" is a form on the
+  page. It counts only from the page's own origin (`Sec-Fetch-Site`, or `Origin` where a browser sends no such header),
+  uses the link up and ties the session to this browser, by a hash made of the cookie and the session. So two sessions in
+  one browser don't disturb each other, and no session tells that another has the same browser.
+- **The same browser can press "Start" again** when the answer was lost. A used link in another browser shows only that it
+  can't be used any more and that the product can give a new one. A browser that keeps no cookies is told so, and the
+  link stays unused.
+- **The provider's callback** is the gateway's one `/oauth/callback`. The `state` leads to the session; the cookie and the
+  broker's own check of `state` decide. Without the cookie nothing changes, and the page says to start again in the product.
+- **The first return carries the code.** Only the callback's own navigation makes one by itself. Loading the page again
+  makes none and shows a button, which makes a new code and ends the earlier one.
+- **While something takes longer**, such as a workspace still `creating`, the page says so and loads itself again. There is
+  no script on it.
+- **Every answer at these addresses** and at `/oauth/callback`, errors included, has a content policy that allows the page's own style and the logo
+  as data and nothing else, can't be framed, and sends `no-store`, `nosniff` and the referrer policy `same-origin`. Under
+  it no other site learns the address, and the page's own form still names its origin; under `no-referrer` a browser sends
+  `Origin: null` with it. Forms may lead to any https address, because browsers apply that rule to where a form's answer
+  leads too, which is the service or the product.
+- **A product redirects the browser to the link.** In a pop-up it doesn't work as products expect:
+  `Cross-Origin-Opener-Policy: same-origin` cuts the page off from the window that opened it. The product's page can't
+  close the pop-up or hear from it, and may take it for closed while the person is still signing in.
+
+A product reads `failed` with `refresh_required` when a service gave access that can't be renewed. Such a session has
+changed nothing, and the page asks the person to connect again and agree to lasting access. Where a person chose to read
+only and the service granted more, the connection is created with a reading ceiling and the page says that kelso uses only
+reading. An account already connected by somebody else is refused on the page without a name.
+
+`GET /v1/managed-workspaces/connectors?workspace=wsp_…` says what can be connected in that workspace. The OAuth apps are
+known only to its pool: without the parameter, and until the pool has reported, `offered` is absent instead of guessed.
+A session can be created before that report too; its page waits, and the link isn't used up until the pool offers the service.
+Somebody else's workspace is answered like an unknown one. The page signs in to what the pool offers with OAuth. Where a
+pool offers several sign-ins for a service, a session takes the first; a product can't choose between them yet.
 
 ## Branding
 
@@ -2275,8 +2378,12 @@ current settings. The JSON fields are `name`, `return_urls`, `connectors`, optio
 `support` and `logo` (base64 PNG or JPEG). Empty return-address or connector lists allow none. These settings contain
 no OAuth secret and give no permission to use a host's OAuth app; the pool's host list still decides that. No custom
 page markup is accepted. Logo input is at most 1 MiB and 1024 by 1024 pixels before it is re-encoded as PNG, bounding
-image decoding rather than customer or workspace counts. The person's address and browser are used against abuse while the page is
-open and aren't stored.
+image decoding rather than customer or workspace counts.
+
+**Against abuse** the gateway counts, for each network address, the requests to the page that find no session: 120 at
+once, then two a second. Beyond that the page asks everybody at that address to wait, before it looks anything up. Requests
+with a valid link or from the browser that started a session count for nothing, however many people share an address. The
+counts are in memory only; the page stores no person's address, and nothing about their browser but the hash of its cookie.
 
 ## Several workspaces: what must hold first
 

@@ -52,7 +52,7 @@ type Gateway struct {
 	hold    bool
 	offline bool
 	signIns []managed.SignIn
-	answers []managed.Answer
+	answers Script
 	log     []managed.Entry
 	nonce   string
 }
@@ -462,14 +462,22 @@ func no(code problem.Code, detail string) *refusal { return &refusal{code: code,
 
 // finish adds what a code always carries.
 func (g *Gateway) finish(r *refusal) *refusal {
+	history := g.s.History
+	if !g.has("history") {
+		history = ""
+	}
+	return r.finish(history)
+}
+
+func (r *refusal) finish(history string) *refusal {
 	if r.canPass == nil {
 		r.canPass = managed.Refusals[string(r.code)].CanPass
 	}
 	if r.retry == 0 && (r.code == problem.AppLimitReached || r.code == problem.CheckUnavailable) {
 		r.retry = 5
 	}
-	if slices.Contains(managed.WithHistory, string(r.code)) && r.history == "" && g.has("history") {
-		r.history = g.s.History
+	if slices.Contains(managed.WithHistory, string(r.code)) && r.history == "" {
+		r.history = history
 	}
 	if r.history == "none" {
 		r.history = ""

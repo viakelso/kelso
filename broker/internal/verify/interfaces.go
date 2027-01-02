@@ -3,6 +3,7 @@ package verify
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
@@ -66,10 +67,13 @@ type Call struct {
 	ExpectedMCPLineage [32]byte
 	TrackMCPLineage    bool
 	NoRetry            bool
-	Protocol           bool
-	Inject             *manifest.HeaderAuth
-	Variants           []string
-	KeepResponse       []string
+	ProtocolStream     bool // retain a legacy MCP tool SSE body for a person's nested answer
+	// OnWire, when set, is called once the request has its connection to the service: from then on it may arrive.
+	OnWire       func()
+	Protocol     bool
+	Inject       *manifest.HeaderAuth
+	Variants     []string
+	KeepResponse []string
 }
 
 // Asks is whom the request is for and what its operation uses the credential for, for state.Permit.
@@ -97,6 +101,7 @@ type Response struct {
 	Status        int
 	Header        http.Header
 	Body          []byte
+	BodyStream    io.ReadCloser // only ProtocolStream; the MCP client owns and bounds it
 	MCPLineage    [32]byte
 	MCPGeneration uint64
 	Truncated     bool // the body was larger than Call.MaxResponseBytes

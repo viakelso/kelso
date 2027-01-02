@@ -87,9 +87,10 @@ const formatRegister = 1
 var (
 	bucketMeta   = []byte("meta")
 	bucketApps   = []byte("apps")
-	bucketStores = []byte("stores")     // by workspace
-	bucketFormer = []byte("former")     // by workspace and enrolment: what bucketStores had before the workspace got its next store
-	bucketLists  = []byte("host_lists") // the last changes of the host's list, by number (8 bytes, big-endian)
+	bucketCaps   = []byte("creation_caps") // by app: a dCBOR ceiling. An app without one has the default, read only
+	bucketStores = []byte("stores")        // by workspace
+	bucketFormer = []byte("former")        // by workspace and enrolment: what bucketStores had before the workspace got its next store
+	bucketLists  = []byte("host_lists")    // the last changes of the host's list, by number (8 bytes, big-endian)
 
 	keyFormat   = []byte("format")
 	keyPool     = []byte("pool")
@@ -172,15 +173,72 @@ func (r *Register) Close() error { return r.db.Close() }
 
 // AllowApp puts an app on the host's list, or takes it off. Off the list it gets no new store.
 func (r *Register) AllowApp(app string, allow bool) error {
+	_, err := r.SetApp(app, allow, nil)
+	return err
+}
+
+// SetApp is AllowApp, and sets the creation cap of all the app's stores. It returns the one before. Without limit that stays as it is,
+// also for an app that goes off the list: the stores it has go on by it.
+func (r *Register) SetApp(app string, allow bool, limit *brokerlocal.Ceiling) (was brokerlocal.Ceiling, err error) {
 	if !appForm.MatchString(app) {
-		return fmt.Errorf("%w: app", ErrInvalid)
+		return was, fmt.Errorf("%w: app", ErrInvalid)
 	}
-	return r.update(func(tx *bolt.Tx) error {
+	var next []byte
+	if limit != nil {
+		if err := brokerlocal.ValidateCeiling(*limit); err != nil {
+			return was, err
+		}
+		if next, err = brokerlocal.Marshal(*limit); err != nil {
+			return was, err
+		}
+	}
+	err = r.update(func(tx *bolt.Tx) error {
+		// One that can't be read is replaced all the same, and doesn't keep an app from being refused.
+		if was, err = capOf(tx, app); err != nil && next == nil && allow {
+			return err
+		}
+		if next != nil {
+			b, err := tx.CreateBucketIfNotExists(bucketCaps)
+			if err != nil {
+				return err
+			}
+			if err := b.Put([]byte(app), next); err != nil {
+				return err
+			}
+		}
 		if allow {
 			return tx.Bucket(bucketApps).Put([]byte(app), []byte{1})
 		}
 		return tx.Bucket(bucketApps).Delete([]byte(app))
 	})
+	return was, err
+}
+
+// CreationCap returns the most that a connection made from now on in a store of this app may be allowed. When it can't be read that
+// is the default, read only, with the error.
+func (r *Register) CreationCap(app string) (c brokerlocal.Ceiling, err error) {
+	err = r.db.View(func(tx *bolt.Tx) error { c, err = capOf(tx, app); return err })
+	if err != nil {
+		return brokerlocal.DefaultCreationCap(), err
+	}
+	return c, nil
+}
+
+func capOf(tx *bolt.Tx, app string) (brokerlocal.Ceiling, error) {
+	c := brokerlocal.DefaultCreationCap()
+	b := tx.Bucket(bucketCaps)
+	if b == nil {
+		return c, nil
+	}
+	v := b.Get([]byte(app))
+	if v == nil {
+		return c, nil
+	}
+	var set brokerlocal.Ceiling
+	if err := dcbor.Unmarshal(v, &set); err != nil || brokerlocal.ValidateCeiling(set) != nil {
+		return c, errors.New("pool: an app's creation cap in the register can't be read: set it again (pool managing-app allow APP, with --allow-changes or --allow-changes=false)")
+	}
+	return set, nil
 }
 
 // AllowOrdinary lets ordinary workspaces in, or no longer.
@@ -499,6 +557,8 @@ func (r *Register) Adopt(e Entry) error {
 // Settings are what the host decided.
 type Settings struct {
 	Apps     []string
+	Caps     map[string]brokerlocal.Ceiling // of the apps whose creation cap was set, also of one that gets no new store any more
+	BadCaps  []string                       // the apps in Caps whose cap can't be read, so that it is the default there
 	Ordinary bool
 	Limits   Limits
 }
@@ -509,6 +569,18 @@ func (r *Register) Settings() (s Settings, err error) {
 		s.Ordinary = tx.Bucket(bucketMeta).Get(keyOrdinary) != nil
 		if err := dcbor.Unmarshal(tx.Bucket(bucketMeta).Get(keyLimits), &s.Limits); err != nil {
 			return fmt.Errorf("pool: limits: %w", err)
+		}
+		if b := tx.Bucket(bucketCaps); b != nil {
+			s.Caps = map[string]brokerlocal.Ceiling{}
+			if err := b.ForEach(func(k, _ []byte) error {
+				c, err := capOf(tx, string(k))
+				if s.Caps[string(k)] = c; err != nil { // read only then, which is how the stores take it
+					s.BadCaps = append(s.BadCaps, string(k))
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
 		}
 		return tx.Bucket(bucketApps).ForEach(func(k, _ []byte) error { s.Apps = append(s.Apps, string(k)); return nil })
 	})

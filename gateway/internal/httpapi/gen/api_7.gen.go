@@ -283,6 +283,8 @@ func (e ConnectSessionFailedReason) Valid() bool {
 		return true
 	case OtherPerson:
 		return true
+	case RefreshRequired:
+		return true
 	case ServiceRefused:
 		return true
 	case ServiceUnavailable:
@@ -978,6 +980,8 @@ type ConnectSessionFailed struct {
 	// person whom to contact. It doesn't say what the limit is or who set it. other_person, the product completed
 	// the session for another user than the one it was made for. service_refused, an administrator must approve
 	// first, or the service blocks the app. service_unavailable, the service failed or gave another error.
+	// refresh_required, the service gave only access that ends soon and can't be renewed, so nothing was kept; the
+	// person has to connect again and agree to lasting access.
 	// setup_error, the OAuth app is set up wrongly; for the operator, not the person. kelso_error, an error of
 	// kelso.
 	Reason ConnectSessionFailedReason `json:"reason"`
@@ -4448,6 +4452,18 @@ func (response CreateManagedWorkspace200JSONResponse) VisitCreateManagedWorkspac
 	return err
 }
 
+func (response ListManagedConnectors200JSONResponse) VisitListManagedConnectorsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 func (response DeleteManagedWorkspacedefaultApplicationProblemPlusJSONResponse) VisitDeleteManagedWorkspaceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
@@ -4462,6 +4478,27 @@ func (response DeleteManagedWorkspacedefaultApplicationProblemPlusJSONResponse) 
 
 type UpdateManagedWorkspaceResponseObject interface {
 	VisitUpdateManagedWorkspaceResponse(w http.ResponseWriter) error
+}
+
+func (t GetConnectSession200JSONResponse) MarshalJSON() ([]byte, error) {
+	return ConnectSession(t).MarshalJSON()
+}
+
+type GetConnectSessiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CompleteConnectSessiondefaultApplicationProblemPlusJSONResponse) VisitCompleteConnectSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type ListManagedConnections200JSONResponse struct {
@@ -5545,6 +5582,9 @@ type StrictServerInterface interface {
 	// CreateManagedWorkspace Create a workspace for one customer of the app.
 	// (POST /v1/managed-workspaces)
 	CreateManagedWorkspace(ctx context.Context, request CreateManagedWorkspaceRequestObject) (CreateManagedWorkspaceResponseObject, error)
+	// ListManagedConnectors The connectors the app can offer, with whose OAuth app, and what each service will ask the person for.
+	// (GET /v1/managed-workspaces/connectors)
+	ListManagedConnectors(ctx context.Context, request ListManagedConnectorsRequestObject) (ListManagedConnectorsResponseObject, error)
 	// DeleteManagedWorkspace Delete a workspace, and its credentials after the grace period.
 	// (DELETE /v1/managed-workspaces/{ws})
 	DeleteManagedWorkspace(ctx context.Context, request DeleteManagedWorkspaceRequestObject) (DeleteManagedWorkspaceResponseObject, error)
@@ -5554,6 +5594,18 @@ type StrictServerInterface interface {
 	// UpdateManagedWorkspace Change a workspace's policy.
 	// (PATCH /v1/managed-workspaces/{ws})
 	UpdateManagedWorkspace(ctx context.Context, request UpdateManagedWorkspaceRequestObject) (UpdateManagedWorkspaceResponseObject, error)
+	// CreateConnectSession Start connecting, or reconnecting, one account of a user.
+	// (POST /v1/managed-workspaces/{ws}/connect-sessions)
+	CreateConnectSession(ctx context.Context, request CreateConnectSessionRequestObject) (CreateConnectSessionResponseObject, error)
+	// CancelConnectSession Cancel a connect session.
+	// (DELETE /v1/managed-workspaces/{ws}/connect-sessions/{session})
+	CancelConnectSession(ctx context.Context, request CancelConnectSessionRequestObject) (CancelConnectSessionResponseObject, error)
+	// GetConnectSession A connect session; it never gives the code.
+	// (GET /v1/managed-workspaces/{ws}/connect-sessions/{session})
+	GetConnectSession(ctx context.Context, request GetConnectSessionRequestObject) (GetConnectSessionResponseObject, error)
+	// CompleteConnectSession Finish a connect session for the user signed in to the product.
+	// (POST /v1/managed-workspaces/{ws}/connect-sessions/{session}/complete)
+	CompleteConnectSession(ctx context.Context, request CompleteConnectSessionRequestObject) (CompleteConnectSessionResponseObject, error)
 	// ListManagedConnections The workspace's connections, the ones being destroyed and destroyed included.
 	// (GET /v1/managed-workspaces/{ws}/connections)
 	ListManagedConnections(ctx context.Context, request ListManagedConnectionsRequestObject) (ListManagedConnectionsResponseObject, error)

@@ -175,6 +175,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		Service:   d.Connection.Connector, Rule: rule, TwoPerson: s.ruleOp(op),
 		LongRead: h.LongRead, Origin: &h.Origin,
 	}
+	if h.Service != nil {
+		rc.ServiceBrokerRun = h.Service.Question.Run
+	}
 	if !strings.HasPrefix(op, core.InternalOpPrefix) {
 		rc.Use = &core.SlotUse{Connection: d.Connection.ID, Consumer: d.Principal.Consumer(), Slots: d.Slots, Scopes: h.Scopes, History: h.TiedHistory}
 	}
@@ -356,6 +359,9 @@ func (s *Service) Hold(ctx context.Context, h core.HoldRequest) (core.Approval, 
 		s.notify(id)
 		s.emit(ctx, wsp, out.audience(), SystemRequested, id, map[string]any{"op": op, "connection": string(d.Connection.ID),
 			"call": string(h.Call)})
+	}
+	if h.Service != nil {
+		s.endIfNoticed(ctx, wsp, h.Service.Question)
 	}
 	// The requester's view: never the preview, which on a join belongs to another leaf's request (08 Delivery).
 	return out.view(nil, false), nil

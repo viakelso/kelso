@@ -92,7 +92,10 @@ type Config struct {
 	// ReceiptVersion, when set, is told the Welcome.receipt_version of every session (receipts.Log.SetGatewayReads).
 	ReceiptVersion func(v uint32)
 	// ServiceQuestions is enabled only by a gateway with the complete person-answering path.
-	ServiceQuestions func(version uint32, retention time.Duration)
+	ServiceQuestions    func(version uint32, retention time.Duration)
+	ServiceQuestionEnds <-chan *brokerv1.ServiceQuestionEnd
+	// DropServiceQuestion, when set, is told of a live question the gateway gave up.
+	DropServiceQuestion func(continuation string)
 	// OAuthCallback, when set, is told the Welcome.oauth_callback of every session that names one: the gateway's
 	// OAuth callback URL, the redirect URI its connectors' OAuth apps register.
 	OAuthCallback func(u string)
@@ -121,6 +124,8 @@ type Client struct {
 	c       Config
 	notify  chan struct{}
 	running atomic.Int64 // dispatched executions, across sessions: a drop doesn't free their slots
+	// questionEnd is a notice taken from Config.ServiceQuestionEnds and not sent yet. Only the running session uses it.
+	questionEnd *brokerv1.ServiceQuestionEnd
 
 	mu        sync.Mutex
 	connected bool
@@ -377,6 +382,7 @@ func (cl *Client) session(ctx context.Context) (bool, error) {
 	cl.c.Keys.attach(s.keysetRequest)
 	defer cl.c.Keys.attach(nil)
 	s.report()
+	s.sendQuestionEnd(sctx)
 	if w := cl.c.Watch; w != nil {
 		w.Connected(sessionSender{s})
 		defer w.Disconnected()
@@ -415,6 +421,10 @@ func (cl *Client) session(ctx context.Context) (bool, error) {
 			if d := s.handle(ctx, f); d != nil {
 				s.drain(*d)
 				return true, errDrained
+			}
+		case ended := <-cl.c.ServiceQuestionEnds:
+			if cl.questionEnd = ended; !s.sendQuestionEnd(sctx) {
+				return true, context.Cause(sctx)
 			}
 		case <-health.C:
 			// A renewal changes a slot's expiry without a change from anyone: the next report carries it.
@@ -562,6 +572,20 @@ func (s *session) send(frames ...*brokerv1.BrokerFrame) bool {
 	case <-s.done:
 		return false
 	}
+}
+
+// sendQuestionEnd sends the notice the client holds. An ended session leaves it to the next one: the end of a session is
+// itself what ends a question, so the two often come together.
+func (s *session) sendQuestionEnd(ctx context.Context) bool {
+	end := s.cl.questionEnd
+	if end == nil {
+		return true
+	}
+	if ctx.Err() != nil || !s.send(&brokerv1.BrokerFrame{Frame: &brokerv1.BrokerFrame_Health{Health: &brokerv1.Health{TimeUnixMs: time.Now().UnixMilli(), ServiceQuestionEnd: end}}}) {
+		return false
+	}
+	s.cl.questionEnd = nil
+	return true
 }
 
 // closeRequest sends everything queued before it, then ends the request stream; it returns when that is done or
@@ -809,6 +833,10 @@ func (s *session) handle(ctx context.Context, f *brokerv1.GatewayFrame) *time.Du
 	case *brokerv1.GatewayFrame_Change:
 		s.cl.c.State.Apply(ctx, fr.Change)
 		s.report()
+	case *brokerv1.GatewayFrame_ServiceQuestionDrop:
+		if drop := s.cl.c.DropServiceQuestion; drop != nil {
+			drop(fr.ServiceQuestionDrop.GetContinuation())
+		}
 	case *brokerv1.GatewayFrame_WatchAck:
 		if w := s.cl.c.Watch; w != nil {
 			w.Ack(fr.WatchAck)
@@ -986,7 +1014,14 @@ func (s *session) dispatch(ctx context.Context, req *brokerv1.ExecRequest, body 
 		if res.Stream != nil {
 			s.pump(ctx, req.GetExecId(), res) // stream.go
 		} else {
-			s.sendResult(req.GetExecId(), resultFrames(req.GetExecId(), res, s.mcpBody.Load(), s.maxResponse.Load()))
+			frames := resultFrames(req.GetExecId(), res, s.mcpBody.Load(), s.maxResponse.Load())
+			sent := s.sendResult(req.GetExecId(), frames)
+			if res.Sent != nil {
+				if frames[0].GetResult().GetStatus() != brokerv1.ExecResult_OK {
+					sent = verify.NotSent // one too large left without the question
+				}
+				res.Sent(sent)
+			}
 		}
 		if req.GetCredential() != nil {
 			s.report() // a slot may have been filled or renewed: the gateway shows it

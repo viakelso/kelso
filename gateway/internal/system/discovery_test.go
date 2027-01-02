@@ -37,7 +37,7 @@ func TestDiscoveryNamesOnlyBuiltManagedFeatures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d.Features == nil || !slices.Equal(*d.Features, []string{"managed_workspaces", "user_assertion_v1"}) || d.History == nil || *d.History != discoveryHistory {
+		if d.Features == nil || !slices.Equal(*d.Features, []string{"managed_workspaces", "connect_sessions", "user_assertion_v1"}) || d.History == nil || *d.History != discoveryHistory {
 			t.Fatal("discovery does not name exactly the built managed features and the database history")
 		}
 	}

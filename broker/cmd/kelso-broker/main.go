@@ -18,6 +18,7 @@
 //	ceiling apply --connection <id> --allow-changes (opens it for changes; its other limits stay)
 //	settings show
 //	settings apply [--file FILE]                    (JSON on stdin by default)
+//	settings apply --own-cap|--follow-app           (in a managing app's store in a pool: whose creation cap counts)
 //	consent list [--connection <id>]
 //	consent withdraw --connection <id> [--slot S] (--product ID | --workspace) [--up-to N]
 //	host-list show
@@ -739,8 +740,16 @@ func runCommand(ctx context.Context, dir string, args []string, e *env) error {
 		var in settingsApplyArgs
 		var file string
 		fs.StringVar(&file, "file", "", "settings JSON file (default stdin)")
+		fs.BoolVar(&in.OwnCap, "own-cap", false, "in a pool: keep the creation cap this store has now, whatever its managing app's becomes; reads no JSON")
+		fs.BoolVar(&in.FollowApp, "follow-app", false, "in a pool: go by the managing app's creation cap again; reads no JSON")
 		if _, err := parse(fs, rest, false); err != nil {
 			return err
+		}
+		if in.OwnCap || in.FollowApp {
+			if in.OwnCap && in.FollowApp || file != "" {
+				return usagef("settings apply: give one of --own-cap, --follow-app and --file")
+			}
+			return call("settings.apply", in)
 		}
 		if err := readJSONInput(file, e, &in.Settings); err != nil {
 			return err

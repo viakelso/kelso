@@ -60,7 +60,7 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 	if err != nil {
 		return core.ServiceClaim{}, noLease(err)
 	}
-	out := core.ServiceClaim{Executor: holder, Declined: rec.status() == core.ApprovalDenied, Settled: Terminal(rec.status()) && rec.status() != core.ApprovalDenied}
+	out := core.ServiceClaim{Executor: holder, Live: rec.ctx.ServiceBrokerRun > 0, Declined: rec.status() == core.ApprovalDenied, Settled: Terminal(rec.status()) && rec.status() != core.ApprovalDenied}
 	var held sealedServiceQuestion
 	err = s.tx(ctx, wsp, func(q *store.Queries) error {
 		ctx := store.Join(ctx, q)
@@ -102,7 +102,7 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 		if e != nil || len(qs) != 1 {
 			return internal("service question recovery", errBadRecord)
 		}
-		out.Broker = core.BrokerID(qs[0].BrokerID)
+		out.Broker, out.Run, out.Continuation = core.BrokerID(qs[0].BrokerID), rec.ctx.ServiceBrokerRun, qs[0].Continuation
 		if recovery {
 			answers, e := q.ServiceQuestionAnswerGet(ctx, string(wsp), string(id), qs[0].DecisionNonce)
 			if e != nil || len(answers) != 1 {
@@ -159,6 +159,10 @@ func (s *Service) ClaimServiceWork(ctx context.Context, wsp core.WorkspaceID, id
 			err = no.cause
 		}
 		out.Refusal = err
+	}
+	if st := rec.status(); out.Live && !out.Recover && (st == core.ApprovalUnknown || st == core.ApprovalExpired) {
+		// The service stopped waiting. What has changed in kelso since isn't why.
+		out.Refusal = unansweredLive(rec)
 	}
 	out.Claimed = core.Claimed{Approval: rec.view(nil, true), Descriptor: descriptor, Decision: decision, Input: held.Call.Input, RH: rec.row.Rh,
 		Again: func(ctx context.Context, conn core.ConnectionNow) (core.Principal, error) {

@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	bolt "go.etcd.io/bbolt"
+
 	"viakelso.com/kelso/broker/internal/store"
+	"viakelso.com/kelso/pkg/brokerlocal"
 )
 
 const (
@@ -138,6 +141,40 @@ func TestReserveRefusesWhatTheHostDidNotAllow(t *testing.T) {
 		t.Fatalf("%v, want ErrNotAllowed", err)
 	}
 	reserve(t, r, wsA, app1)
+}
+
+// A damaged row must neither open writing nor stand in the way of setting the cap again.
+func TestACapThatCantBeReadIsReadOnly(t *testing.T) {
+	r, _ := newRegister(t)
+	open := brokerlocal.DefaultCreationCap()
+	open.Access = "read_write"
+	if _, err := r.SetApp(app1, true, &open); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := r.CreationCap(app1); err != nil || c.Access != open.Access {
+		t.Fatalf("%+v, %v", c, err)
+	}
+	if err := r.update(func(tx *bolt.Tx) error { return tx.Bucket(bucketCaps).Put([]byte(app1), []byte("x")) }); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := r.CreationCap(app1); err == nil || c.Access != brokerlocal.DefaultCreationCap().Access {
+		t.Fatalf("%+v, %v, want read only and an error", c, err)
+	}
+	if s, err := r.Settings(); err != nil || len(s.BadCaps) != 1 || s.BadCaps[0] != app1 {
+		t.Fatalf("%+v, %v, want the app named", s, err)
+	}
+	if err := r.AllowApp(app1, false); err != nil {
+		t.Fatalf("refuse: %v", err)
+	}
+	if s, err := r.Settings(); err != nil || len(s.Apps) != 0 {
+		t.Fatalf("refused, and still allowed: %+v, %v", s, err)
+	}
+	if _, err := r.SetApp(app1, true, &open); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := r.CreationCap(app1); err != nil || c.Access != open.Access {
+		t.Fatalf("set again: %+v, %v", c, err)
+	}
 }
 
 // The limits hold before any file or key exists, or refused requests would fill the disk.

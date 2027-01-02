@@ -147,10 +147,12 @@ type Config struct {
 	Policy           core.PolicyEngine
 	Approvals        core.ApprovalService
 	ServiceQuestions ServiceQuestions // optional until the complete person-answering path is configured
-	Filter           core.ContentFilter
-	FieldMaps        FieldMaps     // optional: no field map means every long string is free text
-	Filters          FilterConfigs // optional: default filter configuration
-	Withheld         WithheldStore // optional: withheld values are then dropped (core.WithheldStore implements it)
+	// DropQuestion, when set, tells a broker run that nobody will answer its live question. Best effort.
+	DropQuestion func(wsp core.WorkspaceID, broker core.BrokerID, run int64, continuation string)
+	Filter       core.ContentFilter
+	FieldMaps    FieldMaps     // optional: no field map means every long string is free text
+	Filters      FilterConfigs // optional: default filter configuration
+	Withheld     WithheldStore // optional: withheld values are then dropped (core.WithheldStore implements it)
 	// Optional hooks: FilterConfig configures the content filter per connection when Filters is nil; Taints observes
 	// every screening; Delimiter wraps the screened result.
 	FilterConfig core.FilterConfig
@@ -1081,7 +1083,17 @@ func (r *run) execute(ctx context.Context, rr core.RunRequest) (CallResponse, er
 		if holdErr == nil {
 			return held, nil
 		}
-		err = holdErr
+		if err = serviceRunError(holdErr); res.ServiceQuestion.Pending.Live {
+			r.p.dropQuestion(r.desc.Workspace, res.ServiceQuestion.Broker, res.ServiceQuestion.Run, res.ServiceQuestion.Pending.Continuation)
+			err = core.UnansweredLive(err)
+		}
+	}
+	if r.service != nil && r.service.claim != nil && r.service.claim.Recover && err != nil {
+		// The service's own answer stands. Kelso's or the broker's error says nothing of the answer that may have been sent,
+		// nor does one of connector code that never came to it.
+		if _, answered := errors.AsType[*kit.Error](err); !answered || r.service.flow.Journal.Finish() != nil {
+			err = recovered(err)
+		}
 	}
 	err = serviceRunError(err)
 	res.File = auditedFile(res.File, "") // until the screening says what is delivered

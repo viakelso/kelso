@@ -440,6 +440,11 @@ func (s *service) connect(ctx context.Context, stream *tunnelStream, p peer, att
 	}); err != nil {
 		return connect.NewError(connect.CodeUnavailable, errors.New("store unavailable"))
 	}
+	if h.cfg.QuestionRun != nil {
+		if err := h.cfg.QuestionRun(ctx, wsp, brk, run); err != nil {
+			h.cfg.Log.WarnContext(ctx, "live service questions of an earlier broker run could not be ended", "workspace", string(wsp), "broker", string(brk))
+		}
+	}
 	questions, retention := serviceQuestionWelcome(h.cfg, hello.GetServiceQuestions())
 	ksHash := sha256.Sum256(ks)
 	if err := h.send(ctx, stream, &brokerv1.GatewayFrame{Frame: &brokerv1.GatewayFrame_Welcome{Welcome: &brokerv1.Welcome{
@@ -631,6 +636,11 @@ func (s *service) receive(ctx context.Context, ss *session, stream *tunnelStream
 				}
 				return q.BrokerRunSeen(ctx, string(ss.wsp), string(ss.brk), ss.run)
 			})
+			if notice := fr.Health.GetServiceQuestionEnd(); notice != nil && h.cfg.QuestionEnd != nil {
+				if err := h.cfg.QuestionEnd(ctx, ss.wsp, ss.brk, ss.run, notice); err != nil {
+					h.cfg.Log.WarnContext(ctx, "live service question end notice could not be recorded", "workspace", string(ss.wsp), "broker", string(ss.brk))
+				}
+			}
 			if a := fr.Health.GetAlerts(); len(a) > 0 {
 				h.cfg.Log.WarnContext(ctx, "broker alerts", "workspace", string(ss.wsp), "broker", string(ss.brk), "alerts", trimAll(a))
 			}

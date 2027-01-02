@@ -193,7 +193,7 @@ func TestConnectReturnRetryLastCodeWins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if returnCode(t, p) != "" {
+	if p.ReturnURL != "" {
 		t.Fatal("plain load replaced code")
 	}
 	if !w.get(s.ID).Deadline.Equal(deadline) {

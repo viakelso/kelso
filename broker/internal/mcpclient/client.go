@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"mime"
 	"net/http"
@@ -50,15 +51,18 @@ type Request struct {
 	Body   []byte
 	Header http.Header // the protocol's headers: Accept, Content-Type, the session and version
 	// Write says the request may change something at the service: a tool call the broker classified as a write.
-	Write bool
-	Call  bool // the call of a tool itself, not one of the session's other requests
+	Write  bool
+	Call   bool // the tool call or the answer to its service question
+	Stream bool // retain a legacy tool response while a person answers a nested request
 }
 
 // Response is the server's answer.
 type Response struct {
-	Status int
-	Header http.Header
-	Body   []byte
+	Status      int
+	Header      http.Header
+	Body        []byte
+	BodyStream  io.ReadCloser // owned by the session, only for a requested event stream
+	StreamBytes int64         // transport bound on this response, in addition to the session budget
 }
 
 // Transport sends one request. Its errors pass through unchanged (the executor's OutboundError).
@@ -67,11 +71,13 @@ type Transport func(ctx context.Context, r Request) (*Response, error)
 // Error is a failure of the protocol: an answer that isn't a valid MCP message, an unexpected status, a version the
 // broker doesn't speak. Sent says the request reached the server.
 type Error struct {
-	Confirmation bool // a refused service question; Reason is a fixed client diagnostic, never service text
-	Sent         bool
-	Status       int
-	Reason       string
-	Code         int // JSON-RPC code, when a refusal supplies one; never the server's text
+	LiveEnded     bool // the original stream ended or the server cancelled its question
+	ResponseLimit bool // the bounded live response exhausted its byte allowance
+	Confirmation  bool // a refused service question; Reason is a fixed client diagnostic, never service text
+	Sent          bool
+	Status        int
+	Reason        string
+	Code          int // JSON-RPC code, when a refusal supplies one; never the server's text
 }
 
 func (e *Error) Error() string {
@@ -106,6 +112,8 @@ type Session struct {
 	next    int
 
 	stateless    bool
+	live         bool
+	held         *liveCall
 	confirmation *ConfirmationLimits
 	client       map[string]any
 	mirror       map[string][]mirrored // by tool, from the last listing
@@ -130,8 +138,10 @@ type Options struct {
 	Protocol      string
 	Budget        int64
 	// Confirmations is set only by a caller that can hold the call and obtain a person's bound answer. It enables
-	// finite-choice form elicitation for the stateless protocol; it never enables legacy server requests.
+	// finite-choice form elicitation for the stateless protocol. LiveConfirmations separately retains legacy requests.
 	Confirmations *ConfirmationLimits
+	// LiveConfirmations requires a broker that retains the original response stream, without replaying the call.
+	LiveConfirmations bool
 }
 
 // Open starts one action's session. A remembered stateless version needs no initialize or discovery request;
@@ -145,10 +155,13 @@ func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error
 		}
 		confirmations = &limits
 	}
-	s := &Session{t: t, Budget: opts.Budget, confirmation: confirmations, client: map[string]any{"name": opts.ClientName, "version": opts.ClientVersion},
+	if opts.LiveConfirmations && (confirmations == nil || opts.Budget <= 0) {
+		return nil, Info{}, &Error{Reason: "live confirmations require bounded person answering"}
+	}
+	s := &Session{t: t, Budget: opts.Budget, confirmation: confirmations, live: opts.LiveConfirmations, client: map[string]any{"name": opts.ClientName, "version": opts.ClientVersion},
 		mirror: map[string][]mirrored{}}
 	if opts.Protocol == StatelessVersion {
-		s.version, s.stateless = opts.Protocol, true
+		s.version, s.stateless, s.live = opts.Protocol, true, false
 		return s, Info{ProtocolVersion: opts.Protocol}, nil
 	}
 	knownLegacy := slices.Contains(supported, opts.Protocol)
@@ -172,7 +185,11 @@ func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error
 	var hdr http.Header
 	var err error
 	for i, preferred := range candidates {
-		params := map[string]any{"protocolVersion": preferred, "capabilities": map[string]any{}, "clientInfo": s.client}
+		capabilities := map[string]any{}
+		if s.live {
+			capabilities["elicitation"] = map[string]any{"form": map[string]any{}}
+		}
+		params := map[string]any{"protocolVersion": preferred, "capabilities": capabilities, "clientInfo": s.client}
 		raw, hdr, err = s.request(ctx, "initialize", params, false)
 		if i == len(candidates)-1 || !initializeRejected(raw, err) {
 			break
@@ -197,13 +214,14 @@ func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error
 		return nil, Info{}, &Error{Sent: true, Reason: "protocol version not supported"}
 	}
 	s.version = res.ProtocolVersion
+	s.live = s.live && (s.version == "2025-11-25" || s.version == "2025-06-18")
 	if id := hdr.Get(HeaderSession); id != "" {
 		if !visibleASCII(id) {
 			return nil, Info{}, &Error{Sent: true, Reason: "session id"}
 		}
 		s.id = id
 	}
-	if err := s.notify(ctx, "notifications/initialized"); err != nil {
+	if err := s.notify(ctx, "notifications/initialized", nil); err != nil {
 		return nil, Info{}, err
 	}
 	return s, Info{ProtocolVersion: s.version, ServerName: res.ServerInfo.Name}, nil
@@ -214,7 +232,14 @@ func Open(ctx context.Context, t Transport, opts Options) (*Session, Info, error
 // clients end sessions answers 405, which is not an error; any other failure is returned for the caller to ignore
 // or note (the action's outcome doesn't depend on it).
 func (s *Session) Close(ctx context.Context) error {
-	if s == nil || s.id == "" {
+	if s == nil {
+		return nil
+	}
+	if s.held != nil { // the tool still runs: a server may keep on after the stream is gone
+		_ = s.notify(ctx, "notifications/cancelled", map[string]any{"requestId": s.held.request})
+	}
+	s.dropLive()
+	if s.id == "" {
 		return nil
 	}
 	h := s.header()
@@ -329,6 +354,10 @@ func (s *Session) header() http.Header {
 }
 
 func (s *Session) request(ctx context.Context, method string, params map[string]any, write bool) (*message, http.Header, error) {
+	s.chargeLive()
+	if s.live && s.Budget > 0 && s.used >= s.Budget {
+		return nil, nil, streamLimit()
+	}
 	s.next++
 	id := s.next
 	h := s.header()
@@ -348,9 +377,17 @@ func (s *Session) request(ctx context.Context, method string, params map[string]
 	if err != nil {
 		return nil, nil, &Error{Reason: "request"}
 	}
-	resp, err := s.t(ctx, Request{Body: body, Header: h, Write: write, Call: method == "tools/call"})
+	resp, err := s.t(ctx, Request{Body: body, Header: h, Write: write, Call: method == "tools/call", Stream: s.live && method == "tools/call"})
 	if err != nil {
 		return nil, nil, err
+	}
+	if resp.BodyStream != nil {
+		if !s.live || method != "tools/call" || resp.Status != http.StatusOK {
+			_ = resp.BodyStream.Close()
+			return nil, nil, &Error{Sent: true, Reason: "unexpected response stream"}
+		}
+		m, err := s.startLive(ctx, resp, id)
+		return m, resp.Header, err
 	}
 	refused := &Error{Sent: true, Status: resp.Status, Reason: method + " answered"}
 	// A stateless server sends its JSON-RPC errors about a request with these two.
@@ -361,7 +398,7 @@ func (s *Session) request(ctx context.Context, method string, params map[string]
 	if s.Budget > 0 {
 		s.used += int64(len(resp.Body))
 		if s.used > s.Budget {
-			return nil, nil, &Error{Sent: true, Reason: "answers larger than the limit"}
+			return nil, nil, &Error{Sent: true, ResponseLimit: true, Reason: "answers larger than the limit"}
 		}
 	}
 	m, err := answer(resp, id)
@@ -384,8 +421,12 @@ func (s *Session) request(ctx context.Context, method string, params map[string]
 	return m, resp.Header, nil
 }
 
-func (s *Session) notify(ctx context.Context, method string) error {
-	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method})
+func (s *Session) notify(ctx context.Context, method string, params map[string]any) error {
+	m := map[string]any{"jsonrpc": "2.0", "method": method}
+	if params != nil {
+		m["params"] = params
+	}
+	body, err := json.Marshal(m)
 	if err != nil {
 		return &Error{Reason: "notification"}
 	}
@@ -393,10 +434,16 @@ func (s *Session) notify(ctx context.Context, method string) error {
 	if err != nil {
 		return err
 	}
-	if resp.Status != http.StatusAccepted && resp.Status != http.StatusOK && resp.Status != http.StatusNoContent {
+	if !accepted(resp.Status) {
 		return &Error{Sent: true, Status: resp.Status, Reason: method + " answered"}
 	}
 	return nil
+}
+
+// accepted reports whether a status acknowledges a notification or an answer. The transport asks for 202; servers also
+// send 200 and 204, and some a body.
+func accepted(status int) bool {
+	return status == http.StatusAccepted || status == http.StatusOK || status == http.StatusNoContent
 }
 
 // answer finds the answer to request id in a response: one JSON message, or a server-sent event stream whose events

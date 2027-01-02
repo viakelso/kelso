@@ -114,13 +114,54 @@ func TestConfirmationOneOfAndNoData(t *testing.T) {
 	}
 }
 
+// A yes or no is a choice, also an optional one or one with a suggestion. The sent answer has the schema's type, and the
+// suggestion is never taken for an answer.
+func TestConfirmationOfABooleanOrAnOptionalChoice(t *testing.T) {
+	titled := []any{map[string]any{"const": false, "title": "Keep it"}, map[string]any{"const": true, "title": "Delete it"}}
+	for name, tc := range map[string]struct {
+		property map[string]any
+		required bool
+		labels   string
+		second   string
+	}{
+		"boolean":             {map[string]any{"type": "boolean"}, true, "Yes|No", `false`},
+		"optional boolean":    {map[string]any{"type": "boolean", "default": true}, false, "Yes|No", `false`},
+		"titled boolean":      {map[string]any{"type": "boolean", "oneOf": titled}, true, "Keep it|Delete it", `true`},
+		"optional choice":     {map[string]any{"type": "string", "enum": []string{"a", "b"}}, false, "a|b", `"b"`},
+		"choice with default": {map[string]any{"type": "string", "enum": []string{"a", "b"}, "default": "a"}, true, "a|b", `"b"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			schema := map[string]any{"type": "object", "properties": map[string]any{"field": tc.property}}
+			if tc.required {
+				schema["required"] = []string{"field"}
+			}
+			r, err := ReadConfirmation(confirmationPacket(t, schema, nil), confirmationBounds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := r.Questions[0].Choices[0].Label + "|" + r.Questions[0].Choices[1].Label; got != tc.labels {
+				t.Fatal("labels", got)
+			}
+			if _, err := r.InputResponses(map[string]ConfirmationAnswer{"decision": {Action: "accept"}}); err == nil {
+				t.Fatal("the suggestion was taken for an answer")
+			}
+			one := 1
+			got, err := r.InputResponses(map[string]ConfirmationAnswer{"decision": {Action: "accept", Choice: &one}})
+			if err != nil || string(got) != `{"decision":{"action":"accept","content":{"field":`+tc.second+`}}}` {
+				t.Fatal("the answer doesn't match the schema", string(got), err)
+			}
+		})
+	}
+}
+
 // Extra form data, URL navigation and ambiguous schemas never become guessed confirmation buttons.
 func TestUnsupportedConfirmationIsNotGuessed(t *testing.T) {
 	for name, schema := range map[string]any{
 		"text entry":             map[string]any{"type": "object", "required": []string{"text"}, "properties": map[string]any{"text": map[string]any{"type": "string"}}},
 		"two fields":             map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string"}, "b": map[string]any{"type": "string"}}},
-		"optional answer":        map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string", "enum": []string{"yes"}}}},
-		"boolean entry":          map[string]any{"type": "object", "required": []string{"a"}, "properties": map[string]any{"a": map[string]any{"type": "boolean"}}},
+		"number":                 map[string]any{"type": "object", "required": []string{"a"}, "properties": map[string]any{"a": map[string]any{"type": "number"}}},
+		"required elsewhere":     map[string]any{"type": "object", "required": []string{"b"}, "properties": map[string]any{"a": map[string]any{"type": "boolean"}}},
+		"boolean as text":        map[string]any{"type": "object", "required": []string{"a"}, "properties": map[string]any{"a": map[string]any{"type": "boolean", "enum": []string{"true"}}}},
 		"different label count":  map[string]any{"type": "object", "required": []string{"a"}, "properties": map[string]any{"a": map[string]any{"type": "string", "enum": []string{"a", "b"}, "enumNames": []string{"A"}}}},
 		"repeated choice":        map[string]any{"type": "object", "required": []string{"a"}, "properties": map[string]any{"a": map[string]any{"type": "string", "enum": []string{"a", "a"}}}},
 		"ambiguous alternatives": map[string]any{"type": "object", "required": []string{"a"}, "properties": map[string]any{"a": map[string]any{"type": "string", "enum": []string{"a"}, "oneOf": []any{map[string]any{"const": "a"}}}}},

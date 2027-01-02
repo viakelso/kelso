@@ -100,7 +100,7 @@ func TestScopeTableGolden(t *testing.T) {
 	}
 	var lines []string
 	for _, o := range ops {
-		if !o.HasScopes || o.NotBuilt {
+		if !o.HasScopes {
 			continue
 		}
 		op := handlerName(o.ID)

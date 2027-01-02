@@ -365,30 +365,38 @@ func (s *State) LocalApplySettings(ctx context.Context, next brokerlocal.BrokerS
 // the gateway) is lost. edit returns false to leave them as they are; LocalEditSettings then reports false and logs
 // nothing. A change is checked, logged and reported to the gateway like LocalApplySettings'.
 func (s *State) LocalEditSettings(_ context.Context, edit func(*brokerlocal.BrokerSettings) bool) (bool, error) {
+	return s.editSettings(edit, capAsItWas)
+}
+
+func (s *State) editSettings(edit func(*brokerlocal.BrokerSettings) bool, choice capChoice) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var next brokerlocal.BrokerSettings
 	changed := false
 	err := s.update(func(tx *store.Tx) error {
-		prev, _, err := tx.Settings()
+		prev, _, err := s.settingsNow(tx)
 		if err != nil {
 			return err
 		}
-		pd, _ := brokerlocal.SettingsDigest(prev) // before edit, which may change prev's slices through next
-		next = prev
+		pd, _ := brokerlocal.SettingsDigest(prev.BrokerSettings) // before edit, which may change prev's slices through next
+		next = prev.BrokerSettings
 		if !edit(&next) {
 			return nil
 		}
-		if err := s.fileFieldsAllowed(prev.CreationCap, next.CreationCap); err != nil {
-			was, _, rerr := tx.Settings() // read again: edit may have changed prev's slices through next
-			if rerr != nil {
-				return rerr
-			}
-			if ok, _ := brokerlocal.SettingsNarrowing(was, next); !ok || !brokerlocal.HasFileFields(was.CreationCap) {
+		if prev, _, err = s.settingsNow(tx); err != nil { // read again: edit may have changed prev's slices through next
+			return err
+		}
+		if choice == capApp {
+			next.CreationCap = prev.app
+		}
+		// A store that goes on by its app's cap, or by it again, writes none down.
+		asApp := s.appCap != nil && (choice == capApp || sameCap(next.CreationCap, prev.CreationCap))
+		if err := s.fileFieldsAllowed(prev.CreationCap, next.CreationCap); err != nil && !asApp {
+			if ok, _ := brokerlocal.SettingsNarrowing(prev.BrokerSettings, next); !ok || !brokerlocal.HasFileFields(prev.CreationCap) {
 				return err
 			}
 		}
-		if err := tx.PutSettings(next); err != nil {
+		if err := s.putSettings(tx, prev, next, SourceLocal, choice); err != nil {
 			return refuse(brokerlocal.CodeInvalidObject, "settings")
 		}
 		changed = true

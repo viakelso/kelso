@@ -27,6 +27,7 @@ describe("the service's own words", () => {
     expect(html).toContain("2. ");
     expect(html).not.toContain("checked");
     expect(html).toContain("Connection settings permission is required.");
+    expect(html).toContain("The service may stop waiting earlier.");
     expect(html).toContain("Closing this page sends nothing.");
     expect(html).toContain("The service has not described what a saved choice would cover.");
   });

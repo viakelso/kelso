@@ -40,6 +40,7 @@ type MCPBinding struct {
 	Server     string   `cbor:"server"`
 	Endpoint   string   `cbor:"endpoint"`
 	Protocol   string   `cbor:"protocol"`
+	Run        string   `cbor:"run,omitempty"`
 	Tool       string   `cbor:"tool"`
 	Requester  string   `cbor:"requester"`
 	Consumer   string   `cbor:"consumer"`
@@ -159,7 +160,7 @@ func (s *Store) PutMCPContinuation(ctx context.Context, binding MCPBinding, mate
 	if _, err := mcpProtocolKey(binding.Connection, binding.Server, binding.Endpoint); err != nil {
 		return "", err
 	}
-	if len(binding.Slot) > 256 || len(binding.Requester) > 256 || len(binding.Consumer) > 256 || len(binding.Tool) > 256 {
+	if len(binding.Slot) > 256 || len(binding.Requester) > 256 || len(binding.Consumer) > 256 || len(binding.Tool) > 256 || len(binding.Run) > 64 {
 		return "", fmt.Errorf("%w: MCP continuation binding", ErrInvalid)
 	}
 	if binding.Round == 0 || binding.Round > 8 || binding.Connection == "" || binding.Slot == "" || binding.Requester == "" || binding.Endpoint == "" || binding.Tool == "" || strings.ContainsRune(binding.Connection+binding.Slot, 0) || !validMCPVersion(binding.Protocol) || binding.Definition == ([32]byte{}) || binding.Arguments == ([32]byte{}) || binding.Question == ([32]byte{}) || binding.Lineage == ([32]byte{}) || len(material) == 0 || !deadline.After(s.now()) || maxBytes <= 0 || maxPerConnection <= 0 || retention <= 0 {
@@ -387,6 +388,36 @@ func (s *Store) changeMCPContinuation(ctx context.Context, current *MCPContinuat
 	})
 }
 
+// MCPContinuations is how many rounds of a connection are kept, as PutMCPContinuation counts them.
+func (s *Store) MCPContinuations(con string) (n int, err error) {
+	err = s.View(func(tx *Tx) error {
+		prefix := []byte(con + "\x00")
+		cursor := tx.tx.Bucket(bucketMCPContinuations).Cursor()
+		for key, _ := cursor.Seek(prefix); bytes.HasPrefix(key, prefix); key, _ = cursor.Next() {
+			n++
+		}
+		return nil
+	})
+	return n, err
+}
+
+// DropMCPContinuation removes a round nobody will answer or ask about. One that was answered stays.
+func (s *Store) DropMCPContinuation(con, id string) error {
+	return s.Update(func(tx *Tx) error {
+		bucket, key := tx.tx.Bucket(bucketMCPContinuations), mcpContinuationKey(con, id)
+		raw := bucket.Get(key)
+		if raw == nil {
+			return nil
+		}
+		row, err := decodeMCPContinuation(raw, con, id)
+		if err != nil || row.Meta.Stage != MCPPending {
+			return err
+		}
+		tx.unsummed = tx.s.managed
+		return bucket.Delete(key)
+	})
+}
+
 // SweepMCPContinuations removes material after its retention deadline, never making a round available to send again.
 func (s *Store) SweepMCPContinuations() error {
 	return s.Update(func(tx *Tx) error { return tx.sweepMCPContinuations(s.now()) })
@@ -534,4 +565,31 @@ func (s *Store) mcpContinuationActive(con, id string) bool {
 	s.questionMu.Lock()
 	defer s.questionMu.Unlock()
 	return s.activeQuestions[string(mcpContinuationKey(con, id))] > 0
+}
+
+// StaleMCPQuestions returns bounded metadata for pending session-bound questions of earlier runs. Stateless
+// continuations survive a restart and are excluded. Material is opened one row at a time by the caller.
+func (s *Store) StaleMCPQuestions(run, stateless string, limit int) ([]MCPContinuationMeta, error) {
+	if limit <= 0 || limit > 256 {
+		return nil, ErrInvalid
+	}
+	var out []MCPContinuationMeta
+	err := s.View(func(tx *Tx) error {
+		cursor := tx.tx.Bucket(bucketMCPContinuations).Cursor()
+		for key, raw := cursor.First(); key != nil && len(out) < limit; key, raw = cursor.Next() {
+			parts := bytes.SplitN(key, []byte{0}, 2)
+			if len(parts) != 2 {
+				return ErrCorrupt
+			}
+			row, err := decodeMCPContinuation(raw, string(parts[0]), string(parts[1]))
+			if err != nil {
+				return err
+			}
+			if row.Meta.Stage == MCPPending && row.Meta.Binding.Protocol != stateless && row.Meta.Binding.Run != run {
+				out = append(out, row.Meta)
+			}
+		}
+		return nil
+	})
+	return out, err
 }

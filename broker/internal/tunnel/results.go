@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	brokerv1 "viakelso.com/kelso/api/gen/kelso/broker/v1"
+	"viakelso.com/kelso/broker/internal/verify"
 	"viakelso.com/kelso/pkg/tunnelwire"
 )
 
@@ -23,7 +24,9 @@ type outResult struct {
 	id     string // the execution's
 	frames []*brokerv1.BrokerFrame
 	size   uint64        // the body's bytes, counted in the window while it is in transit
-	sent   chan struct{} // closed once the last frame was sent
+	sent   chan struct{} // closed once the last frame was sent, or the result was dropped
+
+	dropped bool // the gateway cancelled it before its last frame was sent; read after sent is closed
 }
 
 // finish marks the result sent (nil-safe: pop returns nil for a result with frames left).
@@ -120,13 +123,14 @@ func (q *scheduler) promote() {
 
 // cancel drops the result of execution id, waiting or in transit (the frames not sent yet), so it frees its room in
 // the window at once: the gateway stopped waiting for it (Cancel{exec_id}) and drops whatever of it still arrives.
-// Its sender returns as if it was sent. It reports whether there was one.
+// Its sender stops waiting. It reports whether there was one.
 func (q *scheduler) cancel(id string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if i := slices.IndexFunc(q.waiting, func(r *outResult) bool { return r.id == id }); i >= 0 {
 		r := q.waiting[i]
 		q.waiting = slices.Delete(q.waiting, i, i+1)
+		r.dropped = true
 		close(r.sent)
 		q.promote() // the ones queued behind it may start now
 		return true
@@ -141,19 +145,20 @@ func (q *scheduler) cancel(id string) bool {
 		q.turn--
 	}
 	q.inUse -= r.size
+	r.dropped = true
 	close(r.sent)
 	q.promote()
 	return true
 }
 
 // sendResult queues a result's frames (the ExecResult, then its body chunks) and waits until they are sent. It
-// reports false when the session ended first.
+// reports whether they were: nobody knows when the session ended first, and a result of a cancelled execution wasn't.
 //
 // A result of an execution the gateway cancelled is not sent at all: the gateway no longer waits for it, so it would
 // only hold room in the window (cancelResult).
-func (s *session) sendResult(id string, frames []*brokerv1.BrokerFrame) bool {
+func (s *session) sendResult(id string, frames []*brokerv1.BrokerFrame) verify.Delivery {
 	if len(frames) == 0 {
-		return true
+		return verify.Sent
 	}
 	r := &outResult{id: id, frames: frames, sent: make(chan struct{})}
 	for _, f := range frames[1:] {
@@ -163,16 +168,29 @@ func (s *session) sendResult(id string, frames []*brokerv1.BrokerFrame) bool {
 	s.mu.Lock()
 	if s.cancelled[id] {
 		s.mu.Unlock()
-		return true
+		return verify.NotSent
 	}
 	s.bodies.add(r) // under s.mu, so a Cancel either finds it queued or marks it before
 	s.mu.Unlock()
 	select {
 	case <-r.sent:
-		return true
+		return r.delivery()
 	case <-s.done:
-		return false
 	}
+	select {
+	case <-r.sent: // both at once
+		return r.delivery()
+	default:
+		return verify.SentUnknown // also between its last frame and finish
+	}
+}
+
+// delivery is what became of a finished result.
+func (r *outResult) delivery() verify.Delivery {
+	if r.dropped {
+		return verify.NotSent
+	}
+	return verify.Sent
 }
 
 // ResponseSize is the response size a broker uses: the gateway's (Welcome.max_response_body, as

@@ -29,6 +29,7 @@ const (
 	connectRetention  = 7 * 24 * time.Hour
 	connectLease      = 30 * time.Second
 	connectTryTime    = 20 * time.Second
+	connectReportTime = 5 * time.Second // with connectTryTime within the lease
 )
 
 // SignInOffer is the secret-free ConsentReport.sign_ins row. A missing snapshot is unknown, never permission.
@@ -40,6 +41,10 @@ type SignInOffer struct {
 	App           string
 	Reason        string
 }
+
+// ErrUnreported is a ConnectPort's answer while the broker's report of a record it has activated is still on its way. Without
+// waiting for it the person would wait for the lease.
+var ErrUnreported = errors.New("managed: the activated connection isn't reported yet")
 
 // StagingBinding keeps the original values of begin on every action, including after a default was resolved.
 type StagingBinding struct {
@@ -83,6 +88,7 @@ type StagingResult struct {
 	Reconnected, Limited, AccessEnded bool
 	Account                           *StagingAccount
 	AuthorizeURL, OAuthState          string // begin only
+	Wider                             bool   // a read-only choice, and the service granted more
 }
 
 // ConnectPort connects the engine to a pool. Prepare and Activated only write q, never contact the broker.
@@ -90,6 +96,8 @@ type StagingResult struct {
 // Offers uses ConsentReport.number and Hello.run ordering; absence, not an empty optimistic snapshot, means unknown.
 type ConnectPort interface {
 	Offers(context.Context, core.WorkspaceID) (offers []SignInOffer, known bool, err error)
+	// Service is the connector's name for people.
+	Service(connector string) string
 	Prepare(context.Context, *store.Queries, core.WorkspaceID, *StagingBinding) error
 	Action(context.Context, core.WorkspaceID, StagingAction) (StagingResult, error)
 	Activated(context.Context, *store.Queries, core.WorkspaceID, StagingBinding, StagingResult) error
@@ -98,7 +106,6 @@ type ConnectPort interface {
 	RetireActivated(context.Context, *store.Queries, core.WorkspaceID, StagingBinding, StagingResult) error
 }
 
-// ConnectConfig wires an engine without exposing public HTTP routes.
 type ConnectConfig struct {
 	Workspaces *Workspaces
 	Keys       *keys.Manager
@@ -159,6 +166,7 @@ type connectPrivate struct {
 	Reconnected    bool            `json:"reconnected,omitempty"`
 	Limited        bool            `json:"limited,omitempty"`
 	CancelReason   string          `json:"cancel_reason,omitempty"`
+	Notice         string          `json:"notice,omitempty"`
 }
 
 var connectProductState = regexp.MustCompile(`^[A-Za-z0-9._~-]{16,512}$`)
@@ -240,8 +248,8 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 		return out, err
 	}
 	offer := connectOffer(offers, in.Connector)
-	waiting := st.Refusal != nil && st.Refusal.Code == problem.WorkspaceCreating && !known
-	if !waiting && (!known || offer == nil) {
+	// Before the pool's first report nobody can say that it offers nothing. The link waits, and Start asks again.
+	if known && offer == nil {
 		return out, kelso.New(problem.CeilingDenied, in.Connector)
 	}
 	var major uint32
@@ -264,7 +272,7 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 			return out, e
 		}
 		if c.User != in.User || c.Connector != in.Connector || c.State != core.ManagedActive {
-			return out, invalid("connect session: connection")
+			return out, kelso.New(problem.NotFound, "")
 		}
 	}
 	id := ids.New(ids.PrefixConnectSession)
@@ -301,7 +309,7 @@ func (s *ConnectSessions) Create(ctx context.Context, by core.ManagingCaller, ws
 	})
 	if err == nil {
 		out = s.view(r, p)
-		out.URL = s.cfg.Origin + "/connect/" + id + "/" + link
+		out.URL = s.cfg.Origin + "/connect/" + string(wsp) + "/" + id + "/" + link
 	}
 	return out, err
 }

@@ -17,7 +17,7 @@ export function ServiceQuestion({ question, selected, onChoice, disabled = false
       : "Kelso allowed this call. The service is asking for your response."}</p>
     <p className="text-sm text-muted-foreground">
       {question.local_timeout ? "Kelso's local timeout: " : "The service's expiration: "}{new Date(question.deadline).toISOString()}.
-      {" "}Closing this page sends nothing. You can always decline the request.
+      {" "}The service may stop waiting earlier. Closing this page sends nothing. You can always decline the request.
     </p>
     {question.escapes?.length ? <Alert>Hidden or confusable characters in the service's words have been made visible.</Alert> : null}
     {question.questions.map((form, i) => <fieldset key={i} className="flex flex-col gap-2 rounded-lg border p-3" disabled={disabled}>

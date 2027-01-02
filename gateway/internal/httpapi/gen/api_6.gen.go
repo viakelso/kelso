@@ -3041,6 +3041,10 @@ type InviteRegisterOptionsRequestObject struct {
 	Body *InviteRegisterOptionsJSONRequestBody
 }
 
+type ListManagedConnectors200JSONResponse struct {
+	Items []ManagedConnector `json:"items"`
+}
+
 type DeleteManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
 	Body       Problem
 	StatusCode int
@@ -3048,6 +3052,22 @@ type DeleteManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {
 
 type GetManagedWorkspaceRequestObject struct {
 	Ws ManagedWorkspacePath `json:"ws"`
+}
+
+type CreateConnectSession201JSONResponse ConnectSessionNew
+
+type CancelConnectSessionRequestObject struct {
+	Ws      ManagedWorkspacePath `json:"ws"`
+	Session ConnectSessionPath   `json:"session"`
+}
+
+type GetConnectSessionResponseObject interface {
+	VisitGetConnectSessionResponse(w http.ResponseWriter) error
+}
+
+type CompleteConnectSessiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
 }
 
 type ResumeManagedWorkspacedefaultApplicationProblemPlusJSONResponse struct {

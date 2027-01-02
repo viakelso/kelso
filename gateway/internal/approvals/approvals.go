@@ -208,6 +208,7 @@ type Service struct {
 	mu              sync.Mutex
 	waiters         map[core.ApprovalID][]chan struct{}
 	serviceReleases map[serviceReleaseKey]serviceRelease
+	earlyEnds       map[questionKey]earlyEnd // end notices whose question isn't held yet
 }
 
 var _ core.ApprovalService = (*Service)(nil)

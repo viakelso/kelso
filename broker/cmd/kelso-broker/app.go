@@ -280,10 +280,19 @@ func (a *app) wire(ctx context.Context) error {
 	var lists func() ([]store.ListChange, error)
 	var oauthApp func(connector, client string) (string, bool, error)
 	var signIns func() (*brokerv1.SignInOffers, error)
+	var appCap func() brokerlocal.Ceiling
 	if a.in != nil {
 		limits, list, lists = a.in.host.limits, a.in.host.reg.HostList, a.in.host.reg.HostListChanges
 		oauthApp = a.in.host.reg.OAuthApp
 		if app := a.st.ManagingApp(); app != "" {
+			// The app is the enrolment's, which nothing changes: no message of the gateway chooses whose cap counts.
+			appCap = func() brokerlocal.Ceiling {
+				c, err := a.in.host.reg.CreationCap(app)
+				if err != nil {
+					a.log.Error("new connections are read only", "err", err)
+				}
+				return c
+			}
 			offered := a.in.host.signIn.Of(app)
 			var manifests []manifest.Manifest
 			for _, m := range ms.All() {
@@ -292,7 +301,7 @@ func (a *app) wire(ctx context.Context) error {
 			signIns = func() (*brokerv1.SignInOffers, error) { return offered.SignIns(manifests) }
 		}
 	}
-	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, CheckInputServers: checkInputServers, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
+	s, err := state.New(ctx, state.Config{Store: a.st, Limits: limits, HostList: list, HostListChanges: lists, OAuthApp: oauthApp, SignIns: signIns, AppCap: appCap, CheckInputServers: checkInputServers, Manifests: ms, Workspace: cfg.Workspace, BrokerID: cfg.BrokerID,
 		Sealing: a.id.Sealing, Prober: mail.Prober{Mail: mt, Next: out}, Signer: a.id.Signer(), Sources: a.srcs})
 	if err != nil {
 		return err
@@ -448,6 +457,9 @@ func (a *app) repinned(gid []byte) {
 }
 
 func (a *app) close() {
+	if a.exec != nil {
+		a.exec.CloseServiceQuestions()
+	}
 	a.out.CloseIdle()
 	_ = a.st.Close()
 }
@@ -525,14 +537,16 @@ func (a *app) run(ctx context.Context) error {
 		Keys: a.keys, BrokerID: a.cfg.BrokerID, Version: version, MaxInflight: uint32(settings.MaxInflight), //nolint:gosec // G115: small
 		Boot: a.boot, Log: a.log, MinBackoff: a.opts.minBackoff, MaxBackoff: a.opts.maxBackoff,
 		HealthInterval: a.opts.healthInterval, GatewayClock: a.exec.SetGatewayClockAhead,
-		FileProtocol:       a.gatewayFileProtocol, // files.go
-		ReceiptVersion:     a.rl.SetGatewayReads,
-		OAuthCallback:      a.gatewayOAuthCallback,
-		ServiceQuestions:   a.exec.SetServiceQuestions,
-		MaxResponse:        a.exec.SetMaxResponse, // the response size bounds every call's answer
-		RequestLimits:      a.exec.SetRequestLimits,
-		MaxResponseCeiling: a.opts.maxResponse,
-		MaxRequestCeiling:  a.opts.maxRequest})
+		FileProtocol:        a.gatewayFileProtocol, // files.go
+		ReceiptVersion:      a.rl.SetGatewayReads,
+		OAuthCallback:       a.gatewayOAuthCallback,
+		ServiceQuestions:    a.exec.SetServiceQuestions,
+		ServiceQuestionEnds: a.exec.ServiceQuestionEnds(),
+		DropServiceQuestion: a.exec.DropServiceQuestion,
+		MaxResponse:         a.exec.SetMaxResponse, // the response size bounds every call's answer
+		RequestLimits:       a.exec.SetRequestLimits,
+		MaxResponseCeiling:  a.opts.maxResponse,
+		MaxRequestCeiling:   a.opts.maxRequest})
 	if err != nil {
 		return err
 	}
@@ -635,6 +649,7 @@ func (a *app) sweepQuestions(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
+		a.exec.SweepServiceQuestions(ctx)
 		if err := a.st.SweepMCPContinuations(); err != nil {
 			a.log.Warn("MCP continuation retention could not be swept")
 		}

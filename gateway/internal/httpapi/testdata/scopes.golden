@@ -20,12 +20,14 @@ CallMCPTool -
 CallOp -
 CallOpAny -
 CancelApproval -
+CancelConnectSession workspaces:manage
 CheckAppReturn -
 CheckApprovalReturn -
 CheckConnection admin:connections admin:personal_connections
 CheckPolicy admin:policy
 CloseBrowserSession -
 CloseSession -
+CompleteConnectSession workspaces:manage
 CompleteConnectionConfirmation -
 CompleteStepUpHandOff -
 ConfirmChangeSet -
@@ -37,6 +39,7 @@ CreateBrokerGroup admin:brokers
 CreateBrowserHostToken admin:brokers admin:personal_connections
 CreateBrowserProfile -
 CreateConfirmation -
+CreateConnectSession workspaces:manage
 CreateConnection admin:connections admin:personal_connections
 CreateIdentityProvider admin:users
 CreateInvite admin:users
@@ -98,6 +101,7 @@ GetCatalog catalog:read ops:read
 GetChangeSet admin:propose admin:policy admin:connections admin:personal_connections admin:brokers admin:users admin:apps admin:audit
 GetConfirmation -
 GetConfirmationSettings admin:users
+GetConnectSession workspaces:manage
 GetConnection catalog:read ops:read audit:read
 GetConnectionConfirmation -
 GetConnectionConfirmationHandOff -
@@ -158,6 +162,7 @@ ListIdentityProviders admin:users
 ListInvites admin:users
 ListMCPTools -
 ListManagedConnections workspaces:manage
+ListManagedConnectors workspaces:manage
 ListManagedWorkspaces workspaces:manage
 ListManagingAppKeys workspaces:manage
 ListMyApps -

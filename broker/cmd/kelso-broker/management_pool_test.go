@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,6 +95,45 @@ func TestAllowChangesNamesTheAccountsLimits(t *testing.T) {
 	}
 	if got := open(); !strings.Contains(got, note) {
 		t.Errorf("the account allows one action: %q", got)
+	}
+}
+
+// In a managed workspace the browser connects a connection that is wider than the cap, and cuts it. So the answer doesn't send the
+// host to connect it by hand, and says when to open it. That holds for one that was disconnected and has its account still.
+func TestAllowChangesSaysThatASignInCutsIt(t *testing.T) {
+	ctx := context.Background()
+	s, st, _ := newPoolState(t)
+	s.SetGatewayFileProtocol(grant.FileProtocol)
+	rec, err := s.LocalAddConnection(ctx, state.LocalConnection{Connector: "github", Major: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what string
+		do   func(tx *store.Tx, rec brokerlocal.ConnectionRecord) error
+		cut  bool
+	}{
+		{"never connected", func(*store.Tx, brokerlocal.ConnectionRecord) error { return nil }, true},
+		{"disconnected", func(tx *store.Tx, rec brokerlocal.ConnectionRecord) error {
+			rec.Account = "583231"
+			return errors.Join(tx.PutRecord(rec), tx.IndexAccountAt(rec.Connector, "", rec.Account, rec.ID))
+		}, true},
+		{"named by the host", func(tx *store.Tx, rec brokerlocal.ConnectionRecord) error { return tx.SetPinGiven(rec.ID) }, false},
+	} {
+		if err := st.Update(func(tx *store.Tx) error {
+			now, _, err := tx.Record(rec.ID)
+			return errors.Join(err, c.do(tx, now))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		opened, err := s.LocalEditConnection(ctx, rec.ID, state.LocalEdit{AllowChanges: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := changesAllowed(&app{state: s}, opened).Notice
+		if strings.Contains(got, "next sign-in cuts it") != c.cut || strings.Contains(got, "can't connect") || strings.Contains(got, "widening_requires_local") {
+			t.Errorf("%s: %q", c.what, got)
+		}
 	}
 }
 

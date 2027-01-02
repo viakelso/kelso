@@ -159,6 +159,7 @@ message GatewayFrame {
     ApproverOffer approver_offer = 15; // 26: the answer to an ApproversRequest
     RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
     EntryNumberRequest entry_number_request = 17; // before a person's client seals a credential
+    ServiceQuestionDrop service_question_drop = 18; // a live question nobody will answer
   }
   reserved 9; // ApprovalOffer (broker-verified approvals, later)
   reserved "approval_offer";
@@ -216,7 +217,7 @@ message Hello {
   uint32 staging_protocol = 17;
   // 1 = sealed inputs on the staged path; never ordinary credential.put.
   uint32 sealed_staging_protocol = 18;
-  // 1: stateless finite service questions, sealed continuations and result retrieval (pkg/mcpwire).
+  // 1: finite service questions, sealed continuations and result retrieval (pkg/mcpwire).
   uint32 service_questions = 19;
 }
 
@@ -332,6 +333,26 @@ message Health {
   uint32 inflight = 2;
   // Alerts the broker raises locally and reports (e.g. "keyset_rotation_early", "store_unavailable").
   repeated string alerts = 3;
+  // One live question the service no longer waits for. Best effort, sent once; its run is the tunnel's Hello.run.
+  ServiceQuestionEnd service_question_end = 4;
+}
+
+// Never the service's text.
+message ServiceQuestionEnd {
+  string continuation = 1;
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    SERVICE_CANCELLED = 1;
+    STREAM_LOST = 2;
+    SESSION_GONE = 3;
+  }
+  Reason reason = 2;
+}
+
+// A live question this session's broker run asked and the gateway gave up. Best effort, sent once; the broker frees what
+// it holds for it and sends no ServiceQuestionEnd. One that isn't waiting changes nothing.
+message ServiceQuestionDrop {
+  string continuation = 1;
 }
 
 message KeysetRequest {
@@ -428,6 +449,9 @@ message McpCall {
   string egress = 5; // "read" | "write"
   // Exact mcpwire.Reply JSON, bound by grant act.reply; empty on an ordinary call.
   bytes reply = 6;
+  // The gateway can hold this call for a person. Without it a live session doesn't advertise elicitation: nobody
+  // would answer, and the question would keep the service's stream open.
+  bool can_ask = 7;
 }
 
 message StreamControl {

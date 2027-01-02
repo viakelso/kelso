@@ -402,6 +402,7 @@ message GatewayFrame {
     // 12, 13 reserved: PollNow, WebhookVerify (webhook ingress, later; WebhookVerify carries the raw body, capped)
     RecordRequest record_request = 16; // the record behind a digest the gateway doesn't know
     EntryNumberRequest entry_number_request = 17; // before a person's client seals a credential
+    ServiceQuestionDrop service_question_drop = 18; // a live question nobody will answer
   }
 }
 
@@ -567,11 +568,17 @@ limits = { ? tmo: uint, ? maxb: uint, ? redir: uint }   ; timeout ms, max respon
 
 A service-question response or retained-result lookup carries `McpCall.reply`, whose exact JCS hash is `act.reply`.
 The ordinary arguments and their hash stay unchanged. `Hello.service_questions = 1` and
-`Welcome.service_questions = 1` negotiate the complete stateless person-answering path; absent or unknown values
+`Welcome.service_questions = 1` negotiate the complete person-answering path; absent or unknown values
 leave it disabled. Welcome also carries the bounded post-termination retention in seconds. No opaque server state
 is carried to the gateway. The broker binds its local continuation to this requester, consumer, endpoint, definition
 and actual sign-in, and commits dispatch before sending one response. A lookup can retrieve a retained known result
 or an unknown outcome, never cause another tool dispatch. See [08](08-approvals.md#the-services-own-question).
+
+`McpCall.can_ask` says that the gateway can hold this call for a person; without it the broker advertises no elicitation
+on a live session. It isn't in the grant: it lets the service ask, and only a signed `act.reply` answers. When a live
+question ends, `Health.service_question_end` names its continuation and a fixed reason, once and best effort. The gateway
+takes broker and run from the tunnel. In the other direction `ServiceQuestionDrop` names a continuation that the gateway
+gave up. It goes only to the session of the broker run that asked ([08](08-approvals.md#a-question-on-a-live-session)).
 
 
 ### Request hash
@@ -706,7 +713,7 @@ operator can widen it**. Widening it remotely, with evidence from approvers, com
 | The host's list: which apps belong to one product, and what is open to the organisations' own apps ([40](40-oauth-app-use.md#the-hosts-list)) | no, and the gateway isn't told | `host-list apply`, for a pool's stores `pool host-list apply` |
 | Withdraw a consumer's consent to a credential ([40](40-oauth-app-use.md#what-an-entry-cant-do)) | no | `consent withdraw` |
 | Ceiling | narrowing | `ceiling apply` |
-| Creation cap | narrowing | `settings apply` |
+| Creation cap | narrowing | `settings apply`; for all stores of a managing app `pool managing-app allow APP --allow-changes` ([37](37-managed-workspaces.md#the-creation-cap-of-an-app)) |
 | Install a third-party manifest | no | planned |
 | Refresh a connection to its connector's current default fence and slots, same major ([09 Connector updates](09-connectors.md#connector-updates)) | yes (`REFRESH`: the broker derives the fence and slots itself and refuses any other change; remote mode with the gateway's owner step-up, confirmed mode with an owner confirmation; not in local mode or under a full lock) | `connection upgrade --major <same>` |
 | Move a connection to a new connector **major** | no | `connection upgrade`, with `--account` if its server changes |
@@ -778,7 +785,9 @@ both per connection and **unique per broker**:
   `files` follows once the broker has met its gateway, which has to know the field, with the limit of 25 MiB if the cap
   has none. Settings applied in between, even the same ones, are the operator's last word: then nothing more opens,
   whatever another join does meanwhile. `kelso-broker settings apply` sets any of them later. A join without the flag
-  leaves the cap as it is. `pool setup` refuses the flag: each store of a pool has its own settings. A cap holds for
+  leaves the cap as it is. `pool setup` refuses the flag: in a pool it is set for each managing app, with
+  `pool managing-app allow APP --allow-changes`, and holds for all stores of that app
+  ([37](37-managed-workspaces.md#the-creation-cap-of-an-app)); an ordinary workspace's store has its own settings. A cap holds for
   connections made after it: ceilings and locks that exist don't change. For a new connection whose shortcut isn't
   `read-only` the gateway proposes all four, each only where the connector has it, so the cap decides. The gateway keeps
   the proposal beside the ceiling the broker stored, and the connection's page names what is closed, with the command
@@ -1158,7 +1167,8 @@ principals the cap restricts, rates; how ops are written and fields outside the 
 account on the broker host (`kelso-broker credential set`, or `kelso-broker oauth start`). While its account pin is
 empty, the broker refuses a `put`, `rotate` or `oauth.begin` sent over the tunnel (`widening_requires_local`).
 Otherwise a gateway could pin any account no other connection holds, such as a second account of the same user after
-a silent re-consent, and give it more than the cap allows ([04](04-threat-model.md#compromised-gateway)). Once the
+a silent re-consent, and give it more than the cap allows ([04](04-threat-model.md#compromised-gateway)). A staged sign-in of a
+managed workspace isn't refused: its activation cuts the ceiling to [the cap as it is then](37-managed-workspaces.md#the-creation-cap-of-an-app). Once the
 pin is set, the account pin keeps it. The gateway adds the way out to the refusal, with its command: connect the
 account on the host. It can't say so before the attempt, because it doesn't know the broker's cap; for the same reason it
 names no way to narrow the connection until the broker accepts the sign-in.
