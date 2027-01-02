@@ -23,8 +23,8 @@ import (
 
 const brokerPoolsUsage = `usage: kelso-gateway admin broker-pools <command> [flags]
 
-A broker pool is one process that holds the credentials of many workspaces. No workspace is put into one yet: this version
-only pairs them.
+A broker pool is one process that holds the credentials of many workspaces. Each workspace of a managing app gets its store in
+the approved pool that was paired first, once the pool's host allows the app (kelso-broker pool managing-app allow).
 
   token       print a single-use join token and the command for the pool's host (--ttl, at most 1h; --tunnel-origin)
   list        list the pools
