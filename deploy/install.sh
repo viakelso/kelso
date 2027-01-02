@@ -2793,7 +2793,7 @@ main() {
 	state_set tls "$TLS"
 
 	start kelso-gateway || die "the gateway did not start; the lines above say why. Set that right, then run the installer again: it goes on from here"
-	say "Waiting for the gateway at $ORIGIN…"
+	say "Waiting for the gateway at ${ORIGIN}…"
 	wait_until 300 "the gateway at $ORIGIN" gateway_up
 	GW_STOPPED=
 	# Only now does the address open.

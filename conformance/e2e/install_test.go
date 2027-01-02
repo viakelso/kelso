@@ -1080,6 +1080,18 @@ func TestInstallerComposeFlow(t *testing.T) {
 	})
 }
 
+// The shell of macOS (bash 3.2), in a UTF-8 locale, takes the first byte of a letter outside ASCII into the name before it,
+// so "$ORIGIN…" stopped the installer there.
+func TestInstallerEndsNamesBeforeOtherLetters(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := regexp.MustCompile(`\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]`).FindString(string(b)); m != "" {
+		t.Errorf("%q: write the name in braces", m)
+	}
+}
+
 // TestComposeImagesArePinned: every image the compose file and the Dockerfile use is pinned by digest, or is a
 // variable the installer fills from the verified manifest (which it checks is a digest); every service is hardened.
 func TestComposeImagesArePinned(t *testing.T) {

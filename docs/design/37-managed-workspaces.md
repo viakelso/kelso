@@ -1,7 +1,7 @@
 # 37. Managed workspaces
 
-> **State:** partly built; people connect GitHub accounts, other services follow
-> ([ADR-0061](../adr/0061-managed-workspaces.md)). Everything below is a requirement for building it, except where a
+> **State:** largely built; people connect accounts at GitHub, GitLab.com, Google, Linear, Notion and Slack, by signing in there
+> ([ADR-0061](../adr/0061-managed-workspaces.md)). [How to begin](../setup/product.md) is a page of its own. Everything below is a requirement for building it, except where a
 > sentence says what holds today. The broker can already number sign-ins, [destroy a
 > credential](#destroying-a-credential) and [keep an account's limit](#the-account-keeps-its-limit) in a pool's store,
 > and the pool opens one for each enrolled workspace. The gateway keeps the [managing apps](#the-ceiling-and-the-stop) with their
@@ -12,8 +12,9 @@
 > remove their users, list and disconnect their connections, and ask what became of a request.
 > A workspace gets its store from a [broker pool](#broker-pool) and becomes `active` once its background work runs too.
 > While the grace period of a deletion runs, it can be taken back as described. Afterwards the gateway
-> [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding), except that it doesn't end the
-> access at the services yet ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals are built; work keys are not built yet.
+> [deletes the workspace to the end](11-data-model-and-keys.md#deletion-and-crypto-shredding). Access at the services ends with it
+> only for GitHub tokens without a refresh token, which kelso tries to revoke there
+> ([Revoking at the service](40-oauth-app-use.md#revoking-at-the-service)). Both hourly limits are enforced: users receiving assertion tokens, and workspaces with a deletion, user removal or account disconnection. The runtime part of several workspaces per gateway, W2a of [29](29-workspaces-and-teams.md#what-is-built), serves converted token routes, broker tunnels and jobs. The assertion grant is built, with the simple unkeyed work sessions described below. Client-signed approvals are built; work keys are not built yet.
 >
 > **The contract exists before the server:** the routes, fields and codes are in the
 > [OpenAPI document](../../api/openapi/kelso.v1.yaml), tag `managed`, and the assertion has a
@@ -396,7 +397,7 @@ agents, one key for each task, and uses the user's own token only for what it wr
 way for the operator to clear this session's taint on purpose must exist before the first `automated` product goes
 live. It doesn't change the contract.
 
-**What is built today:** work keys are not implemented. A sent `kelso_work` is ignored, without a work-state answer. Each user has one logical reader session for their own tokens and one for all derived agents. These keep their accumulated taint and mark across new assertions, session expiry and closing, until that user is removed. An ended session starts a new one with the old state; its old tokens and waiting approvals stay ended. Several requests at once share the same work.
+**What is built today:** work keys are not implemented. A sent `kelso_work` is ignored, without a work-state answer. Each user has one session for their own tokens and one for all derived agents. In an `interactive` product what an own token reads raises neither: each token gets a separate session for its reads, under which nothing writes. The two keep their accumulated taint and mark across new assertions, session expiry and closing, until that user is removed. An ended session starts a new one with the old state; its old tokens and waiting approvals stay ended. Several requests at once share the same work.
 
 **Without keys a product is safe but asks more.** Taint only gathers in the one session. After the first stranger's text
 all agents ask more and their opaque writes are refused, and that doesn't end while the user is active.
@@ -477,12 +478,19 @@ A restore brings back the taint of the backup, as everything else of that time. 
 backup is then clean again, and its answer can say `continued`. So once the [`history`](#after-a-restore) has changed, the
 product names a [starting taint](#what-the-product-must-do) for every conversation it already had.
 
-**Not built.** Tokens for users must not be issued before this is. Today:
+**Not built:** work keys, and everything above that depends on them. Tokens for users are issued today with [one session
+for a user's own tokens and one for all their agents](#which-work-session-a-token-has). That opens no account to anybody
+else, but a product must know:
 
-- the taint gate treats every token alike, and is off unless a policy turns it on;
-- a written rule can match on the taint of a direct call;
-- an exchange refuses `kelso_session_taint` together with `kelso_session=child`;
-- no session's row is ever deleted.
+- **Taint stays.** Once an agent has read a stranger's text, all agents of this user ask before public writes, and their
+  raw, GraphQL and MCP writes are refused. After a detector hit every write asks. That lasts until the user is removed or
+  the operator turns the protection off. Nobody can clear it for one user yet, so an `automated` product should not go
+  live.
+- **In an `interactive` product the user's own reads don't mark the agents.** Name what you hand over in
+  `kelso_taint_from`, or the agent starts clean.
+- **Any agent can close the session that all agents of the user share.** That ends their tokens and waiting approvals.
+- **No session's row is deleted before the workspace is.** In an `interactive` product each token that reads adds one, so
+  use a token until it expires.
 
 ## Refusals
 
@@ -1657,10 +1665,10 @@ The pool has one connection of its own to the gateway, the service `Pool` (`pool
 store. It carries what no store's tunnel can, because that begins with an open store. The messages and their refusals
 are fixed. [The pool](#the-pools-host) is built, and so is what follows here at the gateway: pairing, enrolling, and what comes
 before a store is used, the numbers of the sign-ins, the orders to [destroy a credential](#destroying-a-credential), and a
-workspace's next store. The gateway asks a pool for the store of each managed workspace. But no account can be connected there yet, and nothing
-a person does orders a credential destroyed or a store removed.
+workspace's next store. The gateway asks a pool for the store of each managed workspace. People [connect accounts](#connecting-an-account) there,
+and disconnecting one, removing a user or deleting the workspace orders its credentials destroyed.
 
-**Which pool.** The gateway asks the pool that was paired first and is approved. The workspace then waits for that pool, however long it is
+**Which pool.** The gateway asks the approved pool whose join token is the oldest. The workspace then waits for that pool, however long it is
 away: no other one is asked unless the operator revokes it. `kelso-gateway admin managed-workspaces show` names the pool and what
 the workspace waits for: the pool, a store whose broker was revoked, or then a [background job](#several-workspaces-what-must-hold-first). The gateway's log does too, when it asks and again after 10 minutes, and the home workspace's audit log names the pool once the
 workspace is active. After both sides of enrolment commit, that gateway makes activation due and wakes its activation job.
